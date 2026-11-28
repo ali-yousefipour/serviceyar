@@ -5,6 +5,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
   const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s+'T00:00:00Z'));
   const canStart=group=>group&&Number(group.serviceId)>0&&Number.isInteger(Number(group.driverId))&&Number(group.driverId)>=0;
   function open(groups,period,app){
+    window.__syPayrollWizardSuppressed=false;
     if(!Array.isArray(groups)||!groups.length||!app||!app.isCurrent())return;
     const ids=new Set();
     const all=groups.filter(g=>canStart(g)&&!ids.has(g.key)&&ids.add(g.key));
@@ -94,7 +95,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         '<footer class="sy-remediation-footer"><button type="button" id="syRemediationExit">بستن</button>'+
         '<button type="button" id="syRemediationBack" '+(step===0?'disabled':'')+'>قبلی</button>'+
         '<button type="button" id="syRemediationNext" class="primary">'+(step===4?(isDateAction()?'تأیید و ثبت اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
-      document.getElementById('syRemediationExit').onclick=()=>{closed=true;app.closeDialog();};
+      document.getElementById('syRemediationExit').onclick=()=>{closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
       document.getElementById('syRemediationBack').onclick=()=>{if(busy)return;capture();if(step>0){step--;render();}};
       const select=document.getElementById('syRemediationGroup');
       if(select)select.onchange=e=>{index=Number(e.target.value);detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';};
