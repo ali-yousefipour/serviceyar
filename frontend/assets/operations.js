@@ -5266,8 +5266,19 @@ async function newServicePage(token,initialDriverId){
     if(!current())return;
     const distance=s.tariff_distance_km;
     const rate=await write('/api/v1/operations/tariffs/quote',{studentId:s.id,driverId,vehicleClass:form.elements.vehicleClass.value,feeSource:form.elements.feeSource.value});
-    const months=serviceAcademicMonths(s,school);if(rate.monthlyFee===null)missing++;else{total+=Number(rate.monthlyFee);driverBaseTotal+=Number(rate.driverBaseMonthly??rate.monthlyFee);annualTotal+=Math.round(Number(rate.monthlyFee)*months);}
-    lines.push([person(s),km(distance),routeText,rate.monthlyFee===null?'نرخ ثبت نشده':number(rate.monthlyFee),rate.monthlyFee===null?'—':number(Math.round(Number(rate.monthlyFee)*months)),rate.saved?'مبلغ ثبت‌شده':rate.monthlyFee===null?'—':can('students','manage')?'نرخ‌نامه · ذخیره با ثبت سرویس':'نرخ‌نامه · پیش‌نمایش']);
+    // Annual school duration is supplied by the authoritative backend.
+    // An unknown grade must not be silently billed for nine months.
+    const months=Object.prototype.hasOwnProperty.call(rate,'annualMonths')?serviceAcademicMonths(rate):null;
+    const quotedMonthly=Number(rate.monthlyFee),quotedDriver=Number(rate.driverBaseMonthly);
+    const validRate=rate.monthlyFee!==null&&rate.driverBaseMonthly!==null&&
+      Number.isFinite(quotedMonthly)&&quotedMonthly>=0&&
+      Number.isFinite(quotedDriver)&&quotedDriver>=0;
+    if(!validRate)missing++;
+    else{
+      total+=quotedMonthly;driverBaseTotal+=quotedDriver;
+      if(months===null)missing++;else annualTotal+=Math.round(quotedMonthly*months);
+    }
+    lines.push([person(s),km(distance),routeText,rate.monthlyFee===null?'نرخ ثبت نشده':number(rate.monthlyFee),!validRate||months===null?'—':number(Math.round(quotedMonthly*months)),rate.saved?'مبلغ ثبت‌شده':rate.monthlyFee===null?'—':can('students','manage')?'نرخ‌نامه · ذخیره با ثبت سرویس':'نرخ‌نامه · پیش‌نمایش']);
    }
    if(!current())return;
    const breakdown=driverFeeBreakdown(driverBaseTotal,driverRates);
@@ -5277,9 +5288,9 @@ async function newServicePage(token,initialDriverId){
     '<div><span>جمع ماهانه اولیا</span><strong>'+number(total)+' ریال</strong></div><div><span>حق‌الزحمه مرجع راننده در نرخ‌نامه</span><strong>'+number(driverBaseTotal)+' ریال</strong></div>'+
     '<div><span>کسورات از مبنای حقوق راننده ('+percent(breakdown.rate)+'٪)</span><strong>'+number(breakdown.deducted)+' ریال</strong></div>'+
     '<div class="sy-service-quote-net"><span>خالص ماهانه راننده</span><strong>'+number(breakdown.net)+' ریال</strong></div>'+
-    '<div><span>برآورد مبلغ سالانه</span><strong>'+number(annualTotal)+' ریال</strong></div>'+
+    '<div><span>برآورد مبلغ سالانه</span><strong>'+(missing?'نیازمند رفع مغایرت مقطع یا تعرفه':number(annualTotal)+' ریال')</strong></div>'+
     '</div>'+
-    (missing?'<p class="sy-service-quote-warning" role="alert">برای '+number(missing)+' دانش‌آموز نرخ تعرفه یافت نشد. پیش از ثبت نهایی، اطلاعات شهریه و نرخ‌نامه را بررسی کنید.</p>':'')+
+    (missing?'<p class="sy-service-quote-warning" role="alert">برای '+number(missing)+' دانش‌آموز تعرفه یا مقطع تحصیلی معتبر ندارد. پیش از ثبت نهایی، اطلاعات شهریه، پایه و مقطع مدرسه را اصلاح کنید.</p>':'')+
     '<div class="sy-service-quote-table">'+simpleTable(['دانش‌آموز','کیلومتر تعرفه','مسیر نشان','ماهیانه · ریال','برآورد سالانه · ریال','مبنای مبلغ'],lines)+'</div>'+
     '<p class="sy-service-quote-footnote">برآورد سالانه متناسب با مقطع تحصیلی است: ابتدایی ۸٫۵ ماه و متوسطه و دبیرستان ۹ ماه. مبالغ به ریال هستند.</p>'+
     (routes.length?'<div class="service-map" id="serviceQuoteMap" aria-label="نقشه مسیرهای نشان"></div>':'');
