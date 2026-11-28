@@ -142,6 +142,16 @@ try{
 
     $p->prepare('UPDATE students SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-11-25 08:00:00',$student,$agency]);
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
+    // Recording the evidence-based actual start resolves this ambiguity and
+    // prorates only the affected student's independent driver monthly basis.
+    \ServiceYar\Domain\PayrollAssignmentDates::record(
+        $p,$user,$agency,(int)$service['id'],$student,'2026-11-25',
+        'تأییدیه شروع خدمت از مدرسه در تست');
+    $withActualStart=OperationsService::payroll($user,$agency,$filter);
+    $actualRow=array_values(array_filter($withActualStart['items'],
+        static fn($r)=>(int)$r['id']===$driver))[0]??null;
+    requireInvariant($actualRow!==null&&(int)$actualRow['gross_earned']===900000,
+        'Verified actual start must prorate 27 of 30 calendar days without rewriting rates');
     $p->prepare('UPDATE students SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$student,$agency]);
 
     $p->prepare("INSERT INTO services(uuid,agency_id,title,school_id,driver_id,capacity,status,is_active,created_at)
