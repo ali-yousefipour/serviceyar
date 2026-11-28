@@ -289,6 +289,15 @@ final class PayrollDiscrepancyWizard
         };
         $assignmentHistory=$reasonCode==='HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED'
             ?PayrollHistoricalAssignments::history($pdo,$agencyId,(int)$serviceId,(int)$driverId,$from):null;
+        $basisQuotes=[];
+        if(in_array($reasonCode,['VEHICLE_RATE_MISSING','DRIVER_BASE_MONTHLY_REQUIRED'],true)){
+            foreach($students as $student){
+                $id=(int)$student['id'];
+                try{$quote=PayrollDriverBasisCorrection::quote($pdo,$agencyId,(int)$serviceId,$id);
+                    unset($quote['sourceRecord'],$quote['tariffQuote']);$basisQuotes[$id]=$quote;}
+                catch(AuthException $e){$basisQuotes[$id]=['available'=>false,'message'=>$e->getMessage(),'code'=>$e->codeName];}
+            }
+        }
         $historicalRates=[];
         if($reasonCode==='INVALID_HISTORIC_DRIVER_RATE'){
             foreach($students as $student)
@@ -335,7 +344,7 @@ final class PayrollDiscrepancyWizard
                 ->execute([hash('sha256',$token),$agencyId,$userId,$evidenceHash]);
         }
         return ['resolved'=>false,'reasonCode'=>$reasonCode,'action'=>$action,
-            'group'=>$group,'service'=>$service,'students'=>$students,'historicalRates'=>$historicalRates,'assignmentHistory'=>$assignmentHistory,
+            'group'=>$group,'service'=>$service,'students'=>$students,'historicalRates'=>$historicalRates,'assignmentHistory'=>$assignmentHistory,'basisQuotes'=>$basisQuotes,
             'preview'=>$preview,'previewVersion'=>$token,'evidenceHash'=>$evidenceHash,
             'previewTtlSeconds'=>$token===null?null:600,
             'requiresUserConfirmation'=>true,

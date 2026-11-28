@@ -71,6 +71,31 @@ try{
         ($plan['group']['reasonCode']??null)===$expectedRateConflict &&
         ($plan['action']??null)==='review_rate','Rate conflict wizard did not resolve group');
 
+    $p->exec('SAVEPOINT driver_basis_fixture');
+    $p->prepare("UPDATE services SET fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$service['id'],$agency]);
+    $p->prepare("UPDATE students SET fee_source='agreed',monthly_fee=1200000 WHERE id=? AND agency_id=?")->execute([$student,$agency]);
+    $basisRequest=['serviceId'=>(int)$service['id'],'studentId'=>$student,'driverId'=>$driver,
+        'reasonCode'=>'DRIVER_BASE_MONTHLY_REQUIRED','from'=>$from,'to'=>$to,
+        'monthlyIrr'=>1000000,'startReason'=>'Documented independent driver remuneration'];
+    $basisPreview=\ServiceYar\Domain\PayrollDriverBasisCorrection::preview($user,$agency,$basisRequest);
+    requireInvariant($basisPreview['financialImpactVerified']&&(int)$basisPreview['driverPeriodEstimate']['grossRials']===1000000,
+        'Independent driver basis preview must use payroll engine');
+    expectPayrollConflict($user,$agency,$filter,'DRIVER_BASE_MONTHLY_REQUIRED',$student);
+    $basisApply=$basisRequest+['confirmed'=>true,'previewVersion'=>$basisPreview['previewVersion']];
+    $rejectBasis=static function(array $request,string $code)use($user,$agency):void{
+        try{\ServiceYar\Domain\PayrollDriverBasisCorrection::apply($user,$agency,$request);throw new RuntimeException('Unexpected driver basis application');}
+        catch(AuthException $e){requireInvariant($e->status===409&&$e->codeName===$code,'Wrong basis receipt rejection: '.$e->codeName);}
+    };
+    $rejectBasis(array_replace($basisApply,['monthlyIrr'=>1100000]),'STALE_PAYROLL_REMEDIATION');
+    $basisResult=\ServiceYar\Domain\PayrollDriverBasisCorrection::apply($user,$agency,$basisApply);
+    requireInvariant($basisResult['updated']&&$basisResult['serviceCacheRefreshed'],'Basis correction and service cache update failed');
+    $basisCheck=$p->prepare('SELECT monthly_fee,driver_base_monthly FROM students WHERE id=? AND agency_id=?');
+    $basisCheck->execute([$student,$agency]);$basisRow=$basisCheck->fetch(PDO::FETCH_ASSOC);
+    requireInvariant((int)$basisRow['monthly_fee']===1200000&&(int)$basisRow['driver_base_monthly']===1000000,'Driver basis correction changed parent tuition');
+    $rejectBasis($basisApply,'EXPIRED_PAYROLL_REMEDIATION');
+    $p->exec('ROLLBACK TO SAVEPOINT driver_basis_fixture');
+    $p->exec('RELEASE SAVEPOINT driver_basis_fixture');
+
     $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')->execute([1000000,$student,$agency]);
     $good=OperationsService::payroll($user,$agency,$filter);
     $row=array_values(array_filter($good['items'],static fn($r)=>(int)$r['id']===$driver))[0]??null;

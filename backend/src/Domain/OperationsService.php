@@ -349,6 +349,25 @@ final class OperationsService
         return ['matched'=>$matched,'verified'=>$matched&&!$blocking,'drivers'=>$drivers,'blockingReasonCodes'=>array_values(array_unique($blocking))];
     }
 
+    public static function previewDriverBasisCorrection(int $uid,int $aid,string $from,string $to,
+        int $serviceId,int $studentId,int $driverId,int $amount):array
+    {
+        $key=$serviceId.':'.$studentId;
+        $estimate=self::calculatePayroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'],
+            ['driverId'=>$driverId,'starts'=>[],'basis'=>[$key=>$amount]]);
+        $matched=isset($estimate['previewMatched']['basis:'.$key]);$blocking=[];
+        foreach($estimate['conflicts'] as $c)
+            if((int)$c['driverId']===$driverId||((int)$c['serviceId']===$serviceId&&(int)$c['studentId']===$studentId))
+                $blocking[]=$c['reasonCode'];
+        if(!$matched)$blocking[]='STALE_PAYROLL_REMEDIATION';
+        if(!$blocking)foreach($estimate['items'] as $row){
+            if((int)$row['id']!==$driverId||!$row['estimate_requires_confirmation'])continue;
+            return ['matched'=>$matched,'verified'=>true,'grossRials'=>$row['gross_earned'],'deductionsRials'=>$row['total_deductions'],
+                'netRials'=>$row['net_earned'],'paidRials'=>$row['paid'],'balanceRials'=>$row['balance'],'blockingReasonCodes'=>[]];
+        }
+        return ['matched'=>$matched,'verified'=>false,'blockingReasonCodes'=>array_values(array_unique($blocking))];
+    }
+
     private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null): array
     {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
@@ -584,6 +603,9 @@ final class OperationsService
                     'suggestedAction'=>'برای این دوره از کارکرد ثبت‌شده و مستند استفاده کنید؛ برآورد کامل ماه با تخصیص جاری مجاز نیست.'
                 ];
                 continue;
+            }
+            if(isset($startPreview['basis'][$previewKey])&&$currentDriver===$startPreview['driverId']&&!$history){
+                $member['driver_base_monthly']=$startPreview['basis'][$previewKey];$previewMatched['basis:'.$previewKey]=true;
             }
             $currentBasisValid=$member['driver_base_monthly']!==null
                 && $member['driver_base_monthly']!==''
