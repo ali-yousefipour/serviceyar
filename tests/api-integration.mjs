@@ -23,11 +23,23 @@ for(const invalidBody of ['[]','null','42','"text"','{invalid']){
 const guestStatus=(await request('/api/v1/auth/status')).data;
 assert.equal(guestStatus.authenticated,false,'Anonymous session check must return 200 with false');checks++;
 await request('/api/v1/auth/me',{status:401});
+const remediationRoutes=['preview','apply','preview-batch','apply-batch','basis-preview','basis-apply',
+ 'historical-rate-preview','historical-rate-apply','historical-assignment-preview','historical-assignment-apply'];
+for(const route of remediationRoutes)
+ await request('/api/v1/operations/payroll/remediation/'+route,{method:'POST',body:{},status:401});
+const readiness=(await request('/api/v1/health/ready')).data;
+assert.equal(readiness.api,true);assert.equal(readiness.database,true);assert.equal(readiness.payrollRemediation,true);
+assert.deepEqual(Object.keys(readiness).sort(),['api','database','payrollRemediation','time'].sort());checks+=4;
 const publicOverview=(await request('/api/v1/public/overview')).data;
 for(const field of ['agencies','schools','students','drivers','services'])assert.ok(Number.isInteger(publicOverview.counts[field])&&publicOverview.counts[field]>=0,'Public '+field+' must be a nonnegative count');
 assert.deepEqual(Object.keys(publicOverview),['counts'],'Public overview must not expose tenant/user information');checks+=6;
 await request('/api/v1/auth/login',{method:'POST',body:{username:'preview',password:'Preview-Only-2026!'}});
 const me=(await request('/api/v1/auth/me')).data;csrf=me.csrfToken;aid=me.agencies[0].id;
+for(const route of remediationRoutes){
+ const path=scoped('/api/v1/operations/payroll/remediation/'+route);
+ await request(path,{method:'POST',body:{},token:false,status:419});
+ await request(path,{method:'POST',body:{},status:422});
+}
 const activeStatus=(await request('/api/v1/auth/status')).data;
 assert.equal(activeStatus.authenticated,true,'Authenticated session status must return true');checks++;
 

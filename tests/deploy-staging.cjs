@@ -61,3 +61,8 @@ assert.match(baleBot,/\$base='https:\/\/service-yar\.ir'/,'Bale webhook fallback
 assert.match(baleDocs,/APP_URL=https:\/\/service-yar\.ir/,'Bale setup documentation must use the canonical host');
 assert.match(providerDocs,/https:\/\/service-yar\.ir\/api\/v1\/integrations\/bale\/webhook/,'Wallet webhook instructions must use the production host');
 console.log('FTP staging isolation and service-yar.ir canonical-domain checks OK');
+
+assert.ok(source.includes('("/assets/payroll-discrepancy-wizard.js", "assets/payroll-discrepancy-wizard.js")'));
+assert.ok(source.includes('("/assets/payroll-discrepancy-wizard.css", "assets/payroll-discrepancy-wizard.css")'));
+assert.ok(source.includes('/api/v1/health/ready?deploy_verify='));
+assert.ok(source.includes('Production payroll remediation schema readiness'));

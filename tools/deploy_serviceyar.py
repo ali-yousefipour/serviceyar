@@ -132,6 +132,8 @@ def verify_live(base_url, build_id, expected_digests):
         ("/assets/portal.css", "assets/portal.css"),
         ("/assets/app.js", "assets/app.js"),
         ("/assets/operations.js", "assets/operations.js"),
+        ("/assets/payroll-discrepancy-wizard.js", "assets/payroll-discrepancy-wizard.js"),
+        ("/assets/payroll-discrepancy-wizard.css", "assets/payroll-discrepancy-wizard.css"),
         ("/assets/app.css", "assets/app.css"),
         ("/assets/operations.css", "assets/operations.css"),
         ("/assets/brand-theme.css", "assets/brand-theme.css"),
@@ -254,6 +256,25 @@ def verify_live(base_url, build_id, expected_digests):
                 )
             print(f"Public asset verified: {route}", flush=True)
 
+
+    # FTP cannot execute database migrations. Verify the deployed backend and
+    # separately report aggregate feature readiness without exposing DB details.
+    import json
+    ready_url = base + "/api/v1/health/ready?deploy_verify=" + build_id
+    ready_request = Request(ready_url, headers={"Cache-Control": "no-store", "User-Agent": "ServiceYar-Deploy-Verification/1.0"})
+    with urlopen(ready_request, timeout=35, context=ssl._create_unverified_context()) as response:
+        ready_final = urlsplit(response.geturl())
+        if ready_final.scheme != "https" or ready_final.hostname != CANONICAL_HOST or response.status != 200:
+            raise RuntimeError("Production API readiness check failed")
+        ready = json.loads(response.read())
+    ready_data = ready.get("data", {})
+    if ready.get("ok") is not True or ready_data.get("api") is not True or ready_data.get("database") is not True:
+        raise RuntimeError("Production API or database is not ready")
+    print("Production API and database readiness verified", flush=True)
+    if ready_data.get("payrollRemediation") is True:
+        print("Production payroll remediation schema readiness: true", flush=True)
+    else:
+        print("WARNING: Production payroll remediation schema readiness: false; apply required migrations manually", flush=True)
 
     # Verify host access controls against direct and percent-encoded paths.
     # This is a read-only check; never print or download private file contents.
