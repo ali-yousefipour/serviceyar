@@ -144,6 +144,15 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       if(!current())return null;
       return data;
     }
+    function advanceResolved(){
+      all.splice(index,1);
+      detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
+      if(!all.length){
+        app.notify('تمام مغایرت‌های این فهرست طبق بررسی سرور برطرف شده‌اند.');
+        closed=true;app.closeDialog();app.recheck();return;
+      }
+      index=Math.min(index,all.length-1);step=0;render();
+    }
     async function next(){
       if(busy||!current())return;
       const button=document.getElementById('syRemediationNext');
@@ -152,7 +161,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         if(step===0){
           const planned=await readPlan();
           if(!current())return;
-          if(planned?.resolved){app.notify('مغایرت قبلاً برطرف شده است؛ داده‌ها دوباره بررسی می‌شوند.');closed=true;app.closeDialog();app.recheck();return;}
+          if(planned?.resolved){advanceResolved();return;}
           detail=planned;
           const students=options();
           selectedStudent=Number(students[0]?.id||0);
@@ -164,7 +173,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
               throw new Error('دانش‌آموز، تاریخ شروع واقعی و علت مستند را تکمیل کنید.');
             if(startReason.trim().length>500)throw new Error('علت اصلاح باید حداکثر ۵۰۰ نویسه باشد.');
             preview=await readPlan({studentId:selectedStudent,actualServiceStart});
-            if(preview?.resolved){closed=true;app.closeDialog();app.recheck();return;}
+            if(preview?.resolved){advanceResolved();return;}
           }else{
             preview=await readPlan();
           }
@@ -175,9 +184,9 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           // Always invalidate the preview if the server reports a changed group.
           const latest=await readPlan(isDateAction()?{studentId:selectedStudent,actualServiceStart}:{});
           if(!current())return;
-          if(latest?.resolved){closed=true;app.closeDialog();app.recheck();return;}
+          if(latest?.resolved){advanceResolved();return;}
           if(isDateAction()){
-            if(!latest?.preview||Number(latest.preview.studentId)!==selectedStudent)
+            if(!latest?.preview||Number(latest.preview.studentId)!==selectedStudent||JSON.stringify(latest.preview)!==JSON.stringify(preview?.preview)||JSON.stringify(latest.service)!==JSON.stringify(preview?.service)||JSON.stringify(latest.students)!==JSON.stringify(preview?.students))
               throw new Error('پیش‌نمایش قبلی تغییر کرده است. دوباره بررسی کنید.');
             await app.write('/api/v1/services/'+Number(group().serviceId)+'/students/'+selectedStudent+'/actual-start',
               {actualServiceStart,startReason:startReason.trim()});
