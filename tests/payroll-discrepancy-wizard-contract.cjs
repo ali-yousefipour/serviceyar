@@ -100,3 +100,5 @@ assert.match(ui,/remediation\/mixed-preview/);
 assert.match(ui,/remediation\/mixed-apply/);
 assert.match(src('backend/src/Domain/PayrollMixedRemediation.php'),/ROLLBACK TO SAVEPOINT/);
 assert.match(src('backend/src/Domain/PayrollMixedRemediation.php'),/hash_equals/);
+
+require('node:child_process').execFileSync(process.execPath,[path.join(__dirname,'payroll-mixed-queue-runtime.cjs')],{stdio:'inherit'});

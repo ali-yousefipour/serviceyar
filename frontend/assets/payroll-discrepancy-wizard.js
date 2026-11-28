@@ -115,12 +115,18 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         queuePlan=null;resetDraft();render();
       }catch(e){error(e);}
     }
+    function queuedDetails(p){
+      if(p.actualServiceStart)return '<p>شروع خدمت: '+safe(displayDate(p.actualServiceStart))+'</p>';
+      if(p.rates)return p.rates.map(r=>'<p>ردیف '+safe(app.number(r.id))+': '+safe(app.number(r.oldMonthlyIrr))+' ← '+safe(app.number(r.newMonthlyIrr))+' ریال</p>').join('');
+      if(p.segments)return p.segments.map(s=>'<p>'+safe(displayDate(s.from))+' تا '+safe(displayDate(s.to))+' · '+safe(Number(s.driverId)?'شناسه راننده '+app.number(s.driverId):'عدم خدمت')+' · '+safe(app.number(s.monthlyIrr))+' ریال ماهانه</p>').join('');
+      return '<p>مبنای ماهانه حقوق: '+safe(app.number(p.monthlyIrr))+' ریال</p>';
+    }
     function renderQueue(){
       if(!current())return;
       queueView=true;
       const reviewed=Boolean(queuePlan);
       let body='<p>اصلاحات انتخابی از چند گروه در یک تراکنش ثبت می‌شوند. هیچ سند قطعی بازنویسی نمی‌شود.</p>'+
-        '<div class="sy-remediation-facts">'+queue.map((q,i)=>'<div><small>'+safe(q.reason)+'</small><strong>'+safe(q.label)+'</strong><p>'+safe(q.payload.startReason)+'</p>'+
+        '<div class="sy-remediation-facts">'+queue.map((q,i)=>'<div><small>'+safe(q.reason)+'</small><strong>'+safe(q.label)+'</strong>'+queuedDetails(q.payload)+'<p>مستند: '+safe(q.payload.startReason)+'</p>'+
           (reviewed?'':'<button type="button" data-queue-remove="'+i+'">حذف از صف</button>')+'</div>').join('')+'</div>';
       if(reviewed){
         body+='<p>تعداد اصلاحات شبیه‌سازی‌شده: '+app.number(queuePlan.items.length)+' · مغایرت باقی‌مانده: '+app.number(queuePlan.health.summary.blocking)+'</p>'+
@@ -259,6 +265,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       }
       if(step===4){
         body='<p class="sy-remediation-warning"><strong>تأیید نهایی:</strong> '+safe(instructions())+'</p>'+
+          (canQueue()&&queuedPayloads().length?'<p>برای اصلاح چند نوع مغایرت، این پیشنهاد را به صف اضافه کنید؛ افزودن به صف هیچ داده‌ای را ثبت نمی‌کند.</p>':'')+
           '<label class="sy-remediation-confirm"><input id="syRemediationConfirm" type="checkbox"> اطلاعات و آثار این اصلاح را بررسی کردم و ثبت آن را تأیید می‌کنم.</label>'+
           (isDateAction()?'<p>پس از ثبت، سامانه مغایرت‌ها را دوباره بررسی می‌کند. در اصلاح گروهی، تنها دانش‌آموزان انتخاب‌شده با مستند مشترک ثبت می‌شوند.</p>':
             '<p>ویرایش واقعی در فرم تخصصی انجام می‌شود؛ صرف باز کردن فرم به معنای ثبت یا رفع مغایرت نیست.</p>');
@@ -364,6 +371,11 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       // A disappearing reason may expose another blocking reason for the same student.
       // Rebuild the complete list from the authoritative report, not the old group.
       const preferredKey=group().key;
+      if(queue.length){
+        queuePlan=null;resetDraft();render();
+        error(new Error('مغایرت انتخابی تغییر کرده است. صف حفظ شد؛ پیش از ثبت، پیش‌نمایش کل صف را بررسی کنید.'));
+        return;
+      }
       closed=true;app.closeDialog();
       if(app.refreshWizard)await app.refreshWizard(preferredKey);
       else await app.recheck();
