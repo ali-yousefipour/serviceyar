@@ -1920,7 +1920,7 @@ function resourceWizard(form,key){
    return persianDigits(f.value||'—');
   };
   const sections=steps.slice(0,-1).map((step,i)=>{
-   const fields=[...step.section.querySelectorAll('label')].map(label=>label.closest('[hidden]')?null:label.querySelector('input[name],select[name],textarea[name]')).filter(f=>f&&f.name!=='amountDisplay'&&f.type!=='hidden');
+   const fields=[...step.section.querySelectorAll('label')].map(label=>label.closest('[hidden]:not(.wizard-step)')?null:label.querySelector('input[name],select[name],textarea[name]')).filter(f=>f&&f.name!=='amountDisplay'&&f.type!=='hidden');
    return '<section class="sy-wizard-review-group"><div class="sy-wizard-review-heading"><h5>'+esc(step.title)+'</h5><button type="button" data-review-step="'+i+'" aria-label="ویرایش '+esc(step.title)+'">ویرایش این بخش</button></div><dl class="detail-grid">'+fields.map(f=>'<div><dt>'+esc(({vehicleModel:'نوع خودرو',vehicleClass:'کلاس تعرفه'}[f.name]||labels[f.name]||f.name))+'</dt><dd>'+esc(valueOf(f))+'</dd></div>').join('')+'</dl></section>';
   });
   review.innerHTML='<h4>بازبینی نهایی اطلاعات</h4>'+sections.join('');
@@ -2810,7 +2810,18 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
      Object.assign(body,decision);
     }
    }
-   await write('/api/v1/'+key+(id?'/'+id:''),body,id?'PUT':'POST');
+   const savePath='/api/v1/'+key+(id?'/'+id:'');
+   try{await write(savePath,body,id?'PUT':'POST');}
+   catch(conflict){
+    // The locked server review is authoritative when normalization or
+    // concurrent changes invalidate the earlier preview. Never auto-consent.
+    const review=conflict.details?.review;
+    if(!id||conflict.code!=='FINANCIAL_DEPENDENCY_CONFIRMATION_REQUIRED'||!review?.changed||!review.previewFingerprint)throw conflict;
+    const decision=await confirmFinancialDependencyReview(review);
+    if(!decision)return;
+    Object.assign(body,decision);
+    await write(savePath,body,'PUT');
+   }
   }
   if(key==='schools'&&id){
    const file=form.querySelector('#sySchoolPhotoUpload')?.files?.[0];
