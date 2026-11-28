@@ -87,6 +87,30 @@ final class PayrollDiscrepancyWizard
                 'INVALID_HISTORIC_DRIVER_RATE'],true)=>'review_rate',
             default=>'manual_review'
         };
+        if(array_key_exists('corrections',$request)){
+            if($action!=='document_actual_start')
+                throw new AuthException(422,'اصلاح گروهی برای این نوع مغایرت مجاز نیست.','UNSUPPORTED_REMEDIATION_BATCH');
+            if(!$hasAssignmentDates)
+                throw new AuthException(503,'ابتدا میگریشن تاریخ واقعی شروع خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
+            $corrections=self::validateCorrections($request['corrections'],$students);
+            $overrides=[];$items=[];
+            $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
+            foreach($corrections as $correction){
+                $date=$correction['actualServiceStart'];
+                $overrides[$serviceId.':'.$correction['studentId']]=$date;
+                $items[]=$correction+['estimatedActiveDays'=>$date>$to?0:
+                    (new \DateTimeImmutable(max($from,$date)))->diff(new \DateTimeImmutable($to))->days+1];
+            }
+            $simulation=self::simulateOverrides($userId,$agencyId,(int)$driverId,$from,$to,$overrides);
+            $version=hash('sha256',json_encode([$agencyId,$userId,$from,$to,$group,$service,$students,$corrections,$simulation],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+            return ['resolved'=>false,'reasonCode'=>$reasonCode,'action'=>$action,
+                'group'=>$group,'service'=>$service,'students'=>$students,
+                'preview'=>['corrections'=>$items,'periodDays'=>$periodDays,
+                    'calculatedAfterRials'=>$simulation['grossRials'],'calculatedAfterNetRials'=>$simulation['netRials'],
+                    'financialImpactVerified'=>$simulation['verified'],'remainingConflicts'=>$simulation['remainingConflicts'],
+                    'previewVersion'=>$version],
+                'requiresUserConfirmation'=>true,'changesDocumentsAutomatically'=>false];
+        }
         $proposed=$request['actualServiceStart']??null;
         $selected=$request['studentId']??null;
         $preview=null;
@@ -107,7 +131,7 @@ final class PayrollDiscrepancyWizard
                 (new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($to))->days+1;
             $base=$match['driver_base_monthly'];
             $simulation=self::simulate($userId,$agencyId,(int)$driverId,(int)$serviceId,(int)$selected,$from,$to,$proposed);
-            $previewVersion=hash('sha256',json_encode([$agencyId,$userId,$group,$service,$students,$simulation,$proposed],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+            $previewVersion=hash('sha256',json_encode([$agencyId,$userId,$from,$to,$group,$service,$students,$simulation,(int)$selected,$proposed],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
             $preview=['studentId'=>(int)$selected,'actualServiceStart'=>$proposed,
                 'periodFrom'=>$from,'periodTo'=>$to,'periodDays'=>$days,
                 'estimatedActiveDays'=>$activeDays,'monthlyDriverBasisIrr'=>$base===null?null:(int)$base,
@@ -127,9 +151,14 @@ final class PayrollDiscrepancyWizard
     }
     private static function simulate(int $uid,int $aid,int $driver,int $service,int $student,string $from,string $to,string $date): array
     {
+        return self::simulateOverrides($uid,$aid,$driver,$from,$to,[$service.':'.$student=>$date]);
+    }
+
+    private static function simulateOverrides(int $uid,int $aid,int $driver,string $from,string $to,array $overrides): array
+    {
         $result=['verified'=>false,'grossRials'=>null,'netRials'=>null,'remainingConflicts'=>[]];
         try {
-            $estimate=OperationsService::payroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'],[$service.':'.$student=>$date]);
+            $estimate=OperationsService::payroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'],$overrides);
             foreach($estimate['items'] as $row){
                 if((int)$row['id']!==$driver)continue;
                 return ['verified'=>true,'grossRials'=>(int)round((float)$row['gross_earned']),
@@ -179,6 +208,64 @@ final class PayrollDiscrepancyWizard
             unset($scope['studentId'],$scope['actualServiceStart'],$scope['previewVersion']);
             $after=self::plan($uid,$aid,$scope);
             return ['updated'=>true,'resolved'=>$after['resolved'],'remaining'=>$after];
+        });
+    }
+
+    /**
+     * Each correction is individually documented. No implicit date propagation.
+     * A bounded, single-service batch shares one authoritative simulation.
+     */
+    public static function validateCorrections(mixed $input,array $students): array
+    {
+        if(!is_array($input)||!array_is_list($input)||count($input)<1||count($input)>100)
+            throw new AuthException(422,'حداکثر صد اصلاح مستند در هر گروه مجاز است.','INVALID_REMEDIATION_BATCH');
+        $allowed=array_fill_keys(array_map('intval',array_column($students,'id')),true);
+        $seen=[];$result=[];
+        foreach($input as $item){
+            if(!is_array($item))throw new AuthException(422,'ساختار اصلاح نامعتبر است.','INVALID_REMEDIATION_BATCH');
+            $id=filter_var($item['studentId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $date=$item['actualServiceStart']??null;
+            $reason=$item['startReason']??null;
+            if(!$id||isset($seen[$id])||!isset($allowed[$id])||!is_string($date)||
+                !OperationsService::validDate($date)||!is_string($reason)||trim($reason)===''||mb_strlen($reason)>500)
+                throw new AuthException(422,'دانش‌آموز، تاریخ و مستند مستقل هر اصلاح را بررسی کنید.','INVALID_REMEDIATION_BATCH_ITEM');
+            $seen[$id]=true;
+            $result[]=['studentId'=>(int)$id,'actualServiceStart'=>$date,'startReason'=>trim($reason)];
+        }
+        usort($result,static fn(array $a,array $b):int=>$a['studentId']<=>$b['studentId']);
+        return $result;
+    }
+
+    public static function applyBatch(int $uid,int $aid,array $request): array
+    {
+        Authorization::requireAgencyAccess($uid,$aid);
+        Authorization::requirePermission($uid,'services.manage');
+        Authorization::requirePermission($uid,'finance.manage');
+        $version=$request['previewVersion']??null;
+        $service=filter_var($request['serviceId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!$service||($request['confirmed']??false)!==true||!is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version)||
+            ($request['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
+            throw new AuthException(422,'تأیید و پیش‌نمایش گروهی معتبر الزامی است.','INVALID_PAYROLL_REMEDIATION_CONFIRMATION');
+        return OperationsService::transaction(static function(PDO $pdo)use($uid,$aid,$request,$version,$service):array{
+            $lock=$pdo->prepare('SELECT id FROM services WHERE agency_id=? AND id=? FOR UPDATE');
+            $lock->execute([$aid,$service]);
+            if(!$lock->fetchColumn())throw new AuthException(404,'سرویس یافت نشد.','SERVICE_NOT_FOUND');
+            $scope=$request;unset($scope['corrections'],$scope['previewVersion']);
+            $initial=self::plan($uid,$aid,$scope);
+            if($initial['resolved'])return ['updated'=>false,'resolved'=>true,'alreadyResolved'=>true];
+            $corrections=self::validateCorrections($request['corrections']??null,$initial['students']);
+            $lock=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? FOR UPDATE');
+            foreach($corrections as $item){
+                $lock->execute([$aid,$item['studentId']]);
+                if(!$lock->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
+            }
+            $plan=self::plan($uid,$aid,$request);
+            if($plan['resolved']||!hash_equals($plan['preview']['previewVersion']??'',$version))
+                throw new AuthException(409,'پیش‌نمایش گروهی تغییر کرده است؛ دوباره بررسی کنید.','STALE_PAYROLL_REMEDIATION');
+            foreach($corrections as $item)
+                PayrollAssignmentDates::record($pdo,$uid,$aid,$service,$item['studentId'],$item['actualServiceStart'],$item['startReason']);
+            $after=self::plan($uid,$aid,$scope);
+            return ['updated'=>true,'updatedCount'=>count($corrections),'resolved'=>$after['resolved'],'remaining'=>$after];
         });
     }
 
