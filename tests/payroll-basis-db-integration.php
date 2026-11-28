@@ -46,6 +46,14 @@ function expectPayrollConflict(int $user,int $agency,array $filter,string $reaso
 
 $p->beginTransaction();
 try{
+    // New vehicle-class preflight requires an explicit valid class before the
+    // separate test for a missing driver remuneration basis.
+    $vehicleStmt=$p->prepare('SELECT vehicle_id FROM drivers WHERE id=? AND agency_id=?');
+    $vehicleStmt->execute([$driver,$agency]);$fixtureVehicle=(int)$vehicleStmt->fetchColumn();
+    if($fixtureVehicle>0){
+        $p->prepare('UPDATE vehicles SET tariff_vehicle_class=1,is_active=1 WHERE id=? AND agency_id=?')
+            ->execute([$fixtureVehicle,$agency]);
+    }
     $p->prepare('UPDATE services SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$service['id'],$agency]);
     $p->prepare('UPDATE students SET created_at=?,driver_base_monthly=NULL WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$student,$agency]);
     $p->prepare('INSERT IGNORE INTO service_students(service_id,student_id) VALUES(?,?)')->execute([$service['id'],$student]);
