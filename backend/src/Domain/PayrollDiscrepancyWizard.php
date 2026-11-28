@@ -19,44 +19,88 @@ final class PayrollDiscrepancyWizard
      */
     public static function apply(int $userId,int $agencyId,array $request): array
     {
+        return self::applyBatch($userId,$agencyId,['items'=>[$request]])['items'][0];
+    }
+
+    /**
+     * Validate every independent receipt before writing any service history.
+     * A failure in any row rolls back both the changes and receipt consumption.
+     */
+    public static function applyBatch(int $userId,int $agencyId,array $body): array
+    {
         Authorization::requireAgencyAccess($userId,$agencyId);
         Authorization::requirePermission($userId,'finance.manage');
         Authorization::requirePermission($userId,'services.manage');
-        $reason=$request['startReason']??null;
-        $version=$request['previewVersion']??null;
-        if(($request['confirmed']??false)!==true || !is_string($reason) ||
-            trim($reason)==='' || mb_strlen(trim($reason))>500 ||
-            !is_string($version) || !preg_match('/^[a-f0-9]{64}$/D',$version) ||
-            ($request['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
-            throw new AuthException(422,'تأیید و مستند اصلاح تاریخ الزامی است.','INVALID_REMEDIATION_CONFIRMATION');
-        return OperationsService::transaction(static function(PDO $pdo)use($userId,$agencyId,$request,$reason,$version):array{
+        $items=$body['items']??null;
+        if(!is_array($items)||!array_is_list($items)||count($items)<1||count($items)>50)
+            throw new AuthException(422,'بین یک تا پنجاه اصلاح مستند انتخاب کنید.','INVALID_REMEDIATION_BATCH');
+        $seen=[];$tokens=[];
+        foreach($items as $item){
+            if(!is_array($item))throw new AuthException(422,'ردیف اصلاح نامعتبر است.','INVALID_REMEDIATION_BATCH');
+            $reason=$item['startReason']??null;
+            $version=$item['previewVersion']??null;
+            if(($item['confirmed']??false)!==true||!is_string($reason)||
+                trim($reason)===''||mb_strlen(trim($reason))>500||
+                !is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version)||
+                ($item['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
+                throw new AuthException(422,'تأیید و مستند مستقل هر اصلاح الزامی است.','INVALID_REMEDIATION_CONFIRMATION');
+            foreach(['serviceId','studentId','driverId'] as $field){
+                if(filter_var($item[$field]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>$field==='driverId'?0:1]])===false)
+                    throw new AuthException(422,'شناسه اصلاح نامعتبر است.','INVALID_REMEDIATION_BATCH');
+            }
+            $key=(int)$item['studentId'];
+            if(isset($seen[$key])||isset($tokens[$version]))
+                throw new AuthException(422,'دانش‌آموز یا پیش‌نمایش تکراری است.','DUPLICATE_REMEDIATION_ITEM');
+            $seen[$key]=true;$tokens[$version]=true;
+            if(($item['from']??null)!==($items[0]['from']??null)||($item['to']??null)!==($items[0]['to']??null))
+                throw new AuthException(422,'دوره مالی تمام اصلاحات باید یکسان باشد.','INVALID_REMEDIATION_BATCH');
+        }
+        return OperationsService::transaction(static function(PDO $pdo)use($userId,$agencyId,$items):array{
             $q=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
             $q->execute([$agencyId]);
-            $q=$pdo->prepare('SELECT id FROM services WHERE agency_id=? AND id=? FOR UPDATE');
-            $q->execute([$agencyId,(int)($request['serviceId']??0)]);
-            if(!$q->fetchColumn())throw new AuthException(404,'سرویس یافت نشد.','SERVICE_NOT_FOUND');
-            $q=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? FOR UPDATE');
-            $q->execute([$agencyId,(int)($request['studentId']??0)]);
-            if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
-            $token=$pdo->prepare('SELECT evidence_hash FROM payroll_remediation_previews WHERE token_hash=? AND agency_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL FOR UPDATE');
-            $token->execute([hash('sha256',$version),$agencyId,$userId]);
-            $evidence=$token->fetchColumn();
-            if($evidence===false)throw new AuthException(409,'پیش‌نمایش منقضی یا استفاده شده است؛ دوباره بررسی کنید.','EXPIRED_PAYROLL_REMEDIATION');
-            $plan=self::plan($userId,$agencyId,$request,false);
-            if($plan['resolved'])return ['updated'=>false,'resolved'=>true];
-            if(!hash_equals((string)($plan['evidenceHash']??''),(string)$evidence))
-                throw new AuthException(409,'اطلاعات پیش‌نمایش تغییر کرده است؛ دوباره بررسی کنید.','STALE_PAYROLL_REMEDIATION');
-            $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=?')->execute([hash('sha256',$version)]);
-            PayrollAssignmentDates::record($pdo,$userId,$agencyId,(int)$request['serviceId'],
-                (int)$request['studentId'],$request['actualServiceStart'],trim($reason));
-            $health=PayrollHealthCheck::report($userId,$agencyId,['from'=>$request['from'],'to'=>$request['to']]);
-            $remaining=false;
-            foreach($health['groups']??[] as $g){
-                if((int)$g['serviceId']===(int)$request['serviceId'] &&
-                   (int)$g['driverId']===(int)$request['driverId'] &&
-                   $g['reasonCode']===$request['reasonCode'])$remaining=true;
+            $ordered=$items;
+            usort($ordered,static fn($a,$b)=>[(int)$a['serviceId'],(int)$a['studentId']]<=>[(int)$b['serviceId'],(int)$b['studentId']]);
+            foreach($ordered as $item){
+                $q=$pdo->prepare('SELECT id FROM services WHERE agency_id=? AND id=? FOR UPDATE');
+                $q->execute([$agencyId,(int)$item['serviceId']]);
+                if(!$q->fetchColumn())throw new AuthException(404,'سرویس یافت نشد.','SERVICE_NOT_FOUND');
+                $q=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? FOR UPDATE');
+                $q->execute([$agencyId,(int)$item['studentId']]);
+                if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
             }
-            return ['updated'=>true,'resolved'=>!$remaining,'health'=>$health];
+            $validated=[];
+            foreach($items as $item){
+                $token=$pdo->prepare('SELECT evidence_hash FROM payroll_remediation_previews WHERE token_hash=? AND agency_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL FOR UPDATE');
+                $token->execute([hash('sha256',$item['previewVersion']),$agencyId,$userId]);
+                $evidence=$token->fetchColumn();
+                if($evidence===false)throw new AuthException(409,'پیش‌نمایش منقضی یا استفاده شده است؛ دوباره بررسی کنید.','EXPIRED_PAYROLL_REMEDIATION');
+                $plan=self::plan($userId,$agencyId,$item,false);
+                if($plan['resolved']||!hash_equals((string)($plan['evidenceHash']??''),(string)$evidence))
+                    throw new AuthException(409,'اطلاعات پیش‌نمایش تغییر کرده است؛ دوباره بررسی کنید.','STALE_PAYROLL_REMEDIATION');
+                $validated[]=$item;
+            }
+            foreach($validated as $item){
+                $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=?')->execute([hash('sha256',$item['previewVersion'])]);
+                PayrollAssignmentDates::record($pdo,$userId,$agencyId,(int)$item['serviceId'],
+                    (int)$item['studentId'],$item['actualServiceStart'],trim($item['startReason']));
+            }
+            $health=PayrollHealthCheck::report($userId,$agencyId,['from'=>$items[0]['from'],'to'=>$items[0]['to']]);
+            $results=[];
+            foreach($validated as $item){
+                $remaining=false;$studentRemaining=false;
+                foreach($health['groups']??[] as $g){
+                    if((int)$g['serviceId']===(int)$item['serviceId'] &&
+                       (int)$g['driverId']===(int)$item['driverId'] &&
+                       $g['reasonCode']===$item['reasonCode']){
+                        $remaining=true;
+                        foreach($g['students']??[] as $student)
+                            if((int)$student['id']===(int)$item['studentId'])$studentRemaining=true;
+                    }
+                }
+                $results[]=['studentId'=>(int)$item['studentId'],'serviceId'=>(int)$item['serviceId'],
+                    'updated'=>true,'resolved'=>!$remaining,'studentResolved'=>!$studentRemaining,'health'=>$health];
+            }
+            return ['items'=>$results,'health'=>$health];
         });
     }
 

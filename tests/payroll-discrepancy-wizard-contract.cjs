@@ -39,3 +39,7 @@ assert.match(server,/consumed_at IS NULL/);
 assert.match(server,/random_bytes\(32\)/);
 assert.match(server,/hash_equals/);
 assert.match(src('database/migrations/0175_payroll_remediation_previews.sql'),/PRIMARY KEY/);
+
+assert.match(api,/PayrollDiscrepancyWizard::applyBatch/);
+assert.match(server,/DUPLICATE_REMEDIATION_ITEM/);
+assert.match(server,/\$validated\[\]=\$item;[\s\S]*foreach\(\$validated as \$item\)[\s\S]*PayrollAssignmentDates::record/);
