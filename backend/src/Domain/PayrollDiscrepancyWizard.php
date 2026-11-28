@@ -68,13 +68,13 @@ final class PayrollDiscrepancyWizard
         $students=[];
         $requestedStudentIds=array_column($group['students']??[],'id');
         foreach($requestedStudentIds as $studentId){
-            $q=$pdo->prepare('SELECT st.id,st.first_name,st.last_name,
+            $q=$pdo->prepare("SELECT st.id,st.first_name,st.last_name,
                 st.driver_base_monthly,st.created_at,
-                ".$assignmentColumn."
+                {$assignmentColumn}
                 FROM service_students ss
                 JOIN students st ON st.id=ss.student_id AND st.agency_id=?
-                ".$assignmentJoin."
-                WHERE ss.service_id=? AND st.id=?');
+                {$assignmentJoin}
+                WHERE ss.service_id=? AND st.id=?");
             $q->execute([$agencyId,$serviceId,$studentId]);
             $student=$q->fetch(PDO::FETCH_ASSOC);
             if($student)$students[]=$student;
