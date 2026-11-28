@@ -899,11 +899,15 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   if($resource==='services')$data['fee_source']=ServicePricing::source($merged['fee_source']??'taxi');
   // Prevent new invalid active assignments; retain unrelated edits to legacy
   // records and never silently substitute the student's old tariff class.
-  if($resource==='services'&&(!$id||array_intersect(
-      ['fee_source','status','is_active'],array_keys($data)))){
+  if($resource==='services'&&$id&&array_intersect(
+      ['fee_source','status','is_active'],array_keys($data))){
    $status=(string)($data['status']??$merged['status']??'draft');
    $active=(int)($data['is_active']??$merged['is_active']??1);
-   if($status==='active'&&$active===1){
+   // A service may be registered before its driver and students are known.
+   // Block unsafe re-activation only when it already carries assignments.
+   $assigned=$pdo->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+   $assigned->execute([$id]);
+   if($status==='active'&&$active===1&&(int)$assigned->fetchColumn()>0){
     $driverId=(int)($data['driver_id']??$merged['driver_id']??0);
     $check=$pdo->prepare("SELECT d.id AS driver_id,d.is_active AS driver_active,
        d.status AS driver_status,v.id AS vehicle_id,v.is_active AS vehicle_active,
