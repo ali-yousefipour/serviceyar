@@ -60,3 +60,8 @@ assert.match(operations,/await formResource\(resource,id,resume\)/);
 assert.match(operations,/ادامه رفع مغایرت پس از بررسی هشدار/);
 assert.match(operations,/canEditCorrection:resource=>[\s\S]*can\('finance','manage'\)/);
 require('node:child_process').execFileSync(process.execPath,[path.join(__dirname,'payroll-wizard-editor-runtime.cjs')],{stdio:'inherit'});
+
+assert.match(api,/PayrollDiscrepancyWizard::planBatch/);
+assert.match(server,/OperationsService::previewAssignmentStarts/);
+assert.match(ui,/remediation\/preview-batch/);
+assert.match(ui,/batchPreviewVersion:batchPlan\.batchPreviewVersion/);

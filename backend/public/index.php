@@ -820,6 +820,12 @@ try {
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollDiscrepancyWizard::apply(
    (int)$s['id'],$aid,Request::json())]);
  }
+ if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/preview-batch'){
+  $auth->requireCsrf($s);
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollDiscrepancyWizard::planBatch(
+   (int)$s['id'],$aid,Request::json())]);
+ }
  if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/preview'){
   $auth->requireCsrf($s);
   header('Cache-Control: private, no-store');

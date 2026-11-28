@@ -13,9 +13,14 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const initialCount=all.length;
     let index=0,step=0,detail=null,selectedStudent=0,actualServiceStart='',startReason='',preview=null;
     let busy=false,closed=false,generation=0;
-    let batchIds=[],batchPreviews=[];
+    let batchIds=[],batchPreviews=[],batchPlan=null;
     const safe=x=>app.esc(String(x??''));
     const displayDate=x=>app.toSolar?.(x)||x||'—';
+    const financialMarkup=estimate=>estimate?.verified?'<h4>برآورد کل حقوق راننده پس از اصلاح (ریال)</h4><div class="sy-remediation-facts">'+[
+      ['ناخالص',estimate.grossRials],['کسورات',estimate.deductionsRials],['خالص',estimate.netRials],
+      ['پرداخت قبلی',estimate.paidRials],['مانده',estimate.balanceRials]
+    ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(app.number(b))+'</strong></div>').join('')+'</div>'
+      :'<p class="sy-remediation-warning">مبلغ قابل تأیید نیست؛ سایر مغایرت‌های راننده باید بررسی شوند.</p>';
     const current=()=>!closed&&app.isCurrent();
     const readValue=(id)=>document.getElementById(id)?.value;
     const group=()=>all[index];
@@ -94,7 +99,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         body='<p>پیش‌نمایش دوباره از موتور حقوق سامانه و اطلاعات فعلی دریافت شده است. هنوز تغییری ثبت نشده است.</p>'+
           '<p><strong>شناسه مغایرت:</strong> '+safe(g.reasonCode)+'</p>'+
           '<p><strong>اثر بر سوابق قطعی:</strong> هیچ فیش تأییدشده، پرداخت قبلی یا فاکتور موجود حذف و بازنویسی نمی‌شود.</p>';
-        if(isDateAction()&&batchPreviews.length)body+='<p>تعداد اصلاحات: '+app.number(batchPreviews.length)+'</p><div class="sy-remediation-facts">'+batchPreviews.map(p=>'<div><small>'+safe(options().find(st=>Number(st.id)===Number(p.preview.studentId))?.first_name||'')+' '+safe(options().find(st=>Number(st.id)===Number(p.preview.studentId))?.last_name||'')+'</small><strong>'+safe(displayDate(p.preview.actualServiceStart))+' · '+app.number(p.preview.estimatedActiveDays)+' روز</strong></div>').join('')+'</div><p class="sy-remediation-warning">پیش‌نمایش‌های انفرادی قابل جمع نیستند؛ برآورد گروهی پس از ثبت مجدد محاسبه می‌شود. همه اصلاحات در یک تراکنش ثبت می‌شوند.</p>';
+        if(isDateAction()&&batchPreviews.length)body+='<p>تعداد اصلاحات: '+app.number(batchPreviews.length)+'</p><div class="sy-remediation-facts">'+batchPreviews.map(p=>'<div><small>'+safe(options().find(st=>Number(st.id)===Number(p.preview.studentId))?.first_name||'')+' '+safe(options().find(st=>Number(st.id)===Number(p.preview.studentId))?.last_name||'')+'</small><strong>'+safe(displayDate(p.preview.actualServiceStart))+' · '+app.number(p.preview.estimatedActiveDays)+' روز</strong></div>').join('')+'</div>'+financialMarkup(batchPlan?.driverPeriodEstimate)+'<p class="sy-remediation-warning">این برآورد گروهی از موتور اصلی حقوق است و سند قطعی محسوب نمی‌شود. همه اصلاحات در یک تراکنش ثبت می‌شوند.</p>';
         else if(isDateAction())body+='<div class="sy-remediation-facts">'+[
           ['شروع ثبت‌شده پیشنهادی',displayDate(v?.actualServiceStart)],
           ['روزهای مشمول در دوره',app.number(v?.estimatedActiveDays??'—')],
@@ -209,17 +214,19 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             if((!selectedStudent&&!batchIds.length)||!validDate(actualServiceStart)||!startReason.trim())
               throw new Error('دانش‌آموز، تاریخ شروع واقعی و علت مستند را تکمیل کنید.');
             if(startReason.trim().length>500)throw new Error('علت اصلاح باید حداکثر ۵۰۰ نویسه باشد.');
-            batchPreviews=[];
+            batchPreviews=[];batchPlan=null;
             if(batchIds.length>50)throw new Error('حداکثر ۵۰ دانش‌آموز انتخاب کنید.');
             if(batchIds.length){
-              for(const studentId of batchIds){
-                const planned=await readPlan({studentId,actualServiceStart});
-                if(!current())return;
-                if(planned?.resolved){advanceResolved();return;}
-                if(!planned?.previewVersion||Number(planned.preview?.studentId)!==studentId)throw new Error('پیش‌نمایش یکی از دانش‌آموزان معتبر نیست.');
-                batchPreviews.push(planned);
-              }
-              preview=batchPreviews[0];
+              const g=group();
+              const items=batchIds.map(studentId=>({serviceId:Number(g.serviceId),driverId:Number(g.driverId),
+                reasonCode:g.reasonCode,from:period.from,to:period.to,studentId,actualServiceStart,startReason:startReason.trim()}));
+              batchPlan=await app.write('/api/v1/operations/payroll/remediation/preview-batch',{items});
+              if(!current())return;
+              if(!batchPlan?.batchPreviewVersion||!Array.isArray(batchPlan.items)||batchPlan.items.length!==batchIds.length||
+                new Set(batchPlan.items.map(p=>Number(p.preview?.studentId))).size!==batchIds.length||
+                batchPlan.items.some(p=>!batchIds.includes(Number(p.preview?.studentId))||p.preview?.actualServiceStart!==actualServiceStart))
+                throw new Error('پیش‌نمایش گروهی معتبر نیست.');
+              batchPreviews=batchPlan.items;preview=null;
             }else preview=await readPlan({studentId:selectedStudent,actualServiceStart});
             if(preview?.resolved){advanceResolved();return;}
           }else{
@@ -233,8 +240,9 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             const g=group();
             const items=batchPreviews.map(p=>({serviceId:Number(g.serviceId),driverId:Number(g.driverId),
               reasonCode:g.reasonCode,from:period.from,to:period.to,studentId:Number(p.preview.studentId),
-              actualServiceStart:p.preview.actualServiceStart,startReason:startReason.trim(),confirmed:true,previewVersion:p.previewVersion}));
-            const result=await app.write('/api/v1/operations/payroll/remediation/apply-batch',{items});
+              actualServiceStart:p.preview.actualServiceStart,startReason:startReason.trim(),confirmed:true}));
+            if(!batchPlan?.batchPreviewVersion)throw new Error('پیش‌نمایش گروهی را دوباره دریافت کنید.');
+            const result=await app.write('/api/v1/operations/payroll/remediation/apply-batch',{items,batchPreviewVersion:batchPlan.batchPreviewVersion});
             if(!current())return;
             app.notify('اصلاحات گروهی ثبت شد. نتیجه از موتور حقوق بررسی می‌شود.');
             batchIds=[];batchPreviews=[];preview=null;actualServiceStart='';startReason='';
