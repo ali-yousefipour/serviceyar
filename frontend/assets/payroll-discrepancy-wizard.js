@@ -30,6 +30,11 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const canEditRate=()=>['VEHICLE_RATE_MISSING','DRIVER_BASE_MONTHLY_REQUIRED'].includes(group().reasonCode);
     const correctionTarget=()=>{
       const c=group().reasonCode;
+      if(c==='INVALID_DRIVER_ASSIGNMENT'){
+        const id=Number(group().driverId);
+        return id>0&&detail?.service?.driver_first_name!=null?{resource:'drivers',id}:{resource:'services',id:Number(group().serviceId)};
+      }
+      if(c==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT')return {resource:'service-members',id:Number(group().serviceId)};
       if(c==='DRIVER_VEHICLE_MISSING')return {resource:'drivers',id:Number(group().driverId)};
       if(['DRIVER_VEHICLE_INACTIVE','VEHICLE_CLASS_MISSING','VEHICLE_CLASS_INVALID'].includes(c)){
         const id=Number(detail?.service?.vehicle_id||0);
@@ -41,6 +46,8 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const embeddedCorrection=()=>{const t=correctionTarget();return t&&Number.isInteger(t.id)&&t.id>0&&app.canEditCorrection?.(t.resource)?t:null;};
     const error=x=>{const node=document.getElementById('syRemediationError');if(node){node.hidden=false;node.textContent=x?.message||String(x);}else app.notify(x?.message||String(x),true);};
     const instructions=()=>{
+      if(group().reasonCode==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT')return 'فهرست اعضای همین سرویس را بررسی کنید. فقط تخصیص اضافیِ مستند را از گردش رسمی مدیریت اعضا حذف کنید؛ پرونده دانش‌آموز حذف نمی‌شود.';
+      if(group().reasonCode==='INVALID_DRIVER_ASSIGNMENT')return 'پرونده راننده یا تخصیص همین سرویس را بررسی کنید. تغییر راننده دارای سابقه باید از مسیر تأیید تغییر راننده انجام شود.';
       switch(action()){
         case 'review_vehicle':return 'برای ثبت یا فعال‌سازی خودرو و اصلاح کلاس، از فرم رسمی خودرو و گردش تأیید تغییر کلاس استفاده می‌شود. فرم تخصصی همان رکورد در همین صفحه باز می‌شود و گردش تأیید تغییر کلاس حفظ خواهد شد.';
         case 'review_rate':return 'مبلغ راننده باید در پرونده یا منبع توافقی و تعرفه معتبر اصلاح شود. این ویزارد مبلغ حدسی یا صفر را جایگزین نمی‌کند؛ در اصلاح نرخ جاری، فرم رسمی دانش‌آموز و کنترل اثر بر اسناد وابسته در همین صفحه باز می‌شود.';
@@ -52,7 +59,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       const c=group().reasonCode;
       return ['DRIVER_VEHICLE_MISSING','DRIVER_VEHICLE_INACTIVE','VEHICLE_CLASS_MISSING','VEHICLE_CLASS_INVALID'].includes(c)?'drivers':
         c==='HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED'?'driver-changes':
-        c==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT'?'services':
+        ['DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT','INVALID_DRIVER_ASSIGNMENT'].includes(c)?'services':
         c==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'?'students':'agreements';
     };
     function render(){
@@ -185,15 +192,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       if(!current())return null;
       return data;
     }
-    function advanceResolved(){
-      batchIds=[];batchPreviews=[];
-      all.splice(index,1);
-      detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
-      if(!all.length){
-        app.notify('تمام مغایرت‌های این فهرست طبق بررسی سرور برطرف شده‌اند.');
-        closed=true;app.closeDialog();app.recheck();return;
-      }
-      index=Math.min(index,all.length-1);step=0;render();
+    async function advanceResolved(){
+      // A disappearing reason may expose another blocking reason for the same student.
+      // Rebuild the complete list from the authoritative report, not the old group.
+      const preferredKey=group().key;
+      closed=true;app.closeDialog();
+      if(app.refreshWizard)await app.refreshWizard(preferredKey);
+      else await app.recheck();
     }
     async function next(){
       if(busy||!current())return;
@@ -203,7 +208,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         if(step===0){
           const planned=await readPlan();
           if(!current())return;
-          if(planned?.resolved){advanceResolved();return;}
+          if(planned?.resolved){await advanceResolved();return;}
           detail=planned;
           const students=options();
           selectedStudent=Number(students[0]?.id||0);
@@ -228,7 +233,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
                 throw new Error('پیش‌نمایش گروهی معتبر نیست.');
               batchPreviews=batchPlan.items;preview=null;
             }else preview=await readPlan({studentId:selectedStudent,actualServiceStart});
-            if(preview?.resolved){advanceResolved();return;}
+            if(preview?.resolved){await advanceResolved();return;}
           }else{
             preview=await readPlan();
           }
@@ -245,16 +250,12 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             const result=await app.write('/api/v1/operations/payroll/remediation/apply-batch',{items,batchPreviewVersion:batchPlan.batchPreviewVersion});
             if(!current())return;
             app.notify('اصلاحات گروهی ثبت شد. نتیجه از موتور حقوق بررسی می‌شود.');
-            batchIds=[];batchPreviews=[];preview=null;actualServiceStart='';startReason='';
-            const refreshed=await readPlan();
-            if(!current())return;
-            if(refreshed?.resolved){advanceResolved();return;}
-            detail=refreshed;selectedStudent=Number(options()[0]?.id||0);step=2;render();return;
+            await advanceResolved();return;
           }
           // Always invalidate the preview if the server reports a changed group.
           const latest=await readPlan(isDateAction()?{studentId:selectedStudent,actualServiceStart}:{});
           if(!current())return;
-          if(latest?.resolved){advanceResolved();return;}
+          if(latest?.resolved){await advanceResolved();return;}
           if(isDateAction()){
             if(!preview?.previewVersion||!latest?.preview||Number(latest.preview.studentId)!==selectedStudent||JSON.stringify(latest.preview)!==JSON.stringify(preview?.preview)||JSON.stringify(latest.service)!==JSON.stringify(preview?.service)||JSON.stringify(latest.students)!==JSON.stringify(preview?.students))
               throw new Error('پیش‌نمایش قبلی تغییر کرده است. دوباره بررسی کنید.');
@@ -263,19 +264,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
                 reasonCode:group().reasonCode,from:period.from,to:period.to,studentId:selectedStudent,
                 actualServiceStart,startReason:startReason.trim(),confirmed:true,previewVersion:preview.previewVersion});
             app.notify('تاریخ شروع واقعی ثبت و در سوابق ذخیره شد. بررسی مغایرت‌ها از نو انجام می‌شود.');
-            const refreshed=await readPlan();
             if(!current())return;
-            if(refreshed?.resolved){
-              all.splice(index,1);
-              if(!all.length){closed=true;app.closeDialog();app.recheck();return;}
-              index=Math.min(index,all.length-1);
-              detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';step=0;
-            }else{
-              detail=refreshed;preview=null;actualServiceStart='';startReason='';
-              selectedStudent=Number(options()[0]?.id||0);step=2;
-            }
-            render();
-            return;
+            await advanceResolved();return;
+          }
+          detail=latest;
+          if(canEditRate()&&!options().some(st=>Number(st.id)===selectedStudent)){
+            step=2;selectedStudent=Number(options()[0]?.id||0);render();
+            throw new Error('فهرست دانش‌آموزان تغییر کرده است؛ مورد اصلاح را دوباره انتخاب کنید.');
           }
           const correction=embeddedCorrection();
           if(correction){

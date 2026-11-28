@@ -11,7 +11,7 @@ async function scenario(reason,vehicleId,expected,allow=true){
   vm.runInNewContext(code,{window,document});
   const group={key:'g',serviceId:11,driverId:22,reasonCode:reason,students:[{id:33}]};
   const plan={resolved:false,action:reason==='DRIVER_BASE_MONTHLY_REQUIRED'?'review_rate':'review_vehicle',
-    service:{vehicle_id:vehicleId},students:[{id:33,first_name:'A',last_name:'B'}]};
+    service:{vehicle_id:vehicleId,driver_first_name:vehicleId===null?null:'Driver'},students:[{id:33,first_name:'A',last_name:'B'}]};
   const app={
     isCurrent:()=>true,write:async()=>plan,esc:String,number:String,
     dialog:(_title,html)=>{
@@ -41,5 +41,8 @@ async function scenario(reason,vehicleId,expected,allow=true){
  await scenario('VEHICLE_CLASS_INVALID',44,['vehicles',44]);
  await scenario('DRIVER_BASE_MONTHLY_REQUIRED',44,['students',33]);
  await scenario('VEHICLE_CLASS_MISSING',44,null,false);
- console.log('Embedded payroll correction editor routing and refresh: 6 scenarios passed');
+ await scenario('INVALID_DRIVER_ASSIGNMENT',44,['drivers',22]);
+ await scenario('INVALID_DRIVER_ASSIGNMENT',null,['services',11]);
+ await scenario('DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT',44,['service-members',11]);
+ console.log('Embedded payroll correction editor routing and refresh: 9 scenarios passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

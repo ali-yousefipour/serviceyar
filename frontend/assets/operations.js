@@ -2875,7 +2875,7 @@ function bulkFeeDialog(){
  };
 }
 function bulkMessageDialog(){if(!gridState?.selected.size){notify('گیرندگان را انتخاب کنید.',true);return;}dialog('پیامک به انتخاب‌شده‌ها',`<form id="messageForm"><p>پیام برای ${number(gridState.selected.size)} گیرنده در صف قرار می‌گیرد؛ تحویل نیازمند اتصال سرویس پیامک است.</p><label>متن پیام<textarea name="body" required maxlength="2000"></textarea></label><button class="primary">ثبت در صف پیامک</button></form>`);$('messageForm').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;try{await write('/api/v1/operations/messages',{ids:[...gridState.selected],recipientType:gridState.key==='students'?'student':'driver',body:e.target.body.value});closeDialog();notify('پیام‌ها در صف ثبت شدند.');}catch(err){$('formError').textContent=err.message;$('formError').hidden=false;button.disabled=false;}};}
-async function serviceMembers(id,back){
+async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌های راننده'){
  const token=pageToken;
  const previousDialog=$('modal')?.querySelector('.modal');
  try{
@@ -2894,7 +2894,7 @@ async function serviceMembers(id,back){
   const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
   dialog('دانش‌آموزان سرویس '+service.title,`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canAssign&&free>0?'<button type="button" class="primary sy-service-add-student" id="syServiceAddStudent">+ افزودن دانش‌آموز</button>':''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
-   ${back?'<button type="button" id="backToDriverServices">بازگشت به سرویس‌های راننده</button>':''}
+   ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
    ${simpleTable(['نام','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
    ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
    ${canAssign?`${free?`
@@ -2915,13 +2915,13 @@ async function serviceMembers(id,back){
    form.querySelector('#memberSearch')?.focus({preventScroll:true});
   };
   if(back)$('backToDriverServices').onclick=back;
-  $('modal').querySelectorAll('[data-edit-member]').forEach(button=>button.onclick=()=>formResource('students',Number(button.dataset.editMember),()=>serviceMembers(id,back)));
+  $('modal').querySelectorAll('[data-edit-member]').forEach(button=>button.onclick=()=>formResource('students',Number(button.dataset.editMember),()=>serviceMembers(id,back,backLabel)));
   $('modal').querySelectorAll('[data-remove-member]').forEach(button=>button.onclick=async()=>{
    if(!confirm('این دانش‌آموز از سرویس حذف شود؟ پرونده دانش‌آموز حذف نخواهد شد.'))return;
    button.disabled=true;
    try{
     await api(scoped('/api/v1/services/'+id+'/students?studentId='+button.dataset.removeMember),{method:'DELETE',headers:{'X-CSRF-Token':session.csrfToken}});
-    lookupCache={};if(button.isConnected)await serviceMembers(id,back);
+    lookupCache={};if(button.isConnected)await serviceMembers(id,back,backLabel);
    }catch(err){if(button.isConnected){button.disabled=false;notify(err.message,true);}}
   });
   const form=$('assignForm');if(!form)return;
@@ -2978,8 +2978,8 @@ async function serviceMembers(id,back){
    saving=true;sync();
    try{
     await write('/api/v1/services/'+id+'/students',body);lookupCache={};
-    if(form.isConnected){notify('دانش‌آموز به سرویس اضافه شد.');await serviceMembers(id,back);}
-   }catch(err){if(form.isConnected){$('formError').textContent=err.message;$('formError').hidden=false;}}
+    if(form.isConnected){notify('دانش‌آموز به سرویس اضافه شد.');await serviceMembers(id,back,backLabel);}
+   }catch(err){if(form.isConnected){notify(err.message,true);}}
    finally{saving=false;if(form.isConnected)sync();}
   };
  }catch(err){if(token===pageToken)notify(err.message,true);}
@@ -3643,11 +3643,18 @@ async function operationPage(key,token){
    write,dialog,closeDialog,notify,esc,number,
    toSolar:x=>ServiceYarDates.toSolar(x),
    recheck:()=>$('payrollHealthTab')?.click(),
-   canEditCorrection:resource=>['drivers','vehicles','students'].includes(resource)&&can('finance','manage')&&can(resource,'manage'),
+   canEditCorrection:resource=>can('finance','manage')&&
+    (resource==='service-members'?can('services','manage')&&can('students'):
+      ['drivers','vehicles','students','services'].includes(resource)&&can(resource,'manage')),
    openCorrection:async(resource,id,onSaved)=>{
-    if(!['drivers','vehicles','students'].includes(resource)||!can('finance','manage')||
-       !can(resource,'manage')||!Number.isInteger(id)||id<1||token!==pageToken)return false;
+    const allowed=resource==='service-members'?can('services','manage')&&can('students'):
+      ['drivers','vehicles','students','services'].includes(resource)&&can(resource,'manage');
+    if(!allowed||!can('finance','manage')||!Number.isInteger(id)||id<1||token!==pageToken)return false;
     closeDialog();
+    if(resource==='service-members'){
+     await serviceMembers(id,async()=>{closeDialog();await onSaved();},'بازگشت و کنترل مجدد مغایرت‌ها');
+     return token===pageToken&&Boolean($('backToDriverServices'));
+    }
     const resume=async()=>{
      if(token!==pageToken)return;
      const notice=$('modal')?.querySelector('.modal-body');
@@ -3701,7 +3708,8 @@ async function operationPage(key,token){
       const summary=report.summary||{};
       const linkFor=g=>['DRIVER_VEHICLE_MISSING','DRIVER_VEHICLE_INACTIVE','VEHICLE_CLASS_MISSING','VEHICLE_CLASS_INVALID'].includes(g.reasonCode)?'drivers':
         g.reasonCode==='HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED'?'driver-changes':
-        g.reasonCode==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'||g.reasonCode==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT'?'students':'agreements';
+        ['INVALID_DRIVER_ASSIGNMENT','DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT'].includes(g.reasonCode)?'services':
+        g.reasonCode==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'?'students':'agreements';
       result.innerHTML='<div class="sy-payroll-health-summary" role="status"><h3>وضعیت سلامت اطلاعات حقوق</h3>'+
        '<p>'+(report.ready?'برای این دوره مغایرت مسدودکننده یافت نشد.':'تعداد ردیف‌های دارای مغایرت: '+number(summary.blocking||0)+
          ' | گروه‌های نیازمند رسیدگی: '+number(summary.services||0)+

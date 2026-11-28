@@ -58,10 +58,14 @@ assert.match(ui,/app\.openCorrection\(correction\.resource,correction\.id/);
 assert.match(ui,/app\.refreshWizard\(preferredKey\)/);
 assert.match(operations,/await formResource\(resource,id,resume\)/);
 assert.match(operations,/ادامه رفع مغایرت پس از بررسی هشدار/);
-assert.match(operations,/canEditCorrection:resource=>[\s\S]*can\('finance','manage'\)/);
+assert.match(operations,/canEditCorrection:resource=>can\('finance','manage'\)/);
 require('node:child_process').execFileSync(process.execPath,[path.join(__dirname,'payroll-wizard-editor-runtime.cjs')],{stdio:'inherit'});
 
 assert.match(api,/PayrollDiscrepancyWizard::planBatch/);
 assert.match(server,/OperationsService::previewAssignmentStarts/);
 assert.match(ui,/remediation\/preview-batch/);
 assert.match(ui,/batchPreviewVersion:batchPlan\.batchPreviewVersion/);
+
+assert.match(ui,/DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT'\)return \{resource:'service-members'/);
+assert.match(operations,/await serviceMembers\(id,async\(\)=>\{closeDialog\(\);await onSaved\(\);\}/);
+assert.match(ui,/await app\.refreshWizard\(preferredKey\)/);
