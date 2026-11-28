@@ -35,8 +35,11 @@ final class PayrollAssignmentDates
             throw new AuthException(422,'ثبت علت تعیین تاریخ شروع واقعی سرویس الزامی است.','SERVICE_START_REASON_REQUIRED');
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
         if($date<$today)Authorization::requirePermission($user,'finance.manage');
-        $q=$pdo->prepare('SELECT 1 FROM service_students WHERE service_id=? AND student_id=? LIMIT 1');
-        $q->execute([$service,$student]);
+        $q=$pdo->prepare('SELECT 1 FROM service_students ss
+            JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=?
+            JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
+            WHERE ss.service_id=? AND ss.student_id=? LIMIT 1');
+        $q->execute([$agency,$service,$student]);
         if(!$q->fetchColumn())
             throw new AuthException(409,'برای تعیین شروع خدمت ابتدا دانش‌آموز را به سرویس تخصیص دهید.','ASSIGNMENT_REQUIRED');
         $q=$pdo->prepare('SELECT id,effective_from FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
