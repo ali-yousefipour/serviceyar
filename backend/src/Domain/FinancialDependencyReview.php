@@ -82,15 +82,41 @@ final class FinancialDependencyReview
         $q->execute([$agency,$id]);$original=$q->fetch(PDO::FETCH_ASSOC);
         if(!$original)throw new AuthException(404,'سند یا رکورد پیدا نشد.','NOT_FOUND');
         $proposed=self::fields($resource,$input);
-        // Quote-based changes also alter stored monetary bases. Show those
-        // effects even when the user changes only the pricing source.
-        if($resource==='students' &&
-            (array_key_exists('feeSource',$input)||array_key_exists('fee_source',$input))){
+        // Mirror the authoritative student tariff selection, including
+        // edits to school, academic year, vehicle class and distance.
+        if($resource==='students'){
             $merged=array_merge($original,$proposed);
+            $assignedClass=ServicePricing::assignedVehicleClass($pdo,$agency,$id);
+            if($assignedClass!==null){
+                $merged['tariff_vehicle_class']=(int)$assignedClass;
+                $proposed['tariff_vehicle_class']=(int)$assignedClass;
+            }
             $source=ServicePricing::source($merged['fee_source']??'taxi');
-            $quote=ServicePricing::quote($pdo,$agency,$merged,$source);
-            $proposed['monthly_fee']=$quote['monthlyFee'];
-            $proposed['driver_base_monthly']=$quote['driverBaseMonthly'];
+            $explicitSource=array_key_exists('feeSource',$input)||
+                array_key_exists('fee_source',$input);
+            $rateChange=false;
+            foreach(['school_id','academic_year','tariff_distance_km',
+                'tariff_vehicle_class','fee_source'] as $key){
+                if(array_key_exists($key,$proposed)&&
+                    self::value($original[$key]??null,$key)!==self::value($proposed[$key],$key)){
+                    $rateChange=true;
+                }
+            }
+            if($source==='agreed'||$explicitSource){
+                $quote=ServicePricing::quote($pdo,$agency,$merged,$source);
+                $proposed['monthly_fee']=$quote['monthlyFee'];
+                $proposed['driver_base_monthly']=$quote['driverBaseMonthly'];
+            }elseif($rateChange&&!empty($merged['tariff_vehicle_class'])&&!empty($merged['tariff_distance_km'])){
+                $legacy=AgencySchoolTariffs::quote($pdo,$agency,
+                    (int)($merged['school_id']??0),
+                    (string)(($merged['academic_year']??null)?:AgencySchoolTariffs::YEAR),
+                    $merged['tariff_distance_km'],$merged['tariff_vehicle_class']);
+                if($legacy!==null){
+                    $proposed['monthly_fee']=$legacy;
+                    $proposed['driver_base_monthly']=$legacy;
+                    $proposed['fee_source']='agency';
+                }
+            }
         }
         $changes=[];
         foreach($proposed as $field=>$value){
