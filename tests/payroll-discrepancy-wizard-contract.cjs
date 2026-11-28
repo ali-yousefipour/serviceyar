@@ -43,3 +43,8 @@ assert.match(src('database/migrations/0175_payroll_remediation_previews.sql'),/P
 assert.match(api,/PayrollDiscrepancyWizard::applyBatch/);
 assert.match(server,/DUPLICATE_REMEDIATION_ITEM/);
 assert.match(server,/\$validated\[\]=\$item;[\s\S]*foreach\(\$validated as \$item\)[\s\S]*PayrollAssignmentDates::record/);
+
+assert.match(ui,/\/api\/v1\/operations\/payroll\/remediation\/apply-batch/);
+assert.match(ui,/data-batch-student/);
+assert.match(ui,/batchPreviews\.map/);
+assert.match(ui,/batchIds\.length>50/);
