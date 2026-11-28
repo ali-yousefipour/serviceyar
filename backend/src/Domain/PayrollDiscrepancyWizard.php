@@ -229,6 +229,11 @@ final class PayrollDiscrepancyWizard
             throw new AuthException(422,'تاریخ یا دانش‌آموز پیشنهادی معتبر نیست.','INVALID_PAYROLL_REMEDIATION_DATE');
         }
 
+        $startReason=$request['startReason']??null;
+        if(($proposed!==null||$selected!==null)&&
+            (!is_string($startReason)||trim($startReason)===''||mb_strlen(trim($startReason))>500))
+            throw new AuthException(422,'مستند تاریخ شروع خدمت الزامی است.','SERVICE_START_REASON_REQUIRED');
+
         // Recheck the authoritative payroll engine. A stale group must never
         // permit a financial or history edit.
         $current=PayrollHealthCheck::report($userId,$agencyId,[
@@ -333,7 +338,7 @@ final class PayrollDiscrepancyWizard
                 'willNotChange'=>['approved payroll','issued invoices','historical payments']];
         }
         $evidenceHash=$preview===null?null:hash('sha256',json_encode(
-            [$userId,$agencyId,$group,$service,$students,$preview],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
+            ['actual-start-v2',$userId,$agencyId,$group,$service,$students,$preview,trim($startReason)],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
         $token=null;
         if($issueToken&&$evidenceHash!==null){
             Authorization::requirePermission($userId,'finance.manage');
