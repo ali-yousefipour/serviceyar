@@ -2428,7 +2428,7 @@ async function formResource(key,id,onSaved){
      total+=Number(result.monthlyFee);officialDriver+=Number(result.driverBaseMonthly);
     }
     if(version!==priceRequest||!form.isConnected)return;
-    const net=driverFeeBreakdown(total,rates).net;
+    const net=driverFeeBreakdown(officialDriver,rates).net;
     status.innerHTML='<h5>مبالغ ماهانه (ریال)</h5><dl class="sy-service-price-summary">'+
       [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net]]
         .map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+number(value)+'</dd></div>').join('')+'</dl>';
@@ -5251,12 +5251,12 @@ async function newServicePage(token,initialDriverId){
     lines.push([person(s),km(distance),routeText,rate.monthlyFee===null?'نرخ ثبت نشده':number(rate.monthlyFee),rate.monthlyFee===null?'—':number(Math.round(Number(rate.monthlyFee)*months)),rate.saved?'مبلغ ثبت‌شده':rate.monthlyFee===null?'—':can('students','manage')?'نرخ‌نامه · ذخیره با ثبت سرویس':'نرخ‌نامه · پیش‌نمایش']);
    }
    if(!current())return;
-   const breakdown=driverFeeBreakdown(total,driverRates);
+   const breakdown=driverFeeBreakdown(driverBaseTotal,driverRates);
    result.innerHTML=
     '<section class="sy-service-quote-head"><h3>برآورد مالی سرویس</h3><span>بر اساس تعرفهٔ جاری مدرسه، مسافت و کلاس خودرو</span></section>'+
     '<div class="sy-service-quote-metrics">'+
     '<div><span>جمع ماهانه اولیا</span><strong>'+number(total)+' ریال</strong></div><div><span>حق‌الزحمه مرجع راننده در نرخ‌نامه</span><strong>'+number(driverBaseTotal)+' ریال</strong></div>'+
-    '<div><span>کسورات شرکت از شهریه اولیا ('+percent(breakdown.rate)+'٪)</span><strong>'+number(breakdown.deducted)+' ریال</strong></div>'+
+    '<div><span>کسورات از مبنای حقوق راننده ('+percent(breakdown.rate)+'٪)</span><strong>'+number(breakdown.deducted)+' ریال</strong></div>'+
     '<div class="sy-service-quote-net"><span>خالص ماهانه راننده</span><strong>'+number(breakdown.net)+' ریال</strong></div>'+
     '<div><span>برآورد مبلغ سالانه</span><strong>'+number(annualTotal)+' ریال</strong></div>'+
     '</div>'+
