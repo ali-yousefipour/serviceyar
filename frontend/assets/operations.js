@@ -2932,7 +2932,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const annualUnknown=rows.some(row=>annualMonths(row)===null);
   const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
   if(adding&&(!canAssign||free===0)){notify('امکان تخصیص دانش‌آموز به این سرویس وجود ندارد.',true);adding=false;}
-  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${canAssign&&free>0?'':'disabled'}>+ افزودن دانش‌آموز</button>${!canAssign||!free?`<small role="status">${!canAssign?'سرویس غیرفعال یا لغوشده است.':'ظرفیت سرویس تکمیل است.'}</small>`:''}`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
+  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0?'':'disabled'}>+ افزودن دانش‌آموز</button>${!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
    ${simpleTable(['نام','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
@@ -2950,7 +2950,17 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    </form>
    <div id="syAssignActions" class="wizard-actions"><button type="button" id="cancelServiceAssign">انصراف</button><span id="syAssignHint" role="status">ابتدا دانش‌آموز را انتخاب کنید.</span><button type="submit" form="assignForm" id="syAssignSubmit" class="primary" disabled>ثبت دانش‌آموز در سرویس</button></div>`:canAssign&&!free?'<p>ظرفیت این سرویس تکمیل است.</p>':''}`);
   const addStudentButton=$('syServiceAddStudent');
-  if(addStudentButton)addStudentButton.onclick=()=>serviceMembers(id,back,backLabel,true);
+  if(addStudentButton)addStudentButton.onclick=async()=>{
+   if(canAssign){await serviceMembers(id,back,backLabel,true);return;}
+   if(!confirm('این سرویس غیرفعال یا لغوشده است. فعال‌سازی سرویس ممکن است بر گزارش‌های مالی و حقوق راننده اثر بگذارد. آیا ابتدا سرویس فعال شود؟'))return;
+   addStudentButton.disabled=true;
+   try{
+    const result=await write('/api/v1/services/bulk-status',{ids:[Number(id)],status:'active'});
+    if(result.status!=='active'||Number(result.selected)!==1)throw Error('فعال‌سازی سرویس تأیید نشد.');
+    lookupCache={};notify('سرویس فعال شد.');
+    if(addStudentButton.isConnected)await serviceMembers(id,back,backLabel,true);
+   }catch(err){if(addStudentButton.isConnected){addStudentButton.disabled=false;notify(err.message,true);}}
+  };
   if(adding){
    const returnToMembers=()=>serviceMembers(id,back,backLabel);
    $('backToServiceMembers').onclick=returnToMembers;
