@@ -3756,3 +3756,46 @@ dialog.sy-contract-edit-dialog::backdrop{background:rgba(10,30,23,.55)}
 
 /* Student directory: compact adaptive search and export controls. */
 .sy-student-filter-v3 .sy-student-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.sy-student-filter-v3 .sy-student-general-search{grid-column:1/-1}.sy-student-filter-v3 .sy-student-quick input,.sy-student-filter-v3 .sy-student-advanced-grid input,.sy-student-filter-v3 select{min-width:0;width:100%}.sy-student-export-options{display:grid;gap:12px;padding:12px 0}.sy-student-export-options label{display:flex;align-items:center;gap:8px}.sy-student-export-options input{width:auto;min-width:0}.sy-student-export-dialog{max-width:min(92vw,560px)}@media(max-width:760px){.sy-student-filter-v3 .sy-student-quick{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:420px){.sy-student-filter-v3 .sy-student-quick{grid-template-columns:minmax(0,1fr)}}
+
+
+/* Vehicle directory and registration: scoped responsive layout. */
+#gridFilters.sy-vehicle-filter-v4{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:16px;border:1px solid #dce8df;border-radius:14px;background:#f9fcfa;min-width:0}
+#gridFilters.sy-vehicle-filter-v4>*{grid-column:1/-1;min-width:0}
+.sy-vehicle-filter-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sy-vehicle-filter-head h3{font-size:16px;line-height:1.65;margin:0;color:#164c37}
+.sy-vehicle-filter-head p{font-size:12px;line-height:1.8;margin:4px 0 0;color:#526e60}
+#syVehicleResultCount{font-size:13px;font-weight:700;color:#125f40;background:#e6f4eb;padding:6px 12px;border-radius:8px}
+.sy-vehicle-quick{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(140px,.65fr);gap:12px;align-items:end}
+#gridFilters.sy-vehicle-filter-v4 label{display:grid;gap:6px;min-width:0;font-size:13px;font-weight:650;line-height:1.7;color:#254e3b}
+#gridFilters.sy-vehicle-filter-v4 :is(input,select):not(.iran-plate-input *){width:100%;min-width:0;min-height:44px;font-size:14px;padding:9px 12px;border-radius:9px;box-sizing:border-box}
+.sy-vehicle-advanced{border:1px solid #dce8df;border-radius:10px;background:#fff}
+.sy-vehicle-advanced summary{cursor:pointer;padding:11px 14px;font-size:13px;font-weight:700;color:#24583f;min-height:44px;box-sizing:border-box}
+.sy-vehicle-advanced-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px;padding:0 14px 14px;align-items:end}
+#gridFilters.sy-vehicle-filter-v4 .vehicle-plate-filter{grid-column:auto;min-width:0;margin:0;padding:10px;border:1px solid #e0e9e3;border-radius:10px}
+#gridFilters.sy-vehicle-filter-v4 .vehicle-plate-filter small{font-size:11px;line-height:1.8;display:block;margin-top:6px}
+#gridFilters.sy-vehicle-filter-v4 .sy-grid-sort-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+.sy-vehicle-filter-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#gridFilters.sy-vehicle-filter-v4 .sy-vehicle-filter-actions button{min-height:44px;padding:8px 20px;font-size:13px;border-radius:9px}
+#gridFilters.sy-vehicle-filter-v4 :is(button,input,select,summary):focus-visible{outline:2px solid #16835b;outline-offset:2px}
+#modal .modal:has(.sy-record-wizard--vehicles){width:min(820px,100%);max-height:calc(100dvh - 32px)}
+#modal .sy-record-wizard--vehicles{min-width:0;font-size:14px}
+#modal .sy-record-wizard--vehicles .wizard-progress{display:flex;gap:6px;overflow-x:auto;padding:3px 2px 10px;scrollbar-width:thin}
+#modal .sy-record-wizard--vehicles .wizard-marker{flex:1 0 auto;min-height:42px;font-size:12px;padding:6px 10px;white-space:nowrap}
+#modal .sy-record-wizard--vehicles .wizard-step{padding:14px;border:1px solid #dce8df;border-radius:12px;min-width:0}
+#modal .sy-record-wizard--vehicles .wizard-step h4{font-size:16px;margin:0 0 14px;line-height:1.6}
+#modal .sy-record-wizard--vehicles .sy-wizard-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;align-items:start}
+#modal .sy-record-wizard--vehicles .sy-wizard-fields>label{font-size:13px;line-height:1.7;gap:6px;margin:0}
+#modal .sy-record-wizard--vehicles .sy-wizard-fields :is(input:not([type=hidden]),select,textarea):not(.iran-plate-input *){font-size:14px;min-height:44px;width:100%;max-width:100%;box-sizing:border-box;border-radius:9px;padding:8px 11px}
+#modal .sy-record-wizard--vehicles :is(.sy-vehicle-model-field,.sy-vehicle-driver-control,.sy-vehicle-plate-editor){grid-column:1/-1;min-width:0}
+#modal .sy-record-wizard--vehicles .sy-vehicle-model-options{position:relative;top:auto;max-height:200px;box-shadow:none;margin-top:3px}
+#modal .sy-record-wizard--vehicles small{font-size:12px;line-height:1.8;overflow-wrap:anywhere}
+#modal .sy-record-wizard--vehicles .sy-vehicle-lookup-button{min-height:44px;margin-top:12px;font-size:13px}
+#modal .sy-record-wizard--vehicles .wizard-actions{position:sticky;bottom:0;background:#fff;z-index:8;padding:12px 0 4px;border-top:1px solid #e3ebe5;margin-top:14px}
+#modal .sy-record-wizard--vehicles .wizard-actions button{min-height:44px;font-size:13px}
+#modal .sy-record-wizard--vehicles .sy-wizard-review-group{min-width:0}
+#modal .sy-record-wizard--vehicles .detail-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#modal .sy-record-wizard--vehicles .detail-grid dt{font-size:12px}
+#modal .sy-record-wizard--vehicles .detail-grid dd{font-size:14px;overflow-wrap:anywhere}
+@media(max-width:900px){.sy-vehicle-quick{grid-template-columns:repeat(2,minmax(0,1fr))}.sy-vehicle-quick>label:first-child{grid-column:1/-1}.sy-vehicle-advanced-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){#gridFilters.sy-vehicle-filter-v4{padding:12px;gap:12px}.sy-vehicle-quick{grid-template-columns:minmax(0,1fr)}.sy-vehicle-filter-actions button{flex:1 1 130px}#modal .modal:has(.sy-record-wizard--vehicles){width:100%;max-height:calc(100dvh - 8px)}#modal .sy-record-wizard--vehicles .sy-wizard-fields,#modal .sy-record-wizard--vehicles .detail-grid{grid-template-columns:minmax(0,1fr)}#modal .sy-record-wizard--vehicles .wizard-step{padding:10px}#modal .sy-record-wizard--vehicles .wizard-marker{flex:none}#modal .sy-record-wizard--vehicles .sy-wizard-fields :is(input:not([type=hidden]),select,textarea):not(.iran-plate-input *){font-size:16px}#modal .sy-record-wizard--vehicles .wizard-actions{padding-bottom:max(8px,env(safe-area-inset-bottom))}}
+@media(max-width:360px){#gridFilters.sy-vehicle-filter-v4 .sy-grid-sort-controls{grid-template-columns:minmax(0,1fr)}}
