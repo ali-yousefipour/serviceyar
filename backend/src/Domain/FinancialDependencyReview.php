@@ -141,7 +141,7 @@ final class FinancialDependencyReview
         $affected=array_sum(array_map(static fn($group)=>(int)$group['count'],$related));
         // Any money or date change must be explicitly confirmed even without
         // dependents; a linked issued document requires its specialized workflow.
-        $blocked=$sealed&&($needsFinance||in_array($resource,['contracts','invoices','payments','driver-payments'],true));
+        $blocked=$sealed; // Do not mutate any priced/date-linked source while issued dependencies exist.
         $impacts=[];
         foreach($related as $kind=>$list){
             $impacts[]=['name'=>$kind,'count'=>$list['count'],'items'=>$list['items'],
