@@ -65,9 +65,18 @@ namespace {
         }
         $checks++;
     }
+    foreach([null,'', '   ',[],str_repeat('a',501)] as $invalidReason){
+        try{
+            PayrollDiscrepancyWizard::plan(1,1,$scope+['studentId'=>1,'actualServiceStart'=>'2024-02-29','startReason'=>$invalidReason]);
+            throw new \RuntimeException('Invalid reason accepted');
+        }catch(AuthException $e){
+            if($e->status!==422||$e->codeName!=='SERVICE_START_REASON_REQUIRED')throw $e;
+        }
+        $checks++;
+    }
     if(PayrollHealthCheck::$calls!==0)
         throw new \RuntimeException('Invalid requests reached payroll health check');
-    foreach ([$scope,$scope+['studentId'=>1,'actualServiceStart'=>'2024-02-29']] as $valid) {
+    foreach ([$scope,$scope+['studentId'=>1,'actualServiceStart'=>'2024-02-29','startReason'=>'Documented test date']] as $valid) {
         if(PayrollDiscrepancyWizard::plan(1,1,$valid)['resolved']!==true)
             throw new \RuntimeException('Valid request did not reach payroll health check');
         $checks++;

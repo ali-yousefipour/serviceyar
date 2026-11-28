@@ -90,3 +90,6 @@ assert.match(ui,/remediation\/basis-preview/);
 assert.match(ui,/remediation\/basis-apply/);
 assert.match(src('backend/src/Domain/PayrollDriverBasisCorrection.php'),/ServiceFinancialBasis::quoteStudent/);
 assert.match(src('backend/src/Domain/PayrollDriverBasisCorrection.php'),/FinancialDependencyReview::recordApproval/);
+
+assert.match(server,/'actual-start-v2'[^\n]*trim\(\$startReason\)/);
+assert.match(ui,/readPlan\(\{studentId:selectedStudent,actualServiceStart,startReason:startReason\.trim\(\)\}\)/);

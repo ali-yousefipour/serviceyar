@@ -221,7 +221,8 @@ try{
         'serviceId'=>(int)$service['id'],'driverId'=>$driver,
         'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',
         'from'=>$from,'to'=>$to,
-        'studentId'=>$student,'actualServiceStart'=>'2026-11-25'
+        'studentId'=>$student,'actualServiceStart'=>'2026-11-25',
+        'startReason'=>'تأییدیه شروع خدمت از مدرسه در تست'
     ]);
     requireInvariant(($datePreview['resolved']??true)===false &&
         ($datePreview['action']??'')==='document_actual_start' &&
@@ -283,6 +284,7 @@ try{
     $p->exec('ROLLBACK TO SAVEPOINT payroll_batch_fixture');
     $p->exec('RELEASE SAVEPOINT payroll_batch_fixture');
     $expectRejected(array_replace($applyRequest,['actualServiceStart'=>'2026-11-26']),'STALE_PAYROLL_REMEDIATION');
+    $expectRejected(array_replace($applyRequest,['startReason'=>'Changed evidence after review']),'STALE_PAYROLL_REMEDIATION');
     $tokenHash=hash('sha256',$datePreview['previewVersion']);
     $tokenQuery=$p->prepare('SELECT consumed_at FROM payroll_remediation_previews WHERE token_hash=?');
     $tokenQuery->execute([$tokenHash]);
@@ -300,7 +302,8 @@ try{
         'serviceId'=>(int)$service['id'],'driverId'=>$driver,
         'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',
         'from'=>$from,'to'=>$to,
-        'studentId'=>$student,'actualServiceStart'=>'2026-11-25'
+        'studentId'=>$student,'actualServiceStart'=>'2026-11-25',
+        'startReason'=>'تأییدیه شروع خدمت از مدرسه در تست'
     ]);
     // After saving the date, the historical conflict is no longer active.
     requireInvariant(($datePlan['resolved']??false)===true,

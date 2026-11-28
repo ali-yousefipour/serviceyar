@@ -160,7 +160,8 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           ['شروع ثبت‌شده پیشنهادی',displayDate(v?.actualServiceStart)],
           ['روزهای مشمول در دوره',app.number(v?.estimatedActiveDays??'—')],
           ['کل روزهای دوره',app.number(v?.periodDays??'—')],
-          ['مبنای ماهانه ثبت‌شده',v?.monthlyDriverBasisIrr==null?'نامعتبر':app.number(v.monthlyDriverBasisIrr)+' ریال']
+          ['مبنای ماهانه ثبت‌شده',v?.monthlyDriverBasisIrr==null?'نامعتبر':app.number(v.monthlyDriverBasisIrr)+' ریال'],
+          ['مستند اصلاح',startReason.trim()]
         ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(b)+'</strong></div>').join('')+'</div>'+
           (v?.financialImpactVerified?'<h4>برآورد کل حقوق راننده پس از این اصلاح (ریال)</h4><div class="sy-remediation-facts">'+[
             ['ناخالص',v.driverPeriodEstimate.grossRials],['کسورات',v.driverPeriodEstimate.deductionsRials],
@@ -322,7 +323,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
                 batchPlan.items.some(p=>!batchIds.includes(Number(p.preview?.studentId))||p.preview?.actualServiceStart!==actualServiceStart))
                 throw new Error('پیش‌نمایش گروهی معتبر نیست.');
               batchPreviews=batchPlan.items;preview=null;
-            }else preview=await readPlan({studentId:selectedStudent,actualServiceStart});
+            }else preview=await readPlan({studentId:selectedStudent,actualServiceStart,startReason:startReason.trim()});
             if(preview?.resolved){await advanceResolved();return;}
           }else if(isBasisRepair()){
             if(!/^\d{1,12}$/.test(basisDraft)||!startReason.trim())throw new Error('مبلغ و مستند اصلاح مبنا را تکمیل کنید.');
@@ -382,13 +383,11 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             app.notify('اصلاحات گروهی ثبت شد. نتیجه از موتور حقوق بررسی می‌شود.');
             await advanceResolved();return;
           }
-          // Always invalidate the preview if the server reports a changed group.
-          const latest=await readPlan(isDateAction()?{studentId:selectedStudent,actualServiceStart}:{});
-          if(!current())return;
-          if(latest?.resolved){await advanceResolved();return;}
+          // The apply endpoint revalidates the reviewed evidence under lock.
+          // Do not issue a second unused receipt while confirming the first.
           if(isDateAction()){
-            if(!preview?.previewVersion||!latest?.preview||Number(latest.preview.studentId)!==selectedStudent||JSON.stringify(latest.preview)!==JSON.stringify(preview?.preview)||JSON.stringify(latest.service)!==JSON.stringify(preview?.service)||JSON.stringify(latest.students)!==JSON.stringify(preview?.students))
-              throw new Error('پیش‌نمایش قبلی تغییر کرده است. دوباره بررسی کنید.');
+            if(!preview?.previewVersion||Number(preview.preview?.studentId)!==selectedStudent)
+              throw new Error('پیش‌نمایش قبلی معتبر نیست. دوباره بررسی کنید.');
             await app.write('/api/v1/operations/payroll/remediation/apply',
               {serviceId:Number(group().serviceId),driverId:Number(group().driverId),
                 reasonCode:group().reasonCode,from:period.from,to:period.to,studentId:selectedStudent,
@@ -397,6 +396,9 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             if(!current())return;
             await advanceResolved();return;
           }
+          const latest=await readPlan();
+          if(!current())return;
+          if(latest?.resolved){await advanceResolved();return;}
           detail=latest;
           if(canEditRate()&&!options().some(st=>Number(st.id)===selectedStudent)){
             step=2;selectedStudent=Number(options()[0]?.id||0);render();
