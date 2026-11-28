@@ -795,6 +795,18 @@ try {
  if($method==='GET'&&$path==='/api/v1/operations/dashboard')Response::json(['ok'=>true,'data'=>OperationsService::summary($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/operations/schools')Response::json(['ok'=>true,'data'=>OperationsService::schoolReport($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/operations/payroll/conflicts.xlsx')\ServiceYar\Reports\PayrollConflictsWorkbook::download($s['id'],$aid,$_GET);
+ if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/students/([0-9]+)/actual-start$#D',$path,$actualStartMatch)){
+  $auth->requireCsrf($s);
+  $payload=Request::json();
+  $date=$payload['actualServiceStart']??null;
+  $reason=$payload['startReason']??null;
+  if(!is_string($date)||!is_string($reason))
+   throw new AuthException(422,'تاریخ واقعی و علت تغییر الزامی است.','ACTUAL_SERVICE_START_REQUIRED');
+  \ServiceYar\Domain\OperationsService::transaction(static function(\PDO $pdo)use($s,$aid,$actualStartMatch,$date,$reason):void{
+   \ServiceYar\Domain\PayrollAssignmentDates::record($pdo,(int)$s['id'],$aid,(int)$actualStartMatch[1],(int)$actualStartMatch[2],$date,$reason);
+  });
+  Response::json(['ok'=>true,'data'=>['updated'=>true]]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/payroll/health'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollHealthCheck::report($s['id'],$aid,$_GET)]);}
  if($method==='GET'&&$path==='/api/v1/operations/payroll')Response::json(['ok'=>true,'data'=>OperationsService::payroll($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/ledger')Response::json(['ok'=>true,'data'=>OperationsService::ledgerReport($s['id'],$aid,$_GET)]);
