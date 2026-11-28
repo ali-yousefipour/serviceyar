@@ -89,6 +89,31 @@ try{
         $mixedBase+['studentId'=>$student,'reasonCode'=>'DRIVER_BASE_MONTHLY_REQUIRED','monthlyIrr'=>1000000,'startReason'=>'Independent agreement'],
         $mixedBase+['studentId'=>$mixedStudent,'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED','actualServiceStart'=>'2026-11-25','startReason'=>'School attendance evidence']
     ];
+    // A conflict for another driver must not suppress a complete estimate
+    // for the selected driver; the global payroll still remains blocked.
+    $p->exec('SAVEPOINT mixed_independent');
+    $p->prepare("INSERT INTO drivers(uuid,agency_id,first_name,last_name,status,is_active)
+        VALUES(?,?,?,?,'active',1)")->execute([Uuid::v4(),$agency,'Independent','Fixture']);
+    $independentDriver=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO services(uuid,agency_id,title,school_id,driver_id,capacity,status,is_active,created_at)
+        VALUES(?,?,?,?,?,1,'active',1,'2026-10-01 08:00:00')")
+        ->execute([Uuid::v4(),$agency,'Independent fixture',$service['school_id'],$independentDriver]);
+    $independentService=(int)$p->lastInsertId();
+    $p->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')->execute([$service['id'],$mixedStudent]);
+    $p->prepare('INSERT INTO service_students(service_id,student_id) VALUES(?,?)')->execute([$independentService,$mixedStudent]);
+    $independent=\ServiceYar\Domain\PayrollMixedRemediation::preview($user,$agency,['items'=>[$mixedItems[0]]]);
+    requireInvariant(!$independent['health']['ready']&&$independent['financialImpactVerified']&&
+        $independent['driverEstimates'][0]['verified']&&
+        (int)$independent['driverEstimates'][0]['grossRials']===1000000&&
+        !$independent['driverEstimates'][0]['before']['verified']&&
+        !isset($independent['driverEstimates'][0]['before']['netRials']),
+        'Unrelated conflict must not suppress independent verified totals or invent before amounts');
+    $p->exec('ROLLBACK TO SAVEPOINT mixed_independent');$p->exec('RELEASE SAVEPOINT mixed_independent');
+
+    $blocked=\ServiceYar\Domain\PayrollMixedRemediation::preview($user,$agency,['items'=>[$mixedItems[0]]]);
+    requireInvariant(!$blocked['financialImpactVerified']&&!$blocked['driverEstimates'][0]['verified']&&
+        !isset($blocked['driverEstimates'][0]['grossRials']),
+        'Same-driver remaining conflict must hide partial totals');
     $mixed=\ServiceYar\Domain\PayrollMixedRemediation::preview($user,$agency,['items'=>$mixedItems]);
     requireInvariant($mixed['financialImpactVerified']&&count($mixed['items'])===2&&
         (int)$mixed['driverEstimates'][0]['grossRials']===1900000,'Combined preview must equal the engine result');
@@ -372,6 +397,12 @@ try{
         VALUES(?,?,?,?,'approved',?,'2026-12-05 12:00:00','2026-12-04 12:00:00')")
         ->execute([$agency,$service['id'],$alternate,$driver,$user]);
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED',$student);
+    $affectedTotals=array_column(OperationsService::previewDriverTotals($user,$agency,$from,$to,[$driver,$alternate]),null,'driverId');
+    foreach([$driver,$alternate] as $affected){
+        requireInvariant(!$affectedTotals[$affected]['verified']&&
+            in_array('HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED',$affectedTotals[$affected]['blockingReasonCodes'],true)&&
+            !isset($affectedTotals[$affected]['grossRials']),'Undocumented history must block both former and current drivers');
+    }
     $historyRequest=['serviceId'=>(int)$service['id'],'driverId'=>$driver,'studentId'=>$student,
         'reasonCode'=>'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED','from'=>$from,'to'=>$to,
         'startReason'=>'Documented actual driver periods','segments'=>[

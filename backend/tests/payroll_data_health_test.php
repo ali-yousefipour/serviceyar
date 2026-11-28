@@ -33,3 +33,10 @@ if(count($groups)!==3||$groups[0]['affectedStudents']!==2||
     $groups[1]['affectedStudents']!==1||$groups[2]['reasonCode']!=='VEHICLE_CLASS_INVALID')
     throw new RuntimeException('Payroll data health grouping is not stable');
 echo "Payroll data-health classification and grouping passed\n";
+
+$affected=PayrollDataHealth::affectedDriverIds(['driverId'=>9],[
+    ['old_driver_id'=>8,'new_driver_id'=>9],['old_driver_id'=>7,'new_driver_id'=>8]]);
+if($affected!==[7,8,9]||!PayrollDataHealth::affectsDriver(['driverId'=>9,'affectedDriverIds'=>$affected],7)||
+    PayrollDataHealth::affectsDriver(['driverId'=>9,'affectedDriverIds'=>$affected],6))
+    throw new RuntimeException('Historical driver conflict propagation failed');
+echo "Historical affected-driver conflict propagation passed\n";

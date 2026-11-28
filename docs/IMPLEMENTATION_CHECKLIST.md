@@ -10,7 +10,8 @@
 - [x] Independent driver-basis restoration using canonical tariff quote or documented agreed rate; parent tuition and issued documents preserved (PR 22, merge `0e4fb562116af772d7edad399ecca3029b810cab`).
 - [x] Existing conflict search, Excel export and financial dependency safeguards retained.
 - [x] CI checks passed for PRs 19–22: PHP lint, runtime contracts, MariaDB integration, MySQL audit, effective-date regression.
-- [ ] Confirm final release CI/deploy and production schema readiness.
+- [x] PR 25 mixed queue release deployed at build 0d9f4950a337; public assets, API/database and remediation schema readiness verified in deployment run 46159910592.
+- [x] Independent per-driver before/after estimates for mixed batches; unresolved historical ownership blocks every affected driver, not only the current driver.
 - [ ] Authenticated production-browser smoke test with operator access; do not insert synthetic financial fixtures in production.
 
 ## Migrations and deployment

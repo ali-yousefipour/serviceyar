@@ -70,6 +70,8 @@ final class PayrollMixedRemediation
                 default=>'monthlyIrr',
             };
             $r[$field]=$item[$field]??null;
+            if($field==='segments'&&(!is_array($r[$field])||!array_is_list($r[$field])||count($r[$field])>31))
+                throw new AuthException(422,'بازه‌های تخصیص معتبر نیستند.','INVALID_MIXED_REMEDIATION');
             if(self::HANDLERS[$code]===PayrollDriverBasisCorrection::class)
                 Authorization::requirePermission($user,'students.manage');
             $out[]=$r;
@@ -105,6 +107,14 @@ final class PayrollMixedRemediation
     private static function execute(PDO $pdo,int $user,int $agency,array $items):array
     {
         $evidence=[];$changes=[];$driverIds=[];
+        foreach($items as $item){
+            $driverIds[$item['driverId']]=true;
+            foreach($item['segments']??[] as $segment)
+                if(is_array($segment)&&isset($segment['driverId'])&&is_scalar($segment['driverId'])&&(int)$segment['driverId']>0)
+                    $driverIds[(int)$segment['driverId']]=true;
+        }
+        $from=$items[0]['from'];$to=$items[0]['to'];
+        $before=array_column(OperationsService::previewDriverTotals($user,$agency,$from,$to,array_keys($driverIds)),null,'driverId');
         foreach($items as $index=>$item){
             $handler=self::HANDLERS[$item['reasonCode']];
             try{
@@ -135,21 +145,16 @@ final class PayrollMixedRemediation
         }
         $filter=['from'=>$items[0]['from'],'to'=>$items[0]['to'],'calculationMode'=>'assignment_estimate'];
         $health=PayrollHealthCheck::report($user,$agency,$filter);
-        $estimates=[];
-        // Never add independent pre-correction estimates. Compute the final
-        // state exactly once, and only show complete totals when fully ready.
-        if($health['ready']){
-            $report=OperationsService::payroll($user,$agency,$filter);
-            foreach($report['items'] as $r){
-                if(!isset($driverIds[(int)$r['id']]))continue;
-                $estimates[]=['driverId'=>(int)$r['id'],'driverName'=>trim($r['first_name'].' '.$r['last_name']),
-                    'grossRials'=>$r['gross_earned'],'deductionsRials'=>$r['total_deductions'],'netRials'=>$r['net_earned'],
-                    'paidRials'=>$r['paid'],'balanceRials'=>$r['balance']];
-            }
-        }
-        $hash=hash('sha256',json_encode(['mixed-v1',$user,$agency,$items,$evidence,$health,$estimates],
+        // Recompute from the complete transaction, not a sum of individual
+        // previews. Independent verified drivers remain visible even when
+        // another driver has an unresolved conflict.
+        $estimates=OperationsService::previewDriverTotals($user,$agency,$from,$to,array_keys($driverIds));
+        foreach($estimates as &$row)$row['before']=$before[$row['driverId']]??['verified'=>false,'blockingReasonCodes'=>['PAYROLL_ESTIMATE_UNAVAILABLE']];
+        unset($row);
+        $verified=!!$estimates&&!array_filter($estimates,static fn($row)=>!$row['verified']);
+        $hash=hash('sha256',json_encode(['mixed-v2',$user,$agency,$items,$evidence,$health,$estimates],
             JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
-        return ['items'=>$changes,'health'=>$health,'financialImpactVerified'=>$health['ready'],
+        return ['items'=>$changes,'health'=>$health,'financialImpactVerified'=>$verified,
             'driverEstimates'=>$estimates,'evidenceHash'=>$hash,'changesDocumentsAutomatically'=>false];
     }
 

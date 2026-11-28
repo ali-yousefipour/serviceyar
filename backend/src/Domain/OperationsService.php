@@ -286,7 +286,7 @@ final class OperationsService
         ],['driverId'=>$driverId,'starts'=>$starts]);
         $blocking=[];
         foreach($estimate['conflicts'] as $conflict){
-            if((int)$conflict['driverId']===$driverId ||
+            if(PayrollDataHealth::affectsDriver($conflict,$driverId) ||
                 isset($starts[(int)$conflict['serviceId'].':'.(int)$conflict['studentId']]))
                 $blocking[]=$conflict['reasonCode'];
         }
@@ -311,7 +311,7 @@ final class OperationsService
             ['driverId'=>$driverId,'starts'=>[],'rates'=>$overrides,'rateServiceId'=>$serviceId,'rateStudentId'=>$studentId]);
         $blocking=[];$target=[];
         foreach($estimate['conflicts'] as $c){
-            if((int)$c['driverId']===$driverId)$blocking[]=$c['reasonCode'];
+            if(PayrollDataHealth::affectsDriver($c,$driverId))$blocking[]=$c['reasonCode'];
             if((int)$c['serviceId']===$serviceId&&(int)$c['studentId']===$studentId)$target[]=$c['reasonCode'];
         }
         if(count($estimate['previewMatched'])!==count($overrides))$target[]='STALE_PAYROLL_REMEDIATION';
@@ -336,7 +336,8 @@ final class OperationsService
             array_filter(array_map('intval',array_column($evidence['segments'],'driverId'))))));
         $blocking=[];
         foreach($estimate['conflicts'] as $c)
-            if((int)$c['serviceId']===(int)$evidence['service_id']||in_array((int)$c['driverId'],$driverIds,true))
+            if((int)$c['serviceId']===(int)$evidence['service_id']||
+                array_filter($driverIds,static fn($id)=>PayrollDataHealth::affectsDriver($c,$id)))
                 $blocking[]=$c['reasonCode'];
         if(!$matched)$blocking[]='STALE_PAYROLL_REMEDIATION';
         $drivers=[];
@@ -357,7 +358,7 @@ final class OperationsService
             ['driverId'=>$driverId,'starts'=>[],'basis'=>[$key=>$amount]]);
         $matched=isset($estimate['previewMatched']['basis:'.$key]);$blocking=[];
         foreach($estimate['conflicts'] as $c)
-            if((int)$c['driverId']===$driverId||((int)$c['serviceId']===$serviceId&&(int)$c['studentId']===$studentId))
+            if(PayrollDataHealth::affectsDriver($c,$driverId)||((int)$c['serviceId']===$serviceId&&(int)$c['studentId']===$studentId))
                 $blocking[]=$c['reasonCode'];
         if(!$matched)$blocking[]='STALE_PAYROLL_REMEDIATION';
         if(!$blocking)foreach($estimate['items'] as $row){
@@ -366,6 +367,33 @@ final class OperationsService
                 'netRials'=>$row['net_earned'],'paidRials'=>$row['paid'],'balanceRials'=>$row['balance'],'blockingReasonCodes'=>[]];
         }
         return ['matched'=>$matched,'verified'=>false,'blockingReasonCodes'=>array_values(array_unique($blocking))];
+    }
+
+    /**
+     * Internal-only per-driver read-only estimates of the current transaction
+     * state. Never reveal a partial total for a blocked driver; unrelated
+     * conflicts do not hide an independently complete driver estimate.
+     */
+    public static function previewDriverTotals(int $uid,int $aid,string $from,string $to,array $driverIds):array
+    {
+        $ids=array_values(array_unique(array_filter(array_map('intval',$driverIds),static fn($id)=>$id>0)));
+        sort($ids,SORT_NUMERIC);
+        if(!$ids)return [];
+        $estimate=self::calculatePayroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'],[]);
+        $rows=array_column($estimate['items'],null,'id');
+        $out=[];
+        foreach($ids as $id){
+            $row=$rows[$id]??null;$blocking=[];
+            foreach($estimate['conflicts'] as $c)
+                if(PayrollDataHealth::affectsDriver($c,$id))$blocking[]=$c['reasonCode'];
+            if(!$row||empty($row['estimate_requires_confirmation']))$blocking[]='PAYROLL_ESTIMATE_UNAVAILABLE';
+            $result=['driverId'=>$id,'driverName'=>$row?trim((string)$row['first_name'].' '.(string)$row['last_name']):'',
+                'verified'=>!$blocking,'blockingReasonCodes'=>array_values(array_unique($blocking))];
+            if(!$blocking)$result+=['grossRials'=>$row['gross_earned'],'deductionsRials'=>$row['total_deductions'],
+                'netRials'=>$row['net_earned'],'paidRials'=>$row['paid'],'balanceRials'=>$row['balance']];
+            $out[]=$result;
+        }
+        return $out;
     }
 
     private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null): array
@@ -733,6 +761,12 @@ final class OperationsService
             $r['reconciliation_requires_review']=abs((float)$r['recorded_earned']-$assignedMonthly)>=1;
             $r['balance']=$deductions['net_earned']-$r['paid'];
         }unset($r);
+        // Unknown historic ownership can understate a former driver's total,
+        // even when the current-driver group alone shows the conflict.
+        foreach($conflicts as &$conflict)
+            $conflict['affectedDriverIds']=PayrollDataHealth::affectedDriverIds($conflict,
+                $driverChangesByService[(int)$conflict['serviceId']]??[]);
+        unset($conflict);
         if($startPreview!==null)return ['items'=>$rows,'conflicts'=>$conflicts,'previewMatched'=>$previewMatched];
         if($conflicts){
             // Normalize every failure into a stable UI/API validation contract.
@@ -745,7 +779,8 @@ final class OperationsService
             }
             unset($conflict);
             $invalidDriverIds=[];
-            foreach($conflicts as $conflict)$invalidDriverIds[(int)$conflict['driverId']]=true;
+            foreach($conflicts as $conflict)
+                foreach($conflict['affectedDriverIds'] as $id)$invalidDriverIds[$id]=true;
             $partial=[];
             foreach($rows as $row){
                 if(isset($invalidDriverIds[(int)$row['id']])||empty($row['service_details']))continue;

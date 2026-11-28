@@ -130,7 +130,12 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           (reviewed?'':'<button type="button" data-queue-remove="'+i+'">حذف از صف</button>')+'</div>').join('')+'</div>';
       if(reviewed){
         body+='<p>تعداد اصلاحات شبیه‌سازی‌شده: '+app.number(queuePlan.items.length)+' · مغایرت باقی‌مانده: '+app.number(queuePlan.health.summary.blocking)+'</p>'+
-          (queuePlan.financialImpactVerified?queuePlan.driverEstimates.map(d=>'<h4>'+safe(d.driverName)+'</h4>'+financialMarkup({...d,verified:true})).join(''):financialMarkup(null))+
+          (queuePlan.health.summary.blocking?'<p class="sy-remediation-warning">در دوره مالی هنوز مغایرت وجود دارد. فقط برآورد کامل رانندگان بدون مغایرت نمایش داده می‌شود؛ این نتیجه مجوز قطعی کردن حقوق نیست.</p>':'')+
+          (queuePlan.driverEstimates||[]).map(d=>'<section class="sy-remediation-driver"><h4>'+safe(d.driverName||('راننده '+app.number(d.driverId)))+'</h4>'+
+            (d.before?.verified?'<p>خالص قبل از اصلاح: '+safe(app.number(d.before.netRials))+' ریال</p>':'<p>مبلغ قبل از اصلاح به دلیل نقص شواهد قابل تأیید نیست.</p>')+
+            financialMarkup(d)+
+            (d.verified&&d.before?.verified?'<p>اختلاف خالص: '+safe(app.number(d.netRials-d.before.netRials))+' ریال</p>':'')+'</section>').join('')+
+          (!queuePlan.driverEstimates?.length?financialMarkup(null):'')+
           '<label class="sy-remediation-confirm"><input id="syMixedConfirm" type="checkbox"> آثار کل صف را بررسی کردم و ثبت همه موارد را تأیید می‌کنم.</label>';
       }
       app.dialog('ثبت گروهی مغایرت‌های مختلف','<div class="sy-remediation-wizard" dir="rtl"><div class="sy-remediation-body">'+body+
