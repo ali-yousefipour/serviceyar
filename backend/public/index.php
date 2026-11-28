@@ -795,6 +795,19 @@ try {
  if($method==='GET'&&$path==='/api/v1/operations/dashboard')Response::json(['ok'=>true,'data'=>OperationsService::summary($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/operations/schools')Response::json(['ok'=>true,'data'=>OperationsService::schoolReport($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/operations/payroll/conflicts.xlsx')\ServiceYar\Reports\PayrollConflictsWorkbook::download($s['id'],$aid,$_GET);
+ if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/students/([0-9]+)/actual-start$#D',$path,$actualStartMatch)){
+  $auth->requireCsrf($s);
+  $payload=Request::json();
+  $date=$payload['actualServiceStart']??null;
+  $reason=$payload['startReason']??null;
+  if(!is_string($date)||!is_string($reason))
+   throw new AuthException(422,'تاریخ واقعی و علت تغییر الزامی است.','ACTUAL_SERVICE_START_REQUIRED');
+  \ServiceYar\Domain\OperationsService::transaction(static function(\PDO $pdo)use($s,$aid,$actualStartMatch,$date,$reason):void{
+   \ServiceYar\Domain\PayrollAssignmentDates::record($pdo,(int)$s['id'],$aid,(int)$actualStartMatch[1],(int)$actualStartMatch[2],$date,$reason);
+  });
+  Response::json(['ok'=>true,'data'=>['updated'=>true]]);
+ }
+ if($method==='GET'&&$path==='/api/v1/operations/payroll/health'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollHealthCheck::report($s['id'],$aid,$_GET)]);}
  if($method==='GET'&&$path==='/api/v1/operations/payroll')Response::json(['ok'=>true,'data'=>OperationsService::payroll($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/ledger')Response::json(['ok'=>true,'data'=>OperationsService::ledgerReport($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/grouping')Response::json(['ok'=>true,'data'=>OperationsService::grouping($s['id'],$aid,$_GET)]);
@@ -966,7 +979,7 @@ try {
   Response::json(['ok'=>true,'data'=>['agencyId'=>$aid,'counts'=>$counts]]);
  }
 
- if(preg_match('#^/api/v1/services/(\\d+)/students$#',$path,$mm)){ $serviceId=(int)$mm[1]; if($method==='GET')Response::json(['ok'=>true,'data'=>DomainService::serviceStudents($s['id'],$aid,$serviceId)]); if($method==='POST'){ $auth->requireCsrf($s);$b=Request::json();DomainService::assignStudent($s['id'],$aid,$serviceId,(int)($b['studentId']??0),isset($b['pickupAddress'])?(string)$b['pickupAddress']:null,isset($b['pickupOrder'])?(int)$b['pickupOrder']:null);Response::json(['ok'=>true,'data'=>['assigned'=>true]],201);} if($method==='DELETE'){ $auth->requireCsrf($s);$studentId=(int)($_GET['studentId']??0);DomainService::removeStudent($s['id'],$aid,$serviceId,$studentId);Response::json(['ok'=>true,'data'=>['removed'=>true]]);} }
+ if(preg_match('#^/api/v1/services/(\\d+)/students$#',$path,$mm)){ $serviceId=(int)$mm[1]; if($method==='GET')Response::json(['ok'=>true,'data'=>DomainService::serviceStudents($s['id'],$aid,$serviceId)]); if($method==='POST'){ $auth->requireCsrf($s);$b=Request::json();if(empty($b['actualServiceStart'])||!is_string($b['actualServiceStart'])||empty(trim((string)($b['startReason']??''))))throw new AuthException(422,'تاریخ شروع واقعی و علت ثبت آن الزامی است.','ACTUAL_SERVICE_START_REQUIRED');DomainService::assignStudent($s['id'],$aid,$serviceId,(int)($b['studentId']??0),isset($b['pickupAddress'])?(string)$b['pickupAddress']:null,isset($b['pickupOrder'])?(int)$b['pickupOrder']:null,isset($b['actualServiceStart'])?(string)$b['actualServiceStart']:null,isset($b['startReason'])?(string)$b['startReason']:null);Response::json(['ok'=>true,'data'=>['assigned'=>true]],201);} if($method==='DELETE'){ $auth->requireCsrf($s);$studentId=(int)($_GET['studentId']??0);DomainService::removeStudent($s['id'],$aid,$serviceId,$studentId);Response::json(['ok'=>true,'data'=>['removed'=>true]]);} }
  if($method==='POST'&&$path==='/api/v1/services/bulk-status'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ServiceBulkStatus::apply($s['id'],$aid,Request::json())]);}
  if($method==='POST'&&$path==='/api/v1/drivers/bulk-status'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\DriverBulkStatus::apply($s['id'],$aid,Request::json())]);}
  if($method==='GET'&&$path==='/api/v1/operations/mehr-assignments/preview')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MehrWorkbookAssignments::run($s['id'],$aid,false)]);

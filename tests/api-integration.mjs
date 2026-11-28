@@ -81,7 +81,9 @@ await request(scoped('/api/v1/ledger?'+new URLSearchParams({dateFrom:'2026-11-03
 await request(scoped('/api/v1/ledger?'+new URLSearchParams({amountMin:'200',amountMax:'100'})),{status:422});
 
 const service=(await request(scoped('/api/v1/services'),{method:'POST',body:{title:'سرویس HTTP',schoolId:school.id,capacity:1,status:'active'},status:201})).data;
-await request(scoped(`/api/v1/services/${service.id}/students`),{method:'POST',body:{studentId:student.id},status:201});
+const todayTehran=Object.fromEntries(new Intl.DateTimeFormat('en-US',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Tehran'}).formatToParts(new Date()).filter(p=>['year','month','day'].includes(p.type)).map(p=>[p.type,p.value]));
+const actualServiceStart=`${todayTehran.year}-${todayTehran.month}-${todayTehran.day}`;
+await request(scoped(`/api/v1/services/${service.id}/students`),{method:'POST',body:{studentId:student.id,actualServiceStart,startReason:'تاریخ شروع تأییدشده در تست HTTP'},status:201});
 const serviceListPath='/api/v1/services';
 const assertServiceIncluded=async filters=>{
  const query=new URLSearchParams(filters);

@@ -897,6 +897,37 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    $data['tariff_vehicle_class']=(int)$class;
   }
   if($resource==='services')$data['fee_source']=ServicePricing::source($merged['fee_source']??'taxi');
+  // Prevent new invalid active assignments; retain unrelated edits to legacy
+  // records and never silently substitute the student's old tariff class.
+  if($resource==='services'&&$id&&array_intersect(
+      ['fee_source','status','is_active'],array_keys($data))
+      && !(isset($data['driver_id'])&&(int)$data['driver_id']!==(int)($existing['driver_id']??0))){
+   $status=(string)($data['status']??$merged['status']??'draft');
+   $active=(int)($data['is_active']??$merged['is_active']??1);
+   // A service may be registered before its driver and students are known.
+   // Block unsafe re-activation only when it already carries assignments.
+   $assigned=$pdo->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+   $assigned->execute([$id]);
+   if($status==='active'&&$active===1&&(int)$assigned->fetchColumn()>0){
+    $driverId=(int)($data['driver_id']??$merged['driver_id']??0);
+    $check=$pdo->prepare("SELECT d.id AS driver_id,d.is_active AS driver_active,
+       d.status AS driver_status,v.id AS vehicle_id,v.is_active AS vehicle_active,
+       v.tariff_vehicle_class AS vehicle_class
+       FROM drivers d LEFT JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id
+       WHERE d.id=? AND d.agency_id=?");
+    $check->execute([$driverId,$aid]);
+    $record=$check->fetch(\PDO::FETCH_ASSOC)?:[
+       'driver_id'=>null,'driver_active'=>null,'driver_status'=>null,
+       'vehicle_id'=>null,'vehicle_active'=>null,'vehicle_class'=>null];
+    $record['fee_source']=(string)$data['fee_source'];
+    $problem=PayrollDataHealth::vehicleIssue($record);
+    if($problem){
+     throw new AuthException(422,$problem['message'],$problem['code'],[
+       'field'=>$problem['field'],'entityId'=>$id??0,
+       'suggestedAction'=>$problem['suggestedAction'],'blocking'=>true]);
+    }
+   }
+  }
   if($resource==='payments'&&($data['method']??'')==='bale')throw new AuthException(422,'پرداخت بله فقط پس از استعلام سرویس ثبت می‌شود.','WORKFLOW_REQUIRED');
   if($resource==='services'&&($data['status']??'')==='cancelled')$data['is_active']=0;
   if($resource==='services'&&($data['is_active']??null)==1&&($existing['status']??'')==='cancelled'&&!isset($data['status']))$data['status']='draft';
@@ -1153,12 +1184,12 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
  }
 
  private static function activity(\PDO $pdo,int $aid,int $uid,string $action,string $entity,int $entityId): void { try{$q=$pdo->prepare('INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id) VALUES(:a,:u,:x,:t,:i)');$q->execute(['a'=>$aid,'u'=>$uid,'x'=>$action,'t'=>$entity,'i'=>$entityId]);}catch(\Throwable $e){error_log($e->getMessage());} }
- public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null): void {
-  OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order);
+ public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null): void {
+  OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order,$effectiveFrom,$startReason);
  }
  public static function removeStudent(int $uid,int $aid,int $serviceId,int $studentId): void {
   Authorization::requirePermission($uid,'services.manage');Authorization::requireAgencyAccess($uid,$aid);$pdo=Connection::get();
-  OperationsService::transaction(function(\PDO $pdo)use($aid,$serviceId,$studentId){$q=$pdo->prepare('DELETE ss FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.service_id=:s AND ss.student_id=:st AND s.agency_id=:a');$q->execute(['s'=>$serviceId,'st'=>$studentId,'a'=>$aid]);if($q->rowCount()<1)throw new AuthException(404,'تخصیص سرویس پیدا نشد.','NOT_FOUND');$q=$pdo->prepare("UPDATE students SET service_status='waiting' WHERE id=:id AND agency_id=:a AND NOT EXISTS(SELECT 1 FROM service_students ss JOIN services sv ON sv.id=ss.service_id WHERE ss.student_id=:st AND sv.agency_id=:agency AND sv.is_active=1)");$q->execute(['id'=>$studentId,'a'=>$aid,'st'=>$studentId,'agency'=>$aid]);});self::activity($pdo,$aid,$uid,'remove_student','services',$serviceId);
+  OperationsService::transaction(function(\PDO $pdo)use($aid,$serviceId,$studentId){PayrollAssignmentDates::close($pdo,$aid,$serviceId,$studentId);$q=$pdo->prepare('DELETE ss FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.service_id=:s AND ss.student_id=:st AND s.agency_id=:a');$q->execute(['s'=>$serviceId,'st'=>$studentId,'a'=>$aid]);if($q->rowCount()<1)throw new AuthException(404,'تخصیص سرویس پیدا نشد.','NOT_FOUND');$q=$pdo->prepare("UPDATE students SET service_status='waiting' WHERE id=:id AND agency_id=:a AND NOT EXISTS(SELECT 1 FROM service_students ss JOIN services sv ON sv.id=ss.service_id WHERE ss.student_id=:st AND sv.agency_id=:agency AND sv.is_active=1)");$q->execute(['id'=>$studentId,'a'=>$aid,'st'=>$studentId,'agency'=>$aid]);});self::activity($pdo,$aid,$uid,'remove_student','services',$serviceId);
  }
  public static function serviceStudents(int $uid,int $aid,int $serviceId): array {
   Authorization::requirePermission($uid,'services.view');Authorization::requireAgencyAccess($uid,$aid);$q=Connection::get()->prepare('SELECT st.id,st.uuid,st.first_name,st.last_name,st.grade,st.national_code,st.is_active,st.tariff_distance_km,st.tariff_vehicle_class,st.monthly_fee,st.grade AS student_grade,sc.school_type AS school_type,ss.pickup_address,ss.pickup_order FROM service_students ss JOIN students st ON st.id=ss.student_id LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id JOIN services s ON s.id=ss.service_id WHERE ss.service_id=:s AND s.agency_id=:a ORDER BY ss.pickup_order,st.last_name,st.first_name');$q->execute(['s'=>$serviceId,'a'=>$aid]);return $q->fetchAll();

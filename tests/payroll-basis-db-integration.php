@@ -46,10 +46,21 @@ function expectPayrollConflict(int $user,int $agency,array $filter,string $reaso
 
 $p->beginTransaction();
 try{
+    // New vehicle-class preflight requires an explicit valid class before the
+    // separate test for a missing driver remuneration basis.
+    $vehicleStmt=$p->prepare('SELECT vehicle_id FROM drivers WHERE id=? AND agency_id=?');
+    $vehicleStmt->execute([$driver,$agency]);$fixtureVehicle=(int)$vehicleStmt->fetchColumn();
+    if($fixtureVehicle>0){
+        $p->prepare('UPDATE vehicles SET tariff_vehicle_class=1,is_active=1 WHERE id=? AND agency_id=?')
+            ->execute([$fixtureVehicle,$agency]);
+    }
     $p->prepare('UPDATE services SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$service['id'],$agency]);
     $p->prepare('UPDATE students SET created_at=?,driver_base_monthly=NULL WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$student,$agency]);
     $p->prepare('INSERT IGNORE INTO service_students(service_id,student_id) VALUES(?,?)')->execute([$service['id'],$student]);
-    $context=expectPayrollConflict($user,$agency,$filter,'DRIVER_BASE_MONTHLY_REQUIRED',$student);
+    $sourceLookup=$p->prepare('SELECT fee_source FROM services WHERE id=? AND agency_id=?');
+    $sourceLookup->execute([$service['id'],$agency]);
+    $expectedRateConflict=$sourceLookup->fetchColumn()==='taxi'?'VEHICLE_RATE_MISSING':'DRIVER_BASE_MONTHLY_REQUIRED';
+    $context=expectPayrollConflict($user,$agency,$filter,$expectedRateConflict,$student);
     requireInvariant((int)$context['summary']['blocking']>=1,'Blocking conflict count missing');
     $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')->execute([1000000,$student,$agency]);
     $good=OperationsService::payroll($user,$agency,$filter);
@@ -66,7 +77,7 @@ try{
         $vehicleQuery=$p->prepare('SELECT vehicle_id FROM drivers WHERE id=? AND agency_id=?');
         $vehicleQuery->execute([$driver,$agency]);$linkedVehicle=(int)$vehicleQuery->fetchColumn();
         $p->prepare('UPDATE vehicles SET is_active=0 WHERE id=? AND agency_id=?')->execute([$linkedVehicle,$agency]);
-        expectPayrollConflict($user,$agency,$filter,'INVALID_ACTIVE_VEHICLE',$student);
+        expectPayrollConflict($user,$agency,$filter,'DRIVER_VEHICLE_INACTIVE',$student);
         $p->prepare('UPDATE vehicles SET is_active=1 WHERE id=? AND agency_id=?')->execute([$linkedVehicle,$agency]);
     }
 
@@ -139,6 +150,16 @@ try{
 
     $p->prepare('UPDATE students SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-11-25 08:00:00',$student,$agency]);
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
+    // Recording the evidence-based actual start resolves this ambiguity and
+    // prorates only the affected student's independent driver monthly basis.
+    \ServiceYar\Domain\PayrollAssignmentDates::record(
+        $p,$user,$agency,(int)$service['id'],$student,'2026-11-25',
+        'تأییدیه شروع خدمت از مدرسه در تست');
+    $withActualStart=OperationsService::payroll($user,$agency,$filter);
+    $actualRow=array_values(array_filter($withActualStart['items'],
+        static fn($r)=>(int)$r['id']===$driver))[0]??null;
+    requireInvariant($actualRow!==null&&(int)$actualRow['gross_earned']===900000,
+        'Verified actual start must prorate 27 of 30 calendar days without rewriting rates');
     $p->prepare('UPDATE students SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$student,$agency]);
 
     $p->prepare("INSERT INTO services(uuid,agency_id,title,school_id,driver_id,capacity,status,is_active,created_at)

@@ -92,6 +92,8 @@ jobs:
         run: |
           php tests/taxi-fare-components.php
           php tests/service-finance-basis.php
+          php backend/tests/payroll_data_health_test.php
+          node tests/payroll-data-health-contract.cjs
           php backend/tests/student_discount_math_test.php
           php backend/tests/student_discount_periods_test.php
           php backend/tests/student_discount_billing_quote_test.php
@@ -134,6 +136,7 @@ jobs:
           trap 'status=$?; if [ "$status" -ne 0 ]; then echo "PHP integration diagnostics:"; tail -100 storage/logs/serviceyar-error.log 2>/dev/null || true; fi' EXIT
           php backend/bin/migrate.php
           php backend/bin/migrate.php
+          php backend/tests/payroll_assignment_dates_schema_test.php
           php backend/bin/audit_vehicle_class_0168.php --strict
           php tests/company-manager-authorization.php
           php tests/transport-integration.php

@@ -147,12 +147,12 @@ final class OperationsService
         return ['items'=>$rows,'total'=>(int)($rows[0]['total']??0)];
     }
 
-    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null): void
+    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null): void
     {
         self::scope($uid,$aid,'services.manage');
         if($order!==null&&$order<1)throw new AuthException(422,'ترتیب توقف نامعتبر است.','VALIDATION_ERROR');
         $canSetTariff=Authorization::isSuperAdmin($uid)||in_array('students.manage',Authorization::permissions($uid),true);
-        self::transaction(function(PDO $p)use($aid,$serviceId,$studentId,$address,$order,$canSetTariff){
+        self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason){
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
             $q=$p->prepare('SELECT * FROM students WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$studentId,'a'=>$aid]);$student=$q->fetch();
@@ -163,6 +163,9 @@ final class OperationsService
             foreach($assigned as $id)if((int)$id!==$serviceId)throw new AuthException(409,'دانش‌آموز سرویس فعال دیگری دارد. ابتدا تخصیص قبلی را حذف کنید.','ALREADY_ASSIGNED');
             if(!$assigned){$q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=:s');$q->execute(['s'=>$serviceId]);if((int)$q->fetchColumn()>=(int)$service['capacity'])throw new AuthException(409,'ظرفیت سرویس تکمیل است.','CAPACITY_EXCEEDED');}
             $p->prepare('INSERT INTO service_students(service_id,student_id,pickup_address,pickup_order) VALUES(:s,:st,:p,:o) ON DUPLICATE KEY UPDATE pickup_address=VALUES(pickup_address),pickup_order=VALUES(pickup_order)')->execute(['s'=>$serviceId,'st'=>$studentId,'p'=>$address,'o'=>$order]);
+            if($effectiveFrom!==null){
+                PayrollAssignmentDates::record($p,$uid,$aid,$serviceId,$studentId,$effectiveFrom,(string)$startReason);
+            }
             // A new assignment establishes the authoritative vehicle class.
             // Official tariff is default; explicitly agreed/agency student fees
             // are preserved as opt-outs and never silently converted to taxi.
@@ -330,27 +333,27 @@ final class OperationsService
             $duplicates->execute([$aid]);
             $multiplyAssigned=array_fill_keys(array_map('intval',$duplicates->fetchAll(\PDO::FETCH_COLUMN)),true);
         }
+        $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
+        $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start':',NULL AS actual_service_start';
+        $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
             vh.id AS vehicle_id,vh.is_active AS vehicle_active,
-            vh.model AS vehicle_model,vh.plate AS vehicle_plate,vh.tariff_vehicle_class AS vehicle_class
+            vh.model AS vehicle_model,vh.plate AS vehicle_plate,vh.tariff_vehicle_class AS vehicle_class".$actualDateSelect."
             FROM services sv JOIN service_students ss ON ss.service_id=sv.id
             JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id AND st.is_active=1
             LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
-            LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id
+            LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
             WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
             ORDER BY sv.id,st.id");
         $details->execute([$aid]);$servicesMap=[];$conflicts=[];
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];
-            $driverMissing=$member['driver_id']===null||$member['driver_active']===null
-                ||(int)$member['driver_active']!==1||(string)$member['driver_status']!=='active';
-            $vehicleMissing=$member['fee_source']==='taxi'
-                &&($member['vehicle_id']===null||(int)$member['vehicle_active']!==1);
-            if($estimateRequested&&($driverMissing||$vehicleMissing)){
+            $vehicleIssue=PayrollDataHealth::vehicleIssue($member);
+            if($estimateRequested&&$vehicleIssue!==null){
                 $conflicts[]=[
                     'studentId'=>$studentId,
                     'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
@@ -359,11 +362,14 @@ final class OperationsService
                     'serviceId'=>$serviceId,'serviceName'=>(string)$member['title'],
                     'vehicleName'=>trim((string)$member['vehicle_model'].' '.(string)$member['vehicle_plate']),
                     'vehicleClass'=>$member['vehicle_class']===null?null:(int)$member['vehicle_class'],
-                    'reasonCode'=>$driverMissing?'INVALID_DRIVER_ASSIGNMENT':'INVALID_ACTIVE_VEHICLE',
-                    'reason'=>$driverMissing?'راننده فعال و تأییدشده برای این سرویس یافت نشد.':'خودروی فعال برای سرویس با نرخ رسمی مشخص نیست.',
+                    'reasonCode'=>$vehicleIssue['code'],
+                    'field'=>$vehicleIssue['field'],
+                    'reason'=>$vehicleIssue['message'],
                     'severity'=>'blocking','effectiveDate'=>$from,
                     'recordedBasis'=>$member['driver_base_monthly'],
-                    'suggestedAction'=>$driverMissing?'تخصیص راننده را در سرویس بررسی کنید.':'خودروی راننده و اعتبار کلاس خودرو را بررسی کنید.'
+                    'suggestedAction'=>$vehicleIssue['suggestedAction'],
+                    'source'=>$vehicleIssue['source'],
+                    'attribution'=>$vehicleIssue['attribution']
                 ];
                 continue;
             }
@@ -396,8 +402,13 @@ final class OperationsService
             }
             // Approval timestamp is evidence of a reassignment, not an
             // authoritative effective date for daily salary apportionment.
-            $createdInOrAfterPeriod=substr((string)$member['student_created_at'],0,10)>$from
-                || substr((string)$member['service_created_at'],0,10)>$from;
+            $actualStart=$member['actual_service_start']??null;
+            if($actualStart!==null && $actualStart!=='' &&
+                !self::validDate((string)$actualStart))
+                throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
+            $createdInOrAfterPeriod=($actualStart===null||$actualStart==='') &&
+                (substr((string)$member['student_created_at'],0,10)>$from ||
+                 substr((string)$member['service_created_at'],0,10)>$from);
             if($estimateRequested && ($changes||$createdInOrAfterPeriod)){
                 $reasonCode=$changes?'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED':'HISTORICAL_SERVICE_DAYS_UNVERIFIED';
                 $reason=$changes
@@ -448,8 +459,8 @@ final class OperationsService
                     'serviceName'=>(string)$member['title'],
                     'vehicleName'=>trim((string)$member['vehicle_model'].' '.(string)$member['vehicle_plate']),
                     'vehicleClass'=>$member['vehicle_class']===null?null:(int)$member['vehicle_class'],
-                    'reasonCode'=>$history?'INVALID_HISTORIC_DRIVER_RATE':'DRIVER_BASE_MONTHLY_REQUIRED',
-                    'reason'=>$history?'دوره تاریخی نرخ توافقی راننده دارای مبلغ نامعتبر است.':'مبنای ماهانه حقوق راننده ثبت نشده یا نامعتبر است.',
+                    'reasonCode'=>$history?'INVALID_HISTORIC_DRIVER_RATE':(($member['fee_source']??'')==='taxi'?'VEHICLE_RATE_MISSING':'DRIVER_BASE_MONTHLY_REQUIRED'),
+                    'reason'=>$history?'دوره تاریخی نرخ توافقی راننده دارای مبلغ نامعتبر است.':(($member['fee_source']??'')==='taxi'?'مبنای مستقل حق سرویس راننده از تعرفه یا تخصیص رسمی به پرونده منتقل نشده است.':'مبنای ماهانه حقوق راننده ثبت نشده یا نامعتبر است.'),
                     'severity'=>'blocking',
                     'effectiveDate'=>$from,
                     'recordedBasis'=>$member['driver_base_monthly'],
@@ -458,18 +469,28 @@ final class OperationsService
                 continue;
             }
             $base=$currentBasisValid?(int)round((float)$member['driver_base_monthly']):0;
-            $monthly=$estimateRequested && $history
-                ?VehicleClassEffectiveDates::blendedRate($from,$to,$base,$history)
+            $effectiveRateStart=$actualStart!==null&&$actualStart!==''?max($from,(string)$actualStart):$from;
+            $monthly=$estimateRequested && $history && $effectiveRateStart<=$to
+                ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$to,$base,$history)
                 :$base;
+            $undiscountedMonthly=$monthly;
+            // A proven actual start replaces the record creation timestamp.
+            // For part-month service, apportion the original monthly basis once.
+            if($estimateRequested && $actualStart!==null && $actualStart!==''){
+                if((string)$actualStart>$to)continue;
+                $activeFrom=max($from,(string)$actualStart);
+                $activeDays=(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($to))->days+1;
+                $monthly=intdiv($monthly*$activeDays+intdiv($periodDays,2),$periodDays);
+            }
             $individualDiscount=0;
             if($estimateRequested){
                 foreach($discountHistory[$studentId.':'.$serviceId.':'.(int)$member['driver_id']]??[] as $discount){
-                    $lo=max($from,(string)$discount['effective_from']);
+                    $lo=max($from,(string)$discount['effective_from'],(string)($actualStart?:$from));
                     $hi=min($to,(new \DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
                     if($lo>$hi)continue;
                     $days=(new \DateTimeImmutable($lo))->diff(new \DateTimeImmutable($hi))->days+1;
                     $allDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
-                    $fullDiscount=StudentDiscountMath::calculate(0,$monthly,(int)$discount['rate_milli_percent'],false,true)['driverDiscount'];
+                    $fullDiscount=StudentDiscountMath::calculate(0,$undiscountedMonthly,(int)$discount['rate_milli_percent'],false,true)['driverDiscount'];
                     $individualDiscount+=intdiv($fullDiscount*$days+intdiv($allDays,2),$allDays);
                 }
             }
@@ -533,6 +554,15 @@ final class OperationsService
             $r['balance']=$deductions['net_earned']-$r['paid'];
         }unset($r);
         if($conflicts){
+            // Normalize every failure into a stable UI/API validation contract.
+            foreach($conflicts as &$conflict){
+                $conflict['code']=(string)($conflict['reasonCode']??'UNKNOWN');
+                $conflict['entityId']=(int)($conflict['serviceId']??0);
+                $conflict['field']=$conflict['field']??null;
+                $conflict['blocking']=true;
+                $conflict['attribution']=$conflict['attribution']??'undetermined';
+            }
+            unset($conflict);
             $invalidDriverIds=[];
             foreach($conflicts as $conflict)$invalidDriverIds[(int)$conflict['driverId']]=true;
             $partial=[];
@@ -550,7 +580,7 @@ final class OperationsService
             throw new AuthException(409,'مبنای حقوق برخی دانش‌آموزان برای برآورد معتبر نیست؛ موارد را بررسی کنید.','DRIVER_BASE_MONTHLY_REQUIRED',[
                 'period'=>['from'=>$from,'to'=>$to],
                 'summary'=>['total'=>count($conflicts),'blocking'=>count($conflicts),'provisionalDrivers'=>count($partial)],
-                'conflicts'=>$conflicts,'provisionalDrivers'=>$partial
+                'conflicts'=>$conflicts,'groups'=>PayrollDataHealth::groups($conflicts),'provisionalDrivers'=>$partial
             ]);
         }
         return ['items'=>$rows,'from'=>$from,'to'=>$to,'calculationMode'=>$estimateRequested?'assignment_estimate':'recorded','estimatedOnly'=>$estimateRequested,'estimatedWarning'=>'برآورد بر اساس تخصیص‌های جاری و دوره‌های تاریخ‌دار نرخ خودرو است؛ سوابق کارکرد و اسناد قطعی تغییر نمی‌کنند. روزهای واقعی سرویس را پیش از تأیید کنترل کنید.'];

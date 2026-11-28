@@ -2818,7 +2818,7 @@ async function serviceMembers(id,back){
     <p id="memberQuote" role="status"></p>
     <div class="pager" id="memberPager"></div>
     <label>ترتیب توقف<input type="number" name="pickupOrder" min="1"></label>
-    <label>نشانی سوار شدن<input name="pickupAddress"></label>
+    <label>نشانی سوار شدن<input name="pickupAddress"></label>\n    <label>تاریخ واقعی شروع خدمت<input type="date" name="actualServiceStart" required></label>\n    <label>علت و مستند تعیین شروع خدمت<input type="text" name="startReason" maxlength="500" required placeholder="مثلاً شروع خدمات از تاریخ تأیید مدرسه"></label>
     <button class="primary" disabled>ثبت دانش‌آموز در سرویس</button>
    </form>`:'<p>ظرفیت این سرویس تکمیل است.</p>'}`:''}`);
   const addStudentButton=$('syServiceAddStudent');
@@ -2840,6 +2840,7 @@ async function serviceMembers(id,back){
   const form=$('assignForm');if(!form)return;
   const search=$('memberSearch'),status=$('memberSearchStatus'),pager=$('memberPager');
   const select=form.elements.studentId,submit=form.querySelector('[type=submit],.primary');
+  if(form.elements.actualServiceStart){const now=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Tehran'}).format(new Date());form.elements.actualServiceStart.value=now;}
   const quote=$('memberQuote');
   let revision=0,timer,saving=false;
   const sync=()=>{submit.disabled=saving||!select.value;};
@@ -2886,6 +2887,7 @@ async function serviceMembers(id,back){
    e.preventDefault();if(submit.disabled)return;
    const body=Object.fromEntries(new FormData(form));
    body.studentId=Number(body.studentId);body.pickupOrder=body.pickupOrder?Number(body.pickupOrder):null;
+   if(!body.actualServiceStart||!body.startReason?.trim()){notify('تاریخ واقعی و علت شروع خدمت الزامی است.',true);return;}
    saving=true;sync();
    try{
     await write('/api/v1/services/'+id+'/students',body);lookupCache={};
@@ -3543,6 +3545,77 @@ async function schoolStatementPage(token){
 async function operationPage(key,token){
  const dates=['payroll','finance-report'].includes(key),group=key==='grouping';
  $('content').innerHTML=`<section class="panel sy-operation-page"><header class="sy-operation-header"><div><span class="sy-operation-kicker">مرکز عملیات و گزارش‌ها</span><h2>${esc(titles[key])}</h2><p>فیلترهای موردنظر را انتخاب کنید و نتیجه را در همین صفحه بررسی کنید.</p></div><div class="sy-operation-actions"><button type="button" id="printOperation" ${key==='payroll'?'hidden':''} disabled aria-label="چاپ نتیجه گزارش">چاپ گزارش</button></div></header><form id="operationFilters" class="filters sy-operation-filters" aria-label="فیلترهای گزارش">${dates?'<label>از تاریخ<input name="from" type="date" required></label><label>تا تاریخ<input name="to" type="date" required></label>':''}${group?'<label>مدرسه<select name="schoolId" required id="groupSchool"></select></label><label>ظرفیت<input name="capacity" type="number" min="1" max="50" value="4"></label>':''}${key==='payroll'?'<label>روش محاسبه حقوق<select name="calculationMode" id="payrollCalculationMode"><option value="assignment_estimate">حقوق سرویس‌ها با مبنای ۳۰ روز (پیش‌فرض)</option><option value="recorded">فقط کارکرد ثبت‌شده</option></select></label>':''}${key==='distances'?'<label>فاصله مستقیم بیشتر از (کیلومتر)<input type="number" name="km" value="20" min="1" max="1000"></label>':''}<button type="submit" class="primary" id="operationSubmit">${key==='monitoring'?'به‌روزرسانی':'نمایش نتایج'}</button></form><div class="sy-operation-result-head"><h3>نتایج ${esc(titles[key])}</h3><span id="operationResultStatus" role="status" aria-live="polite">در انتظار دریافت اطلاعات</span></div><div id="operationResult" class="sy-operation-result" aria-live="polite"></div></section><div id="modal"></div>`;
+ if(key==='payroll'){
+  const header=$('content').querySelector('.sy-operation-header');
+  const tabs=document.createElement('nav');
+  tabs.className='accounting-tabs sy-payroll-health-tabs';
+  tabs.setAttribute('aria-label','بخش‌های مدیریت حقوق رانندگان');
+  tabs.innerHTML='<button type="button" id="payrollHealthTab" aria-controls="operationResult">سلامت اطلاعات و پیشگیری از مغایرت</button>'+
+                 '<button type="button" id="payrollResultsTab" aria-controls="operationResult">محاسبه حقوق</button>';
+  header?.after(tabs);
+  $('payrollResultsTab').onclick=()=>{
+    $('operationSubmit').click();
+  };
+  $('payrollHealthTab').onclick=async()=>{
+    const filters=$('operationFilters');
+    const params=new URLSearchParams(new FormData(filters));
+    const result=$('operationResult'),status=$('operationResultStatus'),button=$('payrollHealthTab');
+    button.disabled=true;
+    status.textContent='در حال اعتبارسنجی سرویس‌ها و نرخ‌های حقوق…';
+    result.innerHTML='<p role="status">در حال دریافت نتیجه کنترل پیشگیرانه…</p>';
+    try{
+      const report=await api(scoped('/api/v1/operations/payroll/health?'+params));
+      if(token!==pageToken)return;
+      const groups=report.groups||[];
+      const summary=report.summary||{};
+      const linkFor=g=>['DRIVER_VEHICLE_MISSING','DRIVER_VEHICLE_INACTIVE','VEHICLE_CLASS_MISSING','VEHICLE_CLASS_INVALID'].includes(g.reasonCode)?'drivers':
+        g.reasonCode==='HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED'?'driver-changes':
+        g.reasonCode==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'||g.reasonCode==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT'?'students':'agreements';
+      result.innerHTML='<div class="sy-payroll-health-summary" role="status"><h3>وضعیت سلامت اطلاعات حقوق</h3>'+
+       '<p>'+(report.ready?'برای این دوره مغایرت مسدودکننده یافت نشد.':'تعداد ردیف‌های دارای مغایرت: '+number(summary.blocking||0)+
+         ' | گروه‌های نیازمند رسیدگی: '+number(summary.services||0)+
+         ' | دانش‌آموزان تحت تأثیر: '+number(summary.students||0))+'</p></div>'+
+       (groups.length?'<div class="sy-payroll-health-groups">'+groups.map(g=>{
+        const dest=linkFor(g);
+        return '<section class="panel sy-payroll-health-group"><header><strong>'+esc(g.serviceName||('سرویس '+g.serviceId))+
+          ' · '+esc(g.driverName||'راننده تعیین‌نشده')+'</strong><span>'+number(g.affectedStudents)+' دانش‌آموز</span></header>'+
+          '<p><b>علت:</b> '+esc(g.reason)+'</p><p><b>اقدام:</b> '+esc(g.suggestedAction)+'</p>'+
+          '<details><summary>مشاهده دانش‌آموزان تحت تأثیر</summary><ul>'+
+          (g.students||[]).map(x=>'<li>'+esc(x.name||('شناسه '+x.id))+(g.reasonCode==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'&&can('services','manage')?'<button type="button" data-payroll-service="'+Number(g.serviceId)+'" data-payroll-student="'+Number(x.id)+'" data-payroll-student-name="'+esc(x.name||'دانش‌آموز')+'">تعیین تاریخ شروع واقعی</button>':'')+'</li>').join('')+
+          '</ul></details><a class="button" href="#'+esc(dest)+'">بررسی و اصلاح در بخش مربوط</a></section>';
+       }).join('')+'</div>':'');
+      result.querySelectorAll('[data-payroll-service][data-payroll-student]').forEach(button=>{
+        button.onclick=()=>{
+          const serviceId=Number(button.dataset.payrollService),studentId=Number(button.dataset.payrollStudent);
+          if(!Number.isInteger(serviceId)||!Number.isInteger(studentId))return;
+          dialog('اصلاح مستند تاریخ شروع خدمت',
+            '<form id="payrollActualStartForm" class="form-grid">'+
+            '<p>دانش‌آموز: '+esc(button.dataset.payrollStudentName||'')+'</p>'+
+            '<label>تاریخ واقعی شروع خدمت<input type="date" name="actualServiceStart" required></label>'+
+            '<label>علت و مستند اصلاح<textarea name="startReason" maxlength="500" required rows="3" placeholder="مثلاً تأییدیه مدرسه یا صورت‌وضعیت خدمت"></textarea></label>'+
+            '<p>این عملیات تنها تاریخ مستند تخصیص را تغییر می‌دهد. فاکتورها و فیش‌های قطعی بازنویسی نمی‌شوند.</p>'+
+            '<button class="primary" type="submit">ذخیره تاریخ و ثبت سابقه</button></form>');
+          const form=$('payrollActualStartForm');
+          form.onsubmit=async event=>{
+            event.preventDefault();
+            if(!form.reportValidity())return;
+            const payload=Object.fromEntries(new FormData(form));
+            const submit=form.querySelector('[type=submit]');
+            submit.disabled=true;
+            try{
+              await write('/api/v1/services/'+serviceId+'/students/'+studentId+'/actual-start',payload);
+              closeDialog();
+              notify('تاریخ شروع واقعی و سابقه اصلاح ثبت شد.');
+              $('payrollHealthTab')?.click();
+            }catch(error){notify(error.message,true);submit.disabled=false;}
+          };
+        };
+      });
+      status.textContent=report.ready?'کنترل پیشگیرانه موفق':'نیازمند اصلاح '+number(groups.length)+' گروه';
+    }catch(err){if(token===pageToken){status.textContent='خطای کنترل سلامت';result.innerHTML='<p class="error" role="alert">'+esc(err.message||'امکان بررسی سلامت اطلاعات وجود ندارد.')+'</p>';}}
+    finally{button.disabled=false;}
+  };
+ }
  $('printOperation').onclick=()=>window.print();if(dates){const now=new Date(),y=now.getFullYear(),m=now.getMonth();const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');$('operationFilters').elements.from.value=iso(new Date(y,m,1));$('operationFilters').elements.to.value=iso(new Date(y,m+1,0));}
  if(dates){const parts=new Intl.DateTimeFormat('en-US-u-ca-persian',{year:'numeric',month:'numeric',timeZone:'Asia/Tehran'}).formatToParts(new Date()),jy=Number(parts.find(p=>p.type==='year').value),jm=Number(parts.find(p=>p.type==='month').value),label=document.createElement('label');label.textContent='ماه شمسی';label.innerHTML+='<select id="jalaliMonth">'+['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'].map((name,i)=>'<option value="'+(i+1)+'" '+(jm===i+1?'selected':'')+'>'+name+'</option>').join('')+'</select>';const yearLabel=document.createElement('label');yearLabel.textContent='سال شمسی';yearLabel.innerHTML+='<input id="jalaliYear" type="number" min="1300" max="1500" value="'+jy+'">';$('operationFilters').prepend(label,yearLabel);const apply=()=>{const range=persianMonthRange(Number($('jalaliYear').value),Number($('jalaliMonth').value));if(range){$('operationFilters').elements.from.value=range.from;$('operationFilters').elements.to.value=range.to;}};$('jalaliYear').onchange=apply;$('jalaliMonth').onchange=apply;apply();}if(group){const schools=await lookup('schools');if(token!==pageToken)return;$('groupSchool').innerHTML=schools.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');}
  let request=0,activeController=null,activeQueryKey=null;const load=async()=>{const query=new URLSearchParams(new FormData($('operationFilters'))),path=key==='monitoring'?'/api/v1/monitoring/activity':'/api/v1/operations/'+({'finance-report':'ledger','school-report':'schools'}[key]||key);const queryKey=path+'?'+query.toString()+'&agencyId='+String(currentAgency?.id||'');if(activeController&&!activeController.signal.aborted&&activeQueryKey===queryKey)return;if(activeController)activeController.abort();const controller=new AbortController();activeController=controller;activeQueryKey=queryKey;const current=++request,result=$('operationResult'),status=$('operationResultStatus'),submit=$('operationSubmit'),print=$('printOperation');submit.disabled=true;print.disabled=true;status.textContent='در حال دریافت اطلاعات…';result.setAttribute('aria-busy','true');result.innerHTML='<div class="sy-operation-loading" role="status"><span class="sy-operation-spinner" aria-hidden="true"></span>در حال دریافت و آماده‌سازی گزارش…</div>';
