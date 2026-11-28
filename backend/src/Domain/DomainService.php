@@ -639,6 +639,14 @@ final class DomainService {
    self::attachServicePayable($row);
   }
   if($resource==='students'){
+   // Return real service membership separately from the stored status label.
+   $membership=Connection::get()->prepare("SELECT sv.id,sv.title,sv.status,sv.is_active
+     FROM service_students ss JOIN services sv ON sv.id=ss.service_id
+     WHERE ss.student_id=? AND sv.agency_id=? ORDER BY sv.id");
+   $membership->execute([$id,$aid]);
+   $row['service_memberships']=$membership->fetchAll(\PDO::FETCH_ASSOC);
+   $row['has_active_assignment']=count(array_filter($row['service_memberships'],
+     static fn($sv)=>(int)$sv['is_active']===1&&$sv['status']!=='cancelled'))>0;
    $annual=Connection::get()->prepare("SELECT ".self::studentAnnualMonthsSql()." AS annual_months, ".self::studentAnnualFeeSql()." AS annual_fee, ".self::studentInvoiceTotalSql()." AS invoice_total, ".self::studentPaidTotalSql()." AS paid_total FROM students WHERE students.id=:id AND students.agency_id=:a");
    $annual->execute(['id'=>$id,'a'=>$aid]);$row=array_merge($row,$annual->fetch()?:[]);
    self::attachStudentBalance($row);
