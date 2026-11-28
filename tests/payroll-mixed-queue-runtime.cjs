@@ -28,7 +28,7 @@ const app={
  write:async(route,body)=>{
   calls.push({route,body:JSON.parse(JSON.stringify(body))});
   if(route.endsWith('/mixed-preview'))return {batchPreviewVersion:'m'.repeat(64),items:body.items,
-   health:{summary:{blocking:0}},financialImpactVerified:true,driverEstimates:[{driverName:'Driver',grossRials:1900000}]};
+   health:{summary:{blocking:1}},financialImpactVerified:true,driverEstimates:[{driverName:'Driver',verified:true,grossRials:1900000,netRials:1750000,before:{verified:false}}]};
   if(route.endsWith('/mixed-apply')){
    if(failApply){failApply=false;throw new Error('Stale evidence');}
    return {updated:true};
@@ -58,6 +58,7 @@ const click=async id=>{assert.ok(nodes.get(id),id+' missing');await nodes.get(id
  await click('syQueueReview');
  assert.ok(activeHtml.includes('2026-11-25')&&activeHtml.includes('1000000'));
  await click('syMixedNext');
+ assert.ok(activeHtml.includes('1900000')&&activeHtml.includes('1750000')&&activeHtml.includes('مبلغ قبل از اصلاح')&&activeHtml.includes('هنوز مغایرت وجود دارد'));
  assert.ok(nodes.get('syMixedConfirm'));
  await click('syMixedNext');
  assert.equal(calls.filter(c=>c.route.endsWith('mixed-apply')).length,0,'Confirmation must be explicit');

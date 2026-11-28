@@ -47,6 +47,25 @@ final class PayrollDataHealth
             'source'=>'record_validation','attribution'=>'undetermined'];
     }
 
+    /** A historical conflict can affect both current and former drivers. */
+    public static function affectedDriverIds(array $conflict,array $changes=[]):array
+    {
+        $ids=[(int)($conflict['driverId']??0)];
+        foreach($changes as $change){
+            $ids[]=(int)($change['old_driver_id']??0);
+            $ids[]=(int)($change['new_driver_id']??0);
+        }
+        $ids=array_values(array_unique(array_filter($ids,static fn(int $id):bool=>$id>0)));
+        sort($ids,SORT_NUMERIC);
+        return $ids;
+    }
+
+    public static function affectsDriver(array $conflict,int $driverId):bool
+    {
+        return (int)($conflict['driverId']??0)===$driverId ||
+            in_array($driverId,$conflict['affectedDriverIds']??[],true);
+    }
+
     public static function groups(array $conflicts): array
     {
         $groups=[];
