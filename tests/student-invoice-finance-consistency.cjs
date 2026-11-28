@@ -18,4 +18,11 @@ assert.match(domain,/\$row\['effective_amount'\]=\(int\)\$row\['amount'\]\+\$del
 assert.match(service,/ServiceFinancialBasis::grossOfService\(\$pdo,\$agencyId,\(int\)\$service\['id'\]\)/);
 assert.match(service,/ServiceFinancialBasis::netOfGross\(\$gross,\$agencyId\)/);
 assert.doesNotMatch(service,/\$monthly=\(float\)array_sum\(array_column\(\$services,'monthly_fee'\)\)/);
+const ui=read('frontend/assets/operations.js');
+assert.match(ui,/const net=driverFeeBreakdown\(officialDriver,rates\)\.net/);
+assert.match(ui,/const breakdown=driverFeeBreakdown\(driverBaseTotal,driverRates\)/);
+assert.doesNotMatch(ui,/const breakdown=driverFeeBreakdown\(total,driverRates\)/);
+assert.match(ui,/کسورات از مبنای حقوق راننده/);
+assert.match(ui,/number\(i\.studentDiscountAmount\|\|0\)/);
+assert.match(ui,/\['تخفیف دانش‌آموز',number\(r\.student_discount_amount\?\?0\)\]/);
 console.log('Student invoice effective amounts and driver entitlement use canonical bases');
