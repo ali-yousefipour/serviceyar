@@ -897,6 +897,32 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    $data['tariff_vehicle_class']=(int)$class;
   }
   if($resource==='services')$data['fee_source']=ServicePricing::source($merged['fee_source']??'taxi');
+  // Prevent new invalid active assignments; retain unrelated edits to legacy
+  // records and never silently substitute the student's old tariff class.
+  if($resource==='services'&&(!$id||array_intersect(
+      ['driver_id','fee_source','status','is_active'],array_keys($data)))){
+   $status=(string)($data['status']??$merged['status']??'draft');
+   $active=(int)($data['is_active']??$merged['is_active']??1);
+   if($status==='active'&&$active===1){
+    $driverId=(int)($data['driver_id']??$merged['driver_id']??0);
+    $check=$pdo->prepare("SELECT d.id AS driver_id,d.is_active AS driver_active,
+       d.status AS driver_status,v.id AS vehicle_id,v.is_active AS vehicle_active,
+       v.tariff_vehicle_class AS vehicle_class
+       FROM drivers d LEFT JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id
+       WHERE d.id=? AND d.agency_id=?");
+    $check->execute([$driverId,$aid]);
+    $record=$check->fetch(\PDO::FETCH_ASSOC)?:[
+       'driver_id'=>null,'driver_active'=>null,'driver_status'=>null,
+       'vehicle_id'=>null,'vehicle_active'=>null,'vehicle_class'=>null];
+    $record['fee_source']=(string)$data['fee_source'];
+    $problem=PayrollDataHealth::vehicleIssue($record);
+    if($problem){
+     throw new AuthException(422,$problem['message'],$problem['code'],[
+       'field'=>$problem['field'],'entityId'=>$id??0,
+       'suggestedAction'=>$problem['suggestedAction'],'blocking'=>true]);
+    }
+   }
+  }
   if($resource==='payments'&&($data['method']??'')==='bale')throw new AuthException(422,'پرداخت بله فقط پس از استعلام سرویس ثبت می‌شود.','WORKFLOW_REQUIRED');
   if($resource==='services'&&($data['status']??'')==='cancelled')$data['is_active']=0;
   if($resource==='services'&&($data['is_active']??null)==1&&($existing['status']??'')==='cancelled'&&!isset($data['status']))$data['status']='draft';
