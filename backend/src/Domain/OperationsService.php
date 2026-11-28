@@ -326,6 +326,29 @@ final class OperationsService
         return ['verified'=>false,'blockingReasonCodes'=>['PAYROLL_ESTIMATE_UNAVAILABLE'],'targetBlockingReasonCodes'=>[]];
     }
 
+    public static function previewHistoricalAssignment(int $uid,int $aid,string $from,string $to,array $evidence):array
+    {
+        $key=(int)$evidence['service_id'].':'.(int)$evidence['student_id'];
+        $estimate=self::calculatePayroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'],
+            ['driverId'=>(int)$evidence['current_driver_id'],'starts'=>[],'assignments'=>[$key=>$evidence]]);
+        $matched=isset($estimate['previewMatched']['assignment:'.$key]);
+        $driverIds=array_values(array_unique(array_merge([(int)$evidence['current_driver_id']],
+            array_filter(array_map('intval',array_column($evidence['segments'],'driverId'))))));
+        $blocking=[];
+        foreach($estimate['conflicts'] as $c)
+            if((int)$c['serviceId']===(int)$evidence['service_id']||in_array((int)$c['driverId'],$driverIds,true))
+                $blocking[]=$c['reasonCode'];
+        if(!$matched)$blocking[]='STALE_PAYROLL_REMEDIATION';
+        $drivers=[];
+        if(!$blocking)foreach($estimate['items'] as $row){
+            if(!in_array((int)$row['id'],$driverIds,true)||!$row['estimate_requires_confirmation'])continue;
+            $drivers[]=['driverId'=>(int)$row['id'],'driverName'=>trim((string)$row['first_name'].' '.(string)$row['last_name']),
+                'grossRials'=>$row['gross_earned'],'deductionsRials'=>$row['total_deductions'],'netRials'=>$row['net_earned'],
+                'paidRials'=>$row['paid'],'balanceRials'=>$row['balance']];
+        }
+        return ['matched'=>$matched,'verified'=>$matched&&!$blocking,'drivers'=>$drivers,'blockingReasonCodes'=>array_values(array_unique($blocking))];
+    }
+
     private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null): array
     {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
@@ -333,7 +356,13 @@ final class OperationsService
         if(!in_array(($filter['calculationMode']??'recorded'),['recorded','assignment_estimate'],true))throw new AuthException(422,'روش محاسبه حقوق نامعتبر است.','VALIDATION_ERROR');
         $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
         if($estimateRequested&&($periodDays<28||$periodDays>31))throw new AuthException(422,'برآورد ماهانه فقط برای بازه کامل ۲۸ تا ۳۱ روزه مجاز است.','INVALID_ESTIMATE_PERIOD');
-        $q=$p->prepare('SELECT d.id,d.first_name,d.last_name,d.mobile,d.iban,d.bank_account,
+        $assignmentEvidence=$estimateRequested?PayrollHistoricalAssignments::load($p,$aid,$from,$to):[];
+        foreach($startPreview['assignments']??[] as $key=>$evidence)$assignmentEvidence[$key]=$evidence;
+        $extraDriverIds=[];
+        foreach($assignmentEvidence as $evidence)foreach($evidence['segments']??[] as $s)
+            if((int)($s['driverId']??0)>0)$extraDriverIds[(int)$s['driverId']]=true;
+        $extraDriverSql=$extraDriverIds?' OR d.id IN ('.implode(',',array_keys($extraDriverIds)).')':'';
+        $q=$p->prepare('SELECT d.id,d.first_name,d.last_name,d.mobile,d.iban,d.bank_account,d.is_active AS driver_current_active,
           (SELECT COALESCE(SUM(w.amount),0) FROM driver_work w WHERE w.driver_id=d.id AND w.agency_id=d.agency_id AND w.work_date BETWEEN :wf AND :wt AND w.status<>\'cancelled\') earned,
           (SELECT COUNT(*) FROM driver_work w WHERE w.driver_id=d.id AND w.agency_id=d.agency_id AND w.work_date BETWEEN :cf AND :ct AND w.status<>\'cancelled\') recorded_work_count,
           (SELECT COALESCE(SUM(dp.amount),0) FROM driver_payments dp WHERE dp.driver_id=d.id AND dp.agency_id=d.agency_id AND dp.payment_date BETWEEN :pf AND :pt) paid,
@@ -349,8 +378,9 @@ final class OperationsService
              JOIN service_students ss ON ss.service_id=s.id
              JOIN students st ON st.id=ss.student_id AND st.agency_id=s.agency_id
              WHERE s.driver_id=d.id AND s.agency_id=d.agency_id AND s.is_active=1 AND s.status=\'active\' AND st.is_active=1) assigned_student_count
-          FROM drivers d WHERE d.agency_id=:a AND d.is_active=1 ORDER BY d.last_name,d.first_name');
+          FROM drivers d WHERE d.agency_id=:a AND (d.is_active=1'.$extraDriverSql.') ORDER BY d.last_name,d.first_name');
         $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to]);$rows=$q->fetchAll();
+        $knownDrivers=array_fill_keys(array_map('intval',array_column($rows,'id')),true);
         // Use date-scoped signed vehicle-class rates in assignment estimates
         // only. Recorded driver_work and approved payroll remain immutable.
         $rateHistory=[];$ratePreviewMatched=[];
@@ -396,7 +426,7 @@ final class OperationsService
         // historical month across a driver change without a signed day split.
         $driverChangesByService=[];
         if($estimateRequested){
-            $changed=$p->prepare("SELECT dc.service_id,dc.reviewed_at,dc.old_driver_id,dc.new_driver_id
+            $changed=$p->prepare("SELECT dc.id,dc.service_id,dc.reviewed_at,dc.old_driver_id,dc.new_driver_id
                 FROM driver_changes dc
                 JOIN services sv ON sv.id=dc.service_id AND sv.agency_id=dc.agency_id
                 WHERE dc.agency_id=? AND dc.status='approved'
@@ -461,7 +491,8 @@ final class OperationsService
                 continue;
             }
             if($member['driver_id']===null)continue;
-            if(!isset($servicesMap[$serviceId]))$servicesMap[$serviceId]=[
+            $currentDriver=(int)$member['driver_id'];$serviceKey=$serviceId.':'.$currentDriver;
+            if(!isset($servicesMap[$serviceKey]))$servicesMap[$serviceKey]=[
                 'service_id'=>$serviceId,'driver_id'=>$member['driver_id'],
                 'title'=>$member['title'],'code'=>$member['code'],
                 'fee_source'=>$member['fee_source'],'student_count'=>0,'monthly_gross'=>0];
@@ -498,6 +529,38 @@ final class OperationsService
             if($actualStart!==null && $actualStart!=='' &&
                 !self::validDate((string)$actualStart))
                 throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
+            // An exact-period documentary split may supersede ambiguous historic
+            // assignment only. Current records and signed source rates are untouched.
+            $evidence=$assignmentEvidence[$previewKey]??null;
+            $segments=null;
+            if($estimateRequested&&$changes&&$evidence&&(int)$evidence['current_driver_id']===$currentDriver&&
+                hash_equals(PayrollHistoricalAssignments::sourceHash($currentDriver,$actualStart,$changes),(string)$evidence['source_hash'])){
+                $allowed=array_values(array_filter(PayrollHistoricalAssignments::allowedDriverIds($currentDriver,$changes),
+                    static fn($id)=>isset($knownDrivers[$id])));
+                try{$segments=PayrollHistoricalAssignments::normalize($from,$to,$actualStart,$allowed,$evidence['segments']);}
+                catch(AuthException $e){if($e->status!==422)throw $e;}
+            }
+            if($segments!==null){
+                $discounts=[];
+                foreach($segments as $segment){
+                    $did=$segment['driverId'];
+                    if($did)$discounts[$did]=$discountHistory[$studentId.':'.$serviceId.':'.$did]??[];
+                }
+                $amounts=PayrollHistoricalAssignments::amounts($segments,$periodDays,$discounts);
+                if(!isset($amounts[$currentDriver]))$amounts[$currentDriver]=['amount'=>0,'discount'=>0,'days'=>0];
+                foreach($amounts as $did=>$amount){
+                    $key=$serviceId.':'.$did;
+                    if(!isset($servicesMap[$key]))$servicesMap[$key]=[
+                        'service_id'=>$serviceId,'driver_id'=>$did,'title'=>$member['title'],'code'=>$member['code'],
+                        'fee_source'=>$member['fee_source'],'student_count'=>0,'monthly_gross'=>0];
+                    $servicesMap[$key]['student_count']++;
+                    $servicesMap[$key]['monthly_gross']+=$amount['amount'];
+                    $servicesMap[$key]['student_discount_irr']=($servicesMap[$key]['student_discount_irr']??0)+$amount['discount'];
+                    $servicesMap[$key]['historical_assignment']=true;
+                }
+                if(isset($startPreview['assignments'][$previewKey]))$previewMatched['assignment:'.$previewKey]=true;
+                continue;
+            }
             $createdInOrAfterPeriod=($actualStart===null||$actualStart==='') &&
                 (substr((string)$member['student_created_at'],0,10)>$from ||
                  substr((string)$member['service_created_at'],0,10)>$from);
@@ -587,9 +650,9 @@ final class OperationsService
                 }
             }
             if($individualDiscount>$monthly)throw new AuthException(409,'تخفیف راننده از مبنای سرویس بیشتر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
-            $servicesMap[$serviceId]['student_count']++;
-            $servicesMap[$serviceId]['monthly_gross']+=$monthly-$individualDiscount;
-            $servicesMap[$serviceId]['student_discount_irr']=($servicesMap[$serviceId]['student_discount_irr']??0)+$individualDiscount;
+            $servicesMap[$serviceKey]['student_count']++;
+            $servicesMap[$serviceKey]['monthly_gross']+=$monthly-$individualDiscount;
+            $servicesMap[$serviceKey]['student_discount_irr']=($servicesMap[$serviceKey]['student_discount_irr']??0)+$individualDiscount;
         }
         $byDriver=[];
         foreach($servicesMap as $service)
@@ -602,18 +665,21 @@ final class OperationsService
             if(!ctype_digit((string)$serviceId)||!is_numeric($days)||floor((float)$days)!==(float)$days||(int)$days<0||(int)$days>30)
                 throw new AuthException(422,'روزهای کارکرد هر سرویس باید عدد صحیح بین صفر تا ۳۰ باشد.','INVALID_SERVICE_DAYS');
         }
+        $rows=array_values(array_filter($rows,static fn($row)=>(int)$row['driver_current_active']===1||!empty($byDriver[(int)$row['id']])));
         foreach($rows as &$r){
             $serviceRows=[];$monthlyGross=0;$proratedGross=0;
             foreach($byDriver[(int)$r['id']]??[] as $service){
                 $serviceId=(int)$service['service_id'];
                 $days=array_key_exists($serviceId,$overrides)?(int)$overrides[$serviceId]:30;
+                if(!empty($service['historical_assignment'])&&$days!==30)
+                    throw new AuthException(422,'روزهای تخصیص تاریخی مستند هستند و نباید دوباره تعدیل شوند.','HISTORICAL_ASSIGNMENT_DAYS_LOCKED');
                 $amount=(int)round((float)$service['monthly_gross']);
                 $prorated=ServiceFinancialBasis::prorate($amount,$days);
                 $monthlyGross+=$amount;$proratedGross+=$prorated;
                 $serviceRows[]=['serviceId'=>$serviceId,'title'=>$service['title'],
                   'code'=>$service['code'],'studentCount'=>(int)$service['student_count'],
                   'feeSource'=>$service['fee_source'],'monthlyGross'=>$amount,
-                  'days'=>$days,'earnedGross'=>$prorated,
+                  'days'=>$days,'earnedGross'=>$prorated,'historicalAssignment'=>!empty($service['historical_assignment']),
                   'studentDiscountIrr'=>ServiceFinancialBasis::prorate((int)($service['student_discount_irr']??0),$days)];
             }
             $r['service_details']=$serviceRows;

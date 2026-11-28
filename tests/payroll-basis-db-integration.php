@@ -307,7 +307,37 @@ try{
     $p->prepare("INSERT INTO driver_changes
         (agency_id,service_id,old_driver_id,new_driver_id,status,reviewed_by,reviewed_at,created_at)
         VALUES(?,?,?,?,'approved',?,'2026-12-05 12:00:00','2026-12-04 12:00:00')")
-        ->execute([$agency,$service['id'],$driver,$driver+100000,$user]);
+        ->execute([$agency,$service['id'],$alternate,$driver,$user]);
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED',$student);
+    $historyRequest=['serviceId'=>(int)$service['id'],'driverId'=>$driver,'studentId'=>$student,
+        'reasonCode'=>'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED','from'=>$from,'to'=>$to,
+        'startReason'=>'Documented actual driver periods','segments'=>[
+            ['from'=>'2026-11-22','to'=>'2026-11-24','driverId'=>0,'monthlyIrr'=>0],
+            ['from'=>'2026-11-25','to'=>'2026-12-06','driverId'=>$alternate,'monthlyIrr'=>1000000],
+            ['from'=>'2026-12-07','to'=>'2026-12-21','driverId'=>$driver,'monthlyIrr'=>2000000]]];
+    $historyPreview=\ServiceYar\Domain\PayrollHistoricalAssignments::preview($user,$agency,$historyRequest);
+    requireInvariant($historyPreview['financialImpactVerified'],'Historical split preview must use actual engine');
+    $estimated=array_column($historyPreview['driverEstimates'],'grossRials','driverId');
+    requireInvariant((int)($estimated[$alternate]??0)===400000&&(int)($estimated[$driver]??0)===1000000,
+        'Historical allocation must apportion each driver by exact documented days');
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED',$student);
+    $historyApply=$historyRequest+['confirmed'=>true,'previewVersion'=>$historyPreview['previewVersion']];
+    $rejectHistory=static function(array $request,string $code)use($user,$agency):void{
+        try{\ServiceYar\Domain\PayrollHistoricalAssignments::apply($user,$agency,$request);throw new RuntimeException('Unexpected history application');}
+        catch(AuthException $e){requireInvariant($e->status===409&&$e->codeName===$code,'Wrong historical assignment receipt rejection: '.$e->codeName);}
+    };
+    $rejectHistory(array_replace($historyApply,['startReason'=>'Changed evidence']),'STALE_PAYROLL_REMEDIATION');
+    $historyResult=\ServiceYar\Domain\PayrollHistoricalAssignments::apply($user,$agency,$historyApply);
+    requireInvariant($historyResult['updated'],'Historical assignment correction did not apply');
+    $split=OperationsService::payroll($user,$agency,$filter);
+    $gross=array_column($split['items'],'gross_earned','id');
+    requireInvariant((int)$gross[$alternate]===400000&&(int)$gross[$driver]===1000000,'Historical split must match the preview');
+    $rejectHistory($historyApply,'EXPIRED_PAYROLL_REMEDIATION');
+    // A new approved change invalidates the source snapshot rather than silently
+    // applying previously documented allocation to different driver history.
+    $p->prepare("INSERT INTO driver_changes(agency_id,service_id,old_driver_id,new_driver_id,status,reviewed_by,reviewed_at,created_at)
+        VALUES(?,?,?,?,'approved',?,'2026-12-20 12:00:00','2026-12-19 12:00:00')")
+        ->execute([$agency,$service['id'],$driver,$alternate,$user]);
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED',$student);
     // Recorded-work figures are independent of optional estimate history.
     $recorded=OperationsService::payroll($user,$agency,['from'=>$from,'to'=>$to,'calculationMode'=>'recorded']);
