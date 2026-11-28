@@ -813,6 +813,18 @@ try {
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollDiscrepancyWizard::plan(
    (int)$s['id'],$aid,Request::json())]);
  }
+ if($method==='POST'&&$path==='/api/v1/finance/dependency-preview'){
+  $auth->requireCsrf($s);
+  $body=Request::json();
+  $resource=$body['resource']??'';
+  $entityId=filter_var($body['entityId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $proposed=$body['proposed']??null;
+  if(!is_string($resource)||!$entityId||!is_array($proposed))
+   throw new AuthException(422,'پارامترهای بررسی اثر مالی نامعتبر هستند.','INVALID_FINANCIAL_DEPENDENCY_REQUEST');
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\FinancialDependencyReview::preview(
+   (int)$s['id'],$aid,$resource,(int)$entityId,$proposed)]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/payroll/health'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollHealthCheck::report($s['id'],$aid,$_GET)]);}
  if($method==='GET'&&$path==='/api/v1/operations/payroll')Response::json(['ok'=>true,'data'=>OperationsService::payroll($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/ledger')Response::json(['ok'=>true,'data'=>OperationsService::ledgerReport($s['id'],$aid,$_GET)]);
