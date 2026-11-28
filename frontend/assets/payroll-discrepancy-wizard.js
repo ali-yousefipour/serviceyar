@@ -39,6 +39,12 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       startReason:startReason.trim(),rates:historicDraft});
     const options=()=>detail?.students||[];
     const canEditRate=()=>['VEHICLE_RATE_MISSING','DRIVER_BASE_MONTHLY_REQUIRED'].includes(group().reasonCode);
+    const basisQuote=()=>detail?.basisQuotes?.[selectedStudent]||null;
+    const isBasisRepair=()=>canEditRate()&&basisQuote()?.available===true&&app.canRepairBasis?.();
+    let basisPlan=null,basisDraft='';
+    const basisPayload=()=>({serviceId:Number(group().serviceId),driverId:Number(group().driverId),
+      reasonCode:group().reasonCode,from:period.from,to:period.to,studentId:selectedStudent,
+      startReason:startReason.trim(),monthlyIrr:basisDraft});
     const correctionTarget=()=>{
       const c=group().reasonCode;
       if(c==='INVALID_DRIVER_ASSIGNMENT'){
@@ -59,6 +65,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const instructions=()=>{
       if(group().reasonCode==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT')return 'فهرست اعضای همین سرویس را بررسی کنید. فقط تخصیص اضافیِ مستند را از گردش رسمی مدیریت اعضا حذف کنید؛ پرونده دانش‌آموز حذف نمی‌شود.';
       if(group().reasonCode==='INVALID_DRIVER_ASSIGNMENT')return 'پرونده راننده یا تخصیص همین سرویس را بررسی کنید. تغییر راننده دارای سابقه باید از مسیر تأیید تغییر راننده انجام شود.';
+      if(isBasisRepair())return 'فقط مبنای مستقل حقوق راننده را با نرخ‌نامه معتبر یا مستند توافق اصلاح کنید؛ شهریه والدین و اسناد صادرشده تغییر نمی‌کنند.';
       if(isHistoricAssignment())return 'تمام روزهای دوره را بر اساس اسناد واقعی، با راننده و نرخ ماهانه مستند یا عدم ارائه خدمت تعیین کنید. تاریخ تأیید تغییر راننده به‌تنهایی تاریخ واقعی خدمت نیست. فقط برآورد همین دوره اصلاح می‌شود.';
       if(isHistoricRate())return 'مبالغ قبل و بعد هر دوره نرخ را مطابق اسناد معتبر حقوق راننده اصلاح کنید. تاریخچه اصلی و اسناد قطعی حفظ می‌شوند؛ نرخ حدسی وارد نکنید.';
       switch(action()){
@@ -128,9 +135,19 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           if(canEditRate()&&options().length){
             body+='<label>دانش‌آموز مورد اصلاح<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>';
           }
+          if(isBasisRepair()){
+            const quote=basisQuote();
+            const suggested=quote.suggestedMonthlyIrr;
+            body+='<p>شهریه ماهانه والدین (بدون تغییر): '+safe(app.number(quote.parentMonthlyIrr))+' ریال</p>'+
+              '<label>مبنای ماهانه حقوق راننده (ریال)<input id="syBasisAmount" inputmode="numeric" value="'+safe(suggested??basisDraft)+'" '+(suggested!==null?'readonly':'')+'></label>'+
+              '<p>'+(suggested!==null?'مبلغ از موتور نرخ‌نامه معتبر دریافت شده است.':'مبلغ را فقط مطابق توافق مستند حقوق راننده وارد کنید.')+'</p>'+
+              '<label>علت و مستند اصلاح<textarea id="syRemediationReason" rows="3" maxlength="500">'+safe(startReason)+'</textarea></label>';
+          }else{
+          if(canEditRate()&&basisQuote()?.message)body+='<p class="sy-remediation-warning">'+safe(basisQuote().message)+'</p>';
           body+=embeddedCorrection()
             ?'<p>فرم اصلی رکورد انتخاب‌شده بدون خروج از صفحه حقوق باز می‌شود. تغییر نرخ یا کلاس فقط پس از کنترل و تأییدهای تخصصی ثبت خواهد شد.</p>'
             :'<p>این مورد از طریق گردش تخصصی و با مجوز لازم در بخش مربوط قابل پیگیری است.</p>';
+          }
         }
       }
       if(step===3){
@@ -151,6 +168,10 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             ['مانده',v.driverPeriodEstimate.balanceRials]
           ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(app.number(b))+'</strong></div>').join('')+'</div>':'')+
           '<p class="sy-remediation-warning">'+safe(v?.reason||'برآورد مالی در دسترس نیست.')+'</p>';
+        else if(isBasisRepair()){
+          body+='<p>مبنای جدید: '+safe(app.number(basisPlan?.newMonthlyIrr))+' ریال · شهریه والدین بدون تغییر: '+safe(app.number(basisPlan?.parentMonthlyIrr))+' ریال</p>'+
+            '<p>مستند: '+safe(startReason)+'</p>'+financialMarkup(basisPlan?.driverPeriodEstimate);
+        }
         else if(isHistoricAssignment()){
           body+=(assignmentPlan?.segments||[]).map(s=>'<p>'+safe(displayDate(s.from))+' تا '+safe(displayDate(s.to))+' · '+safe(s.driverId?(detail?.assignmentHistory?.drivers||[]).filter(d=>Number(d.id)===Number(s.driverId)).map(d=>[d.first_name,d.last_name].join(' '))[0]||s.driverId:'عدم خدمت')+' · '+safe(app.number(s.monthlyIrr))+' ریال ماهانه</p>').join('')+
             '<p>مستند: '+safe(startReason)+'</p>'+
@@ -174,7 +195,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         '<div class="sy-remediation-body">'+body+'</div><p id="syRemediationError" role="alert" hidden></p>'+
         '<footer class="sy-remediation-footer"><button type="button" id="syRemediationExit">بستن</button>'+
         '<button type="button" id="syRemediationBack" '+(step===0?'disabled':'')+'>قبلی</button>'+
-        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isDateAction()||isHistoricRate()||isHistoricAssignment())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
+        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
       document.getElementById('syRemediationExit').onclick=()=>{closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
       document.getElementById('syRemediationBack').onclick=()=>{if(busy)return;capture();if(step>0){step--;render();}};
       const cards=document.getElementById('syRemediationCards');
@@ -195,7 +216,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         };
         buttons.forEach(btn=>btn.onclick=()=>{
           if(busy)return;
-          index=Number(btn.dataset.issueIndex);batchIds=[];batchPreviews=[];historicDraft=[];historicPlan=null;assignmentDraft=[];assignmentPlan=null;detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
+          index=Number(btn.dataset.issueIndex);batchIds=[];batchPreviews=[];historicDraft=[];historicPlan=null;assignmentDraft=[];assignmentPlan=null;basisDraft='';basisPlan=null;detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
           buttons.forEach(el=>el.setAttribute('aria-pressed',String(el===btn)));
           next();
         });
@@ -213,6 +234,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         selectedStudent=Number(e.target.value);
         if(isHistoricRate()){historicDraft=[];historicPlan=null;render();}
         if(isHistoricAssignment()){assignmentDraft=[];assignmentPlan=null;render();}
+        if(canEditRate()){basisDraft='';basisPlan=null;render();}
       };
       const addAssignment=document.getElementById('syAddAssignment');
       if(addAssignment){
@@ -226,6 +248,10 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       document.getElementById('syRemediationNext').onclick=next;
     }
     function capture(){
+      if(step===2&&isBasisRepair()){
+        basisDraft=String(readValue('syBasisAmount')??'').trim().replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٬,]/g,'');
+        startReason=readValue('syRemediationReason')||'';
+      }
       if(step===2&&isHistoricAssignment()){
         const digits=value=>String(value??'').trim().replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٬,]/g,'');
         assignmentDraft=assignmentDraft.map((_,i)=>({from:document.querySelector('[data-assignment-from="'+i+'"]')?.value||'',
@@ -298,6 +324,11 @@ window.ServiceYarPayrollRemediationWizard=(function(){
               batchPreviews=batchPlan.items;preview=null;
             }else preview=await readPlan({studentId:selectedStudent,actualServiceStart});
             if(preview?.resolved){await advanceResolved();return;}
+          }else if(isBasisRepair()){
+            if(!/^\d{1,12}$/.test(basisDraft)||!startReason.trim())throw new Error('مبلغ و مستند اصلاح مبنا را تکمیل کنید.');
+            basisPlan=await app.write('/api/v1/operations/payroll/remediation/basis-preview',basisPayload());
+            if(!current())return;
+            if(!basisPlan?.previewVersion)throw new Error('پیش‌نمایش مبنا معتبر نیست.');
           }else if(isHistoricAssignment()){
             if(!startReason.trim()||!assignmentDraft.length||assignmentDraft.some(s=>!validDate(s.from)||!validDate(s.to)||!/^\d+$/.test(s.driverId)||!/^\d{1,12}$/.test(s.monthlyIrr)))
               throw new Error('تمام بازه‌ها، راننده، مبلغ و مستند را تکمیل کنید.');
@@ -317,6 +348,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         if(step===4){
           if(!document.getElementById('syRemediationConfirm')?.checked)
             throw new Error('برای ثبت، تأیید آگاهانه ضروری است.');
+          if(isBasisRepair()){
+            if(!basisPlan?.previewVersion)throw new Error('پیش‌نمایش مبنا را دوباره دریافت کنید.');
+            await app.write('/api/v1/operations/payroll/remediation/basis-apply',{...basisPayload(),confirmed:true,previewVersion:basisPlan.previewVersion});
+            if(!current())return;
+            app.notify('مبنای حقوق راننده اصلاح شد؛ اسناد صادرشده بدون تغییر باقی ماندند.');
+            await advanceResolved();return;
+          }
           if(isHistoricAssignment()){
             if(!assignmentPlan?.previewVersion)throw new Error('پیش‌نمایش تخصیص را دوباره دریافت کنید.');
             await app.write('/api/v1/operations/payroll/remediation/historical-assignment-apply',
@@ -379,7 +417,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         }
         if(!current())return;
         step++;render();
-      }catch(err){if(current()){if(step===4&&(isDateAction()||isHistoricRate()||isHistoricAssignment())){step=2;preview=null;historicPlan=null;assignmentPlan=null;batchPreviews=[];render();}error(err);}}
+      }catch(err){if(current()){if(step===4&&(isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())){step=2;preview=null;historicPlan=null;assignmentPlan=null;basisPlan=null;batchPreviews=[];render();}error(err);}}
       finally {busy=false;const live=document.getElementById('syRemediationNext');if(live)live.disabled=false;}
     }
     render();

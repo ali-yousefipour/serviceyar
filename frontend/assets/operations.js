@@ -3643,6 +3643,7 @@ async function operationPage(key,token){
    write,dialog,closeDialog,notify,esc,number,
    toSolar:x=>ServiceYarDates.toSolar(x),
    recheck:()=>$('payrollHealthTab')?.click(),
+   canRepairBasis:()=>can('finance','manage')&&can('services','manage')&&can('students','manage'),
    canEditCorrection:resource=>can('finance','manage')&&
     (resource==='service-members'?can('services','manage')&&can('students'):
       ['drivers','vehicles','students','services'].includes(resource)&&can(resource,'manage')),

@@ -83,3 +83,10 @@ assert.match(ui,/remediation\/historical-assignment-preview/);
 assert.match(ui,/remediation\/historical-assignment-apply/);
 assert.match(src('backend/src/Domain/OperationsService.php'),/PayrollHistoricalAssignments::amounts/);
 assert.match(src('database/migrations/0177_payroll_historical_assignment_evidence.sql'),/CREATE TABLE IF NOT EXISTS payroll_historical_assignment_evidence/);
+
+assert.match(api,/PayrollDriverBasisCorrection::preview/);
+assert.match(api,/PayrollDriverBasisCorrection::apply/);
+assert.match(ui,/remediation\/basis-preview/);
+assert.match(ui,/remediation\/basis-apply/);
+assert.match(src('backend/src/Domain/PayrollDriverBasisCorrection.php'),/ServiceFinancialBasis::quoteStudent/);
+assert.match(src('backend/src/Domain/PayrollDriverBasisCorrection.php'),/FinancialDependencyReview::recordApproval/);
