@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS service_assignment_effective_dates (
  CONSTRAINT fk_service_assignment_dates_agency FOREIGN KEY(agency_id) REFERENCES agencies(id) ON DELETE RESTRICT,
  CONSTRAINT fk_service_assignment_dates_service FOREIGN KEY(service_id) REFERENCES services(id) ON DELETE RESTRICT,
  CONSTRAINT fk_service_assignment_dates_student FOREIGN KEY(student_id) REFERENCES students(id) ON DELETE RESTRICT,
- CONSTRAINT ck_service_assignment_date_range CHECK (effective_to IS NULL OR effective_to > effective_from)
+ CONSTRAINT ck_service_assignment_date_range CHECK (effective_to IS NULL OR effective_to >= effective_from)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS service_assignment_date_audit (
