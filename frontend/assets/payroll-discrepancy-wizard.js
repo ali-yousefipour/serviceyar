@@ -14,6 +14,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     let index=0,step=0,detail=null,selectedStudent=0,actualServiceStart='',startReason='',preview=null;
     let busy=false,closed=false,generation=0;
     let batchIds=[],batchPreviews=[],batchPlan=null;
+    let queue=[],queuePlan=null,queueView=false;
     const safe=x=>app.esc(String(x??''));
     const displayDate=x=>app.toSolar?.(x)||x||'—';
     const financialMarkup=estimate=>estimate?.verified?'<h4>برآورد کل حقوق راننده پس از اصلاح (ریال)</h4><div class="sy-remediation-facts">'+[
@@ -82,8 +83,80 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         ['DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT','INVALID_DRIVER_ASSIGNMENT'].includes(c)?'services':
         c==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'?'students':'agreements';
     };
+    const canQueue=()=>app.canQueueCorrections?.()===true;
+    const queuedPayloads=()=>{
+      if(isBasisRepair()&&basisPlan?.previewVersion)return [basisPayload()];
+      if(isHistoricAssignment()&&assignmentPlan?.previewVersion)return [assignmentPayload()];
+      if(isHistoricRate()&&historicPlan?.previewVersion)return [historicalPayload()];
+      if(isDateAction()&&(preview?.previewVersion||batchPlan?.batchPreviewVersion)){
+        const g=group();
+        return (batchPreviews.length?batchPreviews.map(p=>Number(p.preview.studentId)):[selectedStudent]).map(studentId=>({
+          serviceId:Number(g.serviceId),driverId:Number(g.driverId),reasonCode:g.reasonCode,
+          from:period.from,to:period.to,studentId,actualServiceStart,startReason:startReason.trim()}));
+      }
+      return [];
+    };
+    const resetDraft=()=>{
+      step=0;detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
+      batchIds=[];batchPreviews=[];batchPlan=null;historicDraft=[];historicPlan=null;
+      assignmentDraft=[];assignmentPlan=null;basisDraft='';basisPlan=null;
+    };
+    function addToQueue(){
+      if(busy||!current()||!canQueue())return;
+      try{
+        const additions=queuedPayloads();
+        if(!additions.length)throw new Error('پیش‌نمایش معتبر لازم است.');
+        const ids=new Set(queue.map(x=>x.payload.studentId));
+        if(additions.some(x=>ids.has(x.studentId)))throw new Error('برای این دانش‌آموز اصلاحی در صف وجود دارد؛ ابتدا آن را حذف کنید.');
+        if(queue.length+additions.length>20)throw new Error('حداکثر ۲۰ اصلاح در یک صف مجاز است.');
+        queue.push(...additions.map(payload=>({payload:JSON.parse(JSON.stringify(payload)),
+          label:options().filter(s=>Number(s.id)===payload.studentId).map(s=>[s.first_name,s.last_name].join(' '))[0]||String(payload.studentId),
+          reason:group().reason||group().reasonCode})));
+        queuePlan=null;resetDraft();render();
+      }catch(e){error(e);}
+    }
+    function renderQueue(){
+      if(!current())return;
+      queueView=true;
+      const reviewed=Boolean(queuePlan);
+      let body='<p>اصلاحات انتخابی از چند گروه در یک تراکنش ثبت می‌شوند. هیچ سند قطعی بازنویسی نمی‌شود.</p>'+
+        '<div class="sy-remediation-facts">'+queue.map((q,i)=>'<div><small>'+safe(q.reason)+'</small><strong>'+safe(q.label)+'</strong><p>'+safe(q.payload.startReason)+'</p>'+
+          (reviewed?'':'<button type="button" data-queue-remove="'+i+'">حذف از صف</button>')+'</div>').join('')+'</div>';
+      if(reviewed){
+        body+='<p>تعداد اصلاحات شبیه‌سازی‌شده: '+app.number(queuePlan.items.length)+' · مغایرت باقی‌مانده: '+app.number(queuePlan.health.summary.blocking)+'</p>'+
+          (queuePlan.financialImpactVerified?queuePlan.driverEstimates.map(d=>'<h4>'+safe(d.driverName)+'</h4>'+financialMarkup({...d,verified:true})).join(''):financialMarkup(null))+
+          '<label class="sy-remediation-confirm"><input id="syMixedConfirm" type="checkbox"> آثار کل صف را بررسی کردم و ثبت همه موارد را تأیید می‌کنم.</label>';
+      }
+      app.dialog('ثبت گروهی مغایرت‌های مختلف','<div class="sy-remediation-wizard" dir="rtl"><div class="sy-remediation-body">'+body+
+        '</div><p id="syRemediationError" role="alert" hidden></p><footer class="sy-remediation-footer">'+
+        '<button id="syMixedBack" type="button">بازگشت به فهرست</button><button id="syMixedNext" class="primary" type="button" '+(!queue.length?'disabled':'')+'>'+
+        (reviewed?'تأیید و ثبت همه اصلاحات':'پیش‌نمایش کل صف')+'</button></footer></div>');
+      document.getElementById('syMixedBack').onclick=()=>{if(busy)return;queueView=false;queuePlan=null;resetDraft();render();};
+      document.querySelectorAll('[data-queue-remove]').forEach(b=>b.onclick=()=>{if(!busy){queue.splice(Number(b.dataset.queueRemove),1);queuePlan=null;renderQueue();}});
+      document.getElementById('syMixedNext').onclick=async()=>{
+        if(busy||!current()||!queue.length)return;
+        if(reviewed&&!document.getElementById('syMixedConfirm')?.checked){error(new Error('تأیید نهایی الزامی است.'));return;}
+        busy=true;document.getElementById('syMixedNext').disabled=true;
+        try{
+          const items=queue.map(q=>q.payload);
+          if(reviewed){
+            const result=await app.write('/api/v1/operations/payroll/remediation/mixed-apply',{items,confirmed:true,batchPreviewVersion:queuePlan.batchPreviewVersion});
+            if(!current())return;
+            if(!result?.updated)throw new Error('ثبت گروهی تأیید نشد.');
+            queue=[];queuePlan=null;app.notify('تمام اصلاحات صف در یک تراکنش ثبت شد.');
+            await advanceResolved();return;
+          }
+          const result=await app.write('/api/v1/operations/payroll/remediation/mixed-preview',{items});
+          if(!current())return;
+          if(!result?.batchPreviewVersion||result.items?.length!==items.length)throw new Error('پیش‌نمایش گروهی معتبر نیست.');
+          queuePlan=result;renderQueue();
+        }catch(e){if(current()){queuePlan=null;renderQueue();error(e);}}
+        finally{busy=false;const b=document.getElementById('syMixedNext');if(b)b.disabled=!queue.length;}
+      };
+    }
     function render(){
       if(!current())return;
+      if(queueView){renderQueue();return;}
       const g=group(),d=detail,actionType=action();
       let body='';
       if(step===0){
@@ -195,9 +268,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         '<ol class="sy-remediation-steps">'+labels.map((label,i)=>'<li class="'+(step===i?'active':i<step?'done':'')+'">'+safe(label)+'</li>').join('')+'</ol>'+
         '<div class="sy-remediation-body">'+body+'</div><p id="syRemediationError" role="alert" hidden></p>'+
         '<footer class="sy-remediation-footer"><button type="button" id="syRemediationExit">بستن</button>'+
+        (canQueue()&&step===4&&queuedPayloads().length?'<button type="button" id="syQueueAdd">افزودن به صف اصلاحات</button>':'')+
+        (canQueue()&&queue.length?'<button type="button" id="syQueueReview">بررسی صف ('+app.number(queue.length)+')</button>':'')+
         '<button type="button" id="syRemediationBack" '+(step===0?'disabled':'')+'>قبلی</button>'+
         '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
-      document.getElementById('syRemediationExit').onclick=()=>{closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
+      document.getElementById('syRemediationExit').onclick=()=>{if(busy)return;if(queue.length&&!window.confirm('اصلاحات صف هنوز ثبت نشده‌اند. از بستن مطمئن هستید؟'))return;closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
+      const addQueue=document.getElementById('syQueueAdd');if(addQueue)addQueue.onclick=addToQueue;
+      const reviewQueue=document.getElementById('syQueueReview');if(reviewQueue)reviewQueue.onclick=()=>{if(!busy){queuePlan=null;renderQueue();}};
       document.getElementById('syRemediationBack').onclick=()=>{if(busy)return;capture();if(step>0){step--;render();}};
       const cards=document.getElementById('syRemediationCards');
       if(cards){
@@ -347,6 +424,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           }
         }
         if(step===4){
+          if(queue.length)throw new Error('ابتدا صف اصلاحات را ثبت یا خالی کنید تا پیش‌نمایش‌ها از بین نروند.');
           if(!document.getElementById('syRemediationConfirm')?.checked)
             throw new Error('برای ثبت، تأیید آگاهانه ضروری است.');
           if(isBasisRepair()){

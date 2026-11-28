@@ -93,3 +93,10 @@ assert.match(src('backend/src/Domain/PayrollDriverBasisCorrection.php'),/Financi
 
 assert.match(server,/'actual-start-v2'[^\n]*trim\(\$startReason\)/);
 assert.match(ui,/readPlan\(\{studentId:selectedStudent,actualServiceStart,startReason:startReason\.trim\(\)\}\)/);
+
+assert.match(api,/PayrollMixedRemediation::preview/);
+assert.match(api,/PayrollMixedRemediation::apply/);
+assert.match(ui,/remediation\/mixed-preview/);
+assert.match(ui,/remediation\/mixed-apply/);
+assert.match(src('backend/src/Domain/PayrollMixedRemediation.php'),/ROLLBACK TO SAVEPOINT/);
+assert.match(src('backend/src/Domain/PayrollMixedRemediation.php'),/hash_equals/);

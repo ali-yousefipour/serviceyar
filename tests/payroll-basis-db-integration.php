@@ -74,6 +74,41 @@ try{
     $p->exec('SAVEPOINT driver_basis_fixture');
     $p->prepare("UPDATE services SET fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$service['id'],$agency]);
     $p->prepare("UPDATE students SET fee_source='agreed',monthly_fee=1200000 WHERE id=? AND agency_id=?")->execute([$student,$agency]);
+    // Cross-category rehearsal and commit use the same specialized writers,
+    // with a missing basis for one student and late-start evidence for another.
+    $p->exec('SAVEPOINT mixed_fixture');
+    $q=$p->prepare('SELECT st.id FROM students st WHERE st.agency_id=? AND st.id<>? AND st.is_active=1
+        AND NOT EXISTS(SELECT 1 FROM service_students ss WHERE ss.student_id=st.id) ORDER BY st.id LIMIT 1');
+    $q->execute([$agency,$student]);$mixedStudent=(int)$q->fetchColumn();
+    requireInvariant($mixedStudent>0,'Missing mixed remediation student fixture');
+    $p->prepare('UPDATE students SET created_at=?,driver_base_monthly=? WHERE id=? AND agency_id=?')
+        ->execute(['2026-11-25 08:00:00',1000000,$mixedStudent,$agency]);
+    $p->prepare('INSERT INTO service_students(service_id,student_id) VALUES(?,?)')->execute([$service['id'],$mixedStudent]);
+    $mixedBase=['serviceId'=>(int)$service['id'],'driverId'=>$driver,'from'=>$from,'to'=>$to];
+    $mixedItems=[
+        $mixedBase+['studentId'=>$student,'reasonCode'=>'DRIVER_BASE_MONTHLY_REQUIRED','monthlyIrr'=>1000000,'startReason'=>'Independent agreement'],
+        $mixedBase+['studentId'=>$mixedStudent,'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED','actualServiceStart'=>'2026-11-25','startReason'=>'School attendance evidence']
+    ];
+    $mixed=\ServiceYar\Domain\PayrollMixedRemediation::preview($user,$agency,['items'=>$mixedItems]);
+    requireInvariant($mixed['financialImpactVerified']&&count($mixed['items'])===2&&
+        (int)$mixed['driverEstimates'][0]['grossRials']===1900000,'Combined preview must equal the engine result');
+    expectPayrollConflict($user,$agency,$filter,'DRIVER_BASE_MONTHLY_REQUIRED',$student);
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$mixedStudent);
+    $mixedApply=['items'=>$mixedItems,'confirmed'=>true,'batchPreviewVersion'=>$mixed['batchPreviewVersion']];
+    $changed=$mixedApply;$changed['items'][1]['startReason']='Altered documentary evidence';
+    try{\ServiceYar\Domain\PayrollMixedRemediation::apply($user,$agency,$changed);throw new RuntimeException('Mixed tampering accepted');}
+    catch(AuthException $e){requireInvariant($e->codeName==='STALE_PAYROLL_REMEDIATION','Mixed tampering must be rejected');}
+    expectPayrollConflict($user,$agency,$filter,'DRIVER_BASE_MONTHLY_REQUIRED',$student);
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$mixedStudent);
+    $mixedResult=\ServiceYar\Domain\PayrollMixedRemediation::apply($user,$agency,$mixedApply);
+    requireInvariant($mixedResult['updated']&&$mixedResult['health']['ready'],'Mixed apply failed');
+    $mixedRows=OperationsService::payroll($user,$agency,$filter);
+    $mixedGross=array_column($mixedRows['items'],'gross_earned','id');
+    requireInvariant((int)$mixedGross[$driver]===1900000,'Mixed actual payroll differs from preview');
+    try{\ServiceYar\Domain\PayrollMixedRemediation::apply($user,$agency,$mixedApply);throw new RuntimeException('Mixed replay accepted');}
+    catch(AuthException $e){requireInvariant($e->codeName==='EXPIRED_PAYROLL_REMEDIATION','Mixed replay must be rejected');}
+    $p->exec('ROLLBACK TO SAVEPOINT mixed_fixture');$p->exec('RELEASE SAVEPOINT mixed_fixture');
+
     $basisRequest=['serviceId'=>(int)$service['id'],'studentId'=>$student,'driverId'=>$driver,
         'reasonCode'=>'DRIVER_BASE_MONTHLY_REQUIRED','from'=>$from,'to'=>$to,
         'monthlyIrr'=>1000000,'startReason'=>'Documented independent driver remuneration'];
