@@ -106,12 +106,17 @@ final class PayrollDiscrepancyWizard
             $activeDays=$proposed>$to?0:
                 (new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($to))->days+1;
             $base=$match['driver_base_monthly'];
+            $simulation=self::simulate($userId,$agencyId,(int)$driverId,(int)$serviceId,(int)$selected,$from,$to,$proposed);
+            $previewVersion=hash('sha256',json_encode([$agencyId,$userId,$group,$service,$students,$simulation,$proposed],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
             $preview=['studentId'=>(int)$selected,'actualServiceStart'=>$proposed,
                 'periodFrom'=>$from,'periodTo'=>$to,'periodDays'=>$days,
                 'estimatedActiveDays'=>$activeDays,'monthlyDriverBasisIrr'=>$base===null?null:(int)$base,
-                'calculatedAfterRials'=>null,
-                'financialImpactVerified'=>false,
-                'reason'=>'مبلغ قطعی با توجه به تاریخچه نرخ، خودرو، تخفیف و کارکرد باید پس از ثبت مجدد محاسبه شود.',
+                'calculatedAfterRials'=>$simulation['grossRials'],
+                'calculatedAfterNetRials'=>$simulation['netRials'],
+                'financialImpactVerified'=>$simulation['verified'],
+                'remainingConflicts'=>$simulation['remainingConflicts'],
+                'previewVersion'=>$previewVersion,
+                'reason'=>$simulation['verified']?'برآورد حقوق راننده با موتور اصلی محاسبه شد؛ مبلغ قطعی نیست.':'به علت مغایرت‌های باقی‌مانده، برآورد کامل حقوق این راننده قابل تأیید نیست.',
                 'willChange'=>['documented service start date','service assignment audit log'],
                 'willNotChange'=>['approved payroll','issued invoices','historical payments']];
         }
@@ -120,4 +125,61 @@ final class PayrollDiscrepancyWizard
             'preview'=>$preview,'requiresUserConfirmation'=>true,
             'changesDocumentsAutomatically'=>false];
     }
+    private static function simulate(int $uid,int $aid,int $driver,int $service,int $student,string $from,string $to,string $date): array
+    {
+        $result=['verified'=>false,'grossRials'=>null,'netRials'=>null,'remainingConflicts'=>[]];
+        try {
+            $estimate=OperationsService::payroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'],[$service.':'.$student=>$date]);
+            foreach($estimate['items'] as $row){
+                if((int)$row['id']!==$driver)continue;
+                return ['verified'=>true,'grossRials'=>(int)round((float)$row['gross_earned']),
+                    'netRials'=>(int)round((float)$row['net_earned']),'remainingConflicts'=>[]];
+            }
+        } catch(AuthException $e) {
+            if($e->status!==409||$e->codeName!=='DRIVER_BASE_MONTHLY_REQUIRED')throw $e;
+            foreach($e->context['conflicts']??[] as $conflict)
+                if((int)$conflict['driverId']===$driver)$result['remainingConflicts'][]=$conflict;
+            foreach($e->context['provisionalDrivers']??[] as $row){
+                if((int)$row['driverId']!==$driver||$result['remainingConflicts'])continue;
+                $result['verified']=true;
+                $result['grossRials']=(int)round((float)$row['grossRials']);
+                $result['netRials']=(int)round((float)$row['netRials']);
+            }
+        }
+        return $result;
+    }
+
+    public static function apply(int $uid,int $aid,array $request): array
+    {
+        Authorization::requireAgencyAccess($uid,$aid);
+        Authorization::requirePermission($uid,'services.manage');
+        Authorization::requirePermission($uid,'finance.manage');
+        $version=$request['previewVersion']??null;
+        $reason=$request['startReason']??null;
+        if(($request['confirmed']??false)!==true||!is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version)||
+            !is_string($reason)||trim($reason)===''||mb_strlen($reason)>500||
+            ($request['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
+            throw new AuthException(422,'تأیید، پیش‌نمایش معتبر و مستند اصلاح الزامی است.','INVALID_PAYROLL_REMEDIATION_CONFIRMATION');
+        $service=filter_var($request['serviceId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $student=filter_var($request['studentId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!$service||!$student)throw new AuthException(422,'شناسه اصلاح نامعتبر است.','INVALID_PAYROLL_REMEDIATION_SCOPE');
+        return OperationsService::transaction(static function(PDO $pdo)use($uid,$aid,$request,$version,$reason,$service,$student):array{
+            $lock=$pdo->prepare('SELECT id FROM services WHERE agency_id=? AND id=? FOR UPDATE');
+            $lock->execute([$aid,$service]);
+            if(!$lock->fetchColumn())throw new AuthException(404,'سرویس یافت نشد.','SERVICE_NOT_FOUND');
+            $lock=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? FOR UPDATE');
+            $lock->execute([$aid,$student]);
+            if(!$lock->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
+            $plan=self::plan($uid,$aid,$request);
+            if($plan['resolved'])return ['updated'=>false,'resolved'=>true,'alreadyResolved'=>true];
+            if(!hash_equals($plan['preview']['previewVersion']??'', $version))
+                throw new AuthException(409,'اطلاعات پیش‌نمایش تغییر کرده است؛ دوباره بررسی کنید.','STALE_PAYROLL_REMEDIATION');
+            PayrollAssignmentDates::record($pdo,$uid,$aid,$service,$student,(string)$request['actualServiceStart'],$reason);
+            $scope=$request;
+            unset($scope['studentId'],$scope['actualServiceStart'],$scope['previewVersion']);
+            $after=self::plan($uid,$aid,$scope);
+            return ['updated'=>true,'resolved'=>$after['resolved'],'remaining'=>$after];
+        });
+    }
+
 }
