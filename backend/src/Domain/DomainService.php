@@ -1028,13 +1028,29 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    }
   }
   if($id&&$resource==='students'&&(isset($data['school_id'])||isset($data['service_status']))){
-   $p=$pdo->prepare('SELECT COUNT(*) FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.student_id=:id AND s.agency_id=:a AND s.is_active=1');$p->execute(['id'=>$id,'a'=>$aid]);$assigned=(int)$p->fetchColumn()>0;
    $schoolChanged=isset($data['school_id'])&&(int)$data['school_id']!==(int)$existing['school_id'];
    $statusChanged=isset($data['service_status'])&&(string)$data['service_status']!==(string)$existing['service_status'];
-   // Do not block unrelated edits because an existing assignment/status inconsistency was round-tripped by the editor.
-   // Actual school/status transitions must still respect the active assignment.
-   if(($assigned&&$schoolChanged)||($statusChanged&&($assigned!==($data['service_status']==='assigned'))))
-    throw new AuthException(409,'برای تغییر مدرسه یا وضعیت دانش‌آموز، ابتدا تخصیص سرویس را بررسی و اصلاح کنید.','ASSIGNMENT_CONFLICT');
+   if($schoolChanged||$statusChanged){
+    $p=$pdo->prepare("SELECT s.id,s.title,s.school_id,s.status,s.is_active,
+      EXISTS(SELECT 1 FROM service_schools sc WHERE sc.service_id=s.id AND sc.school_id=?) AS linked_school
+      FROM service_students ss JOIN services s ON s.id=ss.service_id
+      WHERE ss.student_id=? AND s.agency_id=? ORDER BY s.id");
+    $targetSchool=(int)($data['school_id']??$existing['school_id']);
+    $p->execute([$targetSchool,$id,$aid]);$memberships=$p->fetchAll(\PDO::FETCH_ASSOC);
+    $active=array_values(array_filter($memberships,static fn($s)=>(int)$s['is_active']===1&&$s['status']!=='cancelled'));
+    $assigned=count($active)>0;
+    $details=['studentId'=>(int)$id,'previousSchoolId'=>(int)$existing['school_id'],'requestedSchoolId'=>$targetSchool,
+      'previousStatus'=>$existing['service_status'],'requestedStatus'=>$data['service_status']??$existing['service_status'],
+      'activeAssignment'=>$assigned,'services'=>$memberships];
+    if($schoolChanged){
+     foreach($memberships as $s){
+      if($s['status']!=='cancelled'&&(int)$s['school_id']!==$targetSchool&&!(int)$s['linked_school'])
+       throw new AuthException(409,'مدرسه انتخابی در سرویس تخصیص‌یافته تعریف نشده است: '.$s['title'],'ASSIGNMENT_CONFLICT',$details);
+     }
+    }
+    if($statusChanged&&($assigned!==($data['service_status']==='assigned')))
+     throw new AuthException(409,$assigned?'دانش‌آموز سرویس فعال دارد؛ تغییر وضعیت باید از مسیر مدیریت تخصیص انجام شود.':'دانش‌آموز تخصیص فعال ندارد؛ ابتدا سرویس مرتبط را فعال کنید یا دانش‌آموز را به سرویس فعال تخصیص دهید.','ASSIGNMENT_CONFLICT',$details);
+   }
   }
   if(!$id&&$resource==='students'&&($data['service_status']??'')==='assigned')throw new AuthException(422,'ابتدا دانش‌آموز را ثبت و سپس به سرویس تخصیص دهید.','ASSIGNMENT_CONFLICT');
   $dependencyApproval=$id?FinancialDependencyReview::authorizeSave(
