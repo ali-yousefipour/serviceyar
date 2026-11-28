@@ -22,11 +22,23 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const action=()=>detail?.action||'manual_review';
     const isDateAction=()=>action()==='document_actual_start';
     const options=()=>detail?.students||[];
+    const canEditRate=()=>['VEHICLE_RATE_MISSING','DRIVER_BASE_MONTHLY_REQUIRED'].includes(group().reasonCode);
+    const correctionTarget=()=>{
+      const c=group().reasonCode;
+      if(c==='DRIVER_VEHICLE_MISSING')return {resource:'drivers',id:Number(group().driverId)};
+      if(['DRIVER_VEHICLE_INACTIVE','VEHICLE_CLASS_MISSING','VEHICLE_CLASS_INVALID'].includes(c)){
+        const id=Number(detail?.service?.vehicle_id||0);
+        return id>0?{resource:'vehicles',id}:{resource:'drivers',id:Number(group().driverId)};
+      }
+      if(canEditRate())return {resource:'students',id:selectedStudent};
+      return null;
+    };
+    const embeddedCorrection=()=>{const t=correctionTarget();return t&&Number.isInteger(t.id)&&t.id>0&&app.canEditCorrection?.(t.resource)?t:null;};
     const error=x=>{const node=document.getElementById('syRemediationError');if(node){node.hidden=false;node.textContent=x?.message||String(x);}else app.notify(x?.message||String(x),true);};
     const instructions=()=>{
       switch(action()){
-        case 'review_vehicle':return 'برای ثبت یا فعال‌سازی خودرو و اصلاح کلاس، از فرم رسمی خودرو و گردش تأیید تغییر کلاس استفاده می‌شود. در این ویزارد کلاس یا خودرو به‌صورت مستقیم تغییر نمی‌کند.';
-        case 'review_rate':return 'مبلغ راننده باید در پرونده یا منبع توافقی و تعرفه معتبر اصلاح شود. این ویزارد مبلغ حدسی یا صفر را جایگزین نمی‌کند.';
+        case 'review_vehicle':return 'برای ثبت یا فعال‌سازی خودرو و اصلاح کلاس، از فرم رسمی خودرو و گردش تأیید تغییر کلاس استفاده می‌شود. فرم تخصصی همان رکورد در همین صفحه باز می‌شود و گردش تأیید تغییر کلاس حفظ خواهد شد.';
+        case 'review_rate':return 'مبلغ راننده باید در پرونده یا منبع توافقی و تعرفه معتبر اصلاح شود. این ویزارد مبلغ حدسی یا صفر را جایگزین نمی‌کند؛ در اصلاح نرخ جاری، فرم رسمی دانش‌آموز و کنترل اثر بر اسناد وابسته در همین صفحه باز می‌شود.';
         case 'document_actual_start':return 'تاریخ شروع واقعی را از سند مدرسه یا سوابق معتبر انتخاب کنید. تغییر با مجوز کاربر و تاریخچه ثبت می‌شود و حقوق تأییدشده بازنویسی نمی‌شود.';
         default:return 'این نوع مغایرت به بررسی مستند و گردش کار موجود سامانه نیاز دارد. بدون تأیید، تغییر خودکار اعمال نمی‌شود.';
       }
@@ -69,7 +81,12 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             '<label>تاریخ واقعی شروع خدمت<input id="syRemediationDate" type="date" required value="'+safe(actualServiceStart)+'"></label>'+
             '<label>علت و مستند تاریخ شروع خدمت<textarea id="syRemediationReason" rows="3" maxlength="500" required>'+safe(startReason)+'</textarea></label>';
         }else{
-          body+='<p>اقدام در صفحه «'+safe(target())+'» و از طریق اعتبارسنجی اصلی سامانه انجام می‌شود. پس از اصلاح به این صفحه بازگردید و مجدداً مغایرت‌گیری کنید.</p>';
+          if(canEditRate()&&options().length){
+            body+='<label>دانش‌آموز مورد اصلاح<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>';
+          }
+          body+=embeddedCorrection()
+            ?'<p>فرم اصلی رکورد انتخاب‌شده بدون خروج از صفحه حقوق باز می‌شود. تغییر نرخ یا کلاس فقط پس از کنترل و تأییدهای تخصصی ثبت خواهد شد.</p>'
+            :'<p>این مورد از طریق گردش تخصصی و با مجوز لازم در بخش مربوط قابل پیگیری است.</p>';
         }
       }
       if(step===3){
@@ -90,13 +107,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             ['مانده',v.driverPeriodEstimate.balanceRials]
           ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(app.number(b))+'</strong></div>').join('')+'</div>':'')+
           '<p class="sy-remediation-warning">'+safe(v?.reason||'برآورد مالی در دسترس نیست.')+'</p>';
-        else body+='<p class="sy-remediation-warning">در این مرحله صرفاً راهکار مجاز نشان داده می‌شود؛ اصلاح خودرو یا نرخ باید در ویرایشگر اصلی ثبت شود.</p>';
+        else body+='<p class="sy-remediation-warning">'+(embeddedCorrection()?'پیش‌نمایش وابستگی مالی و تأیید نهایی در فرم تخصصی بعدی انجام می‌شود. هنوز تغییری ثبت نشده است.':'برای این مورد اصلاح مستقیم در دسترس نیست؛ گردش تخصصی لازم است.')+'</p>';
       }
       if(step===4){
         body='<p class="sy-remediation-warning"><strong>تأیید نهایی:</strong> '+safe(instructions())+'</p>'+
           '<label class="sy-remediation-confirm"><input id="syRemediationConfirm" type="checkbox"> اطلاعات و آثار این اصلاح را بررسی کردم و ثبت آن را تأیید می‌کنم.</label>'+
           (isDateAction()?'<p>پس از ثبت، سامانه مغایرت‌ها را دوباره بررسی می‌کند. در اصلاح گروهی، تنها دانش‌آموزان انتخاب‌شده با مستند مشترک ثبت می‌شوند.</p>':
-            '<p>ویرایش واقعی در بخش تخصصی انجام می‌شود؛ این مرحله به‌تنهایی مغایرت را رفع‌شده اعلام نمی‌کند.</p>');
+            '<p>ویرایش واقعی در فرم تخصصی انجام می‌شود؛ صرف باز کردن فرم به معنای ثبت یا رفع مغایرت نیست.</p>');
       }
       app.dialog('مرکز هوشمند رفع مغایرت‌های مالی',
         '<div class="sy-remediation-wizard" dir="rtl">'+
@@ -104,7 +121,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         '<div class="sy-remediation-body">'+body+'</div><p id="syRemediationError" role="alert" hidden></p>'+
         '<footer class="sy-remediation-footer"><button type="button" id="syRemediationExit">بستن</button>'+
         '<button type="button" id="syRemediationBack" '+(step===0?'disabled':'')+'>قبلی</button>'+
-        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?(isDateAction()?'تأیید و ثبت اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
+        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?(isDateAction()?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
       document.getElementById('syRemediationExit').onclick=()=>{closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
       document.getElementById('syRemediationBack').onclick=()=>{if(busy)return;capture();if(step>0){step--;render();}};
       const cards=document.getElementById('syRemediationCards');
@@ -251,6 +268,15 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             }
             render();
             return;
+          }
+          const correction=embeddedCorrection();
+          if(correction){
+            const preferredKey=group().key;
+            const opened=await app.openCorrection(correction.resource,correction.id,async()=>{
+              if(app.isCurrent())await app.refreshWizard(preferredKey);
+            });
+            if(!opened){render();throw new Error('فرم اصلاح باز نشد یا دسترسی لازم وجود ندارد.');}
+            closed=true;return;
           }
           closed=true;app.closeDialog();
           app.navigate(target()); // Existing authorized editor or approval workflow.

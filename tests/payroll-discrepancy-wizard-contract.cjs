@@ -53,3 +53,10 @@ assert.match(ui,/batchIds\.length>50/);
 
 // Run executable server-side validation alongside the static wizard contract.
 require('node:child_process').execFileSync('php',[path.join(__dirname,'../backend/tests/payroll_wizard_date_validation_test.php')],{stdio:'inherit'});
+
+assert.match(ui,/app\.openCorrection\(correction\.resource,correction\.id/);
+assert.match(ui,/app\.refreshWizard\(preferredKey\)/);
+assert.match(operations,/await formResource\(resource,id,resume\)/);
+assert.match(operations,/ادامه رفع مغایرت پس از بررسی هشدار/);
+assert.match(operations,/canEditCorrection:resource=>[\s\S]*can\('finance','manage'\)/);
+require('node:child_process').execFileSync(process.execPath,[path.join(__dirname,'payroll-wizard-editor-runtime.cjs')],{stdio:'inherit'});
