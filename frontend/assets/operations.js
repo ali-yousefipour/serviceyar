@@ -2914,7 +2914,7 @@ function bulkFeeDialog(){
  };
 }
 function bulkMessageDialog(){if(!gridState?.selected.size){notify('گیرندگان را انتخاب کنید.',true);return;}dialog('پیامک به انتخاب‌شده‌ها',`<form id="messageForm"><p>پیام برای ${number(gridState.selected.size)} گیرنده در صف قرار می‌گیرد؛ تحویل نیازمند اتصال سرویس پیامک است.</p><label>متن پیام<textarea name="body" required maxlength="2000"></textarea></label><button class="primary">ثبت در صف پیامک</button></form>`);$('messageForm').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;try{await write('/api/v1/operations/messages',{ids:[...gridState.selected],recipientType:gridState.key==='students'?'student':'driver',body:e.target.body.value});closeDialog();notify('پیام‌ها در صف ثبت شدند.');}catch(err){$('formError').textContent=err.message;$('formError').hidden=false;button.disabled=false;}};}
-async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌های راننده'){
+async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌های راننده',adding=false){
  const token=pageToken;
  const previousDialog=$('modal')?.querySelector('.modal');
  try{
@@ -2931,12 +2931,14 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const annualMonths=row=>serviceAcademicMonths(row);
   const annualUnknown=rows.some(row=>annualMonths(row)===null);
   const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
-  dialog('دانش‌آموزان سرویس '+service.title,`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canAssign&&free>0?'<button type="button" class="primary sy-service-add-student" id="syServiceAddStudent">+ افزودن دانش‌آموز</button>':''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
+  if(adding&&(!canAssign||free===0)){notify('امکان تخصیص دانش‌آموز به این سرویس وجود ندارد.',true);adding=false;}
+  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canAssign&&free>0?'<button type="button" class="primary sy-service-add-student" id="syServiceAddStudent">+ افزودن دانش‌آموز</button>':''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
    ${simpleTable(['نام','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
    ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
-   ${canAssign?`${free?`
+   `}${adding?`
+   <div class="sy-service-member-header"><div><strong>${esc(service.title)}</strong><span>جای خالی: ${number(free)} نفر</span></div><button type="button" id="backToServiceMembers">بازگشت به فهرست</button></div>
    <form id="assignForm">
     <label>جست‌وجوی دانش‌آموز<input type="search" id="memberSearch" placeholder="نام یا کد ملی" maxlength="200"></label>
     <label>دانش‌آموز<select name="studentId" required></select></label>
@@ -2946,14 +2948,15 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
     <label>ترتیب توقف<input type="number" name="pickupOrder" min="1"></label>
     <label>نشانی سوار شدن<input name="pickupAddress"></label>\n    <label>تاریخ واقعی شروع خدمت<input type="date" name="actualServiceStart" required></label>\n    <label>علت و مستند تعیین شروع خدمت<input type="text" name="startReason" maxlength="500" required placeholder="مثلاً شروع خدمات از تاریخ تأیید مدرسه"></label>
     <button class="primary" disabled>ثبت دانش‌آموز در سرویس</button>
-   </form>`:'<p>ظرفیت این سرویس تکمیل است.</p>'}`:''}`);
+   </form>`:canAssign&&!free?'<p>ظرفیت این سرویس تکمیل است.</p>':''}`);
   const addStudentButton=$('syServiceAddStudent');
-  if(addStudentButton)addStudentButton.onclick=()=>{
-   const form=$('assignForm');if(!form)return;
-   form.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});
-   form.querySelector('#memberSearch')?.focus({preventScroll:true});
-  };
-  if(back)$('backToDriverServices').onclick=back;
+  if(addStudentButton)addStudentButton.onclick=()=>serviceMembers(id,back,backLabel,true);
+  if(adding){
+   const returnToMembers=()=>serviceMembers(id,back,backLabel);
+   $('backToServiceMembers').onclick=returnToMembers;
+   $('closeModal').onclick=returnToMembers;
+  }
+  if(back&&$('backToDriverServices'))$('backToDriverServices').onclick=back;
   $('modal').querySelectorAll('[data-edit-member]').forEach(button=>button.onclick=()=>formResource('students',Number(button.dataset.editMember),()=>serviceMembers(id,back,backLabel)));
   $('modal').querySelectorAll('[data-remove-member]').forEach(button=>button.onclick=async()=>{
    if(!confirm('این دانش‌آموز از سرویس حذف شود؟ پرونده دانش‌آموز حذف نخواهد شد.'))return;
@@ -3009,6 +3012,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    }catch(err){if(current())quote.textContent=err.message;}
   };
   refresh();
+  search.focus({preventScroll:true});
   form.onsubmit=async e=>{
    e.preventDefault();if(submit.disabled)return;
    const body=Object.fromEntries(new FormData(form));
