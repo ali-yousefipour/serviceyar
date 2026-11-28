@@ -94,6 +94,8 @@ jobs:
           php tests/service-finance-basis.php
           php backend/tests/payroll_data_health_test.php
           node tests/payroll-data-health-contract.cjs
+          node tests/payroll-discrepancy-wizard-contract.cjs
+          node --check frontend/assets/payroll-discrepancy-wizard.js
           php backend/tests/student_discount_math_test.php
           php backend/tests/student_discount_periods_test.php
           php backend/tests/student_discount_billing_quote_test.php
