@@ -249,7 +249,7 @@ final class OperationsService
         $ids=[];foreach($raw as $id){if(!ctype_digit((string)$id)||(int)$id<1)throw new AuthException(422,'شناسه نامعتبر است.','VALIDATION_ERROR');$ids[]=(int)$id;}return array_values(array_unique($ids));
     }
 
-    public static function payroll(int $uid,int $aid,array $filter): array
+    public static function payroll(int $uid,int $aid,array $filter, array $previewActualStarts=[]): array
     {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
         $estimateRequested=($filter['calculationMode']??'recorded')==='assignment_estimate';
@@ -403,6 +403,14 @@ final class OperationsService
             // Approval timestamp is evidence of a reassignment, not an
             // authoritative effective date for daily salary apportionment.
             $actualStart=$member['actual_service_start']??null;
+            // Internal, read-only simulation input; never taken from HTTP filter.
+            $previewKey=$serviceId.':'.$studentId;
+            if(array_key_exists($previewKey,$previewActualStarts)){
+                $candidate=$previewActualStarts[$previewKey];
+                if(!$estimateRequested||!is_string($candidate)||!self::validDate($candidate))
+                    throw new AuthException(422,'تاریخ پیشنهادی شروع خدمت نامعتبر است.','INVALID_SERVICE_START_DATE');
+                $actualStart=$candidate;
+            }
             if($actualStart!==null && $actualStart!=='' &&
                 !self::validDate((string)$actualStart))
                 throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
