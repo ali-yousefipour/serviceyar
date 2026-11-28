@@ -333,16 +333,19 @@ final class OperationsService
             $duplicates->execute([$aid]);
             $multiplyAssigned=array_fill_keys(array_map('intval',$duplicates->fetchAll(\PDO::FETCH_COLUMN)),true);
         }
+        $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
+        $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start':',NULL AS actual_service_start';
+        $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
             vh.id AS vehicle_id,vh.is_active AS vehicle_active,
-            vh.model AS vehicle_model,vh.plate AS vehicle_plate,vh.tariff_vehicle_class AS vehicle_class
+            vh.model AS vehicle_model,vh.plate AS vehicle_plate,vh.tariff_vehicle_class AS vehicle_class".$actualDateSelect."
             FROM services sv JOIN service_students ss ON ss.service_id=sv.id
             JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id AND st.is_active=1
             LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
-            LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id
+            LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
             WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
             ORDER BY sv.id,st.id");
         $details->execute([$aid]);$servicesMap=[];$conflicts=[];
@@ -399,8 +402,13 @@ final class OperationsService
             }
             // Approval timestamp is evidence of a reassignment, not an
             // authoritative effective date for daily salary apportionment.
-            $createdInOrAfterPeriod=substr((string)$member['student_created_at'],0,10)>$from
-                || substr((string)$member['service_created_at'],0,10)>$from;
+            $actualStart=$member['actual_service_start']??null;
+            if($actualStart!==null && $actualStart!=='' &&
+                !self::validDate((string)$actualStart))
+                throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
+            $createdInOrAfterPeriod=($actualStart===null||$actualStart==='') &&
+                (substr((string)$member['student_created_at'],0,10)>$from ||
+                 substr((string)$member['service_created_at'],0,10)>$from);
             if($estimateRequested && ($changes||$createdInOrAfterPeriod)){
                 $reasonCode=$changes?'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED':'HISTORICAL_SERVICE_DAYS_UNVERIFIED';
                 $reason=$changes
@@ -464,6 +472,14 @@ final class OperationsService
             $monthly=$estimateRequested && $history
                 ?VehicleClassEffectiveDates::blendedRate($from,$to,$base,$history)
                 :$base;
+            // A proven actual start replaces the record creation timestamp.
+            // For part-month service, apportion the original monthly basis once.
+            if($estimateRequested && $actualStart!==null && $actualStart!==''){
+                if((string)$actualStart>$to)continue;
+                $activeFrom=max($from,(string)$actualStart);
+                $activeDays=(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($to))->days+1;
+                $monthly=intdiv($monthly*$activeDays+intdiv($periodDays,2),$periodDays);
+            }
             $individualDiscount=0;
             if($estimateRequested){
                 foreach($discountHistory[$studentId.':'.$serviceId.':'.(int)$member['driver_id']]??[] as $discount){
