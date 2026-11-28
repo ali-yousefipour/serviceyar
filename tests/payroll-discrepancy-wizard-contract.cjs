@@ -18,7 +18,12 @@ assert.match(operations,/data-payroll-wizard/);
 assert.match(ui,/const labels=\['انتخاب مغایرت','بررسی شواهد','انتخاب اصلاح','پیش‌نمایش واقعی','تأیید و کنترل مجدد'\]/);
 assert.match(ui,/\/api\/v1\/operations\/payroll\/remediation\/preview/);
 assert.match(ui,/syRemediationConfirm/);
-assert.match(ui,/\/actual-start/);
+assert.match(ui,/\/api\/v1\/operations\/payroll\/remediation\/apply/);
+assert.match(ui,/previewVersion:preview\.previewVersion/);
+assert.match(api,/PayrollDiscrepancyWizard::apply/);
+assert.match(server,/hash_equals/);
+assert.match(server,/OperationsService::transaction/);
+assert.match(server,/PayrollAssignmentDates::record/);
 assert.match(ui,/app\.recheck\(\)/);
 assert.match(ui,/app\.navigate\(target\(\)\)/);
 assert.match(api,/PayrollDiscrepancyWizard::plan/);
@@ -28,3 +33,21 @@ assert.match(server,/Authorization::requireAgencyAccess/);
 assert.match(server,/Authorization::requirePermission/);
 assert.match(server,/financialImpactVerified'=>false/);
 console.log('Payroll discrepancy wizard route, consent, staged flow and safe workflow contracts passed');
+
+assert.match(server,/expires_at>UTC_TIMESTAMP\(\)/);
+assert.match(server,/consumed_at IS NULL/);
+assert.match(server,/random_bytes\(32\)/);
+assert.match(server,/hash_equals/);
+assert.match(src('database/migrations/0175_payroll_remediation_previews.sql'),/PRIMARY KEY/);
+
+assert.match(api,/PayrollDiscrepancyWizard::applyBatch/);
+assert.match(server,/DUPLICATE_REMEDIATION_ITEM/);
+assert.match(server,/\$validated\[\]=\$item;[\s\S]*foreach\(\$validated as \$item\)[\s\S]*PayrollAssignmentDates::record/);
+
+assert.match(ui,/\/api\/v1\/operations\/payroll\/remediation\/apply-batch/);
+assert.match(ui,/data-batch-student/);
+assert.match(ui,/batchPreviews\.map/);
+assert.match(ui,/batchIds\.length>50/);
+
+// Run executable server-side validation alongside the static wizard contract.
+require('node:child_process').execFileSync('php',[path.join(__dirname,'../backend/tests/payroll_wizard_date_validation_test.php')],{stdio:'inherit'});

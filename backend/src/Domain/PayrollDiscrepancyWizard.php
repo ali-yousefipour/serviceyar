@@ -13,7 +13,105 @@ use ServiceYar\Database\Connection;
  */
 final class PayrollDiscrepancyWizard
 {
-    public static function plan(int $userId,int $agencyId,array $request): array
+    /**
+     * Commit only documented service history, never a financial adjustment.
+     * Compare the reviewed evidence again inside the write transaction.
+     */
+    public static function apply(int $userId,int $agencyId,array $request): array
+    {
+        return self::applyBatch($userId,$agencyId,['items'=>[$request]])['items'][0];
+    }
+
+    /**
+     * Validate every independent receipt before writing any service history.
+     * A failure in any row rolls back both the changes and receipt consumption.
+     */
+    public static function applyBatch(int $userId,int $agencyId,array $body): array
+    {
+        Authorization::requireAgencyAccess($userId,$agencyId);
+        Authorization::requirePermission($userId,'finance.manage');
+        Authorization::requirePermission($userId,'services.manage');
+        $items=$body['items']??null;
+        if(!is_array($items)||!array_is_list($items)||count($items)<1||count($items)>50)
+            throw new AuthException(422,'بین یک تا پنجاه اصلاح مستند انتخاب کنید.','INVALID_REMEDIATION_BATCH');
+        $seen=[];$tokens=[];
+        foreach($items as $item){
+            if(!is_array($item))throw new AuthException(422,'ردیف اصلاح نامعتبر است.','INVALID_REMEDIATION_BATCH');
+            $reason=$item['startReason']??null;
+            $version=$item['previewVersion']??null;
+            if(($item['confirmed']??false)!==true||!is_string($reason)||
+                trim($reason)===''||mb_strlen(trim($reason))>500||
+                !is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version)||
+                ($item['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
+                throw new AuthException(422,'تأیید و مستند مستقل هر اصلاح الزامی است.','INVALID_REMEDIATION_CONFIRMATION');
+            foreach(['serviceId','studentId','driverId'] as $field){
+                if(filter_var($item[$field]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>$field==='driverId'?0:1]])===false)
+                    throw new AuthException(422,'شناسه اصلاح نامعتبر است.','INVALID_REMEDIATION_BATCH');
+            }
+            $key=(int)$item['studentId'];
+            if(isset($seen[$key])||isset($tokens[$version]))
+                throw new AuthException(422,'دانش‌آموز یا پیش‌نمایش تکراری است.','DUPLICATE_REMEDIATION_ITEM');
+            $seen[$key]=true;$tokens[$version]=true;
+            if(($item['from']??null)!==($items[0]['from']??null)||($item['to']??null)!==($items[0]['to']??null))
+                throw new AuthException(422,'دوره مالی تمام اصلاحات باید یکسان باشد.','INVALID_REMEDIATION_BATCH');
+        }
+        return OperationsService::transaction(static function(PDO $pdo)use($userId,$agencyId,$items):array{
+            $q=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+            $q->execute([$agencyId]);
+            $ordered=$items;
+            usort($ordered,static fn($a,$b)=>[(int)$a['serviceId'],(int)$a['studentId']]<=>[(int)$b['serviceId'],(int)$b['studentId']]);
+            foreach($ordered as $item){
+                $q=$pdo->prepare('SELECT id FROM services WHERE agency_id=? AND id=? FOR UPDATE');
+                $q->execute([$agencyId,(int)$item['serviceId']]);
+                if(!$q->fetchColumn())throw new AuthException(404,'سرویس یافت نشد.','SERVICE_NOT_FOUND');
+                $q=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? FOR UPDATE');
+                $q->execute([$agencyId,(int)$item['studentId']]);
+                if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
+            }
+            $validated=[];
+            foreach($items as $item){
+                $token=$pdo->prepare('SELECT evidence_hash FROM payroll_remediation_previews WHERE token_hash=? AND agency_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL FOR UPDATE');
+                $token->execute([hash('sha256',$item['previewVersion']),$agencyId,$userId]);
+                $evidence=$token->fetchColumn();
+                if($evidence===false)throw new AuthException(409,'پیش‌نمایش منقضی یا استفاده شده است؛ دوباره بررسی کنید.','EXPIRED_PAYROLL_REMEDIATION');
+                $plan=self::plan($userId,$agencyId,$item,false);
+                if($plan['resolved']||!hash_equals((string)($plan['evidenceHash']??''),(string)$evidence))
+                    throw new AuthException(409,'اطلاعات پیش‌نمایش تغییر کرده است؛ دوباره بررسی کنید.','STALE_PAYROLL_REMEDIATION');
+                $validated[]=$item;
+            }
+            foreach($validated as $item){
+                $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=?')->execute([hash('sha256',$item['previewVersion'])]);
+                PayrollAssignmentDates::record($pdo,$userId,$agencyId,(int)$item['serviceId'],
+                    (int)$item['studentId'],$item['actualServiceStart'],trim($item['startReason']));
+            }
+            $health=PayrollHealthCheck::report($userId,$agencyId,['from'=>$items[0]['from'],'to'=>$items[0]['to']]);
+            $results=[];
+            foreach($validated as $item){
+                $remaining=false;$studentRemaining=false;
+                foreach($health['groups']??[] as $g){
+                    if((int)$g['serviceId']===(int)$item['serviceId'] &&
+                       (int)$g['driverId']===(int)$item['driverId'] &&
+                       $g['reasonCode']===$item['reasonCode']){
+                        $remaining=true;
+                        foreach($g['students']??[] as $student)
+                            if((int)$student['id']===(int)$item['studentId'])$studentRemaining=true;
+                    }
+                }
+                $results[]=['studentId'=>(int)$item['studentId'],'serviceId'=>(int)$item['serviceId'],
+                    'updated'=>true,'resolved'=>!$remaining,'studentResolved'=>!$studentRemaining,'health'=>$health];
+            }
+            return ['items'=>$results,'health'=>$health];
+        });
+    }
+
+    /** Reject malformed client dates before invoking PHP's date parser. */
+    private static function validRequestDate(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $value)===1
+            && OperationsService::validDate($value);
+    }
+
+    public static function plan(int $userId,int $agencyId,array $request,bool $issueToken=true): array
     {
         Authorization::requireAgencyAccess($userId,$agencyId);
         Authorization::requirePermission($userId,'finance.view');
@@ -24,9 +122,16 @@ final class PayrollDiscrepancyWizard
         $to=$request['to']??null;
         if(!$serviceId||$driverId===false||!is_string($reasonCode)||
             !preg_match('/^[A-Z][A-Z0-9_]{2,99}$/D',$reasonCode)||
-            !is_string($from)||!is_string($to)||
-            !OperationsService::validDate($from)||!OperationsService::validDate($to)) {
+            !self::validRequestDate($from)||!self::validRequestDate($to)) {
             throw new AuthException(422,'پارامترهای ویزارد مغایرت نامعتبر است.','INVALID_PAYROLL_REMEDIATION_SCOPE');
+        }
+
+        $proposed=$request['actualServiceStart']??null;
+        $selected=$request['studentId']??null;
+        if(($proposed!==null || $selected!==null) &&
+            (!self::validRequestDate($proposed)||
+             !filter_var($selected,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))) {
+            throw new AuthException(422,'تاریخ یا دانش‌آموز پیشنهادی معتبر نیست.','INVALID_PAYROLL_REMEDIATION_DATE');
         }
 
         // Recheck the authoritative payroll engine. A stale group must never
@@ -87,15 +192,11 @@ final class PayrollDiscrepancyWizard
                 'INVALID_HISTORIC_DRIVER_RATE'],true)=>'review_rate',
             default=>'manual_review'
         };
-        $proposed=$request['actualServiceStart']??null;
-        $selected=$request['studentId']??null;
         $preview=null;
         if($proposed!==null || $selected!==null) {
             if(!$hasAssignmentDates)
                 throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ واقعی شروع خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
-            if($action!=='document_actual_start'||!is_string($proposed)||
-                !OperationsService::validDate($proposed)||
-                !filter_var($selected,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])) {
+            if($action!=='document_actual_start') {
                 throw new AuthException(422,'تاریخ یا دانش‌آموز پیشنهادی معتبر نیست.','INVALID_PAYROLL_REMEDIATION_DATE');
             }
             $match=null;
@@ -115,9 +216,21 @@ final class PayrollDiscrepancyWizard
                 'willChange'=>['documented service start date','service assignment audit log'],
                 'willNotChange'=>['approved payroll','issued invoices','historical payments']];
         }
+        $evidenceHash=$preview===null?null:hash('sha256',json_encode(
+            [$userId,$agencyId,$group,$service,$students,$preview],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
+        $token=null;
+        if($issueToken&&$evidenceHash!==null){
+            Authorization::requirePermission($userId,'finance.manage');
+            Authorization::requirePermission($userId,'services.manage');
+            $token=bin2hex(random_bytes(32));
+            $pdo->prepare('INSERT INTO payroll_remediation_previews(token_hash,agency_id,user_id,evidence_hash,expires_at) VALUES(?,?,?,?,UTC_TIMESTAMP()+INTERVAL 10 MINUTE)')
+                ->execute([hash('sha256',$token),$agencyId,$userId,$evidenceHash]);
+        }
         return ['resolved'=>false,'reasonCode'=>$reasonCode,'action'=>$action,
             'group'=>$group,'service'=>$service,'students'=>$students,
-            'preview'=>$preview,'requiresUserConfirmation'=>true,
+            'preview'=>$preview,'previewVersion'=>$token,'evidenceHash'=>$evidenceHash,
+            'previewTtlSeconds'=>$token===null?null:600,
+            'requiresUserConfirmation'=>true,
             'changesDocumentsAutomatically'=>false];
     }
 }
