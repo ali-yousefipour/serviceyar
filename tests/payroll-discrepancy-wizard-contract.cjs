@@ -48,3 +48,6 @@ assert.match(ui,/\/api\/v1\/operations\/payroll\/remediation\/apply-batch/);
 assert.match(ui,/data-batch-student/);
 assert.match(ui,/batchPreviews\.map/);
 assert.match(ui,/batchIds\.length>50/);
+
+// Run executable server-side validation alongside the static wizard contract.
+require('node:child_process').execFileSync('php',[path.join(__dirname,'../backend/tests/payroll_wizard_date_validation_test.php')],{stdio:'inherit'});

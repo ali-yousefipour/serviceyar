@@ -104,6 +104,13 @@ final class PayrollDiscrepancyWizard
         });
     }
 
+    /** Reject malformed client dates before invoking PHP's date parser. */
+    private static function validRequestDate(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $value)===1
+            && OperationsService::validDate($value);
+    }
+
     public static function plan(int $userId,int $agencyId,array $request,bool $issueToken=true): array
     {
         Authorization::requireAgencyAccess($userId,$agencyId);
@@ -115,9 +122,16 @@ final class PayrollDiscrepancyWizard
         $to=$request['to']??null;
         if(!$serviceId||$driverId===false||!is_string($reasonCode)||
             !preg_match('/^[A-Z][A-Z0-9_]{2,99}$/D',$reasonCode)||
-            !is_string($from)||!is_string($to)||
-            !OperationsService::validDate($from)||!OperationsService::validDate($to)) {
+            !self::validRequestDate($from)||!self::validRequestDate($to)) {
             throw new AuthException(422,'پارامترهای ویزارد مغایرت نامعتبر است.','INVALID_PAYROLL_REMEDIATION_SCOPE');
+        }
+
+        $proposed=$request['actualServiceStart']??null;
+        $selected=$request['studentId']??null;
+        if(($proposed!==null || $selected!==null) &&
+            (!self::validRequestDate($proposed)||
+             !filter_var($selected,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))) {
+            throw new AuthException(422,'تاریخ یا دانش‌آموز پیشنهادی معتبر نیست.','INVALID_PAYROLL_REMEDIATION_DATE');
         }
 
         // Recheck the authoritative payroll engine. A stale group must never
@@ -178,15 +192,11 @@ final class PayrollDiscrepancyWizard
                 'INVALID_HISTORIC_DRIVER_RATE'],true)=>'review_rate',
             default=>'manual_review'
         };
-        $proposed=$request['actualServiceStart']??null;
-        $selected=$request['studentId']??null;
         $preview=null;
         if($proposed!==null || $selected!==null) {
             if(!$hasAssignmentDates)
                 throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ واقعی شروع خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
-            if($action!=='document_actual_start'||!is_string($proposed)||
-                !OperationsService::validDate($proposed)||
-                !filter_var($selected,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])) {
+            if($action!=='document_actual_start') {
                 throw new AuthException(422,'تاریخ یا دانش‌آموز پیشنهادی معتبر نیست.','INVALID_PAYROLL_REMEDIATION_DATE');
             }
             $match=null;
