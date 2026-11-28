@@ -172,11 +172,34 @@ try{
         (int)($datePreview['preview']['driverPeriodEstimate']['grossRials']??0)===900000,
         'Wizard preview must use the actual engine for the proposed start date');
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
-    // Recording the evidence-based actual start resolves this ambiguity and
-    // prorates only the affected student's independent driver monthly basis.
-    \ServiceYar\Domain\PayrollAssignmentDates::record(
-        $p,$user,$agency,(int)$service['id'],$student,'2026-11-25',
-        'تأییدیه شروع خدمت از مدرسه در تست');
+    // Test the real wizard write, not a direct call to the assignment writer.
+    $applyRequest=['serviceId'=>(int)$service['id'],'driverId'=>$driver,
+        'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED','from'=>$from,'to'=>$to,
+        'studentId'=>$student,'actualServiceStart'=>'2026-11-25',
+        'startReason'=>'تأییدیه شروع خدمت از مدرسه در تست','confirmed'=>true,
+        'previewVersion'=>$datePreview['previewVersion']];
+    $expectRejected=static function(array $request,string $code)use($user,$agency):void{
+        try{
+            \ServiceYar\Domain\PayrollDiscrepancyWizard::apply($user,$agency,$request);
+            throw new RuntimeException('Unexpected successful remediation: '.$code);
+        }catch(AuthException $e){
+            requireInvariant($e->status===409&&$e->codeName===$code,'Wrong remediation rejection: '.$e->codeName);
+        }
+    };
+    $expectRejected(array_replace($applyRequest,['actualServiceStart'=>'2026-11-26']),'STALE_PAYROLL_REMEDIATION');
+    $tokenHash=hash('sha256',$datePreview['previewVersion']);
+    $tokenQuery=$p->prepare('SELECT consumed_at FROM payroll_remediation_previews WHERE token_hash=?');
+    $tokenQuery->execute([$tokenHash]);
+    requireInvariant($tokenQuery->fetchColumn()===null,'Stale preview must not consume its receipt');
+    $p->prepare('UPDATE payroll_remediation_previews SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE token_hash=?')->execute([$tokenHash]);
+    $expectRejected($applyRequest,'EXPIRED_PAYROLL_REMEDIATION');
+    $p->prepare('UPDATE payroll_remediation_previews SET expires_at=UTC_TIMESTAMP()+INTERVAL 10 MINUTE WHERE token_hash=?')->execute([$tokenHash]);
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
+    $applied=\ServiceYar\Domain\PayrollDiscrepancyWizard::apply($user,$agency,$applyRequest);
+    requireInvariant($applied['updated']&&$applied['resolved']&&$applied['studentResolved'],'Confirmed remediation did not resolve conflict');
+    $tokenQuery->execute([$tokenHash]);
+    requireInvariant(is_string($tokenQuery->fetchColumn()),'Successful remediation must consume receipt');
+    $expectRejected($applyRequest,'EXPIRED_PAYROLL_REMEDIATION');
     $datePlan=\ServiceYar\Domain\PayrollDiscrepancyWizard::plan($user,$agency,[
         'serviceId'=>(int)$service['id'],'driverId'=>$driver,
         'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',

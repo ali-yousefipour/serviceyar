@@ -44,6 +44,11 @@ final class PayrollDiscrepancyWizard
                 !is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version)||
                 ($item['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
                 throw new AuthException(422,'تأیید و مستند مستقل هر اصلاح الزامی است.','INVALID_REMEDIATION_CONFIRMATION');
+            if(!self::validRequestDate($item['from']??null)||!self::validRequestDate($item['to']??null)||
+                $item['from']>$item['to'])
+                throw new AuthException(422,'بازه تاریخ اصلاح نامعتبر است.','INVALID_PAYROLL_REMEDIATION_SCOPE');
+            if(!self::validRequestDate($item['actualServiceStart']??null))
+                throw new AuthException(422,'تاریخ واقعی شروع خدمت معتبر نیست.','INVALID_PAYROLL_REMEDIATION_DATE');
             foreach(['serviceId','studentId','driverId'] as $field){
                 if(filter_var($item[$field]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>$field==='driverId'?0:1]])===false)
                     throw new AuthException(422,'شناسه اصلاح نامعتبر است.','INVALID_REMEDIATION_BATCH');
@@ -56,6 +61,7 @@ final class PayrollDiscrepancyWizard
                 throw new AuthException(422,'دوره مالی تمام اصلاحات باید یکسان باشد.','INVALID_REMEDIATION_BATCH');
         }
         return OperationsService::transaction(static function(PDO $pdo)use($userId,$agencyId,$items):array{
+            self::requirePreviewSchema($pdo);
             $q=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
             $q->execute([$agencyId]);
             $ordered=$items;
@@ -104,6 +110,17 @@ final class PayrollDiscrepancyWizard
         });
     }
 
+    private static function requirePreviewSchema(PDO $pdo): void
+    {
+        try {
+            $pdo->query('SELECT token_hash,evidence_hash,expires_at,consumed_at FROM payroll_remediation_previews LIMIT 0');
+        } catch (\PDOException $e) {
+            if((int)($e->errorInfo[1]??0)===1146)
+                throw new AuthException(503,'ابتدا میگریشن ۰۱۷۵ پیش‌نمایش اصلاح حقوق را اجرا کنید.','PAYROLL_REMEDIATION_PREVIEW_SCHEMA_REQUIRED');
+            throw $e;
+        }
+    }
+
     /** Reject malformed client dates before invoking PHP's date parser. */
     private static function validRequestDate(mixed $value): bool
     {
@@ -122,7 +139,7 @@ final class PayrollDiscrepancyWizard
         $to=$request['to']??null;
         if(!$serviceId||$driverId===false||!is_string($reasonCode)||
             !preg_match('/^[A-Z][A-Z0-9_]{2,99}$/D',$reasonCode)||
-            !self::validRequestDate($from)||!self::validRequestDate($to)) {
+            !self::validRequestDate($from)||!self::validRequestDate($to)||$from>$to) {
             throw new AuthException(422,'پارامترهای ویزارد مغایرت نامعتبر است.','INVALID_PAYROLL_REMEDIATION_SCOPE');
         }
 
@@ -227,6 +244,7 @@ final class PayrollDiscrepancyWizard
         if($issueToken&&$evidenceHash!==null){
             Authorization::requirePermission($userId,'finance.manage');
             Authorization::requirePermission($userId,'services.manage');
+            self::requirePreviewSchema($pdo);
             $token=bin2hex(random_bytes(32));
             $pdo->prepare('INSERT INTO payroll_remediation_previews(token_hash,agency_id,user_id,evidence_hash,expires_at) VALUES(?,?,?,?,UTC_TIMESTAMP()+INTERVAL 10 MINUTE)')
                 ->execute([hash('sha256',$token),$agencyId,$userId,$evidenceHash]);
