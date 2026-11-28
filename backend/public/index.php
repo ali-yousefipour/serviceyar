@@ -703,6 +703,7 @@ try {
    }
    $source=\ServiceYar\Domain\ServicePricing::source($b['feeSource']??$student['fee_source']??'taxi');
    $quote=\ServiceYar\Domain\ServicePricing::quote($pdo,$aid,$student,$source);
+   $quote['annualMonths']=$student['annual_months']===null?null:(float)$student['annual_months'];
    $quote['saved']=(int)$student['monthly_fee']===(int)$quote['monthlyFee']&&$source===($student['fee_source']??'taxi');
    Response::json(['ok'=>true,'data'=>$quote]);
   }
