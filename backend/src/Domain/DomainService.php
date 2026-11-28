@@ -1186,7 +1186,7 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
     (string)($data['fee_source']??$merged['fee_source']??'taxi'),
     $driverChanged||$sourceChanged,$driverChanged||$sourceChanged);
   }
-  if($resource==='services'&&isset($data['is_active']))self::syncStudentStatus($pdo,$aid,$id,(int)$data['is_active']===1);
+  if($resource==='services'&&(isset($data['is_active'])||isset($data['status'])))self::syncStudentStatus($pdo,$aid,$id,(int)($merged['is_active']??1)===1&&($merged['status']??'draft')!=='cancelled');
   if($resource==='students'&&isset($data['is_active'])){
    if((int)$data['is_active']===0)self::releaseStudent($pdo,$uid,$aid,$id);
    elseif($id&&(int)($existing['is_active']??1)===0){
@@ -1303,8 +1303,13 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   if($services)$pdo->prepare("INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id,metadata) VALUES(:a,:u,'release_student','students',:id,:m)")->execute(['a'=>$aid,'u'=>$uid,'id'=>$id,'m'=>json_encode(['serviceIds'=>$services],JSON_THROW_ON_ERROR)]);
  }
  private static function syncStudentStatus(\PDO $pdo,int $aid,int $serviceId,bool $active): void {
-  if($active){$q=$pdo->prepare("UPDATE students st JOIN service_students ss ON ss.student_id=st.id SET st.service_status='assigned' WHERE ss.service_id=:s AND st.agency_id=:a");$q->execute(['s'=>$serviceId,'a'=>$aid]);}
-  else{$q=$pdo->prepare("UPDATE students st JOIN service_students ss ON ss.student_id=st.id SET st.service_status='waiting' WHERE ss.service_id=:s AND st.agency_id=:a AND NOT EXISTS(SELECT 1 FROM service_students s2 JOIN services sv ON sv.id=s2.service_id WHERE s2.student_id=st.id AND sv.agency_id=:agency AND sv.is_active=1)");$q->execute(['s'=>$serviceId,'a'=>$aid,'agency'=>$aid]);}
+  // Recompute from actual memberships rather than the submitted service flag.
+  $q=$pdo->prepare("UPDATE students st JOIN service_students ss ON ss.student_id=st.id
+   SET st.service_status=CASE WHEN EXISTS(SELECT 1 FROM service_students s2 JOIN services sv ON sv.id=s2.service_id
+    WHERE s2.student_id=st.id AND sv.agency_id=st.agency_id AND sv.is_active=1 AND sv.status<>'cancelled')
+    THEN 'assigned' ELSE 'waiting' END
+   WHERE ss.service_id=:s AND st.agency_id=:a AND st.is_active=1 AND st.service_status<>'cancelled'");
+  $q->execute(['s'=>$serviceId,'a'=>$aid]);
  }
 }
 function thisColumns(string $table,\PDO $pdo): array { static $cache=[];if(isset($cache[$table]))return $cache[$table];$s=$pdo->query("SHOW COLUMNS FROM $table");return $cache[$table]=$s->fetchAll(\PDO::FETCH_COLUMN); }
