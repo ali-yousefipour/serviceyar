@@ -1230,6 +1230,74 @@ try{
    $uid,$a,(int)$newClassVehicle['id'],$classChoices),'VEHICLE_CLASS_NOT_CHANGED');
  rejected(fn()=>\ServiceYar\Domain\VehicleClassHistory::detail($uid,$b,$classId),'CHANGE_NOT_FOUND');
 
+
+ // A signed 10% student discount must be reflected in the issued invoice,
+ // student account, management list, and aggregate report exactly once.
+ // A cancellation creates a signed opposite event, not an invoice rewrite.
+ $discountScope=$p->prepare('SELECT sv.id,sv.driver_id FROM service_students ss
+    JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=?
+    WHERE ss.student_id=? AND sv.driver_id IS NOT NULL LIMIT 1');
+ $discountScope->execute([$a,$taxiStudent['id']]);$scope=$discountScope->fetch(PDO::FETCH_ASSOC);
+ check((bool)$scope,'Discount regression fixture has a real driver and service');
+ $journalLookup=$p->prepare("SELECT id FROM accounting_documents WHERE agency_id=? AND status='approved' ORDER BY id LIMIT 1");
+ $journalLookup->execute([$a]);$journalForTest=(int)$journalLookup->fetchColumn();
+ check($journalForTest>0,'Discount financial effect references an existing approved journal');
+ $discountId=insertFixture('student_discounts',[
+    'agency_id'=>$a,'student_id'=>(int)$taxiStudent['id'],
+    'contract_id'=>(int)$classStudentContract['id'],
+    'rate_milli_percent'=>10000,'reason'=>'تخفیف آزمون هماهنگی صورت‌حساب',
+    'effective_from'=>'2026-11-15','effective_to'=>'2027-06-23',
+    'apply_to_student'=>1,'apply_to_driver'=>0,
+    'request_key'=>\ServiceYar\Support\Uuid::v4(),'created_by'=>$uid
+ ]);
+ $firstDiscountEffect=insertFixture('student_discount_financial_effects',[
+    'agency_id'=>$a,'discount_id'=>$discountId,
+    'student_id'=>(int)$taxiStudent['id'],'driver_id'=>(int)$scope['driver_id'],
+    'service_id'=>(int)$scope['id'],'contract_id'=>(int)$classStudentContract['id'],
+    'invoice_id'=>$classInvoice,'academic_year'=>'1405-1406',
+    'effective_date'=>'2026-11-15','event_type'=>'create',
+    'student_discount_irr'=>1000,'driver_discount_irr'=>0,
+    'journal_document_id'=>$journalForTest,'request_key'=>\ServiceYar\Support\Uuid::v4(),
+    'calculation_snapshot'=>'{}'
+ ]);
+ $expectedEffectiveInvoice=$classOriginalAmount+$expectedAdjustment-1000;
+ $discountInvoiceDetail=D::get($uid,$a,'invoices',$classInvoice);
+ check((int)$discountInvoiceDetail['amount']===$classOriginalAmount
+       && (int)$discountInvoiceDetail['student_discount_amount']===1000
+       && (int)$discountInvoiceDetail['effective_amount']===$expectedEffectiveInvoice,
+       'Invoice detail preserves original while reducing effective charge by a signed student discount');
+ $discountInvoiceList=D::list($uid,$a,'invoices',['search'=>'شهریه آزمایشی تغییر کلاس']);
+ $listedDiscountInvoice=array_values(array_filter($discountInvoiceList['items'],
+    static fn($x)=>(int)$x['id']===$classInvoice));
+ check(count($listedDiscountInvoice)===1
+       &&(int)$listedDiscountInvoice[0]['student_discount_amount']===1000
+       &&(int)$listedDiscountInvoice[0]['effective_amount']===$expectedEffectiveInvoice,
+       'Invoice management list agrees with invoice detail on effective student discount');
+ $discountAccount=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$taxiStudent['id']);
+ $accountDiscountInvoice=array_values(array_filter($discountAccount['invoices'],
+    static fn($x)=>(int)$x['id']===$classInvoice));
+ check(count($accountDiscountInvoice)===1
+       &&(int)$accountDiscountInvoice[0]['effectiveAmount']===$expectedEffectiveInvoice
+       &&(int)$discountInvoiceList['summary']['amount']===$expectedEffectiveInvoice,
+       'Parent financial account and invoice report use the same discounted debt');
+ // A matching cancellation reverses the entire historical benefit without
+ // modifying either the issued invoice or previously received payment.
+ insertFixture('student_discount_financial_effects',[
+    'agency_id'=>$a,'discount_id'=>$discountId,
+    'student_id'=>(int)$taxiStudent['id'],'driver_id'=>(int)$scope['driver_id'],
+    'service_id'=>(int)$scope['id'],'contract_id'=>(int)$classStudentContract['id'],
+    'invoice_id'=>$classInvoice,'academic_year'=>'1405-1406',
+    'effective_date'=>'2026-11-16','event_type'=>'cancel',
+    'student_discount_irr'=>1000,'driver_discount_irr'=>0,
+    'journal_document_id'=>$journalForTest,'request_key'=>\ServiceYar\Support\Uuid::v4(),
+    'calculation_snapshot'=>'{}'
+ ]);
+ $cancelledDiscountDetail=D::get($uid,$a,'invoices',$classInvoice);
+ check((int)$cancelledDiscountDetail['student_discount_amount']===0
+       &&(int)$cancelledDiscountDetail['effective_amount']===$classOriginalAmount+$expectedAdjustment
+       &&(int)$cancelledDiscountDetail['amount']===$classOriginalAmount,
+       'Cancelled student discount reverses invoice effective amount without rewriting the issued charge');
+
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
 }finally{if($p->inTransaction())$p->rollBack();}
 
