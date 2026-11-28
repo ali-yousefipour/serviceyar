@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS service_assignment_effective_dates (
  reason VARCHAR(500) NOT NULL,
  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  updated_at DATETIME NULL,
- UNIQUE KEY uq_service_assignment_dates (agency_id,service_id,student_id),
+ UNIQUE KEY uq_service_assignment_dates (agency_id,service_id,student_id,effective_from),
  INDEX idx_service_assignment_dates (agency_id,effective_from,effective_to),
  CONSTRAINT fk_service_assignment_dates_agency FOREIGN KEY(agency_id) REFERENCES agencies(id) ON DELETE RESTRICT,
  CONSTRAINT fk_service_assignment_dates_service FOREIGN KEY(service_id) REFERENCES services(id) ON DELETE RESTRICT,
