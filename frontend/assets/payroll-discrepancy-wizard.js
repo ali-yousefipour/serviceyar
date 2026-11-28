@@ -10,6 +10,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const ids=new Set();
     const all=groups.filter(g=>canStart(g)&&!ids.has(g.key)&&ids.add(g.key));
     if(!all.length)return;
+    const initialCount=all.length;
     let index=0,step=0,detail=null,selectedStudent=0,actualServiceStart='',startReason='',preview=null;
     let busy=false,closed=false,generation=0;
     const safe=x=>app.esc(String(x??''));
@@ -42,9 +43,9 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       let body='';
       if(step===0){
         body='<p>از میان مغایرت‌های شناسایی‌شده، مورد موردنظر را انتخاب کنید. هر اصلاح فقط پس از تأیید شما ثبت می‌شود.</p>'+
-          '<label>مغایرت<select id="syRemediationGroup">'+all.map((it,i)=>'<option value="'+i+'"'+(i===index?' selected':'')+'>'+
-            safe(it.serviceName||'سرویس '+it.serviceId)+' · '+safe(it.driverName||'راننده')+' · '+safe(it.reason||it.reasonCode)+'</option>').join('')+'</select></label>'+
-          '<p>تعداد دانش‌آموزان مرتبط: '+app.number(g.affectedStudents||g.students?.length||0)+'</p>';
+          '<div class="sy-remediation-facts"><div><small>کل گروه‌ها</small><strong>'+app.number(initialCount)+'</strong></div><div><small>رفع‌شده طبق بررسی سرور</small><strong>'+app.number(initialCount-all.length)+'</strong></div><div><small>باقی‌مانده</small><strong>'+app.number(all.length)+'</strong></div></div>'+
+          '<label>جستجوی مغایرت<input id="syRemediationSearch" type="search" placeholder="راننده، سرویس، دانش‌آموز یا نوع مغایرت"></label>'+
+          '<div id="syRemediationCards">'+all.map((it,i)=>'<button type="button" class="sy-remediation-issue" data-issue-index="'+i+'" aria-pressed="'+(i===index)+'" style="display:block;width:100%;text-align:right;white-space:normal;margin-block:6px;padding:12px"><strong>'+safe(it.reason||it.reasonCode)+'</strong><br>'+safe(it.serviceName||'سرویس '+it.serviceId)+' · '+safe(it.driverName||'راننده')+'<br>دانش‌آموزان مرتبط: '+app.number(it.affectedStudents||it.students?.length||0)+' · بررسی و اصلاح</button>').join('')+'</div><p id="syRemediationEmpty" hidden>موردی یافت نشد.</p>';
       }
       if(step===1){
         body='<p><strong>علت:</strong> '+safe(g.reason||g.reasonCode)+'</p>'+
@@ -88,7 +89,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           (isDateAction()?'<p>پس از ثبت، سامانه مغایرت‌ها را دوباره بررسی می‌کند. سایر دانش‌آموزان این سرویس جداگانه نیازمند بررسی هستند.</p>':
             '<p>ویرایش واقعی در بخش تخصصی انجام می‌شود؛ این مرحله به‌تنهایی مغایرت را رفع‌شده اعلام نمی‌کند.</p>');
       }
-      app.dialog('ویزارد هوشمند رفع مغایرت حقوق',
+      app.dialog('مرکز هوشمند رفع مغایرت‌های مالی',
         '<div class="sy-remediation-wizard" dir="rtl">'+
         '<ol class="sy-remediation-steps">'+labels.map((label,i)=>'<li class="'+(step===i?'active':i<step?'done':'')+'">'+safe(label)+'</li>').join('')+'</ol>'+
         '<div class="sy-remediation-body">'+body+'</div><p id="syRemediationError" role="alert" hidden></p>'+
@@ -97,8 +98,29 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         '<button type="button" id="syRemediationNext" class="primary">'+(step===4?(isDateAction()?'تأیید و ثبت اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
       document.getElementById('syRemediationExit').onclick=()=>{closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
       document.getElementById('syRemediationBack').onclick=()=>{if(busy)return;capture();if(step>0){step--;render();}};
-      const select=document.getElementById('syRemediationGroup');
-      if(select)select.onchange=e=>{index=Number(e.target.value);detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';};
+      const cards=document.getElementById('syRemediationCards');
+      if(cards){
+        const buttons=Array.from(cards.querySelectorAll('[data-issue-index]'));
+        const search=document.getElementById('syRemediationSearch');
+        search.oninput=()=>{
+          const q=search.value.trim().toLocaleLowerCase('fa');
+          let count=0;
+          buttons.forEach(btn=>{
+            const item=all[Number(btn.dataset.issueIndex)];
+            const hay=[btn.textContent,item.reasonCode,JSON.stringify(item.students||[])].join(' ').toLocaleLowerCase('fa');
+            btn.hidden=!hay.includes(q);
+            btn.style.display=btn.hidden?'none':'block';
+            if(!btn.hidden)count++;
+          });
+          document.getElementById('syRemediationEmpty').hidden=count!==0;
+        };
+        buttons.forEach(btn=>btn.onclick=()=>{
+          if(busy)return;
+          index=Number(btn.dataset.issueIndex);detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
+          buttons.forEach(el=>el.setAttribute('aria-pressed',String(el===btn)));
+          next();
+        });
+      }
       const studentSelector=document.getElementById('syRemediationStudent');
       if(studentSelector)studentSelector.onchange=e=>{selectedStudent=Number(e.target.value);};
       const date=document.getElementById('syRemediationDate');
