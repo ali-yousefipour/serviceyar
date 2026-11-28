@@ -43,7 +43,23 @@ try {
   Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\BaleBotService::handleWebhook($m[1],Request::json())]);
  }
  if($method==='GET'&&($path==='/api/health'||$path==='/api/v1/health'))Response::json(['ok'=>true,'service'=>config('APP_NAME','ServiceYar'),'environment'=>config('APP_ENV','local'),'version'=>'0.3.0','time'=>gmdate('c')]);
- if($method==='GET'&&$path==='/api/v1/health/ready'){try{Connection::get()->query('SELECT 1');Response::json(['ok'=>true,'data'=>['api'=>true,'database'=>true,'time'=>gmdate('c')]]);}catch(\Throwable $e){Response::json(['ok'=>false,'error'=>['code'=>'NOT_READY','message'=>'پایگاه داده آماده نیست.']],503);}}
+ if($method==='GET'&&$path==='/api/v1/health/ready'){
+  header('Cache-Control: no-store');
+  try{
+   $pdo=Connection::get();$pdo->query('SELECT 1');
+   // Public readiness reports an aggregate flag only; no internal schema details.
+   $payrollReady=false;
+   try{
+    $q=$pdo->query("SELECT COUNT(DISTINCT TABLE_NAME) FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (
+       'vehicle_class_changes','vehicle_class_rate_periods','vehicle_class_contract_appendices','vehicle_class_debt_adjustments',
+       'service_assignment_effective_dates','service_assignment_date_audit','financial_dependency_change_audit',
+       'payroll_remediation_previews','payroll_historical_rate_corrections','payroll_historical_assignment_evidence')");
+    $payrollReady=(int)$q->fetchColumn()===10;
+   }catch(\Throwable $e){$payrollReady=false;}
+   Response::json(['ok'=>true,'data'=>['api'=>true,'database'=>true,'payrollRemediation'=>$payrollReady,'time'=>gmdate('c')]]);
+  }catch(\Throwable $e){Response::json(['ok'=>false,'error'=>['code'=>'NOT_READY','message'=>'پایگاه داده آماده نیست.']],503);}
+ }
  if($method==='GET'&&$path==='/api/v1/public/overview'){
   // Only aggregate, non-personal counts; no agency/user identifiers exposed.
   try{
