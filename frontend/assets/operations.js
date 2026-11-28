@@ -3545,6 +3545,20 @@ async function schoolStatementPage(token){
 async function operationPage(key,token){
  const dates=['payroll','finance-report'].includes(key),group=key==='grouping';
  $('content').innerHTML=`<section class="panel sy-operation-page"><header class="sy-operation-header"><div><span class="sy-operation-kicker">مرکز عملیات و گزارش‌ها</span><h2>${esc(titles[key])}</h2><p>فیلترهای موردنظر را انتخاب کنید و نتیجه را در همین صفحه بررسی کنید.</p></div><div class="sy-operation-actions"><button type="button" id="printOperation" ${key==='payroll'?'hidden':''} disabled aria-label="چاپ نتیجه گزارش">چاپ گزارش</button></div></header><form id="operationFilters" class="filters sy-operation-filters" aria-label="فیلترهای گزارش">${dates?'<label>از تاریخ<input name="from" type="date" required></label><label>تا تاریخ<input name="to" type="date" required></label>':''}${group?'<label>مدرسه<select name="schoolId" required id="groupSchool"></select></label><label>ظرفیت<input name="capacity" type="number" min="1" max="50" value="4"></label>':''}${key==='payroll'?'<label>روش محاسبه حقوق<select name="calculationMode" id="payrollCalculationMode"><option value="assignment_estimate">حقوق سرویس‌ها با مبنای ۳۰ روز (پیش‌فرض)</option><option value="recorded">فقط کارکرد ثبت‌شده</option></select></label>':''}${key==='distances'?'<label>فاصله مستقیم بیشتر از (کیلومتر)<input type="number" name="km" value="20" min="1" max="1000"></label>':''}<button type="submit" class="primary" id="operationSubmit">${key==='monitoring'?'به‌روزرسانی':'نمایش نتایج'}</button></form><div class="sy-operation-result-head"><h3>نتایج ${esc(titles[key])}</h3><span id="operationResultStatus" role="status" aria-live="polite">در انتظار دریافت اطلاعات</span></div><div id="operationResult" class="sy-operation-result" aria-live="polite"></div></section><div id="modal"></div>`;
+ const launchPayrollWizard=groups=>{
+  const params=new URLSearchParams(new FormData($('operationFilters')));
+  const period={from:params.get('from'),to:params.get('to')};
+  if(!window.ServiceYarPayrollRemediationWizard?.open){
+   notify('ماژول ویزارد رفع مغایرت بارگذاری نشده است؛ صفحه را به‌روزرسانی کنید.',true);return;
+  }
+  window.ServiceYarPayrollRemediationWizard.open(groups,period,{
+   isCurrent:()=>token===pageToken&&location.hash.slice(1).split('/')[0]==='payroll',
+   write,dialog,closeDialog,notify,esc,number,
+   toSolar:x=>ServiceYarDates.toSolar(x),
+   recheck:()=>$('payrollHealthTab')?.click(),
+   navigate:target=>{location.hash='#'+target;}
+  });
+ };
  if(key==='payroll'){
   const header=$('content').querySelector('.sy-operation-header');
   const tabs=document.createElement('nav');
@@ -3582,8 +3596,14 @@ async function operationPage(key,token){
           '<p><b>علت:</b> '+esc(g.reason)+'</p><p><b>اقدام:</b> '+esc(g.suggestedAction)+'</p>'+
           '<details><summary>مشاهده دانش‌آموزان تحت تأثیر</summary><ul>'+
           (g.students||[]).map(x=>'<li>'+esc(x.name||('شناسه '+x.id))+(g.reasonCode==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'&&can('services','manage')?'<button type="button" data-payroll-service="'+Number(g.serviceId)+'" data-payroll-student="'+Number(x.id)+'" data-payroll-student-name="'+esc(x.name||'دانش‌آموز')+'">تعیین تاریخ شروع واقعی</button>':'')+'</li>').join('')+
-          '</ul></details><a class="button" href="#'+esc(dest)+'">بررسی و اصلاح در بخش مربوط</a></section>';
+          '</ul></details><button class="primary" type="button" data-payroll-wizard="'+esc(g.key)+'">شروع ویزارد رفع مغایرت</button> <a class="button" href="#'+esc(dest)+'">ویرایش مستقیم در بخش مربوط</a></section>';
        }).join('')+'</div>':'');
+      result.querySelectorAll('[data-payroll-wizard]').forEach(button=>{
+        button.onclick=()=>{
+          const selected=groups.find(g=>g.key===button.dataset.payrollWizard);
+          if(selected)launchPayrollWizard([selected,...groups.filter(g=>g!==selected)]);
+        };
+      });
       result.querySelectorAll('[data-payroll-service][data-payroll-student]').forEach(button=>{
         button.onclick=()=>{
           const serviceId=Number(button.dataset.payrollService),studentId=Number(button.dataset.payrollStudent);
@@ -3650,7 +3670,7 @@ async function operationPage(key,token){
   const targetLabel=c=>targetPage(c)==='driver-changes'?'بررسی تغییر راننده':targetPage(c)==='students'?'بررسی تخصیص دانش‌آموز':'بررسی مبلغ توافقی';
   const rows=conflicts.map((c,i)=>'<tr data-reason-code="'+esc(c.reasonCode||'UNKNOWN')+'"><td>'+number(i+1)+'</td><td>'+esc(c.studentName||('شناسه '+c.studentId))+'</td><td>'+esc(c.driverName||('شماره '+number(c.driverId||0)))+'</td><td>'+esc(currentAgency?.name||'—')+'</td><td>'+esc(c.serviceName||('سرویس '+number(c.serviceId||0)))+'</td><td>'+esc(c.vehicleName||'—')+'</td><td>'+(c.vehicleClass==null?'—':number(c.vehicleClass))+'</td><td>'+dateText(c.effectiveDate)+'</td><td>'+(c.recordedBasis===null||c.recordedBasis===''||!Number.isFinite(Number(c.recordedBasis))?'ثبت نشده':number(Number(c.recordedBasis))+' ریال')+'</td><td>'+esc(c.reason||'مبنای مالی نامعتبر')+'</td><td>'+esc(c.suggestedAction||'بررسی اطلاعات مالی')+'</td><td>'+(can(targetPage(c))?'<a href="#'+targetPage(c)+'" class="button">'+targetLabel(c)+'</a>':'نیازمند بررسی مسئول مجاز')+'</td></tr>').join('');
   const content='<div class="sy-payroll-conflict-summary" role="alert"><p>تعداد مغایرت‌های مسدودکننده: <strong>'+number(e.details.summary?.blocking??conflicts.length)+'</strong></p><p>شناسه پیگیری: <code>'+esc(e.details.requestId||'—')+'</code></p></div>'+
-   '<div class="sy-payroll-conflict-actions"><button type="button" id="payrollConflictExport">خروجی Excel مغایرت‌ها</button><button type="button" id="payrollConflictRecheck">بررسی مجدد مغایرت‌ها</button></div>'+ 
+   '<div class="sy-payroll-conflict-actions"><button type="button" id="payrollWizardLaunch" class="primary">شروع ویزارد هوشمند رفع مغایرت</button><button type="button" id="payrollConflictExport">خروجی Excel مغایرت‌ها</button><button type="button" id="payrollConflictRecheck">بررسی مجدد مغایرت‌ها</button></div>'+ 
    '<div class="sy-payroll-conflict-filters"><label>جستجو در مغایرت‌ها<input type="search" id="payrollConflictSearch" placeholder="دانش‌آموز، راننده یا علت"></label><label>نوع مغایرت<select id="payrollConflictType"><option value="">تمام مغایرت‌ها</option>'+types.map(([code,label])=>'<option value="'+esc(code)+'">'+esc(label)+'</option>').join('')+'</select></label><label>مرتب‌سازی<select id="payrollConflictSort"><option value="1">نام دانش‌آموز</option><option value="2">نام راننده</option><option value="7">تاریخ مؤثر</option><option value="9">علت مغایرت</option></select></label><label>ترتیب<select id="payrollConflictDirection"><option value="asc">صعودی</option><option value="desc">نزولی</option></select></label></div>'+
    '<div class="table-wrap" role="region" tabindex="0" aria-label="مغایرت‌های حقوق"><table class="sy-payroll-conflict-table"><thead><tr><th>ردیف</th><th>دانش‌آموز</th><th>راننده</th><th>شرکت</th><th>سرویس</th><th>خودرو</th><th>کلاس</th><th>تاریخ مؤثر</th><th>مبنای ثبت‌شده</th><th>علت</th><th>اقدام پیشنهادی</th><th>عملیات</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
    (partial.length?'<section class="sy-payroll-provisional"><h4>برآورد موقت رانندگان بدون مغایرت</h4><p>این ارقام صرفاً برای بررسی هستند و تا رفع تمام مغایرت‌ها امکان صدور سند نهایی ندارند.</p>'+simpleTable(['راننده','تعداد سرویس','ناخالص برآوردی (ریال)','خالص برآوردی (ریال)'],partial.map(p=>[p.driverName,number(p.serviceCount),number(p.grossRials),number(p.netRials)]))+'</section>':'');
@@ -3666,6 +3686,23 @@ async function operationPage(key,token){
   sortConflicts();
   $('payrollConflictExport')?.addEventListener('click',()=>downloadFile('/api/v1/operations/payroll/conflicts.xlsx?'+query.toString(),'مغایرت‌های-حقوق-رانندگان.xlsx'));
   $('payrollConflictRecheck')?.addEventListener('click',()=>{closeDialog();load();});
+  const rawGroups=Array.isArray(e.details.groups)?e.details.groups:[];
+  const groups=rawGroups.length?rawGroups:[...conflicts.reduce((map,c)=>{
+   const id=String(c.reasonCode||'UNKNOWN')+':'+Number(c.serviceId||0)+':'+Number(c.driverId||0);
+   if(!map.has(id))map.set(id,{key:id,reasonCode:c.reasonCode,serviceId:Number(c.serviceId||0),
+    driverId:Number(c.driverId||0),serviceName:c.serviceName,driverName:c.driverName,
+    reason:c.reason,suggestedAction:c.suggestedAction,students:[]});
+   const g=map.get(id);
+   if(!g.students.some(x=>Number(x.id)===Number(c.studentId)))g.students.push({id:Number(c.studentId),name:c.studentName});
+   return map;
+  },new Map()).values()];
+  $('payrollWizardLaunch')?.addEventListener('click',()=>launchPayrollWizard(groups));
+  if(groups.length && !window.__syPayrollWizardSuppressed){
+   // Present a guided resolution by default, while retaining the existing
+   // conflict table and Excel export through the Health tab.
+   launchPayrollWizard(groups);
+  }
+
  }
  if(token===pageToken&&current===request){status.textContent='دریافت گزارش ناموفق بود';result.removeAttribute('aria-busy');submit.disabled=false;result.innerHTML='<div class="sy-operation-error" role="alert"><strong>دریافت اطلاعات انجام نشد</strong><p>'+esc(e.message)+'</p><button type="button" id="operationRetry">تلاش مجدد</button></div>';$('operationRetry').onclick=load;}}finally{if(activeController===controller){activeController=null;activeQueryKey=null;}}};
  $('operationFilters').onsubmit=e=>{e.preventDefault();if(key==='payroll')payrollServiceDays={};load();};if(key==='payroll')payrollServiceDays={};if(!group||$('groupSchool').value)await load();
