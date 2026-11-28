@@ -82,6 +82,16 @@ final class FinancialDependencyReview
         $q->execute([$agency,$id]);$original=$q->fetch(PDO::FETCH_ASSOC);
         if(!$original)throw new AuthException(404,'سند یا رکورد پیدا نشد.','NOT_FOUND');
         $proposed=self::fields($resource,$input);
+        // Quote-based changes also alter stored monetary bases. Show those
+        // effects even when the user changes only the pricing source.
+        if($resource==='students' &&
+            (array_key_exists('feeSource',$input)||array_key_exists('fee_source',$input))){
+            $merged=array_merge($original,$proposed);
+            $source=ServicePricing::source($merged['fee_source']??'taxi');
+            $quote=ServicePricing::quote($pdo,$agency,$merged,$source);
+            $proposed['monthly_fee']=$quote['monthlyFee'];
+            $proposed['driver_base_monthly']=$quote['driverBaseMonthly'];
+        }
         $changes=[];
         foreach($proposed as $field=>$value){
             $before=self::value($original[$field]??null,$field);
