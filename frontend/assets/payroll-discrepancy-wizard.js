@@ -3,7 +3,7 @@
 window.ServiceYarPayrollRemediationWizard=(function(){
   const labels=['انتخاب مغایرت','بررسی شواهد','انتخاب اصلاح','پیش‌نمایش واقعی','تأیید و کنترل مجدد'];
   const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s+'T00:00:00Z'));
-  const canStart=group=>group&&Number(group.serviceId)>0&&Number(group.driverId)>0;
+  const canStart=group=>group&&Number(group.serviceId)>0&&Number.isInteger(Number(group.driverId))&&Number(group.driverId)>=0;
   function open(groups,period,app){
     if(!Array.isArray(groups)||!groups.length||!app||!app.isCurrent())return;
     const ids=new Set();
@@ -35,10 +35,6 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         c==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT'?'services':
         c==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'?'students':'agreements';
     };
-    function chooseNextGroup(){
-      if(all.length<=1)return;
-      index=(index+1)%all.length;detail=null;preview=null;step=0;
-    }
     function render(){
       if(!current())return;
       const g=group(),d=detail,actionType=action();
