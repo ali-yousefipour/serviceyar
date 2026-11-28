@@ -335,7 +335,7 @@ final class OperationsService
         }
         $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
         $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start':',NULL AS actual_service_start';
-        $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id':'';
+        $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
