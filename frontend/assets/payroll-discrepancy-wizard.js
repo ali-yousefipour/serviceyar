@@ -12,7 +12,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     if(!all.length)return;
     const initialCount=all.length;
     let index=0,step=0,detail=null,selectedStudent=0,actualServiceStart='',startReason='',preview=null;
-    let busy=false,closed=false,generation=0;
+    let busy=false,closed=false,generation=0,batchMode=false,batchDraft={};
     const safe=x=>app.esc(String(x??''));
     const displayDate=x=>app.toSolar?.(x)||x||'—';
     const current=()=>!closed&&app.isCurrent();
@@ -21,6 +21,8 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const action=()=>detail?.action||'manual_review';
     const isDateAction=()=>action()==='document_actual_start';
     const options=()=>detail?.students||[];
+    const correctionRows=()=>Object.values(batchDraft).filter(x=>x.selected).map(({studentId,actualServiceStart,startReason})=>({studentId,actualServiceStart,startReason:startReason.trim()})).sort((a,b)=>a.studentId-b.studentId);
+    const resetBatch=()=>{batchMode=false;batchDraft={};};
     const error=x=>{const node=document.getElementById('syRemediationError');if(node){node.hidden=false;node.textContent=x?.message||String(x);}else app.notify(x?.message||String(x),true);};
     const instructions=()=>{
       switch(action()){
@@ -62,7 +64,16 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       if(step===2){
         body='<p>'+safe(instructions())+'</p>';
         if(isDateAction()){
-          body+='<label>دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
+          body+='<label class="sy-remediation-confirm"><input id="syRemediationBatchMode" type="checkbox" '+(batchMode?'checked':'')+'> اصلاح گروهی با تاریخ و مستند مستقل</label>';
+          if(batchMode){
+            body+='<p>فقط پرونده‌های انتخاب‌شده و دارای مستند مستقل ثبت می‌شوند (حداکثر '+app.number(100)+' مورد).</p><div class="sy-remediation-batch">'+options().map(st=>{
+              const id=Number(st.id),v=batchDraft[id]||{};
+              return '<fieldset data-batch-student="'+id+'"><legend>'+safe([st.first_name,st.last_name].join(' '))+'</legend>'+
+                '<label class="sy-remediation-confirm"><input type="checkbox" data-batch-select '+(v.selected?'checked':'')+'> انتخاب برای اصلاح</label>'+
+                '<label>تاریخ واقعی شروع<input type="date" data-batch-date value="'+safe(v.actualServiceStart||'')+'"></label>'+
+                '<label>علت و مستند<textarea data-batch-reason maxlength="500" rows="2">'+safe(v.startReason||'')+'</textarea></label></fieldset>';
+            }).join('')+'</div>';
+          }else body+='<label>دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
             '<label>تاریخ واقعی شروع خدمت<input id="syRemediationDate" type="date" required value="'+safe(actualServiceStart)+'"></label>'+
             '<label>علت و مستند تاریخ شروع خدمت<textarea id="syRemediationReason" rows="3" maxlength="500" required>'+safe(startReason)+'</textarea></label>';
         }else{
@@ -74,7 +85,17 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         body='<p>پیش‌نمایش دوباره از موتور حقوق سامانه و اطلاعات فعلی دریافت شده است. هنوز تغییری ثبت نشده است.</p>'+
           '<p><strong>شناسه مغایرت:</strong> '+safe(g.reasonCode)+'</p>'+
           '<p><strong>اثر بر سوابق قطعی:</strong> هیچ فیش تأییدشده، پرداخت قبلی یا فاکتور موجود حذف و بازنویسی نمی‌شود.</p>';
-        if(isDateAction())body+='<div class="sy-remediation-facts">'+[
+        if(isDateAction()&&batchMode){
+          body+='<div class="sy-remediation-facts">'+[
+            ['تعداد پرونده‌های انتخاب‌شده',app.number(v?.corrections?.length||0)],
+            ['برآورد ناخالص راننده',v?.financialImpactVerified?app.number(v.calculatedAfterRials)+' ریال':'قابل تأیید نیست'],
+            ['برآورد خالص راننده',v?.financialImpactVerified?app.number(v.calculatedAfterNetRials)+' ریال':'قابل تأیید نیست']
+          ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(b)+'</strong></div>').join('')+'</div>'+
+          '<div class="sy-remediation-batch">'+(v?.corrections||[]).map(row=>{
+            const st=options().find(x=>Number(x.id)===Number(row.studentId));
+            return '<article><strong>'+safe(st?[st.first_name,st.last_name].join(' '):row.studentId)+'</strong><p>شروع: '+safe(displayDate(row.actualServiceStart))+' · روزهای مشمول: '+app.number(row.estimatedActiveDays)+'</p><p>'+safe(row.startReason)+'</p></article>';
+          }).join('')+'</div><p class="sy-remediation-warning">'+(v?.financialImpactVerified?'مبالغ برآوردی هستند و سند قطعی تغییر نمی‌کند.':'مغایرت‌های باقی‌مانده مانع تأیید مبلغ کامل راننده هستند؛ تنها اطلاعات مستند خدمت ثبت می‌شود.')+'</p>';
+        }else if(isDateAction())body+='<div class="sy-remediation-facts">'+[
           ['شروع ثبت‌شده پیشنهادی',displayDate(v?.actualServiceStart)],
           ['روزهای مشمول در دوره',app.number(v?.estimatedActiveDays??'—')],
           ['کل روزهای دوره',app.number(v?.periodDays??'—')],
@@ -118,11 +139,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         };
         buttons.forEach(btn=>btn.onclick=()=>{
           if(busy)return;
-          index=Number(btn.dataset.issueIndex);detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
+          resetBatch();index=Number(btn.dataset.issueIndex);detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
           buttons.forEach(el=>el.setAttribute('aria-pressed',String(el===btn)));
           next();
         });
       }
+      const toggle=document.getElementById('syRemediationBatchMode');
+      if(toggle)toggle.onchange=()=>{capture();batchMode=toggle.checked;preview=null;render();};
       const studentSelector=document.getElementById('syRemediationStudent');
       if(studentSelector)studentSelector.onchange=e=>{selectedStudent=Number(e.target.value);};
       const date=document.getElementById('syRemediationDate');
@@ -133,6 +156,15 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     }
     function capture(){
       if(step===2&&isDateAction()){
+        if(batchMode){
+          document.querySelectorAll('[data-batch-student]').forEach(el=>{
+            const studentId=Number(el.dataset.batchStudent);
+            batchDraft[studentId]={studentId,selected:el.querySelector('[data-batch-select]').checked,
+              actualServiceStart:el.querySelector('[data-batch-date]').value,
+              startReason:el.querySelector('[data-batch-reason]').value};
+          });
+          return;
+        }
         selectedStudent=Number(readValue('syRemediationStudent')||selectedStudent);
         actualServiceStart=readValue('syRemediationDate')||'';
         startReason=readValue('syRemediationReason')||'';
@@ -150,7 +182,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       all.splice(index,1);
       if(!all.length){closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();app.recheck();return;}
       index=Math.min(index,all.length-1);
-      detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';step=0;
+      resetBatch();detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';step=0;
       render();
     }
     async function next(){
@@ -168,7 +200,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         }
         if(step===2){
           capture();
-          if(isDateAction()){
+          if(isDateAction()&&batchMode){
+            const corrections=correctionRows();
+            if(!corrections.length||corrections.length>100||corrections.some(x=>!validDate(x.actualServiceStart)||!x.startReason||x.startReason.length>500))
+              throw new Error('برای هر دانش‌آموز انتخاب‌شده تاریخ معتبر و مستند مستقل ثبت کنید.');
+            preview=await readPlan({corrections});
+            if(preview?.resolved){advanceResolved();return;}
+          }else if(isDateAction()){
             if(!selectedStudent||!validDate(actualServiceStart)||!startReason.trim())
               throw new Error('دانش‌آموز، تاریخ شروع واقعی و علت مستند را تکمیل کنید.');
             if(startReason.trim().length>500)throw new Error('علت اصلاح باید حداکثر ۵۰۰ نویسه باشد.');
@@ -182,9 +220,24 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           if(!document.getElementById('syRemediationConfirm')?.checked)
             throw new Error('برای ثبت، تأیید آگاهانه ضروری است.');
           // Always invalidate the preview if the server reports a changed group.
-          const latest=await readPlan(isDateAction()?{studentId:selectedStudent,actualServiceStart}:{});
+          const latest=await readPlan(isDateAction()?(batchMode?{corrections:correctionRows()}:{studentId:selectedStudent,actualServiceStart}):{});
           if(!current())return;
           if(latest?.resolved){advanceResolved();return;}
+          if(isDateAction()&&batchMode){
+            if(!preview?.preview?.previewVersion||latest?.preview?.previewVersion!==preview.preview.previewVersion){
+              preview=latest;step=3;render();throw new Error('پیش‌نمایش گروهی تغییر کرده است؛ دوباره تأیید کنید.');
+            }
+            const result=await app.write('/api/v1/operations/payroll/remediation/apply-batch',{
+              serviceId:Number(group().serviceId),driverId:Number(group().driverId),
+              reasonCode:group().reasonCode,from:period.from,to:period.to,
+              corrections:correctionRows(),previewVersion:preview.preview.previewVersion,confirmed:true
+            });
+            if(!current())return;
+            app.notify(result?.updated?'اصلاحات مستند گروهی ثبت شدند.':'این گروه قبلاً اصلاح شده است.');
+            if(result?.resolved){advanceResolved();return;}
+            detail=result?.remaining||await readPlan();resetBatch();preview=null;
+            selectedStudent=Number(options()[0]?.id||0);actualServiceStart='';startReason='';step=2;render();return;
+          }
           if(isDateAction()){
             if(!latest?.preview||Number(latest.preview.studentId)!==selectedStudent)
               throw new Error('پیش‌نمایش قبلی تغییر کرده است. دوباره بررسی کنید.');
