@@ -98,7 +98,22 @@ final class StudentServiceBilling {
   $pdo=Connection::get();
   $q=$pdo->prepare("SELECT sv.id,sv.code,sv.monthly_fee FROM services sv WHERE sv.agency_id=? AND sv.driver_id=? AND sv.is_active=1 AND sv.status='active'");
   $q->execute([$agencyId,$driverId]);$services=$q->fetchAll(PDO::FETCH_ASSOC);
-  $monthly=(float)array_sum(array_column($services,'monthly_fee'));
+  // The service.monthly_fee column is a persisted snapshot. Recompute
+  // current monthly driver entitlement from active student driver bases,
+  // exactly as the service cards do, instead of summing potentially stale
+  // historical service values.
+  $monthlyGross=0;
+  $monthly=0;
+  foreach($services as &$service){
+    $gross=ServiceFinancialBasis::grossOfService($pdo,$agencyId,(int)$service['id']);
+    $net=ServiceFinancialBasis::netOfGross($gross,$agencyId);
+    $service['driver_gross_monthly']=$gross;
+    $service['driver_net_monthly']=(int)$net['net_earned'];
+    $service['driver_deduction_total']=(int)$net['total_deductions'];
+    $monthlyGross+=$gross;
+    $monthly+=(int)$net['net_earned'];
+  }
+  unset($service);
   // Full academic-year driver entitlement is based on each student's driver
   // tariff and actual school duration, with agency deductions applied once.
   $grossQuery=$pdo->prepare("SELECT st.id AS student_id,st.academic_year,sv.id AS service_id,st.grade,sc.school_type,sc.education_levels,st.driver_base_monthly base_monthly
@@ -162,7 +177,7 @@ final class StudentServiceBilling {
     'reference_no'=>null,'source'=>'ledger'];
   }
   usort($paid,static fn($a,$b)=>strcmp((string)$b['payment_date'],(string)$a['payment_date']) ?: (int)$b['id']<=>(int)$a['id']);
-  return ['services'=>$services,'payments'=>$paid,'studentDiscounts'=>$driverDiscounts,'monthlyEntitlement'=>$monthly,
+  return ['services'=>$services,'payments'=>$paid,'studentDiscounts'=>$driverDiscounts,'monthlyEntitlement'=>$monthly,'monthlyGrossEntitlement'=>$monthlyGross,
    'estimatedAnnualEntitlement'=>$annualNet,'grossAnnualEntitlement'=>$annualGross,'paidTotal'=>$paidTotal,
    'remaining'=>max(0,$annualNet-$paidTotal),'overpaid'=>max(0,$paidTotal-$annualNet),
    'note'=>'برآورد سالانه بر اساس نرخ دانش‌آموزان تخصیص‌یافته و کسورات شرکت است؛ پرداخت‌های ثبت‌شده به راننده از آن کسر می‌شوند. اسناد نهایی حقوق مستقل هستند.'];
