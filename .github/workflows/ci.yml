@@ -96,6 +96,7 @@ jobs:
           node tests/payroll-data-health-contract.cjs
           node tests/payroll-discrepancy-wizard-contract.cjs
           node tests/financial-dependency-edit-contract.cjs
+          node tests/service-member-driver-net-contract.cjs
           node --check frontend/assets/payroll-discrepancy-wizard.js
           php backend/tests/student_discount_math_test.php
           php backend/tests/student_discount_periods_test.php
