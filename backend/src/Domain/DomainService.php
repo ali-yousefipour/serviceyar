@@ -900,7 +900,7 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   // Prevent new invalid active assignments; retain unrelated edits to legacy
   // records and never silently substitute the student's old tariff class.
   if($resource==='services'&&(!$id||array_intersect(
-      ['driver_id','fee_source','status','is_active'],array_keys($data)))){
+      ['fee_source','status','is_active'],array_keys($data)))){
    $status=(string)($data['status']??$merged['status']??'draft');
    $active=(int)($data['is_active']??$merged['is_active']??1);
    if($status==='active'&&$active===1){
