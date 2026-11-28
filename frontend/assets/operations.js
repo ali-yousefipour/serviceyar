@@ -3643,6 +3643,36 @@ async function operationPage(key,token){
    write,dialog,closeDialog,notify,esc,number,
    toSolar:x=>ServiceYarDates.toSolar(x),
    recheck:()=>$('payrollHealthTab')?.click(),
+   canEditCorrection:resource=>['drivers','vehicles','students'].includes(resource)&&can('finance','manage')&&can(resource,'manage'),
+   openCorrection:async(resource,id,onSaved)=>{
+    if(!['drivers','vehicles','students'].includes(resource)||!can('finance','manage')||
+       !can(resource,'manage')||!Number.isInteger(id)||id<1||token!==pageToken)return false;
+    closeDialog();
+    const resume=async()=>{
+     if(token!==pageToken)return;
+     const notice=$('modal')?.querySelector('.modal-body');
+     // A successful class change can open a capacity warning. Keep it visible
+     // and return to the wizard only after the operator acknowledges it.
+     if(notice){
+      const next=document.createElement('button');next.type='button';next.className='primary';
+      next.textContent='ادامه رفع مغایرت پس از بررسی هشدار';
+      next.onclick=async()=>{closeDialog();await onSaved();};
+      notice.append(next);return;
+     }
+     await onSaved();
+    };
+    await formResource(resource,id,resume);
+    return token===pageToken&&Boolean($('editForm'));
+   },
+   refreshWizard:async preferredKey=>{
+    if(token!==pageToken)return;
+    const report=await $('payrollHealthTab')?.onclick();
+    if(token!==pageToken||!report)return;
+    const groups=report.groups||[];
+    const preferred=groups.find(g=>g.key===preferredKey);
+    if(groups.length)launchPayrollWizard(preferred?[preferred,...groups.filter(g=>g!==preferred)]:groups);
+    else notify('مغایرت مسدودکننده‌ای در دوره انتخاب‌شده باقی نمانده است.');
+   },
    navigate:target=>{location.hash='#'+target;}
   });
  };
@@ -3719,6 +3749,7 @@ async function operationPage(key,token){
         };
       });
       status.textContent=report.ready?'کنترل پیشگیرانه موفق':'نیازمند اصلاح '+number(groups.length)+' گروه';
+      return report;
     }catch(err){if(token===pageToken){status.textContent='خطای کنترل سلامت';result.innerHTML='<p class="error" role="alert">'+esc(err.message||'امکان بررسی سلامت اطلاعات وجود ندارد.')+'</p>';}}
     finally{button.disabled=false;}
   };
