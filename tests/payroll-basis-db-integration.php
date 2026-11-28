@@ -62,6 +62,15 @@ try{
     $expectedRateConflict=$sourceLookup->fetchColumn()==='taxi'?'VEHICLE_RATE_MISSING':'DRIVER_BASE_MONTHLY_REQUIRED';
     $context=expectPayrollConflict($user,$agency,$filter,$expectedRateConflict,$student);
     requireInvariant((int)$context['summary']['blocking']>=1,'Blocking conflict count missing');
+    // The correction wizard must resolve current authoritative payroll
+    // conflicts without changing financial records or guessing a tariff.
+    $plan=\ServiceYar\Domain\PayrollDiscrepancyWizard::plan($user,$agency,[
+        'serviceId'=>(int)$service['id'],'driverId'=>$driver,'reasonCode'=>$expectedRateConflict,
+        'from'=>$from,'to'=>$to]);
+    requireInvariant(($plan['resolved']??true)===false &&
+        ($plan['group']['reasonCode']??null)===$expectedRateConflict &&
+        ($plan['action']??null)==='review_rate','Rate conflict wizard did not resolve group');
+
     $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')->execute([1000000,$student,$agency]);
     $good=OperationsService::payroll($user,$agency,$filter);
     $row=array_values(array_filter($good['items'],static fn($r)=>(int)$r['id']===$driver))[0]??null;
@@ -150,11 +159,31 @@ try{
 
     $p->prepare('UPDATE students SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-11-25 08:00:00',$student,$agency]);
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
+    $datePreview=\ServiceYar\Domain\PayrollDiscrepancyWizard::plan($user,$agency,[
+        'serviceId'=>(int)$service['id'],'driverId'=>$driver,
+        'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',
+        'from'=>$from,'to'=>$to,
+        'studentId'=>$student,'actualServiceStart'=>'2026-11-25'
+    ]);
+    requireInvariant(($datePreview['resolved']??true)===false &&
+        ($datePreview['action']??'')==='document_actual_start' &&
+        (int)($datePreview['preview']['estimatedActiveDays']??0)===27 &&
+        ($datePreview['preview']['financialImpactVerified']??true)===false,
+        'Wizard preview must be dated, read-only and avoid invented financial totals');
     // Recording the evidence-based actual start resolves this ambiguity and
     // prorates only the affected student's independent driver monthly basis.
     \ServiceYar\Domain\PayrollAssignmentDates::record(
         $p,$user,$agency,(int)$service['id'],$student,'2026-11-25',
         'تأییدیه شروع خدمت از مدرسه در تست');
+    $datePlan=\ServiceYar\Domain\PayrollDiscrepancyWizard::plan($user,$agency,[
+        'serviceId'=>(int)$service['id'],'driverId'=>$driver,
+        'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',
+        'from'=>$from,'to'=>$to,
+        'studentId'=>$student,'actualServiceStart'=>'2026-11-25'
+    ]);
+    // After saving the date, the historical conflict is no longer active.
+    requireInvariant(($datePlan['resolved']??false)===true,
+        'Wizard must detect and reject stale historical conflicts after correction');
     $withActualStart=OperationsService::payroll($user,$agency,$filter);
     $actualRow=array_values(array_filter($withActualStart['items'],
         static fn($r)=>(int)$r['id']===$driver))[0]??null;
