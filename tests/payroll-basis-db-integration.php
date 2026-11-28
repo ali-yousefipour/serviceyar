@@ -159,6 +159,17 @@ try{
 
     $p->prepare('UPDATE students SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-11-25 08:00:00',$student,$agency]);
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
+    $datePreview=\ServiceYar\Domain\PayrollDiscrepancyWizard::plan($user,$agency,[
+        'serviceId'=>(int)$service['id'],'driverId'=>$driver,
+        'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',
+        'from'=>$from,'to'=>$to,
+        'studentId'=>$student,'actualServiceStart'=>'2026-11-25'
+    ]);
+    requireInvariant(($datePreview['resolved']??true)===false &&
+        ($datePreview['action']??'')==='document_actual_start' &&
+        (int)($datePreview['preview']['estimatedActiveDays']??0)===27 &&
+        ($datePreview['preview']['financialImpactVerified']??true)===false,
+        'Wizard preview must be dated, read-only and avoid invented financial totals');
     // Recording the evidence-based actual start resolves this ambiguity and
     // prorates only the affected student's independent driver monthly basis.
     \ServiceYar\Domain\PayrollAssignmentDates::record(
