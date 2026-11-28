@@ -251,6 +251,40 @@ final class OperationsService
 
     public static function payroll(int $uid,int $aid,array $filter): array
     {
+        return self::calculatePayroll($uid,$aid,$filter);
+    }
+
+    /** Run the actual estimate engine with a single in-memory start date.
+     * Never expose overrides through the HTTP payroll filter or write records.
+     * Other unresolved conflicts for the same driver prevent a reliable total.
+     */
+    public static function previewAssignmentStart(int $uid,int $aid,string $from,string $to,
+        int $serviceId,int $studentId,int $driverId,string $start): array
+    {
+        if(!self::validDate($start))throw new AuthException(422,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
+        $estimate=self::calculatePayroll($uid,$aid,[
+            'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'
+        ],['serviceId'=>$serviceId,'studentId'=>$studentId,'driverId'=>$driverId,'start'=>$start]);
+        $blocking=[];
+        foreach($estimate['conflicts'] as $conflict){
+            if((int)$conflict['driverId']===$driverId ||
+                ((int)$conflict['serviceId']===$serviceId && (int)$conflict['studentId']===$studentId))
+                $blocking[]=$conflict['reasonCode'];
+        }
+        if(!$estimate['previewMatched'])$blocking[]='STALE_PAYROLL_REMEDIATION';
+        if($blocking)return ['verified'=>false,'blockingReasonCodes'=>array_values(array_unique($blocking))];
+        foreach($estimate['items'] as $row){
+            if((int)$row['id']!==$driverId)continue;
+            if(!$row['estimate_requires_confirmation'])break;
+            return ['verified'=>true,'grossRials'=>$row['gross_earned'],
+                'deductionsRials'=>$row['total_deductions'],'netRials'=>$row['net_earned'],
+                'paidRials'=>$row['paid'],'balanceRials'=>$row['balance'],'blockingReasonCodes'=>[]];
+        }
+        return ['verified'=>false,'blockingReasonCodes'=>['PAYROLL_ESTIMATE_UNAVAILABLE']];
+    }
+
+    private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null): array
+    {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
         $estimateRequested=($filter['calculationMode']??'recorded')==='assignment_estimate';
         if(!in_array(($filter['calculationMode']??'recorded'),['recorded','assignment_estimate'],true))throw new AuthException(422,'روش محاسبه حقوق نامعتبر است.','VALIDATION_ERROR');
@@ -348,7 +382,7 @@ final class OperationsService
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
             WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
             ORDER BY sv.id,st.id");
-        $details->execute([$aid]);$servicesMap=[];$conflicts=[];
+        $details->execute([$aid]);$servicesMap=[];$conflicts=[];$previewMatched=false;
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];
@@ -403,6 +437,10 @@ final class OperationsService
             // Approval timestamp is evidence of a reassignment, not an
             // authoritative effective date for daily salary apportionment.
             $actualStart=$member['actual_service_start']??null;
+            if($startPreview!==null && $serviceId===$startPreview['serviceId'] &&
+                $studentId===$startPreview['studentId'] && (int)$member['driver_id']===$startPreview['driverId']){
+                $actualStart=$startPreview['start'];$previewMatched=true;
+            }
             if($actualStart!==null && $actualStart!=='' &&
                 !self::validDate((string)$actualStart))
                 throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
@@ -553,6 +591,7 @@ final class OperationsService
             $r['reconciliation_requires_review']=abs((float)$r['recorded_earned']-$assignedMonthly)>=1;
             $r['balance']=$deductions['net_earned']-$r['paid'];
         }unset($r);
+        if($startPreview!==null)return ['items'=>$rows,'conflicts'=>$conflicts,'previewMatched'=>$previewMatched];
         if($conflicts){
             // Normalize every failure into a stable UI/API validation contract.
             foreach($conflicts as &$conflict){

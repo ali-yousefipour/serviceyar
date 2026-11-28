@@ -77,14 +77,19 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         body='<p>پیش‌نمایش دوباره از موتور حقوق سامانه و اطلاعات فعلی دریافت شده است. هنوز تغییری ثبت نشده است.</p>'+
           '<p><strong>شناسه مغایرت:</strong> '+safe(g.reasonCode)+'</p>'+
           '<p><strong>اثر بر سوابق قطعی:</strong> هیچ فیش تأییدشده، پرداخت قبلی یا فاکتور موجود حذف و بازنویسی نمی‌شود.</p>';
-        if(isDateAction()&&batchPreviews.length)body+='<p>تعداد اصلاحات: '+app.number(batchPreviews.length)+'</p><div class="sy-remediation-facts">'+batchPreviews.map(p=>'<div><small>'+safe(options().find(st=>Number(st.id)===Number(p.preview.studentId))?.first_name||'')+' '+safe(options().find(st=>Number(st.id)===Number(p.preview.studentId))?.last_name||'')+'</small><strong>'+safe(displayDate(p.preview.actualServiceStart))+' · '+app.number(p.preview.estimatedActiveDays)+' روز</strong></div>').join('')+'</div><p class="sy-remediation-warning">مبلغ مالی قطعی هنوز تأیید نشده است. همه اصلاحات در یک تراکنش ثبت می‌شوند.</p>';
+        if(isDateAction()&&batchPreviews.length)body+='<p>تعداد اصلاحات: '+app.number(batchPreviews.length)+'</p><div class="sy-remediation-facts">'+batchPreviews.map(p=>'<div><small>'+safe(options().find(st=>Number(st.id)===Number(p.preview.studentId))?.first_name||'')+' '+safe(options().find(st=>Number(st.id)===Number(p.preview.studentId))?.last_name||'')+'</small><strong>'+safe(displayDate(p.preview.actualServiceStart))+' · '+app.number(p.preview.estimatedActiveDays)+' روز</strong></div>').join('')+'</div><p class="sy-remediation-warning">پیش‌نمایش‌های انفرادی قابل جمع نیستند؛ برآورد گروهی پس از ثبت مجدد محاسبه می‌شود. همه اصلاحات در یک تراکنش ثبت می‌شوند.</p>';
         else if(isDateAction())body+='<div class="sy-remediation-facts">'+[
           ['شروع ثبت‌شده پیشنهادی',displayDate(v?.actualServiceStart)],
           ['روزهای مشمول در دوره',app.number(v?.estimatedActiveDays??'—')],
           ['کل روزهای دوره',app.number(v?.periodDays??'—')],
           ['مبنای ماهانه ثبت‌شده',v?.monthlyDriverBasisIrr==null?'نامعتبر':app.number(v.monthlyDriverBasisIrr)+' ریال']
         ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(b)+'</strong></div>').join('')+'</div>'+
-          '<p class="sy-remediation-warning">مبلغ مالی قطعی پیش از تطبیق نرخ‌های تاریخی قابل تأیید نیست؛ پس از ذخیره، محاسبه حقوق مجدداً انجام می‌شود.</p>';
+          (v?.financialImpactVerified?'<h4>برآورد کل حقوق راننده پس از این اصلاح (ریال)</h4><div class="sy-remediation-facts">'+[
+            ['ناخالص',v.driverPeriodEstimate.grossRials],['کسورات',v.driverPeriodEstimate.deductionsRials],
+            ['خالص',v.driverPeriodEstimate.netRials],['پرداخت قبلی',v.driverPeriodEstimate.paidRials],
+            ['مانده',v.driverPeriodEstimate.balanceRials]
+          ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(app.number(b))+'</strong></div>').join('')+'</div>':'')+
+          '<p class="sy-remediation-warning">'+safe(v?.reason||'برآورد مالی در دسترس نیست.')+'</p>';
         else body+='<p class="sy-remediation-warning">در این مرحله صرفاً راهکار مجاز نشان داده می‌شود؛ اصلاح خودرو یا نرخ باید در ویرایشگر اصلی ثبت شود.</p>';
       }
       if(step===4){
