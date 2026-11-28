@@ -469,8 +469,9 @@ final class OperationsService
                 continue;
             }
             $base=$currentBasisValid?(int)round((float)$member['driver_base_monthly']):0;
-            $monthly=$estimateRequested && $history
-                ?VehicleClassEffectiveDates::blendedRate($from,$to,$base,$history)
+            $effectiveRateStart=$actualStart!==null&&$actualStart!==''?max($from,(string)$actualStart):$from;
+            $monthly=$estimateRequested && $history && $effectiveRateStart<=$to
+                ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$to,$base,$history)
                 :$base;
             $undiscountedMonthly=$monthly;
             // A proven actual start replaces the record creation timestamp.
