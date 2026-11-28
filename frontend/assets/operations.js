@@ -2818,7 +2818,7 @@ async function serviceMembers(id,back){
     <p id="memberQuote" role="status"></p>
     <div class="pager" id="memberPager"></div>
     <label>ترتیب توقف<input type="number" name="pickupOrder" min="1"></label>
-    <label>نشانی سوار شدن<input name="pickupAddress"></label>
+    <label>نشانی سوار شدن<input name="pickupAddress"></label>\n    <label>تاریخ واقعی شروع خدمت<input type="date" name="actualServiceStart" required></label>\n    <label>علت و مستند تعیین شروع خدمت<input type="text" name="startReason" maxlength="500" required placeholder="مثلاً شروع خدمات از تاریخ تأیید مدرسه"></label>
     <button class="primary" disabled>ثبت دانش‌آموز در سرویس</button>
    </form>`:'<p>ظرفیت این سرویس تکمیل است.</p>'}`:''}`);
   const addStudentButton=$('syServiceAddStudent');
@@ -2840,6 +2840,7 @@ async function serviceMembers(id,back){
   const form=$('assignForm');if(!form)return;
   const search=$('memberSearch'),status=$('memberSearchStatus'),pager=$('memberPager');
   const select=form.elements.studentId,submit=form.querySelector('[type=submit],.primary');
+  if(form.elements.actualServiceStart){const now=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Tehran'}).format(new Date());form.elements.actualServiceStart.value=now;}
   const quote=$('memberQuote');
   let revision=0,timer,saving=false;
   const sync=()=>{submit.disabled=saving||!select.value;};
@@ -2886,6 +2887,7 @@ async function serviceMembers(id,back){
    e.preventDefault();if(submit.disabled)return;
    const body=Object.fromEntries(new FormData(form));
    body.studentId=Number(body.studentId);body.pickupOrder=body.pickupOrder?Number(body.pickupOrder):null;
+   if(!body.actualServiceStart||!body.startReason?.trim()){notify('تاریخ واقعی و علت شروع خدمت الزامی است.',true);return;}
    saving=true;sync();
    try{
     await write('/api/v1/services/'+id+'/students',body);lookupCache={};
