@@ -56,6 +56,14 @@ final class FinancialDependencyReview
         ]));
         if(in_array($field,self::MONEY,true) && preg_match('/^[0-9]+(?:\.0{1,2})?$/D',$raw))
             return preg_replace('/^0+(?=\d)/','',strtok($raw,'.'));
+        // DECIMAL values from PDO and HTML number inputs may differ only in scale.
+        // Normalize exact decimal text without float rounding or conflating NULL with zero.
+        if($field==='tariff_distance_km' && preg_match('/^[0-9]+(?:\.[0-9]+)?$/D',$raw)){
+            $parts=explode('.',$raw,2);
+            $whole=ltrim($parts[0],'0');
+            $fraction=rtrim($parts[1]??'','0');
+            return ($whole===''?'0':$whole).($fraction===''?'':'.'.$fraction);
+        }
         return $raw;
     }
     private static function rows(PDO $pdo,string $sql,array $params):array
