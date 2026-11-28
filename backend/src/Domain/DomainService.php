@@ -462,10 +462,13 @@ final class DomainService {
     $qAdjust->execute(array_merge([$aid],$ids));
     foreach($qAdjust->fetchAll(\PDO::FETCH_ASSOC) as $adj)$adjustments[(int)$adj['invoice_id']]=(int)$adj['delta'];
    }
+   $discounts=StudentInvoiceAdjustments::forInvoices($pdo,$aid,array_column($items,'id'));
    foreach($items as &$item){
     $delta=($item['party_type']==='student'&&$item['status']!=='cancelled')?($adjustments[(int)$item['id']]??0):0;
-    $effective=(float)$item['amount']+$delta;
+    $discount=($item['party_type']==='student'&&$item['status']!=='cancelled')?($discounts[(int)$item['id']]??0):0;
+    $effective=(float)$item['amount']+$delta-$discount;
     $paid=(float)($item['paid_amount']??0);
+    $item['student_discount_amount']=$discount;
     $item['class_adjustment_amount']=$delta;
     $item['effective_amount']=$effective;
     $item['effective_remaining_amount']=$item['status']==='cancelled'?0:max(0,$effective-$paid);
@@ -479,7 +482,8 @@ final class DomainService {
     ?"(SELECT COALESCE(SUM(a.amount_irr),0) FROM student_contract_invoices m JOIN vehicle_class_debt_adjustments a
        ON a.agency_id=m.agency_id AND a.student_id=m.student_id AND ".StudentBalance::yearSql('a.academic_year')."=".StudentBalance::yearSql('m.academic_year')."
        WHERE m.invoice_id=invoices.id AND m.agency_id=invoices.agency_id AND a.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE))":"0";
-   $effective="(invoices.amount + (CASE WHEN invoices.party_type='student' AND invoices.status<>'cancelled' THEN $adjustSql ELSE 0 END))";
+   $discountSql=StudentInvoiceAdjustments::discountSql('invoices',$pdo);
+   $effective="(invoices.amount + (CASE WHEN invoices.party_type='student' AND invoices.status<>'cancelled' THEN $adjustSql - $discountSql ELSE 0 END))";
    $summary=$pdo->prepare("SELECT COUNT(*) records,COALESCE(SUM(CASE WHEN invoices.status<>'cancelled' THEN $effective ELSE 0 END),0) amount,COALESCE(SUM((SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.invoice_id=invoices.id AND p.agency_id=invoices.agency_id)),0) paid,COALESCE(SUM(CASE WHEN invoices.status='cancelled' THEN 0 ELSE GREATEST(0,$effective-(SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.invoice_id=invoices.id AND p.agency_id=invoices.agency_id)) END),0) remaining FROM invoices WHERE $where");$summary->execute($params);$result['summary']=$summary->fetch();
   }
   return $result;
@@ -609,9 +613,12 @@ final class DomainService {
     $adjust->execute([$aid,$id,$row['party_id']]);
     $delta=(int)$adjust->fetchColumn();
    }
+   $discounts=StudentInvoiceAdjustments::forInvoices(Connection::get(),$aid,[$id]);
+   $studentDiscount=($row['party_type']==='student'&&$row['status']!=='cancelled')?($discounts[$id]??0):0;
    $row['original_amount']=$row['amount'];
    $row['class_adjustment_amount']=$delta;
-   $row['effective_amount']=(int)$row['amount']+$delta;
+   $row['student_discount_amount']=$studentDiscount;
+   $row['effective_amount']=(int)$row['amount']+$delta-$studentDiscount;
    $row['effective_remaining_amount']=$row['status']==='cancelled'?0:max(0,(float)$row['effective_amount']-(float)$row['paid_amount']);
    $row['effective_display_status']=$row['status']==='cancelled'?'cancelled':
       ((float)$row['paid_amount']>=(float)$row['effective_amount']?'paid':
@@ -1196,7 +1203,21 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   OperationsService::transaction(function(\PDO $pdo)use($aid,$serviceId,$studentId){PayrollAssignmentDates::close($pdo,$aid,$serviceId,$studentId);$q=$pdo->prepare('DELETE ss FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.service_id=:s AND ss.student_id=:st AND s.agency_id=:a');$q->execute(['s'=>$serviceId,'st'=>$studentId,'a'=>$aid]);if($q->rowCount()<1)throw new AuthException(404,'تخصیص سرویس پیدا نشد.','NOT_FOUND');$q=$pdo->prepare("UPDATE students SET service_status='waiting' WHERE id=:id AND agency_id=:a AND NOT EXISTS(SELECT 1 FROM service_students ss JOIN services sv ON sv.id=ss.service_id WHERE ss.student_id=:st AND sv.agency_id=:agency AND sv.is_active=1)");$q->execute(['id'=>$studentId,'a'=>$aid,'st'=>$studentId,'agency'=>$aid]);});self::activity($pdo,$aid,$uid,'remove_student','services',$serviceId);
  }
  public static function serviceStudents(int $uid,int $aid,int $serviceId): array {
-  Authorization::requirePermission($uid,'services.view');Authorization::requireAgencyAccess($uid,$aid);$q=Connection::get()->prepare('SELECT st.id,st.uuid,st.first_name,st.last_name,st.grade,st.national_code,st.is_active,st.tariff_distance_km,st.tariff_vehicle_class,st.monthly_fee,st.grade AS student_grade,sc.school_type AS school_type,ss.pickup_address,ss.pickup_order FROM service_students ss JOIN students st ON st.id=ss.student_id LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id JOIN services s ON s.id=ss.service_id WHERE ss.service_id=:s AND s.agency_id=:a ORDER BY ss.pickup_order,st.last_name,st.first_name');$q->execute(['s'=>$serviceId,'a'=>$aid]);return $q->fetchAll();
+  Authorization::requirePermission($uid,'services.view');Authorization::requireAgencyAccess($uid,$aid);
+  // The annual educational duration must use the same rule as invoicing and
+  // reconciliation; do not silently assume nine months for unknown grades.
+  $months=ServiceFinancialBasis::monthsSql('st.grade','sc.education_levels','sc.school_type');
+  $q=Connection::get()->prepare("SELECT st.id,st.uuid,st.first_name,st.last_name,st.grade,st.national_code,st.is_active,
+   st.tariff_distance_km,st.tariff_vehicle_class,st.monthly_fee,st.driver_base_monthly,
+   st.grade AS student_grade,sc.school_type AS school_type,
+   $months AS annual_months,
+   ss.pickup_address,ss.pickup_order FROM service_students ss
+   JOIN students st ON st.id=ss.student_id AND st.agency_id=:agency_student
+   LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
+   JOIN services s ON s.id=ss.service_id AND s.agency_id=st.agency_id
+   WHERE ss.service_id=:s AND s.agency_id=:a
+   ORDER BY ss.pickup_order,st.last_name,st.first_name");
+  $q->execute(['agency_student'=>$aid,'s'=>$serviceId,'a'=>$aid]);return $q->fetchAll();
  }
  /**
   * Permanent erasure is only permitted for an inactive, unreferenced student.

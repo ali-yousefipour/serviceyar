@@ -72,7 +72,25 @@ const driverFeeBreakdown=(gross,rates=defaultDriverRates)=>{
  const deducted=amounts.reduce((a,b)=>a+b,0);
  return {deducted,net:Math.max(0,Math.round(fee)-deducted),rate:Object.keys(defaultDriverRates).reduce((a,k)=>a+(Number(rates[k])||0),0)};
 };
-const serviceAcademicMonths=(student,school)=>{const grade=String(student.grade??student.student_grade??'').trim(),type=String(school?.school_type??school?.schoolType??student.school_type??'').trim();if(/متوسطه|دبیرستان|secondary|high.school/i.test(type))return 9;if(/ابتدایی|دبستان|primary|elementary/i.test(type))return 8.5;if(/متوسطه|دبیرستان|secondary|high.school/i.test(grade))return 9;return /ابتدایی|دبستان|primary|elementary/i.test(grade)||/^[۱-۶1-6]$/.test(grade)?8.5:9;};
+const serviceAcademicMonths=(student,school)=>{
+ if(Object.prototype.hasOwnProperty.call(student,'annual_months')||
+    Object.prototype.hasOwnProperty.call(student,'annualMonths')){
+  const raw=student.annualMonths??student.annual_months;
+  return raw===null||raw===''?null:([8.5,9].includes(Number(raw))?Number(raw):null);
+ }
+ const grade=String(student.grade??student.student_grade??'').trim();
+ const type=String(school?.school_type??school?.schoolType??student.school_type??'').trim();
+ if(/ابتدایی|دبستان|primary|elementary/i.test(grade) && !/متوسطه|دبیرستان|secondary|high.school/i.test(grade))return 8.5;
+ if(/متوسطه|دبیرستان|راهنمایی|secondary|high.school|middle.school/i.test(grade) && !/ابتدایی|دبستان|primary|elementary/i.test(grade))return 9;
+ if(/ابتدایی|دبستان|primary|elementary/i.test(type) && !/متوسطه|دبیرستان|راهنمایی|secondary|high.school|middle.school/i.test(type))return 8.5;
+ if(/متوسطه|دبیرستان|راهنمایی|secondary|high.school|middle.school/i.test(type) && !/ابتدایی|دبستان|primary|elementary/i.test(type))return 9;
+ const numerals=grade.replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+ const match=numerals.match(/^(?:پایه\s*)?([1-9]|1[0-2])$/);
+ if(match)return Number(match[1])<=6?8.5:9;
+ if(/^(?:پایه\s*)?(چهارم|پنجم|ششم)$/.test(grade))return 8.5;
+ if(/^(?:پایه\s*)?(هفتم|هشتم|نهم|دهم|یازدهم|دوازدهم)$/.test(grade))return 9;
+ return null;
+};
 const persianDigits=v=>String(v??'').replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 const normalizePlate=v=>String(v??'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[\u200c\s]/g,'');
 function iranPlate(value){
@@ -1947,7 +1965,7 @@ async function viewRecord(key,id){
   const r=await api(scoped('/api/v1/'+key+'/'+id));
   if(key==='ledger'){showLedgerDetails(r);return;}
   if(key==='invoices'){
-   const facts=[['شماره فاکتور',number(r.id)],['طرف حساب',persianDigits(r.party_name||'نامشخص')],['اطلاعات تکمیلی',persianDigits(r.party_meta||'—')],['شماره قرارداد',persianDigits(String(r.contract_no||'—').replace(/\.0+$/,''))],['تاریخ صدور',dateText(r.issue_date)],['سررسید',dateText(r.due_date)],['مبلغ اولیه فاکتور',number(r.original_amount??r.amount)],['سند تعدیل کلاس',number(r.class_adjustment_amount??0)],['مبلغ قابل پرداخت پس از اصلاح',number(r.effective_amount??r.amount)],['دریافتی مستقیم',number(r.paid_amount)],['مانده اصلاح‌شده فاکتور',number(r.effective_remaining_amount??r.remaining_amount)]];
+   const facts=[['شماره فاکتور',number(r.id)],['طرف حساب',persianDigits(r.party_name||'نامشخص')],['اطلاعات تکمیلی',persianDigits(r.party_meta||'—')],['شماره قرارداد',persianDigits(String(r.contract_no||'—').replace(/\.0+$/,''))],['تاریخ صدور',dateText(r.issue_date)],['سررسید',dateText(r.due_date)],['مبلغ اولیه فاکتور',number(r.original_amount??r.amount)],['سند تعدیل کلاس',number(r.class_adjustment_amount??0)],['تخفیف دانش‌آموز',number(r.student_discount_amount??0)],['مبلغ قابل پرداخت پس از اصلاح',number(r.effective_amount??r.amount)],['دریافتی مستقیم',number(r.paid_amount)],['مانده اصلاح‌شده فاکتور',number(r.effective_remaining_amount??r.remaining_amount)]];
    dialog('جزئیات فاکتور', '<section class="sy-invoice-detail"><h3>'+esc(persianDigits(r.title))+'</h3><dl>'+facts.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl><h3>پرداخت‌های متصل به فاکتور</h3>'+((r.payments||[]).length?simpleTable(['تاریخ','مبلغ (ریال)','روش','پیگیری'],r.payments.map(p=>[dateText(p.payment_date),number(p.amount),methodLabel(p.method),persianDigits(p.reference_no||'—')])):'<p class="muted">پرداخت مستقیم ثبت نشده است.</p>')+'</section>');return;
   }
   if(key==='schools'){
@@ -2285,11 +2303,11 @@ async function formResource(key,id,onSaved){
  const required={schools:['name'],students:['firstName','lastName','mobile','schoolId'],drivers:['firstName','lastName'],services:['title'],vehicles:['plate'],ledger:['partyType','partyId','direction','amount','entryDate'],'driver-work':['driverId','workDate','amount'],'driver-payments':['driverId','paymentDate','amount']};
  dialog((id?'ویرایش ':'ثبت ')+resourceName(key),`<form id="editForm" class="${key==='ledger'?'sy-ledger-editor':''}"><div class="form-grid">${resources[key][1].map(f=>{const defaults={academicYear:year(),nationality:'iranian',capacity:4,feeSource:'taxi',serviceStatus:'no_request',isRepresentative:0,direction:'receipt',channel:'internal',monthlyFee:0,agreedAmount:0};const original=val(row,f);const v=original!==''?original:(id?'':defaults[f]??''),options=f==='companyAccountId'&&key==='ledger'?companyAccountOptions:f==='bankName'&&key==='accounts'?bankOptions:f==='method'&&key==='ledger'&&id&&row.method&&!fieldOptions(key,f).some(([code])=>code===row.method)?[...fieldOptions(key,f),[row.method,methodLabel(row.method)+' (روش سابق)']]:fieldOptions(key,f),req=required[key]?.includes(f)||f==='companyAccountId'&&key==='ledger'&&!id?'required':'',text=/address|body|note|reason|description|response/i.test(f),relation=relations[f]||(['partyId','ownerId','recipientId'].includes(f)?'party':null),rialField=f==='amount'&&['invoices','payments','driver-payments','school-charges','service-charges','contracts'].includes(key);return `<label>${labels[f]||esc(f)}${req?' *':''}${f==='amount'&&key==='ledger'?`<div class="sy-money-field"><input type="text" name="amountDisplay" data-money-display inputmode="numeric" autocomplete="off" spellcheck="false" dir="ltr" placeholder="۰" aria-label="مبلغ به ریال" ${req} value="${esc(v!==''?number(v):'')}"><span class="sy-money-unit">ریال</span><input type="hidden" name="amount" value="${esc(v)}"></div><small class="sy-money-hint">مبلغ را بدون اعشار وارد کنید؛ ارقام به‌صورت سه‌رقمی جدا می‌شوند.</small>`:options?`<select name="${f}" ${req}><option value="">انتخاب کنید</option>${options.map(([value,title])=>`<option value="${esc(value)}" ${String(v)===String(value)?'selected':''}>${esc(title)}</option>`).join('')}</select>`:relation?`<input data-lookup-search="${f}" placeholder="جستجوی ${labels[f]}" aria-label="جستجوی ${labels[f]}"><select name="${f}" aria-label="${esc(labels[f]||f)}" data-relation="${relation}" ${req}><option value="">انتخاب کنید</option>${v?`<option value="${esc(v)}" selected>#${esc(v)}</option>`:''}</select>`:rialField?`<input type="text" name="${f}" data-rial-amount inputmode="numeric" autocomplete="off" dir="ltr" ${req} placeholder="۰" value="${esc(v!==''?number(v):'')}" aria-label="${esc(labels[f]||f)} به ریال"><small class="sy-money-hint">مبلغ به ریال؛ بدون اعشار و با جداکننده هزارگان</small>`:text?`<textarea name="${f}" maxlength="6000" ${req}>${esc(v)}</textarea>`:`<input name="${f}" ${req} ${/Date$/.test(f)?'type="date"':/distanceKm/i.test(f)?'type="number" min="0" step="1" inputmode="numeric"':/amount|fee|capacity|score|latitude|longitude|rating|balance/i.test(f)?'type="number" step="any"':/mobile|phone/i.test(f)?'inputmode="tel"':'maxlength="255"'} value="${esc(v)}">`}</label>`}).join('')}</div><p class="muted">مبالغ به ریال و تمام تاریخ‌های ورودی و نمایشی شمسی هستند.</p><button class="primary" id="saveRecord">ذخیره</button></form>`);
  const form=$('editForm');
- if(key==='invoices'&&id&&row.party_type==='student'&&row.class_adjustment_amount!==undefined&&Number(row.class_adjustment_amount)!==0){
+ if(key==='invoices'&&id&&row.party_type==='student'&&(Number(row.class_adjustment_amount||0)!==0||Number(row.student_discount_amount||0)!==0)){
   const field=form?.elements?.amount,info=document.createElement('div');
   info.className='sy-invoice-amendment-notice';
   info.setAttribute('role','status');
-  info.innerHTML='<strong>فاکتور قبلی دارای اصلاحیه مالی است.</strong><p>مبلغ اولیه: '+number(row.original_amount??row.amount)+' ریال | تعدیل کلاس: '+number(row.class_adjustment_amount)+' ریال | <strong>مبلغ اصلاح‌شده: '+number(row.effective_amount)+' ریال</strong></p><p>نسخه اولیه فاکتور و پرداخت‌های ثبت‌شده برای حسابرسی حفظ می‌شوند.</p>';
+  info.innerHTML='<strong>فاکتور قبلی دارای اصلاحیه مالی است.</strong><p>مبلغ اولیه: '+number(row.original_amount??row.amount)+' ریال | تعدیل کلاس: '+number(row.class_adjustment_amount)+' ریال | تخفیف مصوب: '+number(row.student_discount_amount||0)+' ریال | <strong>مبلغ اصلاح‌شده: '+number(row.effective_amount)+' ریال</strong></p><p>نسخه اولیه فاکتور و پرداخت‌های ثبت‌شده برای حسابرسی حفظ می‌شوند.</p>';
   form?.prepend(info);
   if(field){field.value=number(row.effective_amount);field.readOnly=true;field.setAttribute('aria-label','مبلغ اصلاح‌شده فاکتور، فقط خواندنی');}
  }
@@ -2428,7 +2446,7 @@ async function formResource(key,id,onSaved){
      total+=Number(result.monthlyFee);officialDriver+=Number(result.driverBaseMonthly);
     }
     if(version!==priceRequest||!form.isConnected)return;
-    const net=driverFeeBreakdown(total,rates).net;
+    const net=driverFeeBreakdown(officialDriver,rates).net;
     status.innerHTML='<h5>مبالغ ماهانه (ریال)</h5><dl class="sy-service-price-summary">'+
       [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net]]
         .map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+number(value)+'</dd></div>').join('')+'</dl>';
@@ -2682,7 +2700,7 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
    const render=()=>{
     const months=serviceAcademicMonths({grade:gradeField?.value||''},{school_type:schoolTypes.get(String(schoolField?.value||''))||''});
     const monthly=Number(String(feeField.value||'0').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))));
-    preview.textContent='مبلغ سالانه: '+(Number.isFinite(monthly)&&monthly>=0?number(Math.round(monthly*months))+' ریال':'—')+' · ضریب '+(months===8.5?'۸٫۵':'۹')+' ماه';
+    preview.textContent=months===null?'مقطع تحصیلی معتبر مشخص نیست؛ مبلغ سالانه قابل محاسبه نیست.':'مبلغ سالانه: '+(Number.isFinite(monthly)&&monthly>=0?number(Math.round(monthly*months))+' ریال':'—')+' · ضریب '+(months===8.5?'۸٫۵':'۹')+' ماه';
    };
    form.addEventListener('input',e=>{if([feeField,schoolField,gradeField].includes(e.target))render();});
    form.addEventListener('change',e=>{if([feeField,schoolField,gradeField].includes(e.target))render();});
@@ -2872,11 +2890,12 @@ async function serviceMembers(id,back){
   const free=Math.max(0,Number(service.capacity)-rows.length);
   const monthlyTotal=rows.reduce((total,row)=>total+Number(row.monthly_fee||0),0);
   const annualMonths=row=>serviceAcademicMonths(row);
-  const annualTotal=rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
+  const annualUnknown=rows.some(row=>annualMonths(row)===null);
+  const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
   dialog('دانش‌آموزان سرویس '+service.title,`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canAssign&&free>0?'<button type="button" class="primary sy-service-add-student" id="syServiceAddStudent">+ افزودن دانش‌آموز</button>':''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
-   <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${number(annualTotal)} ریال</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
+   <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${back?'<button type="button" id="backToDriverServices">بازگشت به سرویس‌های راننده</button>':''}
-   ${simpleTable(['نام','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),km(r.tariff_distance_km),number(r.monthly_fee),number(annualMonths(r))+' ماه',number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
+   ${simpleTable(['نام','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
    ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
    ${canAssign?`${free?`
    <form id="assignForm">
@@ -2994,11 +3013,11 @@ async function studentAccountPanel(panel,studentId){
   const data=await api(scoped('/api/v1/students/'+encodeURIComponent(studentId)+'/account'));
   if(!panel.isConnected)return;
   const money=value=>number(Math.round(Number(value||0)))+' ریال',summary=data.totals||{};
-  panel.innerHTML='<header class="sy-student-account-header"><div><h3>حساب مالی دانش‌آموز</h3><p>مبلغ و مانده اصلاح‌شده فاکتورهای قبلی پس از اعمال تعدیل کلاس خودرو؛ مبالغ اولیه و تمام دریافتی‌ها نیز محفوظ‌اند.</p></div></header>'+
+  panel.innerHTML='<header class="sy-student-account-header"><div><h3>حساب مالی دانش‌آموز</h3><p>مبلغ مؤثر و مانده پس از تعدیل کلاس خودرو و تخفیف‌های مصوب؛ مبالغ اولیه و تمام دریافتی‌ها محفوظ‌اند.</p></div></header>'+
    '<div class="sy-student-account-stats">'+
-   [['کل بدهی شامل تعدیل‌ها',summary.invoiced],['جمع دریافت‌ها',summary.received],['مانده بدهی',summary.balance],['بستانکاری',summary.credit]].map(([label,value])=>'<div><span>'+esc(label)+'</span><strong>'+esc(money(value))+'</strong></div>').join('')+
+   [['کل بدهی پس از تعدیلات و تخفیف‌ها',summary.invoiced],['جمع دریافت‌ها',summary.received],['مانده بدهی',summary.balance],['بستانکاری',summary.credit]].map(([label,value])=>'<div><span>'+esc(label)+'</span><strong>'+esc(money(value))+'</strong></div>').join('')+
    '</div><section class="sy-student-account-section"><h4>فاکتورهای صادرشده</h4>'+
-   (data.invoices.length?simpleTable(['شماره فاکتور','شرح','تاریخ صدور','مبلغ اولیه','تعدیل کلاس','مبلغ اصلاح‌شده','دریافتی','مانده','وضعیت'],data.invoices.map(i=>[number(i.id),i.title,dateText(i.issue_date),number(i.originalAmount??i.amount),number(i.classAdjustmentAmount||0),number(i.effectiveAmount??i.amount),number(i.paidAmount),number(i.remainingAmount),i.displayStatus==='partial'?'پرداخت جزئی':statuses[i.displayStatus]||i.displayStatus])):'<p class="muted">فاکتور بدهی برای این دانش‌آموز ثبت نشده است.</p>')+
+   (data.invoices.length?simpleTable(['شماره فاکتور','شرح','تاریخ صدور','مبلغ اولیه','تعدیل کلاس','تخفیف دانش‌آموز','مبلغ اصلاح‌شده','دریافتی','مانده','وضعیت'],data.invoices.map(i=>[number(i.id),i.title,dateText(i.issue_date),number(i.originalAmount??i.amount),number(i.classAdjustmentAmount||0),number(i.studentDiscountAmount||0),number(i.effectiveAmount??i.amount),number(i.paidAmount),number(i.remainingAmount),i.displayStatus==='partial'?'پرداخت جزئی':statuses[i.displayStatus]||i.displayStatus])):'<p class="muted">فاکتور بدهی برای این دانش‌آموز ثبت نشده است.</p>')+
    '</section><section class="sy-student-account-section"><h4>اصلاحیه‌های مالی تغییر کلاس خودرو</h4><p class="muted">فاکتور و قرارداد اصلی ثابت می‌مانند؛ این اسناد تعدیل به مبلغ تعهد مالی اضافه یا از آن کم می‌شوند.</p>'+
    ((data.vehicleClassAdjustments||[]).length?simpleTable(['سند تعدیل','سال تحصیلی','تاریخ اثر','تغییر کلاس','مبلغ تعدیل · ریال','وضعیت'],data.vehicleClassAdjustments.map(a=>[number(a.change_id),a.academic_year,dateText(a.effective_date),number(a.old_vehicle_class)+' ← '+number(a.new_vehicle_class),number(a.amount_irr),String(a.effective_date).slice(0,10)<=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Tehran'}).format(new Date())?'اعمال‌شده':'زمان‌بندی‌شده'])):'<p class="muted">تعدیل مالی تغییر کلاس برای این دانش‌آموز ثبت نشده است.</p>')+
    '</section><section class="sy-student-account-section"><h4>سوابق دریافت و تسویه</h4>'+
@@ -5247,20 +5266,31 @@ async function newServicePage(token,initialDriverId){
     if(!current())return;
     const distance=s.tariff_distance_km;
     const rate=await write('/api/v1/operations/tariffs/quote',{studentId:s.id,driverId,vehicleClass:form.elements.vehicleClass.value,feeSource:form.elements.feeSource.value});
-    const months=serviceAcademicMonths(s,school);if(rate.monthlyFee===null)missing++;else{total+=Number(rate.monthlyFee);driverBaseTotal+=Number(rate.driverBaseMonthly??rate.monthlyFee);annualTotal+=Math.round(Number(rate.monthlyFee)*months);}
-    lines.push([person(s),km(distance),routeText,rate.monthlyFee===null?'نرخ ثبت نشده':number(rate.monthlyFee),rate.monthlyFee===null?'—':number(Math.round(Number(rate.monthlyFee)*months)),rate.saved?'مبلغ ثبت‌شده':rate.monthlyFee===null?'—':can('students','manage')?'نرخ‌نامه · ذخیره با ثبت سرویس':'نرخ‌نامه · پیش‌نمایش']);
+    // Annual school duration is supplied by the authoritative backend.
+    // An unknown grade must not be silently billed for nine months.
+    const months=Object.prototype.hasOwnProperty.call(rate,'annualMonths')?serviceAcademicMonths(rate):null;
+    const quotedMonthly=Number(rate.monthlyFee),quotedDriver=Number(rate.driverBaseMonthly);
+    const validRate=rate.monthlyFee!==null&&rate.driverBaseMonthly!==null&&
+      Number.isFinite(quotedMonthly)&&quotedMonthly>=0&&
+      Number.isFinite(quotedDriver)&&quotedDriver>=0;
+    if(!validRate)missing++;
+    else{
+      total+=quotedMonthly;driverBaseTotal+=quotedDriver;
+      if(months===null)missing++;else annualTotal+=Math.round(quotedMonthly*months);
+    }
+    lines.push([person(s),km(distance),routeText,rate.monthlyFee===null?'نرخ ثبت نشده':number(rate.monthlyFee),!validRate||months===null?'—':number(Math.round(quotedMonthly*months)),rate.saved?'مبلغ ثبت‌شده':rate.monthlyFee===null?'—':can('students','manage')?'نرخ‌نامه · ذخیره با ثبت سرویس':'نرخ‌نامه · پیش‌نمایش']);
    }
    if(!current())return;
-   const breakdown=driverFeeBreakdown(total,driverRates);
+   const breakdown=driverFeeBreakdown(driverBaseTotal,driverRates);
    result.innerHTML=
     '<section class="sy-service-quote-head"><h3>برآورد مالی سرویس</h3><span>بر اساس تعرفهٔ جاری مدرسه، مسافت و کلاس خودرو</span></section>'+
     '<div class="sy-service-quote-metrics">'+
     '<div><span>جمع ماهانه اولیا</span><strong>'+number(total)+' ریال</strong></div><div><span>حق‌الزحمه مرجع راننده در نرخ‌نامه</span><strong>'+number(driverBaseTotal)+' ریال</strong></div>'+
-    '<div><span>کسورات شرکت از شهریه اولیا ('+percent(breakdown.rate)+'٪)</span><strong>'+number(breakdown.deducted)+' ریال</strong></div>'+
+    '<div><span>کسورات از مبنای حقوق راننده ('+percent(breakdown.rate)+'٪)</span><strong>'+number(breakdown.deducted)+' ریال</strong></div>'+
     '<div class="sy-service-quote-net"><span>خالص ماهانه راننده</span><strong>'+number(breakdown.net)+' ریال</strong></div>'+
-    '<div><span>برآورد مبلغ سالانه</span><strong>'+number(annualTotal)+' ریال</strong></div>'+
+    '<div><span>برآورد مبلغ سالانه</span><strong>'+(missing?'نیازمند رفع مغایرت مقطع یا تعرفه':number(annualTotal)+' ریال')+'</strong></div>'+
     '</div>'+
-    (missing?'<p class="sy-service-quote-warning" role="alert">برای '+number(missing)+' دانش‌آموز نرخ تعرفه یافت نشد. پیش از ثبت نهایی، اطلاعات شهریه و نرخ‌نامه را بررسی کنید.</p>':'')+
+    (missing?'<p class="sy-service-quote-warning" role="alert">برای '+number(missing)+' دانش‌آموز تعرفه یا مقطع تحصیلی معتبر ندارد. پیش از ثبت نهایی، اطلاعات شهریه، پایه و مقطع مدرسه را اصلاح کنید.</p>':'')+
     '<div class="sy-service-quote-table">'+simpleTable(['دانش‌آموز','کیلومتر تعرفه','مسیر نشان','ماهیانه · ریال','برآورد سالانه · ریال','مبنای مبلغ'],lines)+'</div>'+
     '<p class="sy-service-quote-footnote">برآورد سالانه متناسب با مقطع تحصیلی است: ابتدایی ۸٫۵ ماه و متوسطه و دبیرستان ۹ ماه. مبالغ به ریال هستند.</p>'+
     (routes.length?'<div class="service-map" id="serviceQuoteMap" aria-label="نقشه مسیرهای نشان"></div>':'');
