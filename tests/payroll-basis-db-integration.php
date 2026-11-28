@@ -49,7 +49,10 @@ try{
     $p->prepare('UPDATE services SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$service['id'],$agency]);
     $p->prepare('UPDATE students SET created_at=?,driver_base_monthly=NULL WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$student,$agency]);
     $p->prepare('INSERT IGNORE INTO service_students(service_id,student_id) VALUES(?,?)')->execute([$service['id'],$student]);
-    $context=expectPayrollConflict($user,$agency,$filter,'DRIVER_BASE_MONTHLY_REQUIRED',$student);
+    $sourceLookup=$p->prepare('SELECT fee_source FROM services WHERE id=? AND agency_id=?');
+    $sourceLookup->execute([$service['id'],$agency]);
+    $expectedRateConflict=$sourceLookup->fetchColumn()==='taxi'?'VEHICLE_RATE_MISSING':'DRIVER_BASE_MONTHLY_REQUIRED';
+    $context=expectPayrollConflict($user,$agency,$filter,$expectedRateConflict,$student);
     requireInvariant((int)$context['summary']['blocking']>=1,'Blocking conflict count missing');
     $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')->execute([1000000,$student,$agency]);
     $good=OperationsService::payroll($user,$agency,$filter);
@@ -66,7 +69,7 @@ try{
         $vehicleQuery=$p->prepare('SELECT vehicle_id FROM drivers WHERE id=? AND agency_id=?');
         $vehicleQuery->execute([$driver,$agency]);$linkedVehicle=(int)$vehicleQuery->fetchColumn();
         $p->prepare('UPDATE vehicles SET is_active=0 WHERE id=? AND agency_id=?')->execute([$linkedVehicle,$agency]);
-        expectPayrollConflict($user,$agency,$filter,'INVALID_ACTIVE_VEHICLE',$student);
+        expectPayrollConflict($user,$agency,$filter,'DRIVER_VEHICLE_INACTIVE',$student);
         $p->prepare('UPDATE vehicles SET is_active=1 WHERE id=? AND agency_id=?')->execute([$linkedVehicle,$agency]);
     }
 
