@@ -78,9 +78,11 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           ['شروع ثبت‌شده پیشنهادی',displayDate(v?.actualServiceStart)],
           ['روزهای مشمول در دوره',app.number(v?.estimatedActiveDays??'—')],
           ['کل روزهای دوره',app.number(v?.periodDays??'—')],
-          ['مبنای ماهانه ثبت‌شده',v?.monthlyDriverBasisIrr==null?'نامعتبر':app.number(v.monthlyDriverBasisIrr)+' ریال']
+          ['مبنای ماهانه ثبت‌شده',v?.monthlyDriverBasisIrr==null?'نامعتبر':app.number(v.monthlyDriverBasisIrr)+' ریال'],
+          ['برآورد ناخالص راننده پس از اصلاح',v?.financialImpactVerified?app.number(v.calculatedAfterRials)+' ریال':'قابل تأیید نیست'],
+          ['برآورد خالص راننده پس از اصلاح',v?.financialImpactVerified?app.number(v.calculatedAfterNetRials)+' ریال':'قابل تأیید نیست']
         ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(b)+'</strong></div>').join('')+'</div>'+
-          '<p class="sy-remediation-warning">مبلغ مالی قطعی پیش از تطبیق نرخ‌های تاریخی قابل تأیید نیست؛ پس از ذخیره، محاسبه حقوق مجدداً انجام می‌شود.</p>';
+          '<p class="sy-remediation-warning">'+safe(v?.reason||'برآورد حقوق به معنای تأیید سند قطعی نیست.')+'</p>';
         else body+='<p class="sy-remediation-warning">در این مرحله صرفاً راهکار مجاز نشان داده می‌شود؛ اصلاح خودرو یا نرخ باید در ویرایشگر اصلی ثبت شود.</p>';
       }
       if(step===4){
@@ -144,6 +146,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       if(!current())return null;
       return data;
     }
+    function advanceResolved(){
+      all.splice(index,1);
+      if(!all.length){closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();app.recheck();return;}
+      index=Math.min(index,all.length-1);
+      detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';step=0;
+      render();
+    }
     async function next(){
       if(busy||!current())return;
       const button=document.getElementById('syRemediationNext');
@@ -152,7 +161,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         if(step===0){
           const planned=await readPlan();
           if(!current())return;
-          if(planned?.resolved){app.notify('مغایرت قبلاً برطرف شده است؛ داده‌ها دوباره بررسی می‌شوند.');closed=true;app.closeDialog();app.recheck();return;}
+          if(planned?.resolved){app.notify('مغایرت قبلاً برطرف شده است.');advanceResolved();return;}
           detail=planned;
           const students=options();
           selectedStudent=Number(students[0]?.id||0);
@@ -164,7 +173,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
               throw new Error('دانش‌آموز، تاریخ شروع واقعی و علت مستند را تکمیل کنید.');
             if(startReason.trim().length>500)throw new Error('علت اصلاح باید حداکثر ۵۰۰ نویسه باشد.');
             preview=await readPlan({studentId:selectedStudent,actualServiceStart});
-            if(preview?.resolved){closed=true;app.closeDialog();app.recheck();return;}
+            if(preview?.resolved){advanceResolved();return;}
           }else{
             preview=await readPlan();
           }
@@ -175,12 +184,20 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           // Always invalidate the preview if the server reports a changed group.
           const latest=await readPlan(isDateAction()?{studentId:selectedStudent,actualServiceStart}:{});
           if(!current())return;
-          if(latest?.resolved){closed=true;app.closeDialog();app.recheck();return;}
+          if(latest?.resolved){advanceResolved();return;}
           if(isDateAction()){
             if(!latest?.preview||Number(latest.preview.studentId)!==selectedStudent)
               throw new Error('پیش‌نمایش قبلی تغییر کرده است. دوباره بررسی کنید.');
-            await app.write('/api/v1/services/'+Number(group().serviceId)+'/students/'+selectedStudent+'/actual-start',
-              {actualServiceStart,startReason:startReason.trim()});
+            if(!preview?.preview?.previewVersion||latest.preview.previewVersion!==preview.preview.previewVersion){
+              preview=latest;step=3;render();
+              throw new Error('پیش‌نمایش تغییر کرده است؛ اطلاعات جدید را بررسی و دوباره تأیید کنید.');
+            }
+            await app.write('/api/v1/operations/payroll/remediation/apply',{
+              serviceId:Number(group().serviceId),driverId:Number(group().driverId),
+              reasonCode:group().reasonCode,from:period.from,to:period.to,
+              studentId:selectedStudent,actualServiceStart,startReason:startReason.trim(),
+              previewVersion:preview.preview.previewVersion,confirmed:true
+            });
             app.notify('تاریخ شروع واقعی ثبت و در سوابق ذخیره شد. بررسی مغایرت‌ها از نو انجام می‌شود.');
             const refreshed=await readPlan();
             if(!current())return;
