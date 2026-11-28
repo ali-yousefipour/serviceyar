@@ -186,7 +186,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           if(!current())return;
           if(latest?.resolved){advanceResolved();return;}
           if(isDateAction()){
-            if(!latest?.preview||Number(latest.preview.studentId)!==selectedStudent||JSON.stringify(latest.preview)!==JSON.stringify(preview?.preview)||JSON.stringify(latest.service)!==JSON.stringify(preview?.service)||JSON.stringify(latest.students)!==JSON.stringify(preview?.students))
+            if(!preview?.previewVersion||!latest?.preview||Number(latest.preview.studentId)!==selectedStudent||JSON.stringify(latest.preview)!==JSON.stringify(preview?.preview)||JSON.stringify(latest.service)!==JSON.stringify(preview?.service)||JSON.stringify(latest.students)!==JSON.stringify(preview?.students))
               throw new Error('پیش‌نمایش قبلی تغییر کرده است. دوباره بررسی کنید.');
             await app.write('/api/v1/operations/payroll/remediation/apply',
               {serviceId:Number(group().serviceId),driverId:Number(group().driverId),

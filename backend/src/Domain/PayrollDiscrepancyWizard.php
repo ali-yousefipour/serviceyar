@@ -38,10 +38,15 @@ final class PayrollDiscrepancyWizard
             $q=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? FOR UPDATE');
             $q->execute([$agencyId,(int)($request['studentId']??0)]);
             if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
-            $plan=self::plan($userId,$agencyId,$request);
+            $token=$pdo->prepare('SELECT evidence_hash FROM payroll_remediation_previews WHERE token_hash=? AND agency_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL FOR UPDATE');
+            $token->execute([hash('sha256',$version),$agencyId,$userId]);
+            $evidence=$token->fetchColumn();
+            if($evidence===false)throw new AuthException(409,'پیش‌نمایش منقضی یا استفاده شده است؛ دوباره بررسی کنید.','EXPIRED_PAYROLL_REMEDIATION');
+            $plan=self::plan($userId,$agencyId,$request,false);
             if($plan['resolved'])return ['updated'=>false,'resolved'=>true];
-            if(!hash_equals((string)($plan['previewVersion']??''),$version))
+            if(!hash_equals((string)($plan['evidenceHash']??''),(string)$evidence))
                 throw new AuthException(409,'اطلاعات پیش‌نمایش تغییر کرده است؛ دوباره بررسی کنید.','STALE_PAYROLL_REMEDIATION');
+            $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=?')->execute([hash('sha256',$version)]);
             PayrollAssignmentDates::record($pdo,$userId,$agencyId,(int)$request['serviceId'],
                 (int)$request['studentId'],$request['actualServiceStart'],trim($reason));
             $health=PayrollHealthCheck::report($userId,$agencyId,['from'=>$request['from'],'to'=>$request['to']]);
@@ -55,7 +60,7 @@ final class PayrollDiscrepancyWizard
         });
     }
 
-    public static function plan(int $userId,int $agencyId,array $request): array
+    public static function plan(int $userId,int $agencyId,array $request,bool $issueToken=true): array
     {
         Authorization::requireAgencyAccess($userId,$agencyId);
         Authorization::requirePermission($userId,'finance.view');
@@ -157,10 +162,20 @@ final class PayrollDiscrepancyWizard
                 'willChange'=>['documented service start date','service assignment audit log'],
                 'willNotChange'=>['approved payroll','issued invoices','historical payments']];
         }
+        $evidenceHash=$preview===null?null:hash('sha256',json_encode(
+            [$userId,$agencyId,$group,$service,$students,$preview],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
+        $token=null;
+        if($issueToken&&$evidenceHash!==null){
+            Authorization::requirePermission($userId,'finance.manage');
+            Authorization::requirePermission($userId,'services.manage');
+            $token=bin2hex(random_bytes(32));
+            $pdo->prepare('INSERT INTO payroll_remediation_previews(token_hash,agency_id,user_id,evidence_hash,expires_at) VALUES(?,?,?,?,UTC_TIMESTAMP()+INTERVAL 10 MINUTE)')
+                ->execute([hash('sha256',$token),$agencyId,$userId,$evidenceHash]);
+        }
         return ['resolved'=>false,'reasonCode'=>$reasonCode,'action'=>$action,
             'group'=>$group,'service'=>$service,'students'=>$students,
-            'preview'=>$preview,'previewVersion'=>$preview===null?null:hash('sha256',json_encode(
-                [$userId,$agencyId,$group,$service,$students,$preview],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE)),
+            'preview'=>$preview,'previewVersion'=>$token,'evidenceHash'=>$evidenceHash,
+            'previewTtlSeconds'=>$token===null?null:600,
             'requiresUserConfirmation'=>true,
             'changesDocumentsAutomatically'=>false];
     }
