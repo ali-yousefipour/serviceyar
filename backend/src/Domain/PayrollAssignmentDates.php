@@ -45,8 +45,8 @@ final class PayrollAssignmentDates
         // Do not insert a new backdated period that overlaps a closed one.
         $conflict=$pdo->prepare('SELECT id FROM service_assignment_effective_dates
             WHERE agency_id=? AND service_id=? AND student_id=? AND id<>?
-             AND effective_from<=? AND (effective_to IS NULL OR effective_to>?) LIMIT 1');
-        $conflict->execute([$agency,$service,$student,$old['id']??0,$date,$date]);
+             AND (effective_to IS NULL OR effective_to>?) LIMIT 1');
+        $conflict->execute([$agency,$service,$student,$old['id']??0,$date]);
         if($conflict->fetchColumn())
             throw new AuthException(409,'تاریخ جدید با دوره پیشین خدمت تداخل دارد.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES');
         if($old && $old['effective_from']===$date)return;
