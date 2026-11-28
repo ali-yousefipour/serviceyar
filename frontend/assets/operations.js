@@ -2759,6 +2759,12 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
  resourceWizard(form,key);
  attachOfficialTaxiTariffActions(form,key,id);
  form.onsubmit=async e=>{e.preventDefault();const button=$('saveRecord');button.disabled=true;$('formError').hidden=true;try{const body=Object.fromEntries(new FormData(form));for(const input of rialInputs){if(!formatRialInput(input)){input.reportValidity();button.disabled=false;return;}body[input.name]=normalizeRialInput(input.value);}if(key==='students'&&body.tariffDistanceKm!==undefined&&body.tariffDistanceKm!=='')body.tariffDistanceKm=Math.round(Number(body.tariffDistanceKm));
+  // Assignment status belongs to the assignment workflow. Do not round-trip
+  // unchanged school/status fields from the general student editor.
+  if(key==='students'&&id){
+   if(String(body.schoolId??'')===String(row.school_id??''))delete body.schoolId;
+   if(String(body.serviceStatus??'')===String(row.service_status??''))delete body.serviceStatus;
+  }
   if(key==='students'&&id&&body.tariffDistanceKm!==undefined&&body.tariffDistanceKm!==''&&Number(body.tariffDistanceKm)!==Number(row?.tariff_distance_km)){
    if(!window.confirm('مسافت دانش‌آموز تغییر کرده است. آیا می‌خواهید تعرفه جدید محاسبه شود و مبلغ سرویس، قرارداد و فاکتور مرتبط نیز اصلاح گردد؟\n\nپرداخت‌های قبلی حفظ می‌شوند و اصلاحات قرارداد در سوابق ثبت می‌شود. در صورت انصراف، هیچ تغییری ذخیره نخواهد شد.')){button.disabled=false;return;}
    body.confirmDistanceReprice=true;
