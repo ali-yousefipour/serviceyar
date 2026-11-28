@@ -186,6 +186,44 @@ try{
             requireInvariant($e->status===409&&$e->codeName===$code,'Wrong remediation rejection: '.$e->codeName);
         }
     };
+    // Verify a simultaneous two-student estimate and all-or-nothing group receipt.
+    // Roll back the extra fixture afterwards so the existing single receipt remains valid.
+    $p->exec('SAVEPOINT payroll_batch_fixture');
+    $secondQuery=$p->prepare('SELECT st.id FROM students st WHERE st.agency_id=? AND st.id<>? AND st.is_active=1
+        AND NOT EXISTS(SELECT 1 FROM service_students ss WHERE ss.student_id=st.id) ORDER BY st.id LIMIT 1');
+    $secondQuery->execute([$agency,$student]);$second=(int)$secondQuery->fetchColumn();
+    requireInvariant($second>0,'Missing second independent payroll fixture');
+    $p->prepare('UPDATE students SET created_at=?,driver_base_monthly=? WHERE id=? AND agency_id=?')
+        ->execute(['2026-11-26 08:00:00',1000000,$second,$agency]);
+    $p->prepare('INSERT INTO service_students(service_id,student_id) VALUES(?,?)')->execute([$service['id'],$second]);
+    $secondRequest=array_replace($applyRequest,['studentId'=>$second,'actualServiceStart'=>'2026-11-26']);
+    $batchItems=[$applyRequest,$secondRequest];
+    $groupPlan=\ServiceYar\Domain\PayrollDiscrepancyWizard::planBatch($user,$agency,['items'=>$batchItems]);
+    requireInvariant($groupPlan['financialImpactVerified']&&
+        (int)$groupPlan['driverPeriodEstimate']['grossRials']===1766667,'Group preview must simulate both start dates together');
+    $batchBody=['items'=>$batchItems,'batchPreviewVersion'=>$groupPlan['batchPreviewVersion']];
+    $rejectBatch=static function(array $body,string $code)use($user,$agency):void{
+        try{
+            \ServiceYar\Domain\PayrollDiscrepancyWizard::applyBatch($user,$agency,$body);
+            throw new RuntimeException('Unexpected successful group remediation');
+        }catch(AuthException $e){
+            requireInvariant($e->status===409&&$e->codeName===$code,'Wrong group receipt rejection: '.$e->codeName);
+        }
+    };
+    $changed=$batchBody;$changed['items'][1]['startReason']='Changed after review';
+    $rejectBatch($changed,'STALE_PAYROLL_REMEDIATION');
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$second);
+    $groupApplied=\ServiceYar\Domain\PayrollDiscrepancyWizard::applyBatch($user,$agency,$batchBody);
+    requireInvariant(count($groupApplied['items'])===2&&$groupApplied['items'][0]['studentResolved']&&
+        $groupApplied['items'][1]['studentResolved'],'Group apply must resolve both selected students');
+    $groupPayroll=OperationsService::payroll($user,$agency,$filter);
+    $groupDriver=array_values(array_filter($groupPayroll['items'],static fn($row)=>(int)$row['id']===$driver))[0]??null;
+    requireInvariant($groupDriver!==null&&(int)$groupDriver['gross_earned']===1766667,
+        'Group financial preview must equal actual post-write payroll');
+    $rejectBatch($batchBody,'EXPIRED_PAYROLL_REMEDIATION');
+    $p->exec('ROLLBACK TO SAVEPOINT payroll_batch_fixture');
+    $p->exec('RELEASE SAVEPOINT payroll_batch_fixture');
     $expectRejected(array_replace($applyRequest,['actualServiceStart'=>'2026-11-26']),'STALE_PAYROLL_REMEDIATION');
     $tokenHash=hash('sha256',$datePreview['previewVersion']);
     $tokenQuery=$p->prepare('SELECT consumed_at FROM payroll_remediation_previews WHERE token_hash=?');

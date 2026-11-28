@@ -34,6 +34,9 @@ final class PayrollDiscrepancyWizard
         $items=$body['items']??null;
         if(!is_array($items)||!array_is_list($items)||count($items)<1||count($items)>50)
             throw new AuthException(422,'بین یک تا پنجاه اصلاح مستند انتخاب کنید.','INVALID_REMEDIATION_BATCH');
+        $batchVersion=$body['batchPreviewVersion']??null;
+        if($batchVersion!==null&&(!is_string($batchVersion)||!preg_match('/^[a-f0-9]{64}$/D',$batchVersion)))
+            throw new AuthException(422,'شناسه پیش‌نمایش گروهی نامعتبر است.','INVALID_REMEDIATION_CONFIRMATION');
         $seen=[];$tokens=[];
         foreach($items as $item){
             if(!is_array($item))throw new AuthException(422,'ردیف اصلاح نامعتبر است.','INVALID_REMEDIATION_BATCH');
@@ -41,7 +44,7 @@ final class PayrollDiscrepancyWizard
             $version=$item['previewVersion']??null;
             if(($item['confirmed']??false)!==true||!is_string($reason)||
                 trim($reason)===''||mb_strlen(trim($reason))>500||
-                !is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version)||
+                ($batchVersion===null&&(!is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version)))||
                 ($item['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
                 throw new AuthException(422,'تأیید و مستند مستقل هر اصلاح الزامی است.','INVALID_REMEDIATION_CONFIRMATION');
             if(!self::validRequestDate($item['from']??null)||!self::validRequestDate($item['to']??null)||
@@ -54,13 +57,13 @@ final class PayrollDiscrepancyWizard
                     throw new AuthException(422,'شناسه اصلاح نامعتبر است.','INVALID_REMEDIATION_BATCH');
             }
             $key=(int)$item['studentId'];
-            if(isset($seen[$key])||isset($tokens[$version]))
+            if(isset($seen[$key])||($batchVersion===null&&isset($tokens[$version])))
                 throw new AuthException(422,'دانش‌آموز یا پیش‌نمایش تکراری است.','DUPLICATE_REMEDIATION_ITEM');
-            $seen[$key]=true;$tokens[$version]=true;
+            $seen[$key]=true;if($batchVersion===null)$tokens[$version]=true;
             if(($item['from']??null)!==($items[0]['from']??null)||($item['to']??null)!==($items[0]['to']??null))
                 throw new AuthException(422,'دوره مالی تمام اصلاحات باید یکسان باشد.','INVALID_REMEDIATION_BATCH');
         }
-        return OperationsService::transaction(static function(PDO $pdo)use($userId,$agencyId,$items):array{
+        return OperationsService::transaction(static function(PDO $pdo)use($userId,$agencyId,$items,$batchVersion):array{
             self::requirePreviewSchema($pdo);
             $q=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
             $q->execute([$agencyId]);
@@ -75,7 +78,16 @@ final class PayrollDiscrepancyWizard
                 if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
             }
             $validated=[];
-            foreach($items as $item){
+            if($batchVersion!==null){
+                $token=$pdo->prepare('SELECT evidence_hash FROM payroll_remediation_previews WHERE token_hash=? AND agency_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL FOR UPDATE');
+                $token->execute([hash('sha256',$batchVersion),$agencyId,$userId]);
+                $evidence=$token->fetchColumn();
+                if($evidence===false)throw new AuthException(409,'پیش‌نمایش گروهی منقضی یا استفاده شده است.','EXPIRED_PAYROLL_REMEDIATION');
+                $plan=self::buildBatchPlan($userId,$agencyId,$items);
+                if(!hash_equals($plan['evidenceHash'],(string)$evidence))
+                    throw new AuthException(409,'پیش‌نمایش گروهی تغییر کرده است؛ دوباره بررسی کنید.','STALE_PAYROLL_REMEDIATION');
+                $validated=$items;
+            }else foreach($items as $item){
                 $token=$pdo->prepare('SELECT evidence_hash FROM payroll_remediation_previews WHERE token_hash=? AND agency_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL FOR UPDATE');
                 $token->execute([hash('sha256',$item['previewVersion']),$agencyId,$userId]);
                 $evidence=$token->fetchColumn();
@@ -86,10 +98,11 @@ final class PayrollDiscrepancyWizard
                 $validated[]=$item;
             }
             foreach($validated as $item){
-                $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=?')->execute([hash('sha256',$item['previewVersion'])]);
+                if($batchVersion===null)$pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=?')->execute([hash('sha256',$item['previewVersion'])]);
                 PayrollAssignmentDates::record($pdo,$userId,$agencyId,(int)$item['serviceId'],
                     (int)$item['studentId'],$item['actualServiceStart'],trim($item['startReason']));
             }
+            if($batchVersion!==null)$pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=?')->execute([hash('sha256',$batchVersion)]);
             $health=PayrollHealthCheck::report($userId,$agencyId,['from'=>$items[0]['from'],'to'=>$items[0]['to']]);
             $results=[];
             foreach($validated as $item){
@@ -108,6 +121,71 @@ final class PayrollDiscrepancyWizard
             }
             return ['items'=>$results,'health'=>$health];
         });
+    }
+
+    /** One reviewed financial result and one receipt for all selected students. */
+    public static function planBatch(int $userId,int $agencyId,array $body): array
+    {
+        Authorization::requireAgencyAccess($userId,$agencyId);
+        Authorization::requirePermission($userId,'finance.manage');
+        Authorization::requirePermission($userId,'services.manage');
+        $items=$body['items']??null;
+        if(!is_array($items))
+            throw new AuthException(422,'اصلاحات گروهی معتبر نیست.','INVALID_REMEDIATION_BATCH');
+        $plan=self::buildBatchPlan($userId,$agencyId,$items);
+        $pdo=Connection::get();self::requirePreviewSchema($pdo);
+        $token=bin2hex(random_bytes(32));
+        $pdo->prepare('INSERT INTO payroll_remediation_previews(token_hash,agency_id,user_id,evidence_hash,expires_at) VALUES(?,?,?,?,UTC_TIMESTAMP()+INTERVAL 10 MINUTE)')
+            ->execute([hash('sha256',$token),$agencyId,$userId,$plan['evidenceHash']]);
+        $plan['batchPreviewVersion']=$token;$plan['previewTtlSeconds']=600;
+        return $plan;
+    }
+
+    private static function buildBatchPlan(int $userId,int $agencyId,array $items): array
+    {
+        if(!array_is_list($items)||count($items)<1||count($items)>50||!is_array($items[0]))
+            throw new AuthException(422,'بین یک تا پنجاه اصلاح مستند انتخاب کنید.','INVALID_REMEDIATION_BATCH');
+        $first=$items[0];$from=$first['from']??null;$to=$first['to']??null;
+        $serviceId=filter_var($first['serviceId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $driverId=filter_var($first['driverId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if($serviceId===false||$driverId===false||!self::validRequestDate($from)||!self::validRequestDate($to)||$from>$to)
+            throw new AuthException(422,'بازه یا شناسه گروه نامعتبر است.','INVALID_REMEDIATION_BATCH');
+        $normalized=[];
+        foreach($items as $item){
+            if(!is_array($item)||filter_var($item['serviceId']??null,FILTER_VALIDATE_INT)!==$serviceId||
+                filter_var($item['driverId']??null,FILTER_VALIDATE_INT)!==$driverId||
+                ($item['from']??null)!==$from||($item['to']??null)!==$to||
+                ($item['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
+                throw new AuthException(422,'تمام اصلاحات باید متعلق به یک گروه و دوره باشند.','INVALID_REMEDIATION_BATCH');
+            $student=filter_var($item['studentId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $date=$item['actualServiceStart']??null;$reason=$item['startReason']??null;
+            if($student===false||isset($normalized[$student])||!self::validRequestDate($date)||
+                !is_string($reason)||trim($reason)===''||mb_strlen(trim($reason))>500)
+                throw new AuthException(422,'دانش‌آموز، تاریخ یا مستند اصلاح گروهی معتبر نیست.','INVALID_REMEDIATION_BATCH');
+            $normalized[$student]=['serviceId'=>$serviceId,'studentId'=>$student,'start'=>$date,'reason'=>trim($reason)];
+        }
+        ksort($normalized,SORT_NUMERIC);
+        $base=self::plan($userId,$agencyId,['serviceId'=>$serviceId,'driverId'=>$driverId,
+            'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED','from'=>$from,'to'=>$to],false);
+        if($base['resolved'])
+            throw new AuthException(409,'گروه مغایرت دیگر فعال نیست.','STALE_PAYROLL_REMEDIATION');
+        if(!PayrollAssignmentDates::schemaReady(Connection::get()))
+            throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ واقعی شروع خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
+        $members=array_fill_keys(array_map('intval',array_column($base['students'],'id')),true);
+        $rows=[];
+        foreach($normalized as $student=>$proposal){
+            if(!isset($members[$student]))
+                throw new AuthException(409,'دانش‌آموز دیگر در گروه مغایرت نیست.','STALE_PAYROLL_REMEDIATION');
+            $date=$proposal['start'];$activeFrom=max($from,$date);
+            $days=$date>$to?0:(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($to))->days+1;
+            $rows[]=['preview'=>['studentId'=>$student,'actualServiceStart'=>$date,'estimatedActiveDays'=>$days]];
+        }
+        $financial=OperationsService::previewAssignmentStarts($userId,$agencyId,$from,$to,$driverId,array_values($normalized));
+        $hash=hash('sha256',json_encode(['batch-v1',$userId,$agencyId,$from,$to,$base['group'],
+            $base['service'],$base['students'],array_values($normalized),$financial],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
+        return ['resolved'=>false,'items'=>$rows,'driverPeriodEstimate'=>$financial,
+            'financialImpactVerified'=>$financial['verified'],'evidenceHash'=>$hash,
+            'requiresUserConfirmation'=>true,'changesDocumentsAutomatically'=>false];
     }
 
     private static function requirePreviewSchema(PDO $pdo): void

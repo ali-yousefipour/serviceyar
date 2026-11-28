@@ -261,17 +261,36 @@ final class OperationsService
     public static function previewAssignmentStart(int $uid,int $aid,string $from,string $to,
         int $serviceId,int $studentId,int $driverId,string $start): array
     {
-        if(!self::validDate($start))throw new AuthException(422,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
+        return self::previewAssignmentStarts($uid,$aid,$from,$to,$driverId,[
+            ['serviceId'=>$serviceId,'studentId'=>$studentId,'start'=>$start]
+        ]);
+    }
+
+    /** Internal-only simultaneous simulation; never sum independent driver totals. */
+    public static function previewAssignmentStarts(int $uid,int $aid,string $from,string $to,
+        int $driverId,array $proposals): array
+    {
+        if(!array_is_list($proposals)||count($proposals)<1||count($proposals)>50)
+            throw new AuthException(422,'تعداد اصلاحات پیشنهادی معتبر نیست.','INVALID_REMEDIATION_BATCH');
+        $starts=[];
+        foreach($proposals as $proposal){
+            $service=(int)($proposal['serviceId']??0);$student=(int)($proposal['studentId']??0);
+            $start=$proposal['start']??null;$key=$service.':'.$student;
+            if($service<1||$student<1||isset($starts[$key])||!is_string($start)||
+                !preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/',$start)||!self::validDate($start))
+                throw new AuthException(422,'تاریخ یا تخصیص پیشنهادی معتبر نیست.','INVALID_SERVICE_START_DATE');
+            $starts[$key]=$start;
+        }
         $estimate=self::calculatePayroll($uid,$aid,[
             'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'
-        ],['serviceId'=>$serviceId,'studentId'=>$studentId,'driverId'=>$driverId,'start'=>$start]);
+        ],['driverId'=>$driverId,'starts'=>$starts]);
         $blocking=[];
         foreach($estimate['conflicts'] as $conflict){
             if((int)$conflict['driverId']===$driverId ||
-                ((int)$conflict['serviceId']===$serviceId && (int)$conflict['studentId']===$studentId))
+                isset($starts[(int)$conflict['serviceId'].':'.(int)$conflict['studentId']]))
                 $blocking[]=$conflict['reasonCode'];
         }
-        if(!$estimate['previewMatched'])$blocking[]='STALE_PAYROLL_REMEDIATION';
+        if(count($estimate['previewMatched'])!==count($starts))$blocking[]='STALE_PAYROLL_REMEDIATION';
         if($blocking)return ['verified'=>false,'blockingReasonCodes'=>array_values(array_unique($blocking))];
         foreach($estimate['items'] as $row){
             if((int)$row['id']!==$driverId)continue;
@@ -382,7 +401,7 @@ final class OperationsService
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
             WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
             ORDER BY sv.id,st.id");
-        $details->execute([$aid]);$servicesMap=[];$conflicts=[];$previewMatched=false;
+        $details->execute([$aid]);$servicesMap=[];$conflicts=[];$previewMatched=[];
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];
@@ -437,9 +456,10 @@ final class OperationsService
             // Approval timestamp is evidence of a reassignment, not an
             // authoritative effective date for daily salary apportionment.
             $actualStart=$member['actual_service_start']??null;
-            if($startPreview!==null && $serviceId===$startPreview['serviceId'] &&
-                $studentId===$startPreview['studentId'] && (int)$member['driver_id']===$startPreview['driverId']){
-                $actualStart=$startPreview['start'];$previewMatched=true;
+            $previewKey=$serviceId.':'.$studentId;
+            if($startPreview!==null && isset($startPreview['starts'][$previewKey]) &&
+                (int)$member['driver_id']===$startPreview['driverId']){
+                $actualStart=$startPreview['starts'][$previewKey];$previewMatched[$previewKey]=true;
             }
             if($actualStart!==null && $actualStart!=='' &&
                 !self::validDate((string)$actualStart))
