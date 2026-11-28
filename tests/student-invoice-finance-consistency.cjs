@@ -25,4 +25,10 @@ assert.doesNotMatch(ui,/const breakdown=driverFeeBreakdown\(total,driverRates\)/
 assert.match(ui,/کسورات از مبنای حقوق راننده/);
 assert.match(ui,/number\(i\.studentDiscountAmount\|\|0\)/);
 assert.match(ui,/\['تخفیف دانش‌آموز',number\(r\.student_discount_amount\?\?0\)\]/);
+const api=read('backend/public/index.php');
+assert.match(api,/\$quote\['annualMonths'\]=\$student\['annual_months'\]/);
+assert.match(domain,/ServiceFinancialBasis::monthsSql\('st\.grade','sc\.education_levels','sc\.school_type'\)/);
+assert.match(ui,/const months=Object\.prototype\.hasOwnProperty\.call\(rate,'annualMonths'\)/);
+assert.match(ui,/مقطع تحصیلی معتبر مشخص نیست/);
+assert.match(ui,/برآورد مبلغ سالانه.*?نیازمند رفع مغایرت مقطع یا تعرفه/);
 console.log('Student invoice effective amounts and driver entitlement use canonical bases');
