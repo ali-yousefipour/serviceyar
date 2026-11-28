@@ -807,6 +807,12 @@ try {
   });
   Response::json(['ok'=>true,'data'=>['updated'=>true]]);
  }
+ if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/preview'){
+  $auth->requireCsrf($s);
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollDiscrepancyWizard::plan(
+   (int)$s['id'],$aid,Request::json())]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/payroll/health'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollHealthCheck::report($s['id'],$aid,$_GET)]);}
  if($method==='GET'&&$path==='/api/v1/operations/payroll')Response::json(['ok'=>true,'data'=>OperationsService::payroll($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/ledger')Response::json(['ok'=>true,'data'=>OperationsService::ledgerReport($s['id'],$aid,$_GET)]);
