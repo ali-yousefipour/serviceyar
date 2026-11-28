@@ -1910,10 +1910,19 @@ async function vehicleClassHistoryDialog(){
 function resourceWizard(form,key){
  const definitions={students:[['اطلاعات ولی',['mobile','guardianFirstName','guardianLastName','guardianNationalCode','guardianRelation','emergencyPhone']],['مشخصات دانش‌آموز',['firstName','lastName','gender','nationality','nationalCode','fatherName','healthStatus']],['نشانی و مدرسه',['address','returnAddress','latitude','longitude','schoolId','grade','shift','academicYear']],['وضعیت و هزینه',['serviceStatus','tariffDistanceKm','tariffVehicleClass','monthlyFee']]],drivers:[['مشخصات راننده',['firstName','lastName','nationalCode','mobile','status']],['خودرو و نشانی',['vehicleId','isRepresentative','address']],['اطلاعات بانکی',['bankName','bankAccount','iban']]],services:[['مشخصات سرویس',['title','capacity','shift','status']],['مدرسه و راننده',['schoolId','driverId','vehicleModel','packId']],['مسیر و مبالغ',['startAddress','endAddress','feeSource','agreedAmount']]]};
  definitions.cheques=[['مشخصات چک',['bankName','branchName','serialNo','bankAccount']],['دریافت و سررسید',['receivedFrom','accountId','amount','receivedDate','dueDate','description','counterAccountId']]];
- definitions.vehicles=[['پلاک و فراخوانی',['plate']],['مشخصات خودرو',['vehicleType','vehicleSystem','vehicleTrim','model','makeYear','fuelType','color','tariffVehicleClass','capacity']],['مالک و راننده',['ownerName','ownerNationalCode','driverId']],['مدارک و وضعیت',['vin','engineNumber','chassisNumber','insuranceNumber','sepandStatus','isActive']]];
+ definitions.vehicles=[['پلاک و فراخوانی',['plate']],['مشخصات خودرو',['vehicleTrim','vehicleType','vehicleSystem','model','makeYear','fuelType','color','capacity','tariffVehicleClass']],['مالک و راننده',['ownerNationalCode','ownerName','driverId']],['مدارک و وضعیت',['vin','engineNumber','chassisNumber','insuranceNumber','sepandStatus','isActive']]];
  const groups=definitions[key];if(!groups)return;const grid=form.querySelector('.form-grid'),fields=[...grid.children],steps=[];form.classList.add('sy-record-wizard',`sy-record-wizard--${key}`);
  const progress=document.createElement('nav');progress.className='wizard-progress';progress.setAttribute('aria-label','مراحل تکمیل فرم');form.prepend(progress);
  for(const [title,names] of groups){const section=document.createElement('section');section.className='wizard-step';const heading=document.createElement('h4');heading.textContent=title;section.append(heading);const content=document.createElement('div');content.className='form-grid sy-wizard-fields';section.append(content);for(const name of names){const field=fields.find(l=>l.querySelector(`[name="${name}"]`));if(field)content.append(field);}steps.push({title,section,fields:names});grid.before(section);}
+ if(key==='vehicles'){
+  const descriptions=['پلاک ایران را کامل کنید. در صورت وجود سابقه، اطلاعات خودرو را فراخوانی کنید.','ابتدا مدل خودرو را از فهرست معتبر انتخاب کنید، سپس مشخصات و ظرفیت را بررسی کنید.','اطلاعات مالک خودرو و راننده تخصیص‌یافته را بررسی کنید.','شناسه‌ها، مدارک و وضعیت فعالیت خودرو را تکمیل کنید.'];
+  steps.forEach((step,index)=>{
+   const intro=document.createElement('p');intro.className='sy-vehicle-step-intro';intro.textContent=descriptions[index];step.section.querySelector('h4')?.after(intro);
+   for(const field of step.section.querySelectorAll('label,fieldset')){
+    if(field.querySelector('[name="vehicleTrim"],[name="tariffVehicleClass"],[name="driverId"],[name="ownerNationalCode"],[name="plate"]'))field.setAttribute('data-vehicle-wide','');
+   }
+  });
+ }
  const pricing=form.querySelector('.sy-service-price-status');
  if(pricing)steps.at(-1).section.append(pricing);
  const leftovers=[...grid.children];if(leftovers.length){const extra=document.createElement('details');extra.className='sy-wizard-extras';const summary=document.createElement('summary');summary.textContent='سایر مشخصات ('+number(leftovers.length)+' مورد)';const extraGrid=document.createElement('div');extraGrid.className='form-grid sy-wizard-fields';extraGrid.append(...leftovers);extra.append(summary,extraGrid);if(extraGrid.querySelector('[required]'))extra.open=true;steps.at(-1).section.append(extra);}grid.remove();
