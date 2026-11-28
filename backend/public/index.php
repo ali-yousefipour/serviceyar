@@ -836,6 +836,14 @@ try {
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollDiscrepancyWizard::apply(
    (int)$s['id'],$aid,Request::json())]);
  }
+ if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/mixed-preview'){
+  $auth->requireCsrf($s);header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollMixedRemediation::preview((int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/mixed-apply'){
+  $auth->requireCsrf($s);header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollMixedRemediation::apply((int)$s['id'],$aid,Request::json())]);
+ }
  if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/basis-preview'){
   $auth->requireCsrf($s);header('Cache-Control: private, no-store');
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollDriverBasisCorrection::preview((int)$s['id'],$aid,Request::json())]);

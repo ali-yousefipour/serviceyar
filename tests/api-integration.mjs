@@ -24,7 +24,7 @@ const guestStatus=(await request('/api/v1/auth/status')).data;
 assert.equal(guestStatus.authenticated,false,'Anonymous session check must return 200 with false');checks++;
 await request('/api/v1/auth/me',{status:401});
 const remediationRoutes=['preview','apply','preview-batch','apply-batch','basis-preview','basis-apply',
- 'historical-rate-preview','historical-rate-apply','historical-assignment-preview','historical-assignment-apply'];
+ 'historical-rate-preview','historical-rate-apply','historical-assignment-preview','historical-assignment-apply','mixed-preview','mixed-apply'];
 for(const route of remediationRoutes)
  await request('/api/v1/operations/payroll/remediation/'+route,{method:'POST',body:{},status:401});
 const readiness=(await request('/api/v1/health/ready')).data;

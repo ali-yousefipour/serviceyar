@@ -21,5 +21,5 @@ Prerequisites: 0168, 0172, 0174 and 0175. New additive migrations: 0176 and 0177
 
 - Historical allocation is documentary and period-scoped, never inferred from approval timestamps. Rate overlays affect driver-pay estimates only.
 - Official tariff corrections require available canonical tariff data; missing inputs must be repaired in the specialized workflow, not guessed.
-- Group atomic preview is supported for documented actual-start corrections. Historical-rate, allocation and basis corrections use individual signed receipts; arbitrary cross-category batch writes are not enabled.
+- Mixed atomic queue supports documented actual-start, independent basis, historical rate and historical driver allocation corrections across different students and services in one period, up to 20 items. A savepoint rehearsal uses original specialized handlers, with rollback and a single reviewed receipt. Vehicle, driver and duplicate membership edits retain specialized approval workflows and are not queued. Rehearsal may leave gaps in auto-increment sequences but no committed financial or audit records. A newly exposed conflict for the same student requires a new review.
 - CI success is not proof of authenticated production behavior.
