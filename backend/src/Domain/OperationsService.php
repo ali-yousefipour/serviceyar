@@ -346,11 +346,8 @@ final class OperationsService
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];
-            $driverMissing=$member['driver_id']===null||$member['driver_active']===null
-                ||(int)$member['driver_active']!==1||(string)$member['driver_status']!=='active';
-            $vehicleMissing=$member['fee_source']==='taxi'
-                &&($member['vehicle_id']===null||(int)$member['vehicle_active']!==1);
-            if($estimateRequested&&($driverMissing||$vehicleMissing)){
+            $vehicleIssue=PayrollDataHealth::vehicleIssue($member);
+            if($estimateRequested&&$vehicleIssue!==null){
                 $conflicts[]=[
                     'studentId'=>$studentId,
                     'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
@@ -359,11 +356,14 @@ final class OperationsService
                     'serviceId'=>$serviceId,'serviceName'=>(string)$member['title'],
                     'vehicleName'=>trim((string)$member['vehicle_model'].' '.(string)$member['vehicle_plate']),
                     'vehicleClass'=>$member['vehicle_class']===null?null:(int)$member['vehicle_class'],
-                    'reasonCode'=>$driverMissing?'INVALID_DRIVER_ASSIGNMENT':'INVALID_ACTIVE_VEHICLE',
-                    'reason'=>$driverMissing?'راننده فعال و تأییدشده برای این سرویس یافت نشد.':'خودروی فعال برای سرویس با نرخ رسمی مشخص نیست.',
+                    'reasonCode'=>$vehicleIssue['code'],
+                    'field'=>$vehicleIssue['field'],
+                    'reason'=>$vehicleIssue['message'],
                     'severity'=>'blocking','effectiveDate'=>$from,
                     'recordedBasis'=>$member['driver_base_monthly'],
-                    'suggestedAction'=>$driverMissing?'تخصیص راننده را در سرویس بررسی کنید.':'خودروی راننده و اعتبار کلاس خودرو را بررسی کنید.'
+                    'suggestedAction'=>$vehicleIssue['suggestedAction'],
+                    'source'=>$vehicleIssue['source'],
+                    'attribution'=>$vehicleIssue['attribution']
                 ];
                 continue;
             }
@@ -550,7 +550,7 @@ final class OperationsService
             throw new AuthException(409,'مبنای حقوق برخی دانش‌آموزان برای برآورد معتبر نیست؛ موارد را بررسی کنید.','DRIVER_BASE_MONTHLY_REQUIRED',[
                 'period'=>['from'=>$from,'to'=>$to],
                 'summary'=>['total'=>count($conflicts),'blocking'=>count($conflicts),'provisionalDrivers'=>count($partial)],
-                'conflicts'=>$conflicts,'provisionalDrivers'=>$partial
+                'conflicts'=>$conflicts,'groups'=>PayrollDataHealth::groups($conflicts),'provisionalDrivers'=>$partial
             ]);
         }
         return ['items'=>$rows,'from'=>$from,'to'=>$to,'calculationMode'=>$estimateRequested?'assignment_estimate':'recorded','estimatedOnly'=>$estimateRequested,'estimatedWarning'=>'برآورد بر اساس تخصیص‌های جاری و دوره‌های تاریخ‌دار نرخ خودرو است؛ سوابق کارکرد و اسناد قطعی تغییر نمی‌کنند. روزهای واقعی سرویس را پیش از تأیید کنترل کنید.'];
