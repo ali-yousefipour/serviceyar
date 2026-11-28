@@ -553,6 +553,15 @@ final class OperationsService
             $r['balance']=$deductions['net_earned']-$r['paid'];
         }unset($r);
         if($conflicts){
+            // Normalize every failure into a stable UI/API validation contract.
+            foreach($conflicts as &$conflict){
+                $conflict['code']=(string)($conflict['reasonCode']??'UNKNOWN');
+                $conflict['entityId']=(int)($conflict['serviceId']??0);
+                $conflict['field']=$conflict['field']??null;
+                $conflict['blocking']=true;
+                $conflict['attribution']=$conflict['attribution']??'undetermined';
+            }
+            unset($conflict);
             $invalidDriverIds=[];
             foreach($conflicts as $conflict)$invalidDriverIds[(int)$conflict['driverId']]=true;
             $partial=[];
