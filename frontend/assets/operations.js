@@ -2862,7 +2862,10 @@ async function serviceMembers(id,back){
  const previousDialog=$('modal')?.querySelector('.modal');
  try{
   const [service,rows]=await Promise.all([api(scoped('/api/v1/services/'+id)),api(scoped('/api/v1/services/'+id+'/students'))]);
-  const memberNet=driverFeeBreakdown(rows.reduce((sum,row)=>sum+Number(row.monthly_fee||0),0),{supervision:Number(service.supervision_rate??3),coordination:Number(service.coordination_rate??1),overhead:Number(service.overhead_rate??7),insurance:Number(service.insurance_rate??7.8)});
+  // Use the same authoritative driver remuneration and deduction figures as the service card.
+  // Student monthly_fee represents parent tuition, NOT the driver's salary basis.
+  const memberNet={rate:Number(service.driver_deduction_rate??0),deducted:Number(service.driver_deduction_total??0),net:Number(service.driver_net_monthly??0)};
+  const memberDriverGross=Number(service.driver_gross_monthly??service.driver_base_monthly_total??0);
   if(token!==pageToken||(previousDialog&&!previousDialog.isConnected))return;
   const canManageMembers=can('services','manage')&&can('students');
   const canAssign=canManageMembers&&Number(service.is_active)===1&&service.status!=='cancelled';
@@ -2871,7 +2874,7 @@ async function serviceMembers(id,back){
   const annualMonths=row=>serviceAcademicMonths(row);
   const annualTotal=rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
   dialog('دانش‌آموزان سرویس '+service.title,`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canAssign&&free>0?'<button type="button" class="primary sy-service-add-student" id="syServiceAddStudent">+ افزودن دانش‌آموز</button>':''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
-   <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${number(annualTotal)} ریال</p><p class="sy-service-net-summary">کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
+   <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${number(annualTotal)} ریال</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${back?'<button type="button" id="backToDriverServices">بازگشت به سرویس‌های راننده</button>':''}
    ${simpleTable(['نام','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),km(r.tariff_distance_km),number(r.monthly_fee),number(annualMonths(r))+' ماه',number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
    ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
