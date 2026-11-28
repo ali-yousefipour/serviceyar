@@ -188,8 +188,10 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           if(isDateAction()){
             if(!latest?.preview||Number(latest.preview.studentId)!==selectedStudent||JSON.stringify(latest.preview)!==JSON.stringify(preview?.preview)||JSON.stringify(latest.service)!==JSON.stringify(preview?.service)||JSON.stringify(latest.students)!==JSON.stringify(preview?.students))
               throw new Error('پیش‌نمایش قبلی تغییر کرده است. دوباره بررسی کنید.');
-            await app.write('/api/v1/services/'+Number(group().serviceId)+'/students/'+selectedStudent+'/actual-start',
-              {actualServiceStart,startReason:startReason.trim()});
+            await app.write('/api/v1/operations/payroll/remediation/apply',
+              {serviceId:Number(group().serviceId),driverId:Number(group().driverId),
+                reasonCode:group().reasonCode,from:period.from,to:period.to,studentId:selectedStudent,
+                actualServiceStart,startReason:startReason.trim(),confirmed:true,previewVersion:preview.previewVersion});
             app.notify('تاریخ شروع واقعی ثبت و در سوابق ذخیره شد. بررسی مغایرت‌ها از نو انجام می‌شود.');
             const refreshed=await readPlan();
             if(!current())return;

@@ -13,6 +13,48 @@ use ServiceYar\Database\Connection;
  */
 final class PayrollDiscrepancyWizard
 {
+    /**
+     * Commit only documented service history, never a financial adjustment.
+     * Compare the reviewed evidence again inside the write transaction.
+     */
+    public static function apply(int $userId,int $agencyId,array $request): array
+    {
+        Authorization::requireAgencyAccess($userId,$agencyId);
+        Authorization::requirePermission($userId,'finance.manage');
+        Authorization::requirePermission($userId,'services.manage');
+        $reason=$request['startReason']??null;
+        $version=$request['previewVersion']??null;
+        if(($request['confirmed']??false)!==true || !is_string($reason) ||
+            trim($reason)==='' || mb_strlen(trim($reason))>500 ||
+            !is_string($version) || !preg_match('/^[a-f0-9]{64}$/D',$version) ||
+            ($request['reasonCode']??null)!=='HISTORICAL_SERVICE_DAYS_UNVERIFIED')
+            throw new AuthException(422,'تأیید و مستند اصلاح تاریخ الزامی است.','INVALID_REMEDIATION_CONFIRMATION');
+        return OperationsService::transaction(static function(PDO $pdo)use($userId,$agencyId,$request,$reason,$version):array{
+            $q=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+            $q->execute([$agencyId]);
+            $q=$pdo->prepare('SELECT id FROM services WHERE agency_id=? AND id=? FOR UPDATE');
+            $q->execute([$agencyId,(int)($request['serviceId']??0)]);
+            if(!$q->fetchColumn())throw new AuthException(404,'سرویس یافت نشد.','SERVICE_NOT_FOUND');
+            $q=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? FOR UPDATE');
+            $q->execute([$agencyId,(int)($request['studentId']??0)]);
+            if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
+            $plan=self::plan($userId,$agencyId,$request);
+            if($plan['resolved'])return ['updated'=>false,'resolved'=>true];
+            if(!hash_equals((string)($plan['previewVersion']??''),$version))
+                throw new AuthException(409,'اطلاعات پیش‌نمایش تغییر کرده است؛ دوباره بررسی کنید.','STALE_PAYROLL_REMEDIATION');
+            PayrollAssignmentDates::record($pdo,$userId,$agencyId,(int)$request['serviceId'],
+                (int)$request['studentId'],$request['actualServiceStart'],trim($reason));
+            $health=PayrollHealthCheck::report($userId,$agencyId,['from'=>$request['from'],'to'=>$request['to']]);
+            $remaining=false;
+            foreach($health['groups']??[] as $g){
+                if((int)$g['serviceId']===(int)$request['serviceId'] &&
+                   (int)$g['driverId']===(int)$request['driverId'] &&
+                   $g['reasonCode']===$request['reasonCode'])$remaining=true;
+            }
+            return ['updated'=>true,'resolved'=>!$remaining,'health'=>$health];
+        });
+    }
+
     public static function plan(int $userId,int $agencyId,array $request): array
     {
         Authorization::requireAgencyAccess($userId,$agencyId);
@@ -117,7 +159,9 @@ final class PayrollDiscrepancyWizard
         }
         return ['resolved'=>false,'reasonCode'=>$reasonCode,'action'=>$action,
             'group'=>$group,'service'=>$service,'students'=>$students,
-            'preview'=>$preview,'requiresUserConfirmation'=>true,
+            'preview'=>$preview,'previewVersion'=>$preview===null?null:hash('sha256',json_encode(
+                [$userId,$agencyId,$group,$service,$students,$preview],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE)),
+            'requiresUserConfirmation'=>true,
             'changesDocumentsAutomatically'=>false];
     }
 }
