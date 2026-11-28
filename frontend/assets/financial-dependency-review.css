@@ -1,0 +1,20 @@
+/* Date and amount dependency review — ServiceYar visual language. */
+dialog.sy-dependency-review{width:min(760px,calc(100vw - 20px));max-height:90dvh;border:1px solid #c8ddd0;border-radius:16px;padding:0;box-shadow:0 12px 48px #09261738;color:inherit;font-family:Vazirmatn,Tahoma,sans-serif}
+dialog.sy-dependency-review::backdrop{background:#081c1480;backdrop-filter:blur(3px)}
+.sy-dependency-review-form{display:flex;flex-direction:column;max-height:90dvh}
+.sy-dependency-review-form header{padding:18px 20px;border-bottom:1px solid #d5e5db}
+.sy-dependency-review-form header h3{margin:0;color:#005b35;font-size:1.12rem}
+.sy-dependency-review-form header p{color:#516b5d;font-size:.9rem;margin:.4rem 0 0}
+.sy-dependency-review-content{padding:16px 20px;overflow:auto;line-height:1.85}
+.sy-dependency-review-content table{width:100%;border-collapse:collapse;table-layout:fixed}
+.sy-dependency-review-content th,.sy-dependency-review-content td{padding:8px;border-bottom:1px solid #dfebe2;text-align:right;overflow-wrap:anywhere}
+.sy-dependency-review-content th{color:#255741}
+.sy-dependency-review-content h4{margin:16px 0 6px}
+.sy-dependency-review-content ul{padding-right:22px}
+.sy-dependency-review-content label:not(.sy-dependency-approval){display:grid;gap:6px}
+.sy-dependency-review-content textarea{width:100%;font:inherit;border:1px solid #a9c4b4;padding:10px;border-radius:9px;box-sizing:border-box}
+.sy-dependency-approval{display:flex;gap:9px;align-items:start;margin:12px 0}
+.sy-dependency-approval input{width:18px;height:18px;flex-shrink:0;margin-top:7px}
+.sy-dependency-review-form footer{padding:13px 20px;border-top:1px solid #d5e5db;display:flex;gap:10px;justify-content:flex-end}
+.sy-dependency-review-form footer button{min-height:44px}
+@media(max-width:600px){.sy-dependency-review-form header,.sy-dependency-review-content,.sy-dependency-review-form footer{padding:10px}.sy-dependency-review-form footer button{flex:1}}

@@ -1647,6 +1647,59 @@ function dialog(title,content){
  });
  host.querySelector('.modal').focus();
 }
+async function confirmFinancialDependencyReview(review){
+ if(!review?.changed)return null;
+ const safe=x=>esc(String(x??''));
+ const label={monthly_fee:'حق سرویس ماهانه',agreed_amount:'مبلغ توافقی',driver_base_monthly:'مبنای حقوق راننده',
+  amount:'مبلغ سند',start_date:'تاریخ شروع',end_date:'تاریخ پایان',issue_date:'تاریخ صدور',
+  due_date:'سررسید',payment_date:'تاریخ پرداخت',work_date:'تاریخ کارکرد',
+  fee_source:'مبنای تعرفه',tariff_distance_km:'مسافت تعرفه',tariff_vehicle_class:'کلاس خودرو',
+  school_id:'مدرسه',academic_year:'سال تحصیلی'};
+ const entries=(review.dependencies||[]).map(dep=>
+  '<li><strong>'+safe(({students:'دانش‌آموزان',services:'سرویس‌ها',contracts:'قراردادها',
+   invoices:'فاکتورها',payments:'پرداخت‌ها',driver_work:'کارکرد رانندگان',
+   charges:'هزینه سرویس',driver:'راننده',contract_links:'ارتباط قرارداد'})[dep.name]||dep.name)+
+   '</strong>: '+number(dep.count||0)+' مورد — '+
+   (dep.mode==='specialized_adjustment'?'نیازمند الحاقیه یا سند اصلاحی':'بازمحاسبه در گزارش‌های وابسته')+'</li>').join('');
+ const changes=(review.changes||[]).map(item=>
+  '<tr><th scope="row">'+safe(label[item.field]||item.field)+'</th><td>'+safe(item.before||'—')+
+  '</td><td>'+safe(item.after||'—')+'</td></tr>').join('');
+ const dlg=document.createElement('dialog');
+ dlg.className='sy-dependency-review';
+ dlg.setAttribute('aria-label','بررسی آثار تغییر در تاریخ و مبالغ');
+ dlg.innerHTML='<form method="dialog" class="sy-dependency-review-form" dir="rtl">'+
+  '<header><h3>آگاه‌سازی آثار اصلاح اطلاعات وابسته</h3><p>قبل از ثبت، تغییرات و آثار مالی را بررسی کنید.</p></header>'+
+  '<div class="sy-dependency-review-content"><table><thead><tr><th>فیلد</th><th>قبل</th><th>بعد</th></tr></thead>'+
+  '<tbody>'+changes+'</tbody></table>'+
+  '<h4>رکوردهای مرتبط</h4><ul>'+(entries||'<li>رکورد وابسته فعالی یافت نشد.</li>')+'</ul>'+
+  '<p class="'+(review.requiresSpecializedWorkflow?'error':'muted')+'">'+safe(review.message)+'</p>'+
+  (review.requiresSpecializedWorkflow?'<p class="error">این سند فقط از طریق ویزارد اصلاح مالی، الحاقیه یا سند تعدیل مجاز است؛ تغییر مستقیم ثبت نمی‌شود.</p>':
+   '<label>علت تغییر و مستند مربوط<textarea name="dependencyReason" rows="3" maxlength="500" required placeholder="علت اصلاح و مستند تأیید را درج کنید"></textarea></label>'+
+   '<label class="sy-dependency-approval"><input type="checkbox" name="approved" required> آثار تغییر بر اطلاعات وابسته را بررسی کردم و با ثبت تغییر و بازخوانی محاسبات موافقم.</label>')+
+  '</div><footer><button type="button" data-cancel>انصراف</button>'+
+  (review.requiresSpecializedWorkflow?'': '<button type="submit" class="primary">تأیید و ذخیره</button>')+
+  '</footer></form>';
+ document.body.append(dlg);
+ const previous=document.activeElement;
+ const form=dlg.querySelector('form');
+ const output=await new Promise(resolve=>{
+  let complete=false;
+  const finish=value=>{if(complete)return;complete=true;resolve(value);dlg.close();};
+  dlg.querySelector('[data-cancel]').onclick=()=>finish(null);
+  dlg.addEventListener('cancel',event=>{event.preventDefault();finish(null);});
+  form.onsubmit=event=>{
+   event.preventDefault();
+   if(review.requiresSpecializedWorkflow||!form.reportValidity())return;
+   finish({confirmDependencyImpact:true,dependencyFingerprint:review.previewFingerprint,
+    dependencyReason:form.elements.dependencyReason.value.trim()});
+  };
+  dlg.showModal();
+ });
+ dlg.remove();
+ if(previous?.isConnected)previous.focus({preventScroll:true});
+ return output;
+}
+
 function closeDialog(){
  const opener=returnFocus;returnFocus=null;
  disposeMaps();if($('modal'))$('modal').innerHTML='';restoreModalBackground();
@@ -2728,7 +2781,19 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
   if(key==='vehicles'&&!id&&body.ownerNationalCode){
    body.importOwnerDriver=form.dataset.importOwnerDriver===ServiceYarDates.digits(body.ownerNationalCode);
    await write('/api/v1/vehicles/create-with-owner',body,'POST');
-  }else await write('/api/v1/'+key+(id?'/'+id:''),body,id?'PUT':'POST');
+  }else {
+   if(id && ['students','services','contracts','invoices','payments','driver-work',
+      'driver-payments','service-charges','school-charges'].includes(key)){
+    const review=await write('/api/v1/finance/dependency-preview',
+      {resource:key,entityId:Number(id),proposed:body});
+    if(review.changed){
+     const decision=await confirmFinancialDependencyReview(review);
+     if(!decision){button.disabled=false;return;}
+     Object.assign(body,decision);
+    }
+   }
+   await write('/api/v1/'+key+(id?'/'+id:''),body,id?'PUT':'POST');
+  }
   if(key==='schools'&&id){
    const file=form.querySelector('#sySchoolPhotoUpload')?.files?.[0];
    if(file){

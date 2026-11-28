@@ -835,8 +835,32 @@ try{
  check((int)\ServiceYar\Domain\TaxiOrganizationTariffs::quote($p,1,'economy',3)['parentMonthly']===14000000,'Admin rate overrides the selected district');
  check((int)\ServiceYar\Domain\TaxiOrganizationTariffs::quote($p,2,'economy',3)['parentMonthly']!==14000000,'Global tariff changes do not leak to other districts');
  check((int)D::get($uid,$a,'students',(int)$taxiStudent['id'])['monthly_fee']===12090569,'Historical stored rate remains fixed after tariff edit');
- $repriced=D::save($uid,$a,'students',['feeSource'=>'taxi'],(int)$taxiStudent['id']);
+ $dependencyPreview=\ServiceYar\Domain\FinancialDependencyReview::preview(
+  $uid,$a,'students',(int)$taxiStudent['id'],['feeSource'=>'taxi']);
+ check($dependencyPreview['changed']===true&&!$dependencyPreview['requiresSpecializedWorkflow'],
+   'Driver and parent repricing must be shown to user before applying');
+ check(count($dependencyPreview['changes'])>=2,
+   'Both parent and driver independently quoted amounts must appear in impact analysis');
+ try{
+  D::save($uid,$a,'students',['feeSource'=>'taxi'],(int)$taxiStudent['id']);
+  throw new RuntimeException('Unconfirmed tariff repricing was permitted');
+ }catch(\ServiceYar\Auth\AuthException $expected){
+  check($expected->codeName==='FINANCIAL_DEPENDENCY_CONFIRMATION_REQUIRED',
+   'Missing consent must return actionable dependency confirmation error');
+ }
+
+ $repriced=D::save($uid,$a,'students',[
+  'feeSource'=>'taxi','confirmDependencyImpact'=>true,
+  'dependencyFingerprint'=>$dependencyPreview['previewFingerprint'],
+  'dependencyReason'=>'تأیید اصلاح تعرفه توسط اپراتور در آزمون'
+ ],(int)$taxiStudent['id']);
  check((int)$repriced['monthly_fee']===14000000&&(int)$repriced['driver_base_monthly']===11000000,'Explicit fee selection recomputes parent and driver pricing');
+ $auditQuery=$p->prepare("SELECT COUNT(*) FROM financial_dependency_change_audit
+  WHERE agency_id=? AND entity_type='students' AND entity_id=?");
+ $auditQuery->execute([$a,$taxiStudent['id']]);
+ check((int)$auditQuery->fetchColumn()===1,
+  'Approved tariff repricing must save immutable financial dependency audit');
+
 
  // Create a fresh company-priced active service; older report fixtures may
  // already have been unassigned by other test scenarios.
