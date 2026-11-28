@@ -18,11 +18,11 @@ final class PayrollDiscrepancyWizard
         Authorization::requireAgencyAccess($userId,$agencyId);
         Authorization::requirePermission($userId,'finance.view');
         $serviceId=filter_var($request['serviceId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        $driverId=filter_var($request['driverId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $driverId=filter_var($request['driverId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
         $reasonCode=$request['reasonCode']??null;
         $from=$request['from']??null;
         $to=$request['to']??null;
-        if(!$serviceId||!$driverId||!is_string($reasonCode)||
+        if(!$serviceId||$driverId===false||!is_string($reasonCode)||
             !preg_match('/^[A-Z][A-Z0-9_]{2,99}$/D',$reasonCode)||
             !is_string($from)||!is_string($to)||
             !OperationsService::validDate($from)||!OperationsService::validDate($to)) {
@@ -60,17 +60,20 @@ final class PayrollDiscrepancyWizard
         $q->execute([$serviceId,$agencyId]);$service=$q->fetch(PDO::FETCH_ASSOC);
         if(!$service)throw new AuthException(404,'سرویس موردنظر پیدا نشد.','SERVICE_NOT_FOUND');
 
+        $hasAssignmentDates=PayrollAssignmentDates::schemaReady($pdo);
+        $assignmentColumn=$hasAssignmentDates?'ad.effective_from documented_start':'NULL documented_start';
+        $assignmentJoin=$hasAssignmentDates?' LEFT JOIN service_assignment_effective_dates ad
+                  ON ad.agency_id=st.agency_id AND ad.student_id=st.id
+                  AND ad.service_id=ss.service_id AND ad.effective_to IS NULL':'';
         $students=[];
         $requestedStudentIds=array_column($group['students']??[],'id');
         foreach($requestedStudentIds as $studentId){
             $q=$pdo->prepare('SELECT st.id,st.first_name,st.last_name,
                 st.driver_base_monthly,st.created_at,
-                ad.effective_from documented_start
+                ".$assignmentColumn."
                 FROM service_students ss
                 JOIN students st ON st.id=ss.student_id AND st.agency_id=?
-                LEFT JOIN service_assignment_effective_dates ad
-                  ON ad.agency_id=st.agency_id AND ad.student_id=st.id
-                  AND ad.service_id=ss.service_id AND ad.effective_to IS NULL
+                ".$assignmentJoin."
                 WHERE ss.service_id=? AND st.id=?');
             $q->execute([$agencyId,$serviceId,$studentId]);
             $student=$q->fetch(PDO::FETCH_ASSOC);
@@ -88,6 +91,8 @@ final class PayrollDiscrepancyWizard
         $selected=$request['studentId']??null;
         $preview=null;
         if($proposed!==null || $selected!==null) {
+            if(!$hasAssignmentDates)
+                throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ واقعی شروع خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
             if($action!=='document_actual_start'||!is_string($proposed)||
                 !OperationsService::validDate($proposed)||
                 !filter_var($selected,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])) {
