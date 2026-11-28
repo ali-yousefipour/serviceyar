@@ -160,7 +160,18 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             await app.write('/api/v1/services/'+Number(group().serviceId)+'/students/'+selectedStudent+'/actual-start',
               {actualServiceStart,startReason:startReason.trim()});
             app.notify('تاریخ شروع واقعی ثبت و در سوابق ذخیره شد. بررسی مغایرت‌ها از نو انجام می‌شود.');
-            closed=true;app.closeDialog();app.recheck();
+            const refreshed=await readPlan();
+            if(!current())return;
+            if(refreshed?.resolved){
+              all.splice(index,1);
+              if(!all.length){closed=true;app.closeDialog();app.recheck();return;}
+              index=Math.min(index,all.length-1);
+              detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';step=0;
+            }else{
+              detail=refreshed;preview=null;actualServiceStart='';startReason='';
+              selectedStudent=Number(options()[0]?.id||0);step=2;
+            }
+            render();
             return;
           }
           closed=true;app.closeDialog();
