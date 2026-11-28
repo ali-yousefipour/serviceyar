@@ -26,6 +26,12 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const group=()=>all[index];
     const action=()=>detail?.action||'manual_review';
     const isDateAction=()=>action()==='document_actual_start';
+    const isHistoricRate=()=>group().reasonCode==='INVALID_HISTORIC_DRIVER_RATE';
+    let historicPlan=null,historicDraft=[];
+    const historicRows=()=>detail?.historicalRates?.[selectedStudent]||[];
+    const historicalPayload=()=>({serviceId:Number(group().serviceId),driverId:Number(group().driverId),
+      reasonCode:group().reasonCode,from:period.from,to:period.to,studentId:selectedStudent,
+      startReason:startReason.trim(),rates:historicDraft});
     const options=()=>detail?.students||[];
     const canEditRate=()=>['VEHICLE_RATE_MISSING','DRIVER_BASE_MONTHLY_REQUIRED'].includes(group().reasonCode);
     const correctionTarget=()=>{
@@ -48,6 +54,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const instructions=()=>{
       if(group().reasonCode==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT')return 'فهرست اعضای همین سرویس را بررسی کنید. فقط تخصیص اضافیِ مستند را از گردش رسمی مدیریت اعضا حذف کنید؛ پرونده دانش‌آموز حذف نمی‌شود.';
       if(group().reasonCode==='INVALID_DRIVER_ASSIGNMENT')return 'پرونده راننده یا تخصیص همین سرویس را بررسی کنید. تغییر راننده دارای سابقه باید از مسیر تأیید تغییر راننده انجام شود.';
+      if(isHistoricRate())return 'مبالغ قبل و بعد هر دوره نرخ را مطابق اسناد معتبر حقوق راننده اصلاح کنید. تاریخچه اصلی و اسناد قطعی حفظ می‌شوند؛ نرخ حدسی وارد نکنید.';
       switch(action()){
         case 'review_vehicle':return 'برای ثبت یا فعال‌سازی خودرو و اصلاح کلاس، از فرم رسمی خودرو و گردش تأیید تغییر کلاس استفاده می‌شود. فرم تخصصی همان رکورد در همین صفحه باز می‌شود و گردش تأیید تغییر کلاس حفظ خواهد شد.';
         case 'review_rate':return 'مبلغ راننده باید در پرونده یا منبع توافقی و تعرفه معتبر اصلاح شود. این ویزارد مبلغ حدسی یا صفر را جایگزین نمی‌کند؛ در اصلاح نرخ جاری، فرم رسمی دانش‌آموز و کنترل اثر بر اسناد وابسته در همین صفحه باز می‌شود.';
@@ -92,6 +99,14 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             '<label id="syRemediationSingle">دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
             '<label>تاریخ واقعی شروع خدمت<input id="syRemediationDate" type="date" required value="'+safe(actualServiceStart)+'"></label>'+
             '<label>علت و مستند تاریخ شروع خدمت<textarea id="syRemediationReason" rows="3" maxlength="500" required>'+safe(startReason)+'</textarea></label>';
+        }else if(isHistoricRate()){
+          body+='<label>دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
+            historicRows().map(r=>{
+              const draft=historicDraft.find(x=>x.id===Number(r.id));
+              return '<fieldset><legend>تاریخ مؤثر '+safe(displayDate(r.effective_date))+'</legend><p>نرخ ثبت‌شده: '+safe(app.number(r.old_monthly_irr))+' ← '+safe(app.number(r.new_monthly_irr))+' ریال</p>'+
+                '<label>مبلغ ماهانه قبل (ریال)<input data-historic-old="'+Number(r.id)+'" inputmode="numeric" value="'+safe(draft?.oldMonthlyIrr??r.old_monthly_irr)+'"></label>'+
+                '<label>مبلغ ماهانه بعد (ریال)<input data-historic-new="'+Number(r.id)+'" inputmode="numeric" value="'+safe(draft?.newMonthlyIrr??r.new_monthly_irr)+'"></label></fieldset>';
+            }).join('')+'<label>مستند اصلاح<textarea id="syRemediationReason" maxlength="500" rows="3">'+safe(startReason)+'</textarea></label>';
         }else{
           if(canEditRate()&&options().length){
             body+='<label>دانش‌آموز مورد اصلاح<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>';
@@ -119,6 +134,10 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             ['مانده',v.driverPeriodEstimate.balanceRials]
           ].map(([a,b])=>'<div><small>'+safe(a)+'</small><strong>'+safe(app.number(b))+'</strong></div>').join('')+'</div>':'')+
           '<p class="sy-remediation-warning">'+safe(v?.reason||'برآورد مالی در دسترس نیست.')+'</p>';
+        else if(isHistoricRate()){
+          body+=(historicPlan?.rates||[]).map(r=>'<p>ردیف '+safe(app.number(r.id))+': '+safe(app.number(r.oldMonthlyIrr))+' ← '+safe(app.number(r.newMonthlyIrr))+' ریال</p>').join('')+
+            '<p>مستند: '+safe(startReason)+'</p>'+financialMarkup(historicPlan?.driverPeriodEstimate);
+        }
         else body+='<p class="sy-remediation-warning">'+(embeddedCorrection()?'پیش‌نمایش وابستگی مالی و تأیید نهایی در فرم تخصصی بعدی انجام می‌شود. هنوز تغییری ثبت نشده است.':'برای این مورد اصلاح مستقیم در دسترس نیست؛ گردش تخصصی لازم است.')+'</p>';
       }
       if(step===4){
@@ -133,7 +152,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         '<div class="sy-remediation-body">'+body+'</div><p id="syRemediationError" role="alert" hidden></p>'+
         '<footer class="sy-remediation-footer"><button type="button" id="syRemediationExit">بستن</button>'+
         '<button type="button" id="syRemediationBack" '+(step===0?'disabled':'')+'>قبلی</button>'+
-        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?(isDateAction()?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
+        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isDateAction()||isHistoricRate())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
       document.getElementById('syRemediationExit').onclick=()=>{closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
       document.getElementById('syRemediationBack').onclick=()=>{if(busy)return;capture();if(step>0){step--;render();}};
       const cards=document.getElementById('syRemediationCards');
@@ -154,7 +173,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         };
         buttons.forEach(btn=>btn.onclick=()=>{
           if(busy)return;
-          index=Number(btn.dataset.issueIndex);batchIds=[];batchPreviews=[];detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
+          index=Number(btn.dataset.issueIndex);batchIds=[];batchPreviews=[];historicDraft=[];historicPlan=null;detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
           buttons.forEach(el=>el.setAttribute('aria-pressed',String(el===btn)));
           next();
         });
@@ -168,7 +187,10 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         sync();
       }
       const studentSelector=document.getElementById('syRemediationStudent');
-      if(studentSelector)studentSelector.onchange=e=>{selectedStudent=Number(e.target.value);};
+      if(studentSelector)studentSelector.onchange=e=>{
+        selectedStudent=Number(e.target.value);
+        if(isHistoricRate()){historicDraft=[];historicPlan=null;render();}
+      };
       const date=document.getElementById('syRemediationDate');
       if(date)date.onchange=e=>{actualServiceStart=e.target.value;};
       const reason=document.getElementById('syRemediationReason');
@@ -176,6 +198,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       document.getElementById('syRemediationNext').onclick=next;
     }
     function capture(){
+      if(step===2&&isHistoricRate()){
+        const digits=value=>String(value??'').trim().replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٬,]/g,'');
+        historicDraft=historicRows().map(r=>({id:Number(r.id),
+          oldMonthlyIrr:digits(document.querySelector('[data-historic-old="'+Number(r.id)+'"]')?.value),
+          newMonthlyIrr:digits(document.querySelector('[data-historic-new="'+Number(r.id)+'"]')?.value)}));
+        startReason=readValue('syRemediationReason')||'';
+      }
       if(step===2&&isDateAction()){
         selectedStudent=Number(readValue('syRemediationStudent')||selectedStudent);
         batchIds=document.getElementById('syRemediationBatch')?.checked?Array.from(document.querySelectorAll('[data-batch-student]:checked'),el=>Number(el.dataset.batchStudent)):[];
@@ -234,6 +263,12 @@ window.ServiceYarPayrollRemediationWizard=(function(){
               batchPreviews=batchPlan.items;preview=null;
             }else preview=await readPlan({studentId:selectedStudent,actualServiceStart});
             if(preview?.resolved){await advanceResolved();return;}
+          }else if(isHistoricRate()){
+            if(!historicDraft.length||!startReason.trim()||historicDraft.some(r=>!/^\d{1,12}$/.test(r.oldMonthlyIrr)||!/^\d{1,12}$/.test(r.newMonthlyIrr)))
+              throw new Error('مبالغ صحیح و علت مستند همه دوره‌ها الزامی است.');
+            historicPlan=await app.write('/api/v1/operations/payroll/remediation/historical-rate-preview',historicalPayload());
+            if(!current())return;
+            if(!historicPlan?.previewVersion)throw new Error('پیش‌نمایش نرخ معتبر نیست.');
           }else{
             preview=await readPlan();
           }
@@ -241,6 +276,14 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         if(step===4){
           if(!document.getElementById('syRemediationConfirm')?.checked)
             throw new Error('برای ثبت، تأیید آگاهانه ضروری است.');
+          if(isHistoricRate()){
+            if(!historicPlan?.previewVersion)throw new Error('پیش‌نمایش نرخ را دوباره دریافت کنید.');
+            await app.write('/api/v1/operations/payroll/remediation/historical-rate-apply',
+              {...historicalPayload(),confirmed:true,previewVersion:historicPlan.previewVersion});
+            if(!current())return;
+            app.notify('اصلاح مستند نرخ تاریخی ثبت شد.');
+            await advanceResolved();return;
+          }
           if(isDateAction()&&batchPreviews.length){
             const g=group();
             const items=batchPreviews.map(p=>({serviceId:Number(g.serviceId),driverId:Number(g.driverId),
@@ -287,7 +330,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         }
         if(!current())return;
         step++;render();
-      }catch(err){if(current()){if(step===4&&isDateAction()){step=2;preview=null;batchPreviews=[];render();}error(err);}}
+      }catch(err){if(current()){if(step===4&&(isDateAction()||isHistoricRate())){step=2;preview=null;historicPlan=null;batchPreviews=[];render();}error(err);}}
       finally {busy=false;const live=document.getElementById('syRemediationNext');if(live)live.disabled=false;}
     }
     render();

@@ -69,3 +69,10 @@ assert.match(ui,/batchPreviewVersion:batchPlan\.batchPreviewVersion/);
 assert.match(ui,/DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT'\)return \{resource:'service-members'/);
 assert.match(operations,/await serviceMembers\(id,async\(\)=>\{closeDialog\(\);await onSaved\(\);\}/);
 assert.match(ui,/await app\.refreshWizard\(preferredKey\)/);
+
+assert.match(api,/PayrollHistoricalRates::preview/);
+assert.match(api,/PayrollHistoricalRates::apply/);
+assert.match(ui,/remediation\/historical-rate-preview/);
+assert.match(ui,/remediation\/historical-rate-apply/);
+assert.match(src('backend/src/Domain/OperationsService.php'),/PayrollHistoricalRates::overlay/);
+assert.match(src('database/migrations/0176_payroll_historical_rate_corrections.sql'),/CREATE TABLE IF NOT EXISTS payroll_historical_rate_corrections/);
