@@ -5288,7 +5288,7 @@ async function newServicePage(token,initialDriverId){
     '<div><span>جمع ماهانه اولیا</span><strong>'+number(total)+' ریال</strong></div><div><span>حق‌الزحمه مرجع راننده در نرخ‌نامه</span><strong>'+number(driverBaseTotal)+' ریال</strong></div>'+
     '<div><span>کسورات از مبنای حقوق راننده ('+percent(breakdown.rate)+'٪)</span><strong>'+number(breakdown.deducted)+' ریال</strong></div>'+
     '<div class="sy-service-quote-net"><span>خالص ماهانه راننده</span><strong>'+number(breakdown.net)+' ریال</strong></div>'+
-    '<div><span>برآورد مبلغ سالانه</span><strong>'+(missing?'نیازمند رفع مغایرت مقطع یا تعرفه':number(annualTotal)+' ریال')</strong></div>'+
+    '<div><span>برآورد مبلغ سالانه</span><strong>'+(missing?'نیازمند رفع مغایرت مقطع یا تعرفه':number(annualTotal)+' ریال')+'</strong></div>'+
     '</div>'+
     (missing?'<p class="sy-service-quote-warning" role="alert">برای '+number(missing)+' دانش‌آموز تعرفه یا مقطع تحصیلی معتبر ندارد. پیش از ثبت نهایی، اطلاعات شهریه، پایه و مقطع مدرسه را اصلاح کنید.</p>':'')+
     '<div class="sy-service-quote-table">'+simpleTable(['دانش‌آموز','کیلومتر تعرفه','مسیر نشان','ماهیانه · ریال','برآورد سالانه · ریال','مبنای مبلغ'],lines)+'</div>'+
