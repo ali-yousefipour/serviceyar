@@ -1029,7 +1029,12 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   }
   if($id&&$resource==='students'&&(isset($data['school_id'])||isset($data['service_status']))){
    $p=$pdo->prepare('SELECT COUNT(*) FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.student_id=:id AND s.agency_id=:a AND s.is_active=1');$p->execute(['id'=>$id,'a'=>$aid]);$assigned=(int)$p->fetchColumn()>0;
-   if(($assigned&&isset($data['school_id'])&&(int)$data['school_id']!==(int)$existing['school_id'])||($assigned&&isset($data['service_status'])&&$data['service_status']!=='assigned')||(!$assigned&&($data['service_status']??'')==='assigned'))throw new AuthException(409,'وضعیت و مدرسه دانش‌آموز باید با تخصیص سرویس سازگار باشد.','ASSIGNMENT_CONFLICT');
+   $schoolChanged=isset($data['school_id'])&&(int)$data['school_id']!==(int)$existing['school_id'];
+   $statusChanged=isset($data['service_status'])&&(string)$data['service_status']!==(string)$existing['service_status'];
+   // Do not block unrelated edits because an existing assignment/status inconsistency was round-tripped by the editor.
+   // Actual school/status transitions must still respect the active assignment.
+   if(($assigned&&$schoolChanged)||($statusChanged&&($assigned!==($data['service_status']==='assigned'))))
+    throw new AuthException(409,'برای تغییر مدرسه یا وضعیت دانش‌آموز، ابتدا تخصیص سرویس را بررسی و اصلاح کنید.','ASSIGNMENT_CONFLICT');
   }
   if(!$id&&$resource==='students'&&($data['service_status']??'')==='assigned')throw new AuthException(422,'ابتدا دانش‌آموز را ثبت و سپس به سرویس تخصیص دهید.','ASSIGNMENT_CONFLICT');
   $dependencyApproval=$id?FinancialDependencyReview::authorizeSave(
