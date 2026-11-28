@@ -207,12 +207,17 @@ final class PayrollDiscrepancyWizard
             $activeDays=$proposed>$to?0:
                 (new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($to))->days+1;
             $base=$match['driver_base_monthly'];
+            $financial=OperationsService::previewAssignmentStart($userId,$agencyId,$from,$to,
+                (int)$serviceId,(int)$selected,(int)$driverId,$proposed);
             $preview=['studentId'=>(int)$selected,'actualServiceStart'=>$proposed,
                 'periodFrom'=>$from,'periodTo'=>$to,'periodDays'=>$days,
                 'estimatedActiveDays'=>$activeDays,'monthlyDriverBasisIrr'=>$base===null?null:(int)$base,
-                'calculatedAfterRials'=>null,
-                'financialImpactVerified'=>false,
-                'reason'=>'مبلغ قطعی با توجه به تاریخچه نرخ، خودرو، تخفیف و کارکرد باید پس از ثبت مجدد محاسبه شود.',
+                'calculatedAfterRials'=>$financial['netRials']??null,
+                'financialImpactVerified'=>$financial['verified'],
+                'driverPeriodEstimate'=>$financial,
+                'reason'=>$financial['verified']
+                    ?'برآورد حقوق کل راننده با موتور اصلی و تاریخ پیشنهادی؛ سند قطعی نیست.'
+                    :'تا رفع سایر مغایرت‌های راننده، برآورد مالی قابل تأیید نیست.',
                 'willChange'=>['documented service start date','service assignment audit log'],
                 'willNotChange'=>['approved payroll','issued invoices','historical payments']];
         }

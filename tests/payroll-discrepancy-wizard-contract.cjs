@@ -31,7 +31,9 @@ assert.match(api,/requireCsrf\(\$s\)/);
 assert.match(server,/PayrollHealthCheck::report/);
 assert.match(server,/Authorization::requireAgencyAccess/);
 assert.match(server,/Authorization::requirePermission/);
-assert.match(server,/financialImpactVerified'=>false/);
+assert.match(server,/financialImpactVerified'=>\$financial\['verified'\]/);
+assert.match(server,/OperationsService::previewAssignmentStart/);
+assert.match(ui,/driverPeriodEstimate\.netRials/);
 console.log('Payroll discrepancy wizard route, consent, staged flow and safe workflow contracts passed');
 
 assert.match(server,/expires_at>UTC_TIMESTAMP\(\)/);

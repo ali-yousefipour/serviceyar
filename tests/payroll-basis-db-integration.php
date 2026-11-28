@@ -168,8 +168,10 @@ try{
     requireInvariant(($datePreview['resolved']??true)===false &&
         ($datePreview['action']??'')==='document_actual_start' &&
         (int)($datePreview['preview']['estimatedActiveDays']??0)===27 &&
-        ($datePreview['preview']['financialImpactVerified']??true)===false,
-        'Wizard preview must be dated, read-only and avoid invented financial totals');
+        ($datePreview['preview']['financialImpactVerified']??false)===true &&
+        (int)($datePreview['preview']['driverPeriodEstimate']['grossRials']??0)===900000,
+        'Wizard preview must use the actual engine for the proposed start date');
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
     // Recording the evidence-based actual start resolves this ambiguity and
     // prorates only the affected student's independent driver monthly basis.
     \ServiceYar\Domain\PayrollAssignmentDates::record(
@@ -189,6 +191,11 @@ try{
         static fn($r)=>(int)$r['id']===$driver))[0]??null;
     requireInvariant($actualRow!==null&&(int)$actualRow['gross_earned']===900000,
         'Verified actual start must prorate 27 of 30 calendar days without rewriting rates');
+    foreach(['grossRials'=>'gross_earned','deductionsRials'=>'total_deductions',
+        'netRials'=>'net_earned','paidRials'=>'paid','balanceRials'=>'balance'] as $previewKey=>$rowKey){
+        requireInvariant((float)$datePreview['preview']['driverPeriodEstimate'][$previewKey]===(float)$actualRow[$rowKey],
+            'Read-only payroll simulation must equal actual engine result: '.$previewKey);
+    }
     $p->prepare('UPDATE students SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-10-01 08:00:00',$student,$agency]);
 
     $p->prepare("INSERT INTO services(uuid,agency_id,title,school_id,driver_id,capacity,status,is_active,created_at)
