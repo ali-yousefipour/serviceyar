@@ -3581,9 +3581,36 @@ async function operationPage(key,token){
           ' · '+esc(g.driverName||'راننده تعیین‌نشده')+'</strong><span>'+number(g.affectedStudents)+' دانش‌آموز</span></header>'+
           '<p><b>علت:</b> '+esc(g.reason)+'</p><p><b>اقدام:</b> '+esc(g.suggestedAction)+'</p>'+
           '<details><summary>مشاهده دانش‌آموزان تحت تأثیر</summary><ul>'+
-          (g.students||[]).map(x=>'<li>'+esc(x.name||('شناسه '+x.id))+'</li>').join('')+
+          (g.students||[]).map(x=>'<li>'+esc(x.name||('شناسه '+x.id))+(g.reasonCode==='HISTORICAL_SERVICE_DAYS_UNVERIFIED'&&can('services','manage')?'<button type="button" data-payroll-service="'+Number(g.serviceId)+'" data-payroll-student="'+Number(x.id)+'" data-payroll-student-name="'+esc(x.name||'دانش‌آموز')+'">تعیین تاریخ شروع واقعی</button>':'')+'</li>').join('')+
           '</ul></details><a class="button" href="#'+esc(dest)+'">بررسی و اصلاح در بخش مربوط</a></section>';
        }).join('')+'</div>':'');
+      result.querySelectorAll('[data-payroll-service][data-payroll-student]').forEach(button=>{
+        button.onclick=()=>{
+          const serviceId=Number(button.dataset.payrollService),studentId=Number(button.dataset.payrollStudent);
+          if(!Number.isInteger(serviceId)||!Number.isInteger(studentId))return;
+          dialog('اصلاح مستند تاریخ شروع خدمت',
+            '<form id="payrollActualStartForm" class="form-grid">'+
+            '<p>دانش‌آموز: '+esc(button.dataset.payrollStudentName||'')+'</p>'+
+            '<label>تاریخ واقعی شروع خدمت<input type="date" name="actualServiceStart" required></label>'+
+            '<label>علت و مستند اصلاح<textarea name="startReason" maxlength="500" required rows="3" placeholder="مثلاً تأییدیه مدرسه یا صورت‌وضعیت خدمت"></textarea></label>'+
+            '<p>این عملیات تنها تاریخ مستند تخصیص را تغییر می‌دهد. فاکتورها و فیش‌های قطعی بازنویسی نمی‌شوند.</p>'+
+            '<button class="primary" type="submit">ذخیره تاریخ و ثبت سابقه</button></form>');
+          const form=$('payrollActualStartForm');
+          form.onsubmit=async event=>{
+            event.preventDefault();
+            if(!form.reportValidity())return;
+            const payload=Object.fromEntries(new FormData(form));
+            const submit=form.querySelector('[type=submit]');
+            submit.disabled=true;
+            try{
+              await write('/api/v1/services/'+serviceId+'/students/'+studentId+'/actual-start',payload);
+              closeDialog();
+              notify('تاریخ شروع واقعی و سابقه اصلاح ثبت شد.');
+              $('payrollHealthTab')?.click();
+            }catch(error){notify(error.message,true);submit.disabled=false;}
+          };
+        };
+      });
       status.textContent=report.ready?'کنترل پیشگیرانه موفق':'نیازمند اصلاح '+number(groups.length)+' گروه';
     }catch(err){if(token===pageToken){status.textContent='خطای کنترل سلامت';result.innerHTML='<p class="error" role="alert">'+esc(err.message||'امکان بررسی سلامت اطلاعات وجود ندارد.')+'</p>';}}
     finally{button.disabled=false;}
