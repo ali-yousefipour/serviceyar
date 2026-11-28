@@ -150,6 +150,39 @@ try{
     requireInvariant((int)($rateRow['gross_earned']??0)===1500000,
         'Signed mid-month rate must be blended over the thirty-day statement');
 
+    // Historical-rate correction is an append-only overlay, not a rewrite.
+    $p->exec('SAVEPOINT historical_rate_fixture');
+    $rateIdQuery=$p->prepare("SELECT id FROM vehicle_class_rate_periods WHERE change_id=? AND subject_type='driver_pay'");
+    $rateIdQuery->execute([$change]);$rateId=(int)$rateIdQuery->fetchColumn();
+    $p->prepare('UPDATE vehicle_class_rate_periods SET new_monthly_irr=-1 WHERE id=?')->execute([$rateId]);
+    expectPayrollConflict($user,$agency,$filter,'INVALID_HISTORIC_DRIVER_RATE',$student);
+    $rateRequest=['serviceId'=>(int)$service['id'],'driverId'=>$driver,'studentId'=>$student,
+        'reasonCode'=>'INVALID_HISTORIC_DRIVER_RATE','from'=>$from,'to'=>$to,
+        'startReason'=>'Approved source rate test','rates'=>[['id'=>$rateId,'oldMonthlyIrr'=>1000000,'newMonthlyIrr'=>2000000]]];
+    $ratePreview=\ServiceYar\Domain\PayrollHistoricalRates::preview($user,$agency,$rateRequest);
+    requireInvariant($ratePreview['financialImpactVerified']&&(int)$ratePreview['driverPeriodEstimate']['grossRials']===1500000,
+        'Historical rate correction preview must use the real engine');
+    expectPayrollConflict($user,$agency,$filter,'INVALID_HISTORIC_DRIVER_RATE',$student);
+    $rateApply=$rateRequest+['confirmed'=>true,'previewVersion'=>$ratePreview['previewVersion']];
+    $rejectRate=static function(array $request,string $code)use($user,$agency):void{
+        try{
+            \ServiceYar\Domain\PayrollHistoricalRates::apply($user,$agency,$request);
+            throw new RuntimeException('Unexpected historical rate application');
+        }catch(AuthException $e){requireInvariant($e->status===409&&$e->codeName===$code,'Wrong rate receipt rejection: '.$e->codeName);}
+    };
+    $rejectRate(array_replace($rateApply,['startReason'=>'Changed evidence']),'STALE_PAYROLL_REMEDIATION');
+    $appliedRate=\ServiceYar\Domain\PayrollHistoricalRates::apply($user,$agency,$rateApply);
+    requireInvariant($appliedRate['updated'],'Rate correction did not apply');
+    $originalRate=$p->prepare('SELECT new_monthly_irr FROM vehicle_class_rate_periods WHERE id=?');
+    $originalRate->execute([$rateId]);
+    requireInvariant((int)$originalRate->fetchColumn()===-1,'Original signed rate was overwritten');
+    $corrected=OperationsService::payroll($user,$agency,$filter);
+    $correctedRow=array_values(array_filter($corrected['items'],static fn($r)=>(int)$r['id']===$driver))[0];
+    requireInvariant((int)$correctedRow['gross_earned']===1500000,'Correction must match preview');
+    $rejectRate($rateApply,'EXPIRED_PAYROLL_REMEDIATION');
+    $p->exec('ROLLBACK TO SAVEPOINT historical_rate_fixture');
+    $p->exec('RELEASE SAVEPOINT historical_rate_fixture');
+
     // The signed period must never be incorrectly applied to another driver.
     $p->prepare('UPDATE vehicle_class_changes SET driver_id=? WHERE id=?')->execute([$driver+100000,$change]);
     $unrelated=OperationsService::payroll($user,$agency,$filter);

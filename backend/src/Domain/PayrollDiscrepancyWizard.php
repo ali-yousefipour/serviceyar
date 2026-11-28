@@ -287,6 +287,11 @@ final class PayrollDiscrepancyWizard
                 'INVALID_HISTORIC_DRIVER_RATE'],true)=>'review_rate',
             default=>'manual_review'
         };
+        $historicalRates=[];
+        if($reasonCode==='INVALID_HISTORIC_DRIVER_RATE'){
+            foreach($students as $student)
+                $historicalRates[(int)$student['id']]=PayrollHistoricalRates::history($pdo,$agencyId,(int)$serviceId,(int)$driverId,(int)$student['id']);
+        }
         $preview=null;
         if($proposed!==null || $selected!==null) {
             if(!$hasAssignmentDates)
@@ -328,7 +333,7 @@ final class PayrollDiscrepancyWizard
                 ->execute([hash('sha256',$token),$agencyId,$userId,$evidenceHash]);
         }
         return ['resolved'=>false,'reasonCode'=>$reasonCode,'action'=>$action,
-            'group'=>$group,'service'=>$service,'students'=>$students,
+            'group'=>$group,'service'=>$service,'students'=>$students,'historicalRates'=>$historicalRates,
             'preview'=>$preview,'previewVersion'=>$token,'evidenceHash'=>$evidenceHash,
             'previewTtlSeconds'=>$token===null?null:600,
             'requiresUserConfirmation'=>true,

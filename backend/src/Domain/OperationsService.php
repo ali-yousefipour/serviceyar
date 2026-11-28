@@ -302,6 +302,30 @@ final class OperationsService
         return ['verified'=>false,'blockingReasonCodes'=>['PAYROLL_ESTIMATE_UNAVAILABLE']];
     }
 
+    public static function previewHistoricalRateCorrection(int $uid,int $aid,string $from,string $to,
+        int $serviceId,int $studentId,int $driverId,array $rates):array
+    {
+        $overrides=[];
+        foreach($rates as $rate)$overrides[(int)$rate['id']]=$rate;
+        $estimate=self::calculatePayroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'],
+            ['driverId'=>$driverId,'starts'=>[],'rates'=>$overrides,'rateServiceId'=>$serviceId,'rateStudentId'=>$studentId]);
+        $blocking=[];$target=[];
+        foreach($estimate['conflicts'] as $c){
+            if((int)$c['driverId']===$driverId)$blocking[]=$c['reasonCode'];
+            if((int)$c['serviceId']===$serviceId&&(int)$c['studentId']===$studentId)$target[]=$c['reasonCode'];
+        }
+        if(count($estimate['previewMatched'])!==count($overrides))$target[]='STALE_PAYROLL_REMEDIATION';
+        $blocking=array_values(array_unique(array_merge($blocking,$target)));
+        if($blocking)return ['verified'=>false,'blockingReasonCodes'=>$blocking,'targetBlockingReasonCodes'=>array_values(array_unique($target))];
+        foreach($estimate['items'] as $row){
+            if((int)$row['id']!==$driverId||!$row['estimate_requires_confirmation'])continue;
+            return ['verified'=>true,'grossRials'=>$row['gross_earned'],'deductionsRials'=>$row['total_deductions'],
+                'netRials'=>$row['net_earned'],'paidRials'=>$row['paid'],'balanceRials'=>$row['balance'],
+                'blockingReasonCodes'=>[],'targetBlockingReasonCodes'=>[]];
+        }
+        return ['verified'=>false,'blockingReasonCodes'=>['PAYROLL_ESTIMATE_UNAVAILABLE'],'targetBlockingReasonCodes'=>[]];
+    }
+
     private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null): array
     {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
@@ -329,7 +353,7 @@ final class OperationsService
         $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to]);$rows=$q->fetchAll();
         // Use date-scoped signed vehicle-class rates in assignment estimates
         // only. Recorded driver_work and approved payroll remain immutable.
-        $rateHistory=[];
+        $rateHistory=[];$ratePreviewMatched=[];
         if(VehicleClassSchema::exists($p)){
             $rateQuery=$p->prepare("SELECT rp.subject_id,rp.service_id,rp.id,rp.effective_date,
                     rp.old_monthly_irr,rp.new_monthly_irr,ch.driver_id AS rate_driver_id
@@ -339,8 +363,18 @@ final class OperationsService
                 WHERE rp.agency_id=? AND rp.subject_type='driver_pay'
                 ORDER BY rp.subject_id,rp.service_id,rp.effective_date,rp.id");
             $rateQuery->execute([$aid]);
-            foreach($rateQuery->fetchAll(\PDO::FETCH_ASSOC) as $period)
+            $periods=$rateQuery->fetchAll(\PDO::FETCH_ASSOC);
+            if($estimateRequested)$periods=PayrollHistoricalRates::overlay($p,$aid,$periods);
+            foreach($periods as $period){
+                $id=(int)$period['id'];
+                if(isset($startPreview['rates'][$id])&&(int)$period['rate_driver_id']===$startPreview['driverId']&&
+                    (int)$period['service_id']===$startPreview['rateServiceId']&&(int)$period['subject_id']===$startPreview['rateStudentId']){
+                    $rate=$startPreview['rates'][$id];
+                    $period['old_monthly_irr']=$rate['oldMonthlyIrr'];$period['new_monthly_irr']=$rate['newMonthlyIrr'];
+                    $ratePreviewMatched['rate:'.$id]=true;
+                }
                 $rateHistory[(int)$period['subject_id'].':'.(int)$period['service_id']][]=$period;
+            }
         }
         // Signed individual discounts affect estimates only; recorded work and
         // approved payroll remain immutable. Driver and parent bases are separate.
@@ -401,7 +435,7 @@ final class OperationsService
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
             WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
             ORDER BY sv.id,st.id");
-        $details->execute([$aid]);$servicesMap=[];$conflicts=[];$previewMatched=[];
+        $details->execute([$aid]);$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];
