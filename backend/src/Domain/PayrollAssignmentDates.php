@@ -39,9 +39,16 @@ final class PayrollAssignmentDates
         $q->execute([$service,$student]);
         if(!$q->fetchColumn())
             throw new AuthException(409,'برای تعیین شروع خدمت ابتدا دانش‌آموز را به سرویس تخصیص دهید.','ASSIGNMENT_REQUIRED');
-        $q=$pdo->prepare('SELECT id,effective_from FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? FOR UPDATE');
+        $q=$pdo->prepare('SELECT id,effective_from FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
         $q->execute([$agency,$service,$student]);
         $old=$q->fetch(PDO::FETCH_ASSOC);
+        // Do not insert a new backdated period that overlaps a closed one.
+        $conflict=$pdo->prepare('SELECT id FROM service_assignment_effective_dates
+            WHERE agency_id=? AND service_id=? AND student_id=? AND id<>?
+             AND effective_from<=? AND (effective_to IS NULL OR effective_to>?) LIMIT 1');
+        $conflict->execute([$agency,$service,$student,$old['id']??0,$date,$date]);
+        if($conflict->fetchColumn())
+            throw new AuthException(409,'تاریخ جدید با دوره پیشین خدمت تداخل دارد.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES');
         if($old && $old['effective_from']===$date)return;
         if($old){
             $q=$pdo->prepare('UPDATE service_assignment_effective_dates SET effective_from=?,recorded_by=?,reason=?,updated_at=NOW() WHERE id=? AND agency_id=?');
@@ -54,4 +61,19 @@ final class PayrollAssignmentDates
         $q->execute([$agency,$service,$student,$user,$old['effective_from']??null,$date,$reason]);
         OperationsService::audit($user,$agency,'service_actual_start_change','service_students',$student);
     }
+    /** Ends the currently open service period, without deleting historical dates. */
+    public static function close(PDO $pdo,int $agency,int $service,int $student): void
+    {
+        if(!self::schemaReady($pdo))return;
+        $q=$pdo->prepare('SELECT id,effective_from FROM service_assignment_effective_dates
+            WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
+        $q->execute([$agency,$service,$student]);$active=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$active)return;
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+        $to=max($today,(string)$active['effective_from']);
+        $q=$pdo->prepare('UPDATE service_assignment_effective_dates SET effective_to=?,updated_at=NOW()
+            WHERE id=? AND agency_id=? AND effective_to IS NULL');
+        $q->execute([$to,$active['id'],$agency]);
+    }
+
 }
