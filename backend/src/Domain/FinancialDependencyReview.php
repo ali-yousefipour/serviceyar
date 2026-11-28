@@ -160,6 +160,15 @@ final class FinancialDependencyReview
             'message'=>$blocked?'این تغییر روی سوابق مالی/قراردادی صادرشده اثر دارد و فقط از گردش اصلاحی رسمی با سند تعدیل مجاز است.':
                 ($changes?'رکورد اصلی پس از تأیید به‌روزرسانی می‌شود؛ گزارش‌های محاسباتی بر اساس داده جدید بازخوانی می‌شوند.':'مبلغ یا تاریخ مؤثری تغییر نکرده است.')];
     }
+    public static function recordApproval(PDO $pdo,int $uid,int $agency,string $resource,int $id,array $authorized): void
+    {
+        $query=$pdo->prepare('INSERT INTO financial_dependency_change_audit
+            (agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count)
+            VALUES(?,?,?,?,?,?,?)');
+        $query->execute([$agency,$resource,$id,$uid,$authorized['reason'],
+            json_encode($authorized['changes'],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
+            $authorized['affectedRecords']]);
+    }
     public static function authorizeSave(int $uid,int $agency,string $resource,int $id,array $input,
         PDO $pdo): ?array
     {
@@ -181,6 +190,12 @@ final class FinancialDependencyReview
         if($reason===''||mb_strlen($reason)>500)
             throw new AuthException(422,'برای اصلاح تاریخ یا مبلغ، علت تغییر را درج کنید.',
                 'FINANCIAL_DEPENDENCY_REASON_REQUIRED');
+        try{$pdo->query('SELECT id FROM financial_dependency_change_audit LIMIT 0');}
+        catch(\PDOException $e){
+            if((int)($e->errorInfo[1]??0)===1146)
+                throw new AuthException(503,'پیش از ثبت تغییرات وابسته، میگریشن ۰۱۷۴ را اجرا کنید.','FINANCIAL_DEPENDENCY_MIGRATION_REQUIRED');
+            throw $e;
+        }
         return ['changes'=>$review['changes'],'reason'=>$reason,
             'affectedRecords'=>$review['affectedRecords']];
     }
