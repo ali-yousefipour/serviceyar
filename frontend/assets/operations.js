@@ -2932,7 +2932,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const annualUnknown=rows.some(row=>annualMonths(row)===null);
   const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
   if(adding&&(!canAssign||free===0)){notify('امکان تخصیص دانش‌آموز به این سرویس وجود ندارد.',true);adding=false;}
-  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canAssign&&free>0?'<button type="button" class="primary sy-service-add-student" id="syServiceAddStudent">+ افزودن دانش‌آموز</button>':''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
+  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${canAssign&&free>0?'':'disabled'}>+ افزودن دانش‌آموز</button>${!canAssign||!free?`<small role="status">${!canAssign?'سرویس غیرفعال یا لغوشده است.':'ظرفیت سرویس تکمیل است.'}</small>`:''}`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
    ${simpleTable(['نام','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
@@ -2947,14 +2947,19 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
     <div class="pager" id="memberPager"></div>
     <label>ترتیب توقف<input type="number" name="pickupOrder" min="1"></label>
     <label>نشانی سوار شدن<input name="pickupAddress"></label>\n    <label>تاریخ واقعی شروع خدمت<input type="date" name="actualServiceStart" required></label>\n    <label>علت و مستند تعیین شروع خدمت<input type="text" name="startReason" maxlength="500" required placeholder="مثلاً شروع خدمات از تاریخ تأیید مدرسه"></label>
-    <button class="primary" disabled>ثبت دانش‌آموز در سرویس</button>
-   </form>`:canAssign&&!free?'<p>ظرفیت این سرویس تکمیل است.</p>':''}`);
+   </form>
+   <div id="syAssignActions" class="wizard-actions"><button type="button" id="cancelServiceAssign">انصراف</button><span id="syAssignHint" role="status">ابتدا دانش‌آموز را انتخاب کنید.</span><button type="submit" form="assignForm" id="syAssignSubmit" class="primary" disabled>ثبت دانش‌آموز در سرویس</button></div>`:canAssign&&!free?'<p>ظرفیت این سرویس تکمیل است.</p>':''}`);
   const addStudentButton=$('syServiceAddStudent');
   if(addStudentButton)addStudentButton.onclick=()=>serviceMembers(id,back,backLabel,true);
   if(adding){
    const returnToMembers=()=>serviceMembers(id,back,backLabel);
    $('backToServiceMembers').onclick=returnToMembers;
    $('closeModal').onclick=returnToMembers;
+   $('cancelServiceAssign').onclick=returnToMembers;
+   const footer=$('syAssignActions');
+   const modal=footer.closest('.modal');
+   modal.append(footer);
+   footer.style.cssText='position:static;flex:none;margin:0;padding:12px 16px;background:#fff;border-top:1px solid #dce8df;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
   }
   if(back&&$('backToDriverServices'))$('backToDriverServices').onclick=back;
   $('modal').querySelectorAll('[data-edit-member]').forEach(button=>button.onclick=()=>formResource('students',Number(button.dataset.editMember),()=>serviceMembers(id,back,backLabel)));
@@ -2968,11 +2973,11 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   });
   const form=$('assignForm');if(!form)return;
   const search=$('memberSearch'),status=$('memberSearchStatus'),pager=$('memberPager');
-  const select=form.elements.studentId,submit=form.querySelector('[type=submit],.primary');
+  const select=form.elements.studentId,submit=$('syAssignSubmit');
   if(form.elements.actualServiceStart){const now=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Tehran'}).format(new Date());form.elements.actualServiceStart.value=now;}
   const quote=$('memberQuote');
   let revision=0,timer,saving=false;
-  const sync=()=>{submit.disabled=saving||!select.value;};
+  const sync=()=>{submit.disabled=saving||!select.value;$('syAssignHint').textContent=saving?'در حال ثبت…':select.value?'تاریخ و علت شروع خدمت را تکمیل کنید.':'ابتدا دانش‌آموز را انتخاب کنید.';};
   const load=async(page,version)=>{
    if(!form.isConnected||version!==revision)return;
    try{
