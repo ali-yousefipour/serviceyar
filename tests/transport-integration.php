@@ -706,6 +706,14 @@ try{
  D::save($uid,$a,'vehicles',['capacity'=>4],(int)$av['id']);
  check((int)$newService['driver_id']===(int)$ad['id'],'New service retains the selected driver');
  check(count(D::serviceStudents($uid,$a,(int)$newService['id']))===2,'New service saves selected schools and students together');
+ $annualFactorMembers=D::serviceStudents($uid,$a,(int)$newService['id']);
+ foreach($annualFactorMembers as $member){
+   $singleFactor=D::get($uid,$a,'students',(int)$member['id'])['annual_months'];
+   check(($member['annual_months']===null&&$singleFactor===null) ||
+     (float)$member['annual_months']===(float)$singleFactor,
+     'Service member annual factor matches authoritative student billing period');
+ }
+
  $driverGross=(float)\ServiceYar\Domain\ServiceFinancialBasis::grossOfService($p,$a,(int)$newService['id']);
  check((float)$newService['monthly_fee']===\ServiceYar\Domain\OperationsService::driverDeductions($driverGross,$a)['net_earned'],'Wizard saves net driver remuneration from independent driver rates, not parent tuition');
  $matches=D::list($uid,$a,'services',['schoolId'=>$secondSchool['id'],'driverId'=>$ad['id'],'status'=>'active','search'=>'مدرسه دوم همین شرکت']);
