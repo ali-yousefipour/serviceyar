@@ -46,6 +46,25 @@ namespace {
             $checks++;
         }
     }
+    $apply=$scope+['studentId'=>1,'actualServiceStart'=>'2024-02-29',
+        'confirmed'=>true,'startReason'=>'Documented test date','previewVersion'=>str_repeat('a',64)];
+    $badApply=[
+        ['from','2024-03-01','INVALID_PAYROLL_REMEDIATION_SCOPE'],
+        ['to',null,'INVALID_PAYROLL_REMEDIATION_SCOPE'],
+        ['actualServiceStart',null,'INVALID_PAYROLL_REMEDIATION_DATE'],
+        ['actualServiceStart',"2024-02-01\0",'INVALID_PAYROLL_REMEDIATION_DATE'],
+        ['actualServiceStart','2024-02-30','INVALID_PAYROLL_REMEDIATION_DATE'],
+    ];
+    foreach($badApply as [$field,$value,$expected]){
+        try{
+            PayrollDiscrepancyWizard::apply(1,1,array_replace($apply,[$field=>$value]));
+            throw new \RuntimeException('Invalid apply accepted: '.$field);
+        }catch(AuthException $e){
+            if($e->status!==422||$e->codeName!==$expected)
+                throw new \RuntimeException('Wrong apply validation response',0,$e);
+        }
+        $checks++;
+    }
     if(PayrollHealthCheck::$calls!==0)
         throw new \RuntimeException('Invalid requests reached payroll health check');
     foreach ([$scope,$scope+['studentId'=>1,'actualServiceStart'=>'2024-02-29']] as $valid) {
