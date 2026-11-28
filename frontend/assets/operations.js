@@ -72,7 +72,25 @@ const driverFeeBreakdown=(gross,rates=defaultDriverRates)=>{
  const deducted=amounts.reduce((a,b)=>a+b,0);
  return {deducted,net:Math.max(0,Math.round(fee)-deducted),rate:Object.keys(defaultDriverRates).reduce((a,k)=>a+(Number(rates[k])||0),0)};
 };
-const serviceAcademicMonths=(student,school)=>{const grade=String(student.grade??student.student_grade??'').trim(),type=String(school?.school_type??school?.schoolType??student.school_type??'').trim();if(/متوسطه|دبیرستان|secondary|high.school/i.test(type))return 9;if(/ابتدایی|دبستان|primary|elementary/i.test(type))return 8.5;if(/متوسطه|دبیرستان|secondary|high.school/i.test(grade))return 9;return /ابتدایی|دبستان|primary|elementary/i.test(grade)||/^[۱-۶1-6]$/.test(grade)?8.5:9;};
+const serviceAcademicMonths=(student,school)=>{
+ if(Object.prototype.hasOwnProperty.call(student,'annual_months')||
+    Object.prototype.hasOwnProperty.call(student,'annualMonths')){
+  const raw=student.annualMonths??student.annual_months;
+  return raw===null||raw===''?null:([8.5,9].includes(Number(raw))?Number(raw):null);
+ }
+ const grade=String(student.grade??student.student_grade??'').trim();
+ const type=String(school?.school_type??school?.schoolType??student.school_type??'').trim();
+ if(/ابتدایی|دبستان|primary|elementary/i.test(grade) && !/متوسطه|دبیرستان|secondary|high.school/i.test(grade))return 8.5;
+ if(/متوسطه|دبیرستان|راهنمایی|secondary|high.school|middle.school/i.test(grade) && !/ابتدایی|دبستان|primary|elementary/i.test(grade))return 9;
+ if(/ابتدایی|دبستان|primary|elementary/i.test(type) && !/متوسطه|دبیرستان|راهنمایی|secondary|high.school|middle.school/i.test(type))return 8.5;
+ if(/متوسطه|دبیرستان|راهنمایی|secondary|high.school|middle.school/i.test(type) && !/ابتدایی|دبستان|primary|elementary/i.test(type))return 9;
+ const numerals=grade.replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+ const match=numerals.match(/^(?:پایه\s*)?([1-9]|1[0-2])$/);
+ if(match)return Number(match[1])<=6?8.5:9;
+ if(/^(?:پایه\s*)?(چهارم|پنجم|ششم)$/.test(grade))return 8.5;
+ if(/^(?:پایه\s*)?(هفتم|هشتم|نهم|دهم|یازدهم|دوازدهم)$/.test(grade))return 9;
+ return null;
+};
 const persianDigits=v=>String(v??'').replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 const normalizePlate=v=>String(v??'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[\u200c\s]/g,'');
 function iranPlate(value){
@@ -2682,7 +2700,7 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
    const render=()=>{
     const months=serviceAcademicMonths({grade:gradeField?.value||''},{school_type:schoolTypes.get(String(schoolField?.value||''))||''});
     const monthly=Number(String(feeField.value||'0').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))));
-    preview.textContent='مبلغ سالانه: '+(Number.isFinite(monthly)&&monthly>=0?number(Math.round(monthly*months))+' ریال':'—')+' · ضریب '+(months===8.5?'۸٫۵':'۹')+' ماه';
+    preview.textContent=months===null?'مقطع تحصیلی معتبر مشخص نیست؛ مبلغ سالانه قابل محاسبه نیست.':'مبلغ سالانه: '+(Number.isFinite(monthly)&&monthly>=0?number(Math.round(monthly*months))+' ریال':'—')+' · ضریب '+(months===8.5?'۸٫۵':'۹')+' ماه';
    };
    form.addEventListener('input',e=>{if([feeField,schoolField,gradeField].includes(e.target))render();});
    form.addEventListener('change',e=>{if([feeField,schoolField,gradeField].includes(e.target))render();});
