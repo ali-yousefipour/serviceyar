@@ -26,8 +26,33 @@ assert(source.includes('if(chosen.size>=Number(form.elements.capacity.value))'),
 const wizard=source.slice(source.indexOf('async function newServicePage('),source.indexOf('/* Agency branded',source.indexOf('async function newServicePage(')));
 assert(wizard.includes('id="inlineStudentPicker"')&&wizard.includes('data-inline-add')&&wizard.includes('data-inline-remove'),'Student selection must support inline add and remove');
 assert(!wizard.includes("dialog('افزودن دانش‌آموز'"),'New service must not open the legacy student selection modal');
-assert(source.includes('id="syServiceAddStudent"')&&source.includes('canAssign&&free>0'),'Member modal must expose add-student action when seats are available');
-assert(source.includes("form.scrollIntoView({behavior:")&&source.includes("form.querySelector('#memberSearch')?.focus"),'Add-student action must open the assignment form');
+// Exercise the real member modal renderer and click handler, not the old inline scroll implementation.
+const memberSource=source.slice(source.indexOf('async function serviceMembers('),source.indexOf('async function downloadFile('));
+const runMember=async(service,rows=[],adding=false)=>{
+ const nodes=new Map();let markup='',title='',writes=0,dialogs=0;
+ const node=id=>{if(!nodes.has(id))nodes.set(id,{isConnected:true,disabled:false,querySelectorAll:()=>[],focus(){},replaceChildren(){},append(){},closest(){return this;},style:{},elements:{studentId:{value:'',replaceChildren(){}},actualServiceStart:{value:''}}});return nodes.get(id);};
+ const context={pageToken:1,lookupCache:{},$:id=>id==='modal'?{querySelector:()=>null,querySelectorAll:()=>[]}:id==='assignForm'&&!markup.includes('id="assignForm"')?null:id==='syServiceAddStudent'&&!markup.includes('id="syServiceAddStudent"')?null:node(id),
+ api:async url=>url.endsWith('/students')?rows:service,scoped:x=>x,can:()=>true,number:String,percent:String,esc:String,person:()=>'',km:String,serviceAcademicMonths:()=>9,simpleTable:()=>'',notify:()=>{},confirm:()=>false,write:async()=>{writes++;},dialog:(t,m)=>{title=t;markup=m;dialogs++;},setTimeout:()=>0,clearTimeout:()=>{},Intl,Date,URLSearchParams,Option:function(){},console};
+ vm.runInNewContext(memberSource+'\nthis.serviceMembers=serviceMembers;',context);
+ await context.serviceMembers(1,null,undefined,adding);
+ return {markup,title,nodes,context,get writes(){return writes;},get dialogs(){return dialogs;},get currentMarkup(){return markup;}};
+};
+async function checkMemberModal(){
+ const service={id:1,title:'Test',capacity:4,is_active:1,status:'active'};
+ const list=await runMember(service);
+ assert(list.markup.includes('id="syServiceAddStudent"'),'Available seats must expose add action');
+ assert(!list.markup.includes('id="assignForm"'),'Member list must not contain inline assignment form');
+ await list.nodes.get('syServiceAddStudent').onclick();
+ assert(list.currentMarkup.includes('id="assignForm"'),'Add action must open dedicated assignment modal');
+ assert(list.currentMarkup.includes('form="assignForm" id="syAssignSubmit"'),'Dedicated modal must expose submit action');
+ const inactive=await runMember({...service,is_active:0});
+ assert(inactive.markup.includes('id="syServiceAddStudent"'),'Inactive service must expose activation path');
+ await inactive.nodes.get('syServiceAddStudent').onclick();
+ assert.equal(inactive.writes,0,'Activation must not proceed without consent');
+ const full=await runMember({...service,capacity:1},[{id:1,monthly_fee:0}]);
+ assert(/id="syServiceAddStudent"\s+disabled/.test(full.markup),'Full service must disable add action');
+}
+checkMemberModal().catch(err=>{console.error(err);process.exitCode=1;});
 assert(source.includes("Number(service.capacity)-rows.length"),'Available seats must derive from current service capacity');
 assert(wizard.includes('id="editServiceVehicle"'),'Missing selected vehicle editor');
 assert(wizard.includes("formResource('vehicles',vehicleId,")&&wizard.includes('driverVehicleCache.set(vehicleId,updated)'),'Vehicle editor must reload saved vehicle');
