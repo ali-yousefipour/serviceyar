@@ -303,7 +303,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           if(busy)return;
           index=Number(btn.dataset.issueIndex);batchIds=[];batchPreviews=[];historicDraft=[];historicPlan=null;assignmentDraft=[];assignmentPlan=null;basisDraft='';basisPlan=null;detail=null;preview=null;selectedStudent=0;actualServiceStart='';startReason='';
           buttons.forEach(el=>el.setAttribute('aria-pressed',String(el===btn)));
-          next();
+          return next();
         });
       }
       const batchToggle=document.getElementById('syRemediationBatch');
