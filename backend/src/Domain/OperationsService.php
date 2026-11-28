@@ -472,6 +472,7 @@ final class OperationsService
             $monthly=$estimateRequested && $history
                 ?VehicleClassEffectiveDates::blendedRate($from,$to,$base,$history)
                 :$base;
+            $undiscountedMonthly=$monthly;
             // A proven actual start replaces the record creation timestamp.
             // For part-month service, apportion the original monthly basis once.
             if($estimateRequested && $actualStart!==null && $actualStart!==''){
@@ -483,12 +484,12 @@ final class OperationsService
             $individualDiscount=0;
             if($estimateRequested){
                 foreach($discountHistory[$studentId.':'.$serviceId.':'.(int)$member['driver_id']]??[] as $discount){
-                    $lo=max($from,(string)$discount['effective_from']);
+                    $lo=max($from,(string)$discount['effective_from'],(string)($actualStart?:$from));
                     $hi=min($to,(new \DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
                     if($lo>$hi)continue;
                     $days=(new \DateTimeImmutable($lo))->diff(new \DateTimeImmutable($hi))->days+1;
                     $allDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
-                    $fullDiscount=StudentDiscountMath::calculate(0,$monthly,(int)$discount['rate_milli_percent'],false,true)['driverDiscount'];
+                    $fullDiscount=StudentDiscountMath::calculate(0,$undiscountedMonthly,(int)$discount['rate_milli_percent'],false,true)['driverDiscount'];
                     $individualDiscount+=intdiv($fullDiscount*$days+intdiv($allDays,2),$allDays);
                 }
             }
