@@ -76,3 +76,10 @@ assert.match(ui,/remediation\/historical-rate-preview/);
 assert.match(ui,/remediation\/historical-rate-apply/);
 assert.match(src('backend/src/Domain/OperationsService.php'),/PayrollHistoricalRates::overlay/);
 assert.match(src('database/migrations/0176_payroll_historical_rate_corrections.sql'),/CREATE TABLE IF NOT EXISTS payroll_historical_rate_corrections/);
+
+assert.match(api,/PayrollHistoricalAssignments::preview/);
+assert.match(api,/PayrollHistoricalAssignments::apply/);
+assert.match(ui,/remediation\/historical-assignment-preview/);
+assert.match(ui,/remediation\/historical-assignment-apply/);
+assert.match(src('backend/src/Domain/OperationsService.php'),/PayrollHistoricalAssignments::amounts/);
+assert.match(src('database/migrations/0177_payroll_historical_assignment_evidence.sql'),/CREATE TABLE IF NOT EXISTS payroll_historical_assignment_evidence/);
