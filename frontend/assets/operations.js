@@ -2303,6 +2303,28 @@ async function formResource(key,id,onSaved){
  const required={schools:['name'],students:['firstName','lastName','mobile','schoolId'],drivers:['firstName','lastName'],services:['title'],vehicles:['plate'],ledger:['partyType','partyId','direction','amount','entryDate'],'driver-work':['driverId','workDate','amount'],'driver-payments':['driverId','paymentDate','amount']};
  dialog((id?'ویرایش ':'ثبت ')+resourceName(key),`<form id="editForm" class="${key==='ledger'?'sy-ledger-editor':''}"><div class="form-grid">${resources[key][1].map(f=>{const defaults={academicYear:year(),nationality:'iranian',capacity:4,feeSource:'taxi',serviceStatus:'no_request',isRepresentative:0,direction:'receipt',channel:'internal',monthlyFee:0,agreedAmount:0};const original=val(row,f);const v=original!==''?original:(id?'':defaults[f]??''),options=f==='companyAccountId'&&key==='ledger'?companyAccountOptions:f==='bankName'&&key==='accounts'?bankOptions:f==='method'&&key==='ledger'&&id&&row.method&&!fieldOptions(key,f).some(([code])=>code===row.method)?[...fieldOptions(key,f),[row.method,methodLabel(row.method)+' (روش سابق)']]:fieldOptions(key,f),req=required[key]?.includes(f)||f==='companyAccountId'&&key==='ledger'&&!id?'required':'',text=/address|body|note|reason|description|response/i.test(f),relation=relations[f]||(['partyId','ownerId','recipientId'].includes(f)?'party':null),rialField=f==='amount'&&['invoices','payments','driver-payments','school-charges','service-charges','contracts'].includes(key);return `<label>${labels[f]||esc(f)}${req?' *':''}${f==='amount'&&key==='ledger'?`<div class="sy-money-field"><input type="text" name="amountDisplay" data-money-display inputmode="numeric" autocomplete="off" spellcheck="false" dir="ltr" placeholder="۰" aria-label="مبلغ به ریال" ${req} value="${esc(v!==''?number(v):'')}"><span class="sy-money-unit">ریال</span><input type="hidden" name="amount" value="${esc(v)}"></div><small class="sy-money-hint">مبلغ را بدون اعشار وارد کنید؛ ارقام به‌صورت سه‌رقمی جدا می‌شوند.</small>`:options?`<select name="${f}" ${req}><option value="">انتخاب کنید</option>${options.map(([value,title])=>`<option value="${esc(value)}" ${String(v)===String(value)?'selected':''}>${esc(title)}</option>`).join('')}</select>`:relation?`<input data-lookup-search="${f}" placeholder="جستجوی ${labels[f]}" aria-label="جستجوی ${labels[f]}"><select name="${f}" aria-label="${esc(labels[f]||f)}" data-relation="${relation}" ${req}><option value="">انتخاب کنید</option>${v?`<option value="${esc(v)}" selected>#${esc(v)}</option>`:''}</select>`:rialField?`<input type="text" name="${f}" data-rial-amount inputmode="numeric" autocomplete="off" dir="ltr" ${req} placeholder="۰" value="${esc(v!==''?number(v):'')}" aria-label="${esc(labels[f]||f)} به ریال"><small class="sy-money-hint">مبلغ به ریال؛ بدون اعشار و با جداکننده هزارگان</small>`:text?`<textarea name="${f}" maxlength="6000" ${req}>${esc(v)}</textarea>`:`<input name="${f}" ${req} ${/Date$/.test(f)?'type="date"':/distanceKm/i.test(f)?'type="number" min="0" step="1" inputmode="numeric"':/amount|fee|capacity|score|latitude|longitude|rating|balance/i.test(f)?'type="number" step="any"':/mobile|phone/i.test(f)?'inputmode="tel"':'maxlength="255"'} value="${esc(v)}">`}</label>`}).join('')}</div><p class="muted">مبالغ به ریال و تمام تاریخ‌های ورودی و نمایشی شمسی هستند.</p><button class="primary" id="saveRecord">ذخیره</button></form>`);
  const form=$('editForm');
+ const studentAssignmentEdits=new Set();
+ if(key==='students'&&id){
+  for(const name of ['schoolId','serviceStatus']){
+   form.elements[name]?.addEventListener('change',event=>{
+    if(event.isTrusted)studentAssignmentEdits.add(name);
+   });
+  }
+  const status=form.elements.serviceStatus;
+  if(status&&Array.isArray(row.service_memberships)){
+   const memberships=row.service_memberships;
+   const hint=document.createElement('small');
+   if(memberships.length){
+    status.disabled=true;
+    hint.textContent=(row.has_active_assignment?'تخصیص فعال: ':'عضویت در سرویس بدون تخصیص فعال: ')+memberships.map(s=>s.title+' ('+(Number(s.is_active)===1&&s.status!=='cancelled'?'فعال':'غیرفعال یا لغوشده')+')').join('، ')+'؛ تغییر وضعیت از مدیریت سرویس انجام می‌شود. سایر مشخصات قابل ذخیره هستند.';
+   }else{
+    const assigned=status.querySelector('option[value="assigned"]');
+    if(assigned)assigned.disabled=true;
+    hint.textContent='برای ایجاد تخصیص فعال از مدیریت سرویس استفاده کنید.';
+   }
+   status.closest('label')?.append(hint);
+  }
+ }
  if(key==='invoices'&&id&&row.party_type==='student'&&(Number(row.class_adjustment_amount||0)!==0||Number(row.student_discount_amount||0)!==0)){
   const field=form?.elements?.amount,info=document.createElement('div');
   info.className='sy-invoice-amendment-notice';
@@ -2762,8 +2784,8 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
   // Assignment status belongs to the assignment workflow. Do not round-trip
   // unchanged school/status fields from the general student editor.
   if(key==='students'&&id){
-   if(String(body.schoolId??'')===String(row.school_id??''))delete body.schoolId;
-   if(String(body.serviceStatus??'')===String(row.service_status??''))delete body.serviceStatus;
+   if(!studentAssignmentEdits.has('schoolId')||String(body.schoolId??'')===String(row.school_id??''))delete body.schoolId;
+   if(!studentAssignmentEdits.has('serviceStatus')||String(body.serviceStatus??'')===String(row.service_status??''))delete body.serviceStatus;
   }
   if(key==='students'&&id&&body.tariffDistanceKm!==undefined&&body.tariffDistanceKm!==''&&Number(body.tariffDistanceKm)!==Number(row?.tariff_distance_km)){
    if(!window.confirm('مسافت دانش‌آموز تغییر کرده است. آیا می‌خواهید تعرفه جدید محاسبه شود و مبلغ سرویس، قرارداد و فاکتور مرتبط نیز اصلاح گردد؟\n\nپرداخت‌های قبلی حفظ می‌شوند و اصلاحات قرارداد در سوابق ثبت می‌شود. در صورت انصراف، هیچ تغییری ذخیره نخواهد شد.')){button.disabled=false;return;}
