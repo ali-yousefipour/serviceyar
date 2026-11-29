@@ -134,6 +134,7 @@ final class PayrollWorkbook
             $services=array_values(array_filter($detail['services'],static fn($s)=>(int)$s['studentCount']>0));
             $provenance=match($source){
                 'snapshot'=>'جزئیات ثبت‌شده هنگام ایجاد سند؛ مسافت تعرفه در زمان ثبت سند.',
+                'draft_reconciled_reference'=>'مبالغ سند ثابت؛ اجزای تعرفه از نرخ فعلی منطبق با مبنای ثبت‌شده بازیابی شده‌اند.',
                 'recorded_reference'=>'تخصیص جاری هنگام ایجاد سند؛ مبنای کارکرد ثبت‌شده نیست.',
                 'legacy_reference'=>'مبالغ و تعداد از سند؛ نام‌ها و مسافت‌ها مرجع فعلی منطبق با جمع سند هستند، نه تاریخچه قطعی.',
                 'legacy_totals'=>'مبالغ و تعداد از سند؛ فهرست نام‌ها و مسافت تاریخی در دسترس نیست.',
@@ -178,7 +179,8 @@ final class PayrollWorkbook
         // preserve account identifiers; wrapped headings avoid wasted space.
         foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         foreach($notes as $cell=>$note)$writer->addCellNote($cell,$note);
-        $writer->addSheet(self::tariffBreakdownRows($payroll),'تفکیک مالی نرخ‌نامه');
+        $writer->addSheet(self::tariffBreakdownRows($payroll),'تفکیک مالی نرخ‌نامه')->rightToLeft()->freezePanes('C2')->autoFilter('A1:L'.(count($payroll['lines'])+1));
+        foreach([28,35,24,24,20,20,20,20,20,24,24,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         return $writer;
     }
 
@@ -189,7 +191,7 @@ final class PayrollWorkbook
         foreach($payroll['lines'] as $line){
             $detail=$payroll['report_details'][(int)($line['driver_id']??0)]??[];
             $tot=array_fill_keys(['parent','driver','supervision','coordination','overhead','insurance','certificate','difference'],0);$known=true;$taxi=false;
-            if(($detail['source']??'')!=='snapshot')$known=false;
+            if(!in_array($detail['source']??'',['snapshot','draft_reconciled_reference'],true)||empty($detail['services']))$known=false;
             foreach($detail['services']??[] as $s){
                 if(count($s['members']??[])!==(int)$s['studentCount'])$known=false;
                 foreach($s['members']??[] as $m){
@@ -200,7 +202,7 @@ final class PayrollWorkbook
                     foreach($tot as $k=>$_)$tot[$k]+=(int)$e[$k];
                 }
             }
-            $label=$known?($taxi?'منطبق با نرخ ثبت‌شده':'بدون سهم تاکسی'):'ناقص ـ نیازمند مستندات';
+            $label=$known?($taxi?(($detail['source']??'')==='draft_reconciled_reference'?'مرجع فعلی منطبق ـ پیش‌نویس':'منطبق با نرخ ثبت‌شده'):'بدون سهم تاکسی'):'ناقص ـ نیازمند مستندات';
             $name=chr(0).trim((string)($line['first_name']??'').' '.(string)($line['last_name']??''));
             $rows[]=array_merge([$name,$label],$known?array_values($tot):array_fill(0,8,'نامشخص'),[(float)($line['total_deductions']??0),(float)($line['salary']??0)]);
         }
