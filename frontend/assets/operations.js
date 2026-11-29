@@ -2492,7 +2492,7 @@ async function formResource(key,id,onSaved){
     if(version!==priceRequest||!form.isConnected)return;
     const net=driverFeeBreakdown(officialDriver,rates,mode).net;
     status.innerHTML='<h5>مبالغ ماهانه (ریال)</h5><dl class="sy-service-price-summary">'+
-      [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net],...(mode==='taxi'?[['سهم‌های چهارگانه از شهریه (غیر از کسورات راننده)',parentShares],['اختلاف تطبیق نرخ‌نامه و سهم‌ها (نیازمند بررسی)',parentDifference]]:[])]
+      [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net],['سهم‌های چهارگانه از شهریه (مبنای صورتحساب)',parentShares],...(mode==='taxi'?[['اختلاف تطبیق نرخ‌نامه و سهم‌ها (نیازمند بررسی)',parentDifference]]:[])]
         .map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+number(value)+'</dd></div>').join('')+'</dl>';
    }catch(e){if(version===priceRequest&&form.isConnected)status.textContent='محاسبه ناموفق: '+e.message;}
   };

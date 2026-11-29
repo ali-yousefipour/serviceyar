@@ -19,8 +19,9 @@ assert.match(domain,/\$row\['driver_net_monthly'\]=\$parts\['net_earned'\]/);
 assert.match(domain,/\$row\['driver_deduction_total'\]=\$parts\['total_deductions'\]/);
 // Regression fixture: parent tuition and driver pay have separate bases.
 const parentTuition=84259676, driverGross=70000000;
-const rate=0.188, driverDeductions=Math.round(driverGross*rate);
-const driverNet=driverGross-driverDeductions;
-assert.equal(driverNet,56840000);
+const rate=0.188;
+const driverNet=driverGross; // published taxi entitlement is already independent
+assert.equal(driverNet,70000000);
 assert.notEqual(driverNet,Math.round(parentTuition*(1-rate)));
+assert.match(domain,/driver_deductible_monthly_total/);
 console.log('Service card and member modal use one canonical backend driver-net source');

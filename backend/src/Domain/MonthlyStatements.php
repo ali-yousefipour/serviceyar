@@ -181,7 +181,11 @@ final class MonthlyStatements
             }
             $gross=$invalidDriverRate?0.0:max(0,(float)VehicleClassEffectiveDates::blendedRate(
                 $from,$to,(int)round((float)$row['driver_base_monthly']),$periods));
-            $calc=DriverDeductionPolicy::calculate($gross,$rates);
+            $calc=DriverDeductionPolicy::settlement($gross,DriverDeductionPolicy::deductibleBasis($gross,(string)$row['fee_source']),$rates);
+            $effectiveParent=VehicleClassEffectiveDates::blendedRate($from,$to,(int)round((float)$row['monthly_fee']),$parentPeriods);
+            $row['parent_share_allocation']=DriverDeductionPolicy::parentAllocation($effectiveParent,$rates);
+            $row['parent_share_allocation']['driverNetRials']=(int)$calc['net_earned'];
+            $row['parent_share_allocation']['reconciliationDifferenceRials']=$row['parent_share_allocation']['remainingRials']-(int)$calc['net_earned'];
             // SchoolServiceStatement follows the original 1405 reference file:
             // service fee + 3% oversight + 1% coordination + 7% company
             // + qualification + 7.8% insurance on that subtotal.

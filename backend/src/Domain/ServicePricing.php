@@ -60,7 +60,11 @@ final class ServicePricing {
             if(!is_numeric($amount)||!is_finite((float)$amount)||(float)$amount<0||(float)$amount>999999999999)
                 throw new AuthException(422,'برای مبلغ توافقی، هزینه ماهانه معتبر را وارد کنید.','AGREED_FEE_REQUIRED');
             $fee=(int)round((float)$amount);
-            return ['monthlyFee'=>$fee,'driverBaseMonthly'=>$fee,'feeSource'=>$source,'currency'=>'IRR'];
+            $allocation=DriverDeductionPolicy::parentAllocation($fee,DriverDeductionPolicy::rates($aid,$pdo));
+            $allocation['driverNetRials']=$allocation['remainingRials'];
+            $allocation['reconciliationDifferenceRials']=0;
+            $allocation['requiresReview']=false;
+            return ['monthlyFee'=>$fee,'driverBaseMonthly'=>$fee,'feeSource'=>$source,'currency'=>'IRR','parentShareAllocation'=>$allocation];
         }
         if($school<1||$class===null||$class===''||$distance===null||$distance==='')
             throw new AuthException(422,'برای محاسبه تعرفه، مدرسه، کلاس خودرو و مسافت الزامی هستند.','TARIFF_INPUT_REQUIRED');
@@ -78,7 +82,11 @@ final class ServicePricing {
         if($fee===null)throw new AuthException(422,'برای کلاس خودرو، ناحیه و مسافت انتخاب‌شده، تعرفه شرکت ثبت نشده است.','AGENCY_RATE_NOT_FOUND');
         // Until an agency driver-only schedule exists, its agreed student amount
         // is the payout calculation base; do not pretend it came from the taxi schedule.
-        return ['monthlyFee'=>$fee,'driverBaseMonthly'=>$fee,'feeSource'=>$source,'currency'=>'IRR'];
+        $allocation=DriverDeductionPolicy::parentAllocation($fee,DriverDeductionPolicy::rates($aid,$pdo));
+            $allocation['driverNetRials']=$allocation['remainingRials'];
+            $allocation['reconciliationDifferenceRials']=0;
+            $allocation['requiresReview']=false;
+            return ['monthlyFee'=>$fee,'driverBaseMonthly'=>$fee,'feeSource'=>$source,'currency'=>'IRR','parentShareAllocation'=>$allocation];
     }
     private static function parentAllocation(PDO $pdo,int $aid,int $tuition,int $driverShare):array
     {
