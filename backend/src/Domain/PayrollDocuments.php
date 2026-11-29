@@ -8,6 +8,58 @@ use ServiceYar\Database\Connection;
 
 final class PayrollDocuments
 {
+    private static function reportSchemaReady(PDO $p):bool
+    {
+        try{$p->query('SELECT document_id FROM payroll_report_detail_snapshots LIMIT 0');return true;}
+        catch(\PDOException $e){if((int)($e->errorInfo[1]??0)===1146)return false;throw $e;}
+    }
+
+    /** Old documents retain their saved amounts. Current names/distances are
+     * only a labelled reference if the original service rows still reconcile. */
+    private static function loadReportDetails(int $uid,int $aid,PDO $p,array &$doc):void
+    {
+        $doc['report_details']=[];
+        if(self::reportSchemaReady($p)){
+            $q=$p->prepare('SELECT r.driver_id,r.source_mode,r.details_json FROM payroll_report_detail_snapshots r JOIN payroll_documents d ON d.id=r.document_id AND d.agency_id=? WHERE r.document_id=?');
+            $q->execute([$aid,$doc['id']]);
+            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+                $details=json_decode($r['details_json'],true,512,JSON_THROW_ON_ERROR);
+                $doc['report_details'][(int)$r['driver_id']]=['source'=>$r['source_mode']==='assignment_estimate'?'snapshot':'recorded_reference','services'=>$details];
+            }
+        }
+        $missing=[];
+        foreach($doc['lines'] as $line){
+            $did=(int)$line['driver_id'];
+            if(!isset($doc['report_details'][$did]))$missing[$did]=true;
+        }
+        if(!$missing)return;
+        $stored=$doc['service_details'];
+        $days=[];
+        foreach($stored as $services)foreach($services as $s)$days[(int)$s['serviceId']]=(int)$s['days'];
+        $current=[];
+        if($stored){
+            try{
+                $report=OperationsService::payroll($uid,$aid,['from'=>$doc['date_from'],'to'=>$doc['date_to'],'calculationMode'=>'assignment_estimate','serviceDays'=>$days],true);
+                foreach($report['items'] as $row)$current[(int)$row['id']]=$row['service_details'];
+            }catch(AuthException $e){if(!in_array($e->status,[409,422],true))throw $e;}
+        }
+        foreach($missing as $did=>$_){
+            $services=$stored[$did]??null;
+            if($services===null){$doc['report_details'][$did]=['source'=>'unavailable','services'=>[]];continue;}
+            $now=array_column($current[$did]??[],null,'serviceId');
+            $matched=count($services)===count($now);
+            foreach($services as $s){
+                $n=$now[$s['serviceId']]??null;
+                if(!$n){$matched=false;break;}
+                foreach(['studentCount','monthlyGross','days','earnedGross'] as $key)
+                    if((float)$s[$key] !== (float)$n[$key]){$matched=false;break 2;}
+            }
+            if($matched)foreach($services as &$s)$s['members']=$now[$s['serviceId']]['members']??[];
+            unset($s);
+            $doc['report_details'][$did]=['source'=>$matched?'legacy_reference':'legacy_totals','services'=>$services];
+        }
+    }
+
     /** A bank-payable salary must be a whole, nonnegative number of rials. */
     private static function salaryRials(mixed $raw): int
     {
@@ -86,6 +138,7 @@ final class PayrollDocuments
             foreach($details->fetchAll(PDO::FETCH_ASSOC) as $detail)
                 $doc['service_details'][(int)$detail['driver_id']][]=$detail;
         }
+        if($forWorkbook)self::loadReportDetails($uid,$aid,$p,$doc);
         $doc['deduction_policy']='کسورات اسناد جدید هنگام ثبت ثابت می‌شوند. کسورات اسناد قدیمی که نسخه تاریخی ندارند صرفاً برآورد با نرخ فعلی هستند.';
         return $doc;
     }
@@ -100,7 +153,7 @@ final class PayrollDocuments
             $mode=$body['calculationMode']??'recorded';
             if(!in_array($mode,['recorded','assignment_estimate'],true))throw new AuthException(422,'روش محاسبه نامعتبر است.','VALIDATION_ERROR');
             if($mode==='assignment_estimate' && ($body['confirmEstimate']??false)!==true)throw new AuthException(422,'پیش از ثبت سند برآوردی باید محدودیت تاریخچه تخصیص و کارکرد را تأیید کنید.','ESTIMATE_CONFIRMATION_REQUIRED');
-            $payroll=OperationsService::payroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>$mode,'serviceDays'=>$body['serviceDays']??[]]);$actual=[];foreach($payroll['items'] as $row)$actual[(int)$row['id']]=$row;
+            $payroll=OperationsService::payroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>$mode,'serviceDays'=>$body['serviceDays']??[]],true);$actual=[];foreach($payroll['items'] as $row)$actual[(int)$row['id']]=$row;
             $chosen=[];$total=0;$estimatedRows=0;
             foreach($lines as $line){if(!is_array($line))throw new AuthException(422,'ردیف حقوق نامعتبر است.','VALIDATION_ERROR');$id=(int)($line['driverId']??0);$amount=$line['amount']??null;if(!isset($actual[$id])||isset($chosen[$id]))throw new AuthException(422,'راننده تکراری یا خارج از شرکت است.','CROSS_SCOPE_REFERENCE');$salary=self::salaryRials($amount);$chosen[$id]=['row'=>$actual[$id],'salary'=>$salary];if(!empty($actual[$id]['estimate_requires_confirmation']))$estimatedRows++;$total+=$salary;}
             $no=($estimatedRows>0?'EST-':'PAY-').str_replace('-','',$from).'-'.bin2hex(random_bytes(3));$p->prepare('INSERT INTO payroll_documents(agency_id,document_no,date_from,date_to,total_amount,created_by) VALUES(:a,:n,:f,:t,:v,:u)')->execute(['a'=>$aid,'n'=>$no,'f'=>$from,'t'=>$to,'v'=>$total,'u'=>$uid]);$doc=(int)$p->lastInsertId();
@@ -122,6 +175,12 @@ final class PayrollDocuments
                     }
                 }
             }
+            // Save the names and tariff distances alongside the exact service rows.
+            // Recorded mode has only an informational current-assignment reference.
+            if(!self::reportSchemaReady($p))
+                throw new AuthException(503,'ابتدا میگریشن ۰۱۸۰ جزئیات گزارش حقوق را اجرا کنید.','PAYROLL_REPORT_SCHEMA_REQUIRED');
+            $report=$p->prepare('INSERT INTO payroll_report_detail_snapshots(document_id,driver_id,source_mode,details_json) VALUES(?,?,?,?)');
+            foreach($chosen as $driver=>$item)$report->execute([$doc,$driver,$mode,json_encode($item['row']['service_details']??[],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
             OperationsService::audit($uid,$aid,'create_payroll','payroll_documents',$doc);return ['id'=>$doc,'documentNo'=>$no,'total'=>$total,'status'=>'draft'];
         });
     }
