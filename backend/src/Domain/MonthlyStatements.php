@@ -127,6 +127,7 @@ final class MonthlyStatements
           ORDER BY dr.last_name,dr.first_name,sc.name,st.last_name,st.first_name");
         $q->execute(['a'=>$aid,'agency'=>$aid,'academic'=>$academic]);
         $rates=DriverDeductionPolicy::rates($aid);
+        $tariffCache=[];
         $items=[];$drivers=[];$seenStudents=[];$totals=['students'=>0,'drivers'=>0,'schools'=>0,'gross'=>0.0,'deductions'=>0.0,'net'=>0.0,
             'supervision'=>0.0,'coordination'=>0.0,'overhead'=>0.0,'insurance'=>0.0];
         $schools=[];
@@ -218,26 +219,42 @@ final class MonthlyStatements
                     $from,$to,$parentPeriods,(int)($row['tariff_vehicle_class']??0));
                 $reference=[];
                 foreach($weights as $historicClass=>$share){
-                    $quote=SchoolServiceStatement::fromSchoolTariff(
-                        (string)$historicClass,$row['tariff_distance_km']??null,$region,30);
+                    // Current approved organization quotes replace the obsolete
+                    // embedded rate table. A historical parent rate must still
+                    // reconcile with the frozen amount, otherwise finalization
+                    // remains blocked pending documentary evidence.
+                    $district=TaxiOrganizationTariffs::district($region);
+                    $cacheKey=$district.':'.$historicClass.':'.(string)$row['tariff_distance_km'];
+                    if(!isset($tariffCache[$cacheKey])){
+                        $official=TaxiOrganizationTariffs::quote($pdo,$district,$historicClass,$row['tariff_distance_km']??null);
+                        $components=$official['parentComponents'];
+                        $quote=SchoolServiceStatement::fromWorkbookRate((string)$official['driverMonthly'],30,true,true);
+                        $quote['certificate_fee']=(float)$components['certificateParentShare'];
+                        $quote['insurance_fee']=(float)$components['insuranceParentShare'];
+                        $quote['parent_total']=(float)$official['parentMonthly'];
+                        $quote['official_component_difference']=$quote['parent_total']-($quote['statement_excluding_certificate_insurance']+$quote['certificate_fee']+$quote['insurance_fee']);
+                        $quote['source']='taxi-organization-approved-quote';
+                        $tariffCache[$cacheKey]=$quote;
+                    }
+                    $quote=$tariffCache[$cacheKey];
                     foreach($quote as $key=>$value){
                         if(is_numeric($value))$reference[$key]=($reference[$key]??0)+(float)$value*$share;
                         elseif(!array_key_exists($key,$reference))$reference[$key]=$value;
                     }
                 }
-                if(count($weights)>1)$reference['source']='school-workbook-rates-1405-effective-dated';
+                if(count($weights)>1)$reference['source']='taxi-organization-class-weighted-quote';
                 $row['historic_class_weights']=$weights;
                 $row['reference_tariff_verified']=true;
                 $parentMonthly=VehicleClassEffectiveDates::blendedRate(
                     $from,$to,(int)round((float)$row['monthly_fee']),$parentPeriods);
-                if($parentMonthly>0 && abs((float)$reference['parent_total']-$parentMonthly)>1.0){
+                if($row['fee_source']!=='taxi'||abs((float)$reference['parent_total']-$parentMonthly)>1.0||abs((float)($reference['official_component_difference']??0))>3.0){
                     $reconciliationWarnings[]=[
                         'student_id'=>(int)$row['student_id'],
                         'student_name'=>$row['student_name'],
                         'recorded_monthly_fee'=>(float)$row['monthly_fee'],
                         'effective_parent_monthly_fee'=>(float)$parentMonthly,
                         'reference_parent_fee'=>$reference['parent_total'],
-                        'message'=>'مبلغ ماهانه ذخیره‌شده با بهای خدمات محاسبه‌شده از نرخ‌نامه مرجع برابر نیست.'
+                        'message'=>'تعرفه ثبت‌شده یا اجزای نرخ مصوب با صورت‌وضعیت رسمی تطبیق ندارد؛ مستندات نرخ و اجزا را بررسی کنید.'
                     ];
                 }
             }catch(AuthException $e){
@@ -371,7 +388,7 @@ final class MonthlyStatements
           'missing_driver_errors'=>$missingDriver,
           'reconciliation_warnings'=>$reconciliationWarnings,
           'reference_basis'=>['service_days'=>30,'certificate_on_positive_fee'=>true,
-              'insured'=>true,'currency'=>'IRR','tariff_source'=>'students.monthly_fee',
+              'insured'=>true,'currency'=>'IRR','tariff_source'=>'taxi_organization_approved_quote_with_recorded_rate_reconciliation',
               'review_required'=>true,'tariff_verified'=>!$validationErrors],
           'status'=>'preview','source'=>'current_active_service_assignments'];
         $data['approval_digest']=self::approvalDigest($data);
