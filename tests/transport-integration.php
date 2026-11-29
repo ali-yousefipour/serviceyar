@@ -718,7 +718,9 @@ try{
  }
 
  // Run the exact one-time migration on disposable fixtures in a savepoint.
- $p->exec('SAVEPOINT arta_start_fixture');
+ $ownsArtaFixture=!$p->inTransaction();
+ if($ownsArtaFixture)$p->beginTransaction();
+ else $p->exec('SAVEPOINT arta_start_fixture');
  $p->prepare("UPDATE agencies SET name='آرتا نوین' WHERE id=?")->execute([$a]);
  $p->prepare("UPDATE services SET created_at='2026-11-10 08:00:00',fee_source='agency' WHERE id=? AND agency_id=?")->execute([$newService['id'],$a]);
  $p->prepare("UPDATE students SET created_at='2026-11-10 08:00:00' WHERE id IN (?,?) AND agency_id=?")->execute([$tariffStudent['id'],$secondStudent['id'],$a]);
@@ -743,7 +745,8 @@ try{
  $q->execute([$a,$newService['id'],$tariffStudent['id']]);check((int)$q->fetchColumn()===1,'Migration records exactly one audit row');
  $runArta();$q->execute([$a,$newService['id'],$tariffStudent['id']]);check((int)$q->fetchColumn()===1,'Repeated migration does not add audit duplicates');
  $q=$p->prepare('SELECT created_at FROM students WHERE id=? AND agency_id=?');$q->execute([$tariffStudent['id'],$a]);check($q->fetchColumn()==='2026-11-10 08:00:00','Migration preserves data entry timestamp');
- $p->exec('ROLLBACK TO SAVEPOINT arta_start_fixture');$p->exec('RELEASE SAVEPOINT arta_start_fixture');
+ if($ownsArtaFixture)$p->rollBack();
+ else{$p->exec('ROLLBACK TO SAVEPOINT arta_start_fixture');$p->exec('RELEASE SAVEPOINT arta_start_fixture');}
  $driverGross=(float)\ServiceYar\Domain\ServiceFinancialBasis::grossOfService($p,$a,(int)$newService['id']);
  check((float)$newService['monthly_fee']===\ServiceYar\Domain\OperationsService::driverDeductions($driverGross,$a)['net_earned'],'Wizard saves net driver remuneration from independent driver rates, not parent tuition');
  $matches=D::list($uid,$a,'services',['schoolId'=>$secondSchool['id'],'driverId'=>$ad['id'],'status'=>'active','search'=>'مدرسه دوم همین شرکت']);
