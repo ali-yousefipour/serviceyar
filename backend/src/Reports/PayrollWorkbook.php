@@ -85,12 +85,13 @@ final class PayrollWorkbook
         $color=$draft?'#FFF4E5':self::BRAND_SOFT;
         $statusInk=$draft?'#956017':self::BRAND_GREEN;
         $period=ExcelLocalization::jalali((string)$payroll['date_from']).' تا '.ExcelLocalization::jalali((string)$payroll['date_to']);
-        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی','اطلاع‌رسانی و هماهنگی','بالاسری شرکت','بیمه راننده','جمع کسورات','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات'];
+        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی','اطلاع‌رسانی و هماهنگی','بالاسری شرکت','بیمه راننده','جمع کسورات','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع ناخالص سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)'];
         $legacy=false;
         foreach($payroll['lines'] as $line)if(empty($line['deductions_historical']))$legacy=true;
         $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
             .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
-            .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'');
+            .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'')
+            .' | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
         $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
@@ -103,7 +104,7 @@ final class PayrollWorkbook
             return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" nf="'.$format.'" font-size="'.$size.'" height="'.$height.'" border="none none thin'.self::BRAND_LINE.' none"><center><middle>'.number_format($v,2,'.','').'</middle></center></style>'.($bold?'</b>':'');
         };
         $band=static function(string $value,string $bg,string $fg,int $height,int $size=11)use($label):array{
-            return array_merge([$label($value,$bg,$fg,true,$height,$size)],array_fill(0,16,$label(' ',$bg,$fg,true,$height,$size)));
+            return array_merge([$label($value,$bg,$fg,true,$height,$size)],array_fill(0,20,$label(' ',$bg,$fg,true,$height,$size)));
         };
         $rows=[
             $band('سرویس‌یار | لیست حقوق رانندگان | '.(string)$payroll['agency_name'],self::BRAND_GREEN,'#FFFFFF',40,18),
@@ -113,6 +114,7 @@ final class PayrollWorkbook
         ];
         $fields=['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','agreed','paid','salary'];
         $totals=array_fill(0,count($fields),0.0);
+        $notes=[];$detailTotals=[0,0,0,0];$detailComplete=[true,true,true,true];
         foreach($payroll['lines'] as $i=>$line){
             $bg=$i%2===0?'#FFFFFF':self::BRAND_SOFT;
             $row=[$money($i+1,$bg,self::BRAND_INK,false,11)];
@@ -125,21 +127,57 @@ final class PayrollWorkbook
             }
             $historical=!empty($line['deductions_historical']);
             $row[]=$label($historical?'ثبت‌شده در سند':'برآورد نرخ فعلی',$historical?$bg:'#FFF4E5',$historical?self::BRAND_INK:'#956017');
+            $detail=$payroll['report_details'][(int)($line['driver_id']??0)]??['source'=>'unavailable','services'=>[]];
+            $source=$detail['source'];
+            // Zero-day historical placeholders are retained in the financial
+            // evidence but are not real service/student counts in this report.
+            $services=array_values(array_filter($detail['services'],static fn($s)=>(int)$s['studentCount']>0));
+            $provenance=match($source){
+                'snapshot'=>'جزئیات ثبت‌شده هنگام ایجاد سند؛ مسافت تعرفه در زمان ثبت سند.',
+                'recorded_reference'=>'تخصیص جاری هنگام ایجاد سند؛ مبنای کارکرد ثبت‌شده نیست.',
+                'legacy_reference'=>'مبالغ و تعداد از سند؛ نام‌ها و مسافت‌ها مرجع فعلی منطبق با جمع سند هستند، نه تاریخچه قطعی.',
+                'legacy_totals'=>'مبالغ و تعداد از سند؛ فهرست نام‌ها و مسافت تاریخی در دسترس نیست.',
+                default=>'جزئیات تاریخی برای این سند ثبت نشده است.'
+            };
+            $names=[];$members=[];$amounts=[];$distances=[];$count=0;$gross=0;$distance=0;$distanceKnown=true;$memberKnown=true;
+            $clean=static fn($s)=>preg_replace('/[\x00-\x1F\x7F]/u',' ',(string)$s)??'';
+            $fmt=static fn($n)=>ExcelLocalization::digits(number_format((float)$n,floor((float)$n)===(float)$n?0:2,'.',','));
+            foreach($services as $s){
+                $title=$clean($s['title']);$names[]=$title;
+                $count+=(int)$s['studentCount'];$gross+=(float)$s['earnedGross'];
+                $amounts[]=$title.' — '.$fmt($s['earnedGross']).' ریال ('.ExcelLocalization::digits((string)$s['days']).' روز)';
+                if(!isset($s['members'])||count($s['members'])!==(int)$s['studentCount']){$memberKnown=false;$distanceKnown=false;continue;}
+                foreach($s['members'] as $m){
+                    $name=$clean($m['name']);$members[]=$title.' — '.$name;
+                    if($m['distanceKm']===null){$distanceKnown=false;$distances[]=$name.' — نامشخص';}
+                    else{$distance+=(float)$m['distanceKm'];$distances[]=$title.' — '.$name.' — '.$fmt($m['distanceKm']).' کیلومتر';}
+                }
+            }
+            $available=$source!=='unavailable';
+            $values=[$available?count($services):null,$available?$count:null,$available?$gross:null,$available&&$distanceKnown?$distance:null];
+            $texts=[$names,$memberKnown?$members:['فهرست تاریخی قابل تأیید نیست.'],$amounts,$distances];
+            foreach($values as $j=>$value){
+                if($value===null){$row[]=$label('نامشخص','#FFF4E5','#956017');$detailComplete[$j]=false;}
+                else{$row[]=$money((float)$value,$bg);$detailTotals[$j]+=$value;}
+                $notes[chr(82+$j).($i+5)]=$provenance."\n".implode("\n",$texts[$j]?:['موردی ثبت نشده است.']);
+            }
             $rows[]=$row;
         }
         $lastData=count($rows);
         $summary=array_merge([$label('جمع کل',self::BRAND_GREEN,'#FFFFFF',true,34,13)],array_fill(0,5,$label(' ',self::BRAND_GREEN,'#FFFFFF',true,34,13)));
         foreach($totals as $j=>$value)$summary[]=$money($value,$fields[$j]==='salary'?self::BRAND_GOLD:self::BRAND_GREEN,$fields[$j]==='salary'?self::BRAND_INK:'#FFFFFF',true,13,34);
         $summary[]=$label('جمع مبالغ ردیف‌ها',self::BRAND_GREEN,'#FFFFFF',true,34,11);
+        foreach($detailTotals as $j=>$value)$summary[]=$detailComplete[$j]?$money($value,self::BRAND_GREEN,'#FFFFFF',true,13,34):$label('ناقص',self::BRAND_GREEN,'#FFFFFF',true,34,11);
         $rows[]=$summary;
         $writer=\Shuchkin\SimpleXLSXGen::fromArray($rows,$draft?'حقوق - پیش‌نویس':'حقوق - قطعی')
             ->setDefaultFont('Vazirmatn')->setDefaultFontSize(11)->rightToLeft()
-            ->freezePanes('D5')->autoFilter('A4:Q'.max(4,$lastData))->a4Landscape(false)->setAuthor('ServiceYar');
-        foreach([1,2,3] as $r)$writer->mergeCells('A'.$r.':Q'.$r);
+            ->freezePanes('D5')->autoFilter('A4:U'.max(4,$lastData))->a4Landscape(false)->setAuthor('ServiceYar');
+        foreach([1,2,3] as $r)$writer->mergeCells('A'.$r.':U'.$r);
         $writer->mergeCells('A'.($lastData+1).':F'.($lastData+1));
         // Widths fit numeric cells (including large document totals) and
         // preserve account identifiers; wrapped headings avoid wasted space.
-        foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22] as $i=>$width)$writer->setColWidth($i+1,$width);
+        foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24] as $i=>$width)$writer->setColWidth($i+1,$width);
+        foreach($notes as $cell=>$note)$writer->addCellNote($cell,$note);
         return $writer;
     }
 

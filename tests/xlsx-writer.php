@@ -29,6 +29,8 @@ $fixture=['status'=>'draft','agency_name'=>'شرکت آزمایشی','document_n
  ['first_name'=>'<f>1+1</f>','last_name'=>'آزمون','national_code'=>'0012345678','bank_account'=>'0000123456','iban'=>'IR001234567890123456789012','earned'=>1000000,'supervision_deduction'=>20000,'coordination_deduction'=>10000,'overhead_deduction'=>40000,'insurance_deduction'=>30000,'total_deductions'=>100000,'net_earned'=>900000,'agreed'=>50000,'paid'=>1000,'salary'=>899000,'deductions_historical'=>true],
  ['first_name'=>'راننده','last_name'=>'دوم','earned'=>2000000,'total_deductions'=>200000,'net_earned'=>1800000,'salary'=>1800000,'deductions_historical'=>false],
 ]];
+$fixture['lines'][0]['driver_id']=1;$fixture['lines'][1]['driver_id']=2;
+$fixture['report_details']=[1=>['source'=>'snapshot','services'=>[['title'=>'سرویس الف','studentCount'=>2,'earnedGross'=>1000000,'days'=>30,'members'=>[['id'=>1,'name'=>'دانش آموز الف','distanceKm'=>2.5],['id'=>2,'name'=>'دانش آموز ب','distanceKm'=>3.75]]]]]];
 foreach(['draft','approved'] as $status){
     $fixture['status']=$status;
     $book=\ServiceYar\Reports\PayrollWorkbook::standardWorkbook($fixture);
@@ -40,14 +42,17 @@ foreach(['draft','approved'] as $status){
         $styles=$zip->getFromName('xl/styles.xml');
         $xml=new DOMDocument();if(!$xml->loadXML($sheet,LIBXML_NONET))throw new RuntimeException('Bad payroll sheet XML');
         $xpath=new DOMXPath($xml);$xpath->registerNamespace('s',$xml->documentElement->namespaceURI);
-        foreach(['G5'=>'1000000','L5'=>'100000','M5'=>'900000','P5'=>'899000','G7'=>'3000000','P7'=>'2699000'] as $cell=>$value){
+        foreach(['G5'=>'1000000','L5'=>'100000','M5'=>'900000','P5'=>'899000','G7'=>'3000000','P7'=>'2699000','R5'=>'1','S5'=>'2','T5'=>'1000000','U5'=>'6.25'] as $cell=>$value){
             $actual=$xpath->evaluate("string(//s:c[@r='$cell']/s:v)");
             if(!is_numeric($actual)||(float)$actual!==(float)$value)throw new RuntimeException('Wrong stored amount: '.$cell.' '.$actual);
         }
-        foreach(['A4:Q6','A1:Q1','rightToLeft="1"','orientation="landscape"','topLeftCell="D5"'] as $expected)
+        foreach(['A4:U6','A1:U1','rightToLeft="1"','orientation="landscape"','topLeftCell="D5"'] as $expected)
             if(!str_contains($sheet,$expected))throw new RuntimeException('Missing report layout: '.$expected);
         foreach(['0012345678','0000123456','IR001234567890123456789012','۱۴۰۵/۰۸/۰۱','برآورد نرخ فعلی',$status==='draft'?'پیش‌نویس':'سند قطعی'] as $expected)
             if(!str_contains($shared,$expected))throw new RuntimeException('Missing report metadata: '.$expected);
+        $comments=$zip->getFromName('xl/comments1.xml');$vml=$zip->getFromName('xl/drawings/vmlDrawing1.vml');
+        foreach(['R5','S5','T5','U5','سرویس الف','دانش آموز الف'] as $expected)if(!str_contains($comments,$expected))throw new RuntimeException('Missing note '.$expected);
+        if(!str_contains($vml,'width:')||!str_contains($vml,'height:'))throw new RuntimeException('Missing adaptive note dimensions');
         if($xpath->query('//s:f')->length!==0)throw new RuntimeException('Unexpected formula in read-only report');
         foreach(['FF005B35','FFFFBD00','FFEDF5EE','FF003B25','#,##0'] as $expected)
             if(!str_contains($styles,$expected))throw new RuntimeException('Missing brand or number style: '.$expected);

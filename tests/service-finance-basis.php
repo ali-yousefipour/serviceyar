@@ -4,6 +4,8 @@ require __DIR__.'/../backend/src/Auth/AuthException.php';
 require __DIR__.'/../backend/src/Domain/ServiceFinancialBasis.php';
 require __DIR__.'/../backend/src/Domain/DriverDeductionPolicy.php';
 require __DIR__.'/../backend/src/Domain/FinancialRules.php';
+require __DIR__.'/../backend/src/Domain/VehicleClassEffectiveDates.php';
+require __DIR__.'/../backend/src/Domain/StudentDiscountMath.php';
 
 use ServiceYar\Domain\ServiceFinancialBasis as Finance;
 use ServiceYar\Domain\DriverDeductionPolicy as Deductions;
@@ -36,6 +38,13 @@ $half=Deductions::calculate((float)Finance::prorate($quote['driverGross'],15),De
 same(40600000,(int)$half['net_earned'],'Half-month deduction applied once');
 $custom=Deductions::calculate((float)$quote['driverGross'],['supervision'=>2.0,'coordination'=>0.0,'overhead'=>5.0,'insurance'=>3.0]);
 same(90000000,(int)$custom['net_earned'],'Agency-specific rates override defaults');
+$edge=Deductions::calculate(2,['supervision'=>25.0,'coordination'=>25.0,'overhead'=>25.0,'insurance'=>25.0]);
+same(2,(int)$edge['total_deductions'],'Rounded deductions must not exceed gross');
+same(0,(int)$edge['net_earned'],'Net and deduction ledger reconcile');
+$history=[['id'=>1,'effective_date'=>'2026-12-07','old_monthly_irr'=>1000000,'new_monthly_irr'=>2000000]];
+same(100000,\ServiceYar\Domain\StudentDiscountMath::driverPeriodDiscount('2026-11-22','2026-12-06',30,2000000,$history,20000),'Discount in old-rate half uses old rate');
+same(200000,\ServiceYar\Domain\StudentDiscountMath::driverPeriodDiscount('2026-12-07','2026-12-21',30,2000000,$history,20000),'Discount in new-rate half uses new rate');
+same(300000,\ServiceYar\Domain\StudentDiscountMath::driverPeriodDiscount('2026-11-22','2026-12-21',30,2000000,$history,20000),'Full period uses both rates');
 same(8.5,Finance::monthsOfStudent(['school_type'=>'دبستان','grade'=>'اول']),'Primary duration');
 same(9.0,Finance::monthsOfStudent(['school_type'=>'متوسطه اول','grade'=>'1']),'Secondary precedence');
 same(8.5,Finance::monthsOfStudent(['school_type'=>'غیردولتی','education_levels'=>'دبستان','grade'=>'اول']),'Private primary');

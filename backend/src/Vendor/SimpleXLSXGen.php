@@ -475,18 +475,15 @@ class SimpleXLSXGen
                         $S = [];
                         foreach ($v['comments'] as $k2 => $com) {
 // Anchor: LeftColumn, LeftOffset, TopRow, TopOffset, RightColumn, RightOffset, BottomRow, BottomOffset
-                            $a = [
-                                $com['C'],
-                                15,
-                                $com['R'],
-                                10,
-                                $com['C'] + 4,
-                                15,
-                                $com['R'] + 4,
-                                4
-                            ];
+                            $lines=preg_split('/\R/u',$com['T'])?:[''];
+                            $longest=max(array_map(static fn($line)=>mb_strlen($line),$lines));
+                            $width=max(220,min(620,($longest+4)*7));
+                            $wrapped=0;
+                            foreach($lines as $line)$wrapped+=max(1,(int)ceil(mb_strlen($line)/max(1,floor(($width-24)/7))));
+                            $height=max(80,($wrapped+2)*17);
+                            $a = [$com['C'],15,$com['R'],10,$com['C']+max(3,(int)ceil($width/100)),15,$com['R']+max(3,(int)ceil($height/28)),4];
                             $S[] = '<v:shape id="_x0000_s' . (1025 + $k2) .'"'
-                         . ' style="visibility:hidden" fillcolor="#ffffe1" type="#_x0000_t202">' . "\r\n"
+                         . ' style="position:absolute;visibility:hidden;width:'.$width.'pt;height:'.$height.'pt" fillcolor="#ffffe1" type="#_x0000_t202">' . "\r\n"
                          . '  <v:fill angle="0" color2="#ffffe1"/>' . "\r\n"
                          . '  <v:shadow color="black" obscured="t" on="t"/>' . "\r\n"
                          . '  <v:path o:connecttype="none"/><v:textbox/>' . "\r\n"
@@ -1224,6 +1221,15 @@ class SimpleXLSXGen
      * @param $range string 'A2:B10'
      * @return $this
      */
+    // Explicit notes avoid parsing untrusted student names as markup/formulas.
+    public function addCellNote(string $cell,string $text,string $author='ServiceYar')
+    {
+        if(!preg_match('/^[A-Z]{1,3}[1-9][0-9]*$/D',$cell))throw new \InvalidArgumentException('Invalid note cell');
+        self::cell2coord($cell,$x,$y);
+        $this->sheets[$this->curSheet]['comments'][]=['C'=>$x+1,'R'=>$y+1,'N'=>$cell,'T'=>$text,'A'=>$author];
+        return $this;
+    }
+
     public function autoFilter($range)
     {
         $this->sheets[$this->curSheet]['autofilter'] = $range;

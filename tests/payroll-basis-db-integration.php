@@ -193,6 +193,15 @@ try{
         'confirmEstimate'=>true,'lines'=>[['driverId'=>$driver,'amount'=>800000]]
     ]);
     $docId=(int)$draft['id'];
+    $savedReport=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true)['report_details'][$driver];
+    requireInvariant($savedReport['source']==='snapshot'&&count($savedReport['services'])===1
+        &&(int)$savedReport['services'][0]['members'][0]['id']===$student,
+        'Saved report must capture the exact member identity and service totals');
+    $p->exec('SAVEPOINT report_snapshot_fixture');
+    $p->prepare("UPDATE students SET first_name='Changed later',tariff_distance_km=99 WHERE agency_id=? AND id=?")->execute([$agency,$student]);
+    $afterReport=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true)['report_details'][$driver];
+    requireInvariant($savedReport===$afterReport,'Saved report must remain immutable after name/distance changes');
+    $p->exec('ROLLBACK TO SAVEPOINT report_snapshot_fixture');$p->exec('RELEASE SAVEPOINT report_snapshot_fixture');
     requireInvariant(str_starts_with((string)$draft['documentNo'],'EST-'),'Estimated payroll draft label missing');
     $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')
         ->execute([2000000,$student,$agency]);

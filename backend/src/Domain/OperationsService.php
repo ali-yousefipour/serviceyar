@@ -249,9 +249,9 @@ final class OperationsService
         $ids=[];foreach($raw as $id){if(!ctype_digit((string)$id)||(int)$id<1)throw new AuthException(422,'شناسه نامعتبر است.','VALIDATION_ERROR');$ids[]=(int)$id;}return array_values(array_unique($ids));
     }
 
-    public static function payroll(int $uid,int $aid,array $filter): array
+    public static function payroll(int $uid,int $aid,array $filter,bool $includeMembers=false): array
     {
-        return self::calculatePayroll($uid,$aid,$filter);
+        return self::calculatePayroll($uid,$aid,$filter,null,$includeMembers);
     }
 
     /** Run the actual estimate engine with a single in-memory start date.
@@ -396,7 +396,7 @@ final class OperationsService
         return $out;
     }
 
-    private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null): array
+    private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null,bool $includeMembers=false): array
     {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
         $estimateRequested=($filter['calculationMode']??'recorded')==='assignment_estimate';
@@ -504,7 +504,7 @@ final class OperationsService
                   AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,0 AS has_closed_assignment';
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
-            st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,
+            st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.tariff_distance_km,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
             vh.id AS vehicle_id,vh.is_active AS vehicle_active,
@@ -600,13 +600,18 @@ final class OperationsService
                     if($did)$discounts[$did]=$discountHistory[$studentId.':'.$serviceId.':'.$did]??[];
                 }
                 $amounts=PayrollHistoricalAssignments::amounts($segments,$periodDays,$discounts);
+                // Retain the zero-entitlement estimate for the current driver
+                // (do not fall back to recorded work); never count phantom students.
                 if(!isset($amounts[$currentDriver]))$amounts[$currentDriver]=['amount'=>0,'discount'=>0,'days'=>0];
                 foreach($amounts as $did=>$amount){
                     $key=$serviceId.':'.$did;
                     if(!isset($servicesMap[$key]))$servicesMap[$key]=[
                         'service_id'=>$serviceId,'driver_id'=>$did,'title'=>$member['title'],'code'=>$member['code'],
                         'fee_source'=>$member['fee_source'],'student_count'=>0,'monthly_gross'=>0];
-                    $servicesMap[$key]['student_count']++;
+                    if($amount['days']>0){
+                        $servicesMap[$key]['student_count']++;
+                        if($includeMembers)$servicesMap[$key]['members'][]=self::payrollMember($member);
+                    }
                     $servicesMap[$key]['monthly_gross']+=$amount['amount'];
                     $servicesMap[$key]['student_discount_irr']=($servicesMap[$key]['student_discount_irr']??0)+$amount['discount'];
                     $servicesMap[$key]['historical_assignment']=true;
@@ -685,7 +690,6 @@ final class OperationsService
             $monthly=$estimateRequested && $history && $effectiveRateStart<=$to
                 ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$to,$base,$history)
                 :$base;
-            $undiscountedMonthly=$monthly;
             // A proven actual start replaces the record creation timestamp.
             // For part-month service, apportion the original monthly basis once.
             if($estimateRequested && $actualStart!==null && $actualStart!==''){
@@ -700,20 +704,20 @@ final class OperationsService
                     $lo=max($from,(string)$discount['effective_from'],(string)($actualStart?:$from));
                     $hi=min($to,(new \DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
                     if($lo>$hi)continue;
-                    $days=(new \DateTimeImmutable($lo))->diff(new \DateTimeImmutable($hi))->days+1;
-                    $allDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
-                    $fullDiscount=StudentDiscountMath::calculate(0,$undiscountedMonthly,(int)$discount['rate_milli_percent'],false,true)['driverDiscount'];
-                    $individualDiscount+=intdiv($fullDiscount*$days+intdiv($allDays,2),$allDays);
+                    $individualDiscount+=StudentDiscountMath::driverPeriodDiscount($lo,$hi,$periodDays,$base,$history,(int)$discount['rate_milli_percent']);
                 }
             }
             if($individualDiscount>$monthly)throw new AuthException(409,'تخفیف راننده از مبنای سرویس بیشتر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
             $servicesMap[$serviceKey]['student_count']++;
+            if($includeMembers)$servicesMap[$serviceKey]['members'][]=self::payrollMember($member);
             $servicesMap[$serviceKey]['monthly_gross']+=$monthly-$individualDiscount;
             $servicesMap[$serviceKey]['student_discount_irr']=($servicesMap[$serviceKey]['student_discount_irr']??0)+$individualDiscount;
         }
         $byDriver=[];
-        foreach($servicesMap as $service)
+        foreach($servicesMap as $service){
+            if($estimateRequested&&(int)$service['student_count']===0&&empty($service['historical_assignment']))continue;
             $byDriver[(int)$service['driver_id']][]=$service;
+        }
         $overrides=$filter['serviceDays']??[];
         if(is_string($overrides))$overrides=json_decode($overrides,true);
         if(!is_array($overrides)||count($overrides)>1000)
@@ -738,6 +742,7 @@ final class OperationsService
                   'feeSource'=>$service['fee_source'],'monthlyGross'=>$amount,
                   'days'=>$days,'earnedGross'=>$prorated,'historicalAssignment'=>!empty($service['historical_assignment']),
                   'studentDiscountIrr'=>ServiceFinancialBasis::prorate((int)($service['student_discount_irr']??0),$days)];
+                if($includeMembers)$serviceRows[count($serviceRows)-1]['members']=$service['members']??[];
             }
             $r['service_details']=$serviceRows;
             $r['assigned_monthly_base']=$monthlyGross;
@@ -750,7 +755,7 @@ final class OperationsService
                 $gross=(float)$proratedGross;
                 $r['earned']=$gross;
             }
-            $r['calculation_basis']=$canEstimate?'current_service_days_from_student_parent_fees':'recorded_driver_work';
+            $r['calculation_basis']=$canEstimate?'current_service_days_from_student_parent_fees':'recorded_driver_work'; // Legacy API enum; actual basis is driver_base_monthly.
             $r['estimate_requires_confirmation']=$canEstimate;
             $r['missing_work_records']=(int)$r['recorded_work_count']===0;
             $r['estimated_monthly_gross']=(float)$r['assigned_monthly_base'];
@@ -807,6 +812,13 @@ final class OperationsService
             ]);
         }
         return ['items'=>$rows,'from'=>$from,'to'=>$to,'calculationMode'=>$estimateRequested?'assignment_estimate':'recorded','estimatedOnly'=>$estimateRequested,'estimatedWarning'=>'برآورد بر اساس تخصیص‌های جاری و دوره‌های تاریخ‌دار نرخ خودرو است؛ سوابق کارکرد و اسناد قطعی تغییر نمی‌کنند. روزهای واقعی سرویس را پیش از تأیید کنترل کنید.'];
+    }
+
+    private static function payrollMember(array $member):array
+    {
+        $distance=$member['tariff_distance_km']??null;
+        return ['id'=>(int)$member['student_id'],'name'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+            'distanceKm'=>is_numeric($distance)&&(float)$distance>=0?(float)$distance:null];
     }
 
     /** Rates are agency-specific; defaults apply when no policy has been saved. */
