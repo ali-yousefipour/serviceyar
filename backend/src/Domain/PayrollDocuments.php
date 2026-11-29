@@ -237,11 +237,9 @@ final class PayrollDocuments
             foreach($fields as $field)if($line[$field]===null||abs((float)$line[$field]-(float)$calculated[$field])>0.01)$changed=true;
             if($changed){
                 if(!$correctDeductions)throw new AuthException(409,'مبنای کسورات تغییر کرده است؛ پیش‌نویس را بازبینی و اصلاح کنید.','PAYROLL_ESTIMATE_STALE');
-                $old=OperationsService::driverDeductions((float)$line['earned'],$aid);
                 foreach($fields as $field){
-                    if($line[$field]===null||abs((float)$line[$field]-(float)$old[$field])>0.01
-                      ||(float)$calculated[$field]>(float)$line[$field])
-                        throw new AuthException(409,'کسورات تاریخی با الگوی کسر تکراری سازگار نیست؛ بررسی دستی لازم است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+                    if($line[$field]===null||abs((float)$line[$field])>0.01)
+                        throw new AuthException(409,'کسورات قبلی صفر نیست یا نسخه معتبر ندارد؛ بررسی دستی لازم است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
                 }
                 if(abs((float)$line['salary']-((float)$line['earned']-(float)$line['total_deductions']))>0.01)
                     throw new AuthException(409,'مبلغ حقوق این سند دستی تغییر کرده است؛ اصلاح گروهی مجاز نیست.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
@@ -273,8 +271,8 @@ final class PayrollDocuments
         return $corrections;
     }
 
-    /** Read-only preview and explicit, stale-safe application. Only the legacy
-     * four-share deduction is replaced, not work, rates, payments or contracts. */
+    /** Read-only preview and explicit, stale-safe application. Only the erroneous zero
+     * deduction snapshot is replaced, not work, rates, payments or contracts. */
     private static function correctDraftDeductions(PDO $p,int $uid,int $aid,int $id,array $body):array
     {
         $q=$p->prepare('SELECT document_no,date_from,date_to,status,total_amount FROM payroll_documents WHERE agency_id=? AND id=? FOR UPDATE');
@@ -294,7 +292,7 @@ final class PayrollDocuments
         foreach($changes as $change){$a=$change['after'];$update->execute([$a['salary'],$a['supervision_deduction'],$a['coordination_deduction'],$a['overhead_deduction'],$a['insurance_deduction'],$a['total_deductions'],$id,$change['driverId']]);}
         $p->prepare('UPDATE payroll_documents SET total_amount=(SELECT COALESCE(SUM(l.salary),0) FROM payroll_document_lines l WHERE l.document_id=?) WHERE id=? AND agency_id=? AND status=\'draft\'')->execute([$id,$id,$aid]);
         $p->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
-            ->execute([$aid,'payroll_documents',$id,$uid,'رفع کسر مجدد سهم‌های شهریه از پیش‌نویس حقوق',json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),count($changes)]);
+            ->execute([$aid,'payroll_documents',$id,$uid,'اصلاح کسورات صفر پیش‌نویس بر اساس تنظیمات شرکت',json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),count($changes)]);
         OperationsService::audit($uid,$aid,'correct_payroll_deductions','payroll_documents',$id);
         return $result+['updated'=>count($changes)];
     }

@@ -59,15 +59,15 @@ final class DriverDeductionPolicy
         catch(\PDOException $e){if((int)($e->errorInfo[1]??0)===1054)return false;throw $e;}
     }
 
-    /** Official taxi rates already identify the driver's independent share.
-     * Agency and agreed tuition bases retain their existing settlement policy.
+    /** The stored service entitlement is the contractual payroll base for every source.
+     * Official parent-side tariff components remain independent.
      * Recorded work with unknown provenance is handled separately by callers.
      */
     public static function deductibleBasis(float $amount,string $source):float
     {
         if(!in_array($source,['taxi','agency','agreed'],true))
             throw new AuthException(422,'منبع مبنای مالی نامعتبر است.','INVALID_FEE_SOURCE');
-        return $source==='taxi'?0.0:$amount;
+        return $amount;
     }
 
     public static function settlement(float $gross,float $deductible,array $rates):array
