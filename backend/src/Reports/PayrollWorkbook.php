@@ -194,7 +194,6 @@ final class PayrollWorkbook
         // preserve account identifiers; wrapped headings avoid wasted space.
         foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         foreach($notes as $cell=>$note)$writer->addCellNote($cell,$note);
-        $writer->addSheet(self::tariffBreakdownRows($payroll),'تفکیک مالی نرخ‌نامه')->rightToLeft()->freezePanes('C2')->autoFilter('A1:L'.(count($payroll['lines'])+1));
         foreach([28,35,24,24,20,20,20,20,20,24,24,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         return $writer;
     }
