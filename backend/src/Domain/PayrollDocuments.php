@@ -157,7 +157,7 @@ final class PayrollDocuments
             if($mode==='assignment_estimate' && ($body['confirmEstimate']??false)!==true)throw new AuthException(422,'پیش از ثبت سند برآوردی باید محدودیت تاریخچه تخصیص و کارکرد را تأیید کنید.','ESTIMATE_CONFIRMATION_REQUIRED');
             $payroll=OperationsService::payroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>$mode,'serviceDays'=>$body['serviceDays']??[]],true);$actual=[];foreach($payroll['items'] as $row)$actual[(int)$row['id']]=$row;
             $chosen=[];$total=0;$estimatedRows=0;
-            foreach($lines as $line){if(!is_array($line))throw new AuthException(422,'ردیف حقوق نامعتبر است.','VALIDATION_ERROR');$id=(int)($line['driverId']??0);$amount=$line['amount']??null;if(!isset($actual[$id])||isset($chosen[$id]))throw new AuthException(422,'راننده تکراری یا خارج از شرکت است.','CROSS_SCOPE_REFERENCE');$salary=self::salaryRials($amount);$chosen[$id]=['row'=>$actual[$id],'salary'=>$salary];if(!empty($actual[$id]['estimate_requires_confirmation']))$estimatedRows++;$total+=$salary;}
+            foreach($lines as $line){if(!is_array($line))throw new AuthException(422,'ردیف حقوق نامعتبر است.','VALIDATION_ERROR');$id=(int)($line['driverId']??0);$amount=$line['amount']??null;if(!isset($actual[$id])||isset($chosen[$id]))throw new AuthException(422,'راننده تکراری یا خارج از شرکت است.','CROSS_SCOPE_REFERENCE');if(!empty($actual[$id]['recorded_basis_review_required']))throw new AuthException(409,'مبنای کارکرد قدیمی راننده نامشخص است؛ ابتدا ناخالص یا سهم نهایی بودن مبلغ را تعیین کنید.','DRIVER_WORK_BASIS_REQUIRED');$salary=self::salaryRials($amount);$chosen[$id]=['row'=>$actual[$id],'salary'=>$salary];if(!empty($actual[$id]['estimate_requires_confirmation']))$estimatedRows++;$total+=$salary;}
             $no=($estimatedRows>0?'EST-':'PAY-').str_replace('-','',$from).'-'.bin2hex(random_bytes(3));$p->prepare('INSERT INTO payroll_documents(agency_id,document_no,date_from,date_to,total_amount,created_by) VALUES(:a,:n,:f,:t,:v,:u)')->execute(['a'=>$aid,'n'=>$no,'f'=>$from,'t'=>$to,'v'=>$total,'u'=>$uid]);$doc=(int)$p->lastInsertId();
             $q=$p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary,supervision_deduction,coordination_deduction,overhead_deduction,insurance_deduction,total_deductions) VALUES(:doc,:driver,:earned,:agreed,:paid,:salary,:supervision,:coordination,:overhead,:insurance,:total)');foreach($chosen as $driver=>$item){$r=$item['row'];$q->execute(['doc'=>$doc,'driver'=>$driver,'earned'=>$r['earned'],'agreed'=>$r['agreed'],'paid'=>$r['paid'],'salary'=>$item['salary'],'supervision'=>$r['supervision_deduction'],'coordination'=>$r['coordination_deduction'],'overhead'=>$r['overhead_deduction'],'insurance'=>$r['insurance_deduction'],'total'=>$r['total_deductions']]);}
             // Persist the exact monthly service/day inputs as a financial snapshot.
@@ -314,6 +314,19 @@ final class PayrollDocuments
                 if(($body['confirmEstimate']??false)!==true)
                     throw new AuthException(422,'تأیید حقوق برآوردی نیازمند تأیید بررسی دستی است.','ESTIMATE_APPROVAL_CONFIRMATION_REQUIRED');
                 self::verifyEstimatedDraft($p,$uid,$aid,$id,(string)$doc['date_from'],(string)$doc['date_to']);
+            }else{
+                $current=OperationsService::payroll($uid,$aid,['from'=>$doc['date_from'],'to'=>$doc['date_to'],'calculationMode'=>'recorded']);
+                $rows=array_column($current['items'],null,'id');
+                $q=$p->prepare('SELECT l.* FROM payroll_document_lines l JOIN payroll_documents d ON d.id=l.document_id AND d.agency_id=? WHERE l.document_id=?');
+                $q->execute([$aid,$id]);
+                foreach($q->fetchAll(PDO::FETCH_ASSOC) as $line){
+                    $row=$rows[(int)$line['driver_id']]??null;
+                    if(!$row||!empty($row['recorded_basis_review_required']))
+                      throw new AuthException(409,'کارکرد ثبت‌شده نیازمند تعیین مبنای مبلغ است.','DRIVER_WORK_BASIS_REQUIRED');
+                    foreach(['earned','paid','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions'] as $field)
+                      if($line[$field]===null||abs((float)$line[$field]-(float)$row[$field])>0.01)
+                        throw new AuthException(409,'محاسبات سند کارکرد تغییر کرده است؛ پیش‌نویس را بازبینی و مجدداً ایجاد کنید.','PAYROLL_ESTIMATE_STALE');
+                }
             }
             $p->prepare("UPDATE payroll_documents SET status='approved' WHERE id=:id AND agency_id=:a")
               ->execute(['id'=>$id,'a'=>$aid]);

@@ -428,6 +428,15 @@ final class OperationsService
           FROM drivers d WHERE d.agency_id=:a AND (d.is_active=1'.$extraDriverSql.') ORDER BY d.last_name,d.first_name');
         $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to]);$rows=$q->fetchAll();
         $knownDrivers=array_fill_keys(array_map('intval',array_column($rows,'id')),true);
+        $recordedBases=[];
+        $workBasisReady=DriverDeductionPolicy::workBasisSchemaReady($p);
+        if($workBasisReady){
+            $work=$p->prepare("SELECT driver_id,COALESCE(SUM(CASE WHEN amount_basis='driver_share' THEN 0 ELSE amount END),0) AS deductible,
+                SUM(CASE WHEN amount_basis NOT IN ('gross_before_deductions','driver_share') THEN 1 ELSE 0 END) AS unknown_count
+                FROM driver_work WHERE agency_id=? AND work_date BETWEEN ? AND ? AND status<>'cancelled' GROUP BY driver_id");
+            $work->execute([$aid,$from,$to]);
+            foreach($work->fetchAll(\PDO::FETCH_ASSOC) as $row)$recordedBases[(int)$row['driver_id']]=$row;
+        }
         // Use date-scoped signed vehicle-class rates in assignment estimates
         // only. Recorded driver_work and approved payroll remain immutable.
         $rateHistory=[];$ratePreviewMatched=[];
@@ -767,7 +776,11 @@ final class OperationsService
             $r['estimate_requires_confirmation']=$canEstimate;
             $r['missing_work_records']=(int)$r['recorded_work_count']===0;
             $r['estimated_monthly_gross']=(float)$r['assigned_monthly_base'];
-            $deductions=DriverDeductionPolicy::settlement($gross,$canEstimate?$proratedDeductible:$gross,$policyRates);
+            $recordedBasis=$recordedBases[(int)$r['id']]??null;
+            $r['recorded_unknown_basis_count']=$workBasisReady?(int)($recordedBasis['unknown_count']??0):(int)$r['recorded_work_count'];
+            $r['recorded_basis_review_required']=!$canEstimate&&$r['recorded_unknown_basis_count']>0;
+            $recordedDeductible=$workBasisReady?(float)($recordedBasis['deductible']??0):$gross;
+            $deductions=DriverDeductionPolicy::settlement($gross,$canEstimate?$proratedDeductible:$recordedDeductible,$policyRates);
             $r=array_merge($r,$deductions);
             $r['paid']=(float)$r['paid']+(float)$r['ledger_paid'];
             $r['gross_earned']=$gross;

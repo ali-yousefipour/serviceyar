@@ -248,6 +248,15 @@ try{
  $deductionSample=O::driverDeductions(43125000.0);
  check($deductionSample['supervision_deduction']===1293750.0&&$deductionSample['coordination_deduction']===431250.0&&$deductionSample['overhead_deduction']===3018750.0&&$deductionSample['insurance_deduction']===3363750.0&&$deductionSample['total_deductions']===8107500.0&&$deductionSample['net_earned']===35017500.0,'Default driver deductions are 3+1+7+7.8=18.8 percent');
  $pay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$paid=array_values(array_filter($pay['items'],fn($r)=>(int)$r['id']===(int)$driver['id']))[0];check((float)$paid['gross_earned']===1000.0&&(float)$paid['total_deductions']===188.0&&(float)$paid['insurance_deduction']===78.0&&(float)$paid['balance']===512.0,'Payroll deducts 18.8 percent including 7.8 insurance before real payments');
+ $p->exec('SAVEPOINT explicit_work_basis_fixture');
+ $netWork=D::save($uid,$a,'driver-work',['driverId'=>$driver['id'],'workDate'=>$date,'amount'=>2000,'amountBasis'=>'driver_share']);
+ $mixedPay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$mixedRow=array_column($mixedPay['items'],null,'id')[$driver['id']];
+ check((float)$mixedRow['gross_earned']===3000.0&&(float)$mixedRow['total_deductions']===188.0&&(float)$mixedRow['net_earned']===2812.0,'Recorded gross and final driver share never double deduct');
+ $p->prepare("UPDATE driver_work SET amount_basis='legacy_unknown' WHERE id=?")->execute([$netWork['id']]);
+ $unknown=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$unknownRow=array_column($unknown['items'],null,'id')[$driver['id']];
+ check($unknownRow['recorded_basis_review_required']===true,'Unknown legacy work is flagged');
+ rejected(fn()=>PayrollDocuments::create($uid,$a,['from'=>$date,'to'=>$date,'lines'=>[['driverId'=>$driver['id'],'amount'=>1]]]),'DRIVER_WORK_BASIS_REQUIRED');
+ $p->exec('ROLLBACK TO SAVEPOINT explicit_work_basis_fixture');$p->exec('RELEASE SAVEPOINT explicit_work_basis_fixture');
  $change=D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$replacement['id']]);O::changeDriver($uid,$a,(int)$change['id'],'approved');check((int)D::get($uid,$a,'services',(int)$service['id'])['driver_id']===(int)$replacement['id'],'Approved change updates service driver');rejected(fn()=>O::changeDriver($uid,$a,(int)$change['id'],'approved'),'ALREADY_REVIEWED');
  rejected(fn()=>D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$driver['id'],'status'=>'approved']),'WORKFLOW_REQUIRED');
  D::removeStudent($uid,$a,(int)$service['id'],(int)$s1['id']);check(D::get($uid,$a,'students',(int)$s1['id'])['service_status']==='waiting','Removal restores waiting status');

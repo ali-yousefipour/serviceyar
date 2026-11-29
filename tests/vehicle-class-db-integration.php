@@ -41,7 +41,7 @@ try{
 $pdo->exec("CREATE TABLE IF NOT EXISTS students(
  id BIGINT UNSIGNED PRIMARY KEY,agency_id BIGINT UNSIGNED NOT NULL,
  monthly_fee BIGINT NOT NULL,tariff_vehicle_class TINYINT NULL,
- driver_base_monthly BIGINT NULL,is_active TINYINT NOT NULL DEFAULT 1
+ driver_base_monthly BIGINT NULL,fee_source VARCHAR(12) NOT NULL DEFAULT 'taxi',is_active TINYINT NOT NULL DEFAULT 1
 ) ENGINE=InnoDB");
 $pdo->exec("INSERT INTO students(id,agency_id,monthly_fee,tariff_vehicle_class,driver_base_monthly)
  VALUES(101,1,1000000,1,800000)");
@@ -124,7 +124,7 @@ if(\ServiceYar\Domain\VehicleClassRateApplication::applyDue(1)!==1)
  throw new RuntimeException('Reinstated approved driver did not receive its due rate');
 if((int)$pdo->query("SELECT driver_base_monthly FROM students WHERE id=101")->fetchColumn()!==1600000)
  throw new RuntimeException('Approved driver remuneration not applied');
-$expectedNet=(int)\ServiceYar\Domain\OperationsService::driverDeductions(1600000,1)['net_earned'];
+$expectedNet=1600000; // official driver share is already final
 if((int)$pdo->query("SELECT monthly_fee FROM services WHERE id=102")->fetchColumn()!==$expectedNet)
  throw new RuntimeException('Stored service payable did not follow approved dated driver remuneration');
 $pdo->exec('UPDATE students SET driver_base_monthly=800000 WHERE id=101');

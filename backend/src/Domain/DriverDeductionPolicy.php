@@ -53,6 +53,12 @@ final class DriverDeductionPolicy
         catch (\Throwable) {return self::DEFAULTS;}
     }
 
+    public static function workBasisSchemaReady(\PDO $pdo):bool
+    {
+        try{$pdo->query('SELECT amount_basis FROM driver_work LIMIT 0');return true;}
+        catch(\PDOException $e){if((int)($e->errorInfo[1]??0)===1054)return false;throw $e;}
+    }
+
     /** Official taxi rates already identify the driver's independent share.
      * Agency and agreed tuition bases retain their existing settlement policy.
      * Recorded work with unknown provenance is handled separately by callers.
