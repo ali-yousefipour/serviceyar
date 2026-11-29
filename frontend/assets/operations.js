@@ -4693,7 +4693,7 @@ async function renderPayroll(data,token){
   const q=e.target.value.trim().toLocaleLowerCase('fa');let visible=0;
   result.querySelectorAll('[data-payroll-driver]').forEach(row=>{
    const show=row.dataset.driverName.toLocaleLowerCase('fa').includes(q);row.hidden=!show;
-   if(!show){const detail=result.querySelector('[data-detail-for="'+row.dataset.payrollDriver+'"]');if(detail)detail.hidden=true;const checkbox=row.querySelector('input[name="payrollSelected"]');if(checkbox)checkbox.checked=false;}
+   if(!show){const detail=result.querySelector('[data-detail-for="'+row.dataset.payrollDriver+'"]');if(detail)detail.hidden=true;row.querySelector('[data-details-driver]')?.setAttribute('aria-expanded','false');const checkbox=row.querySelector('input[name="payrollSelected"]');if(checkbox)checkbox.checked=false;}
    if(show)visible++;
   });$('payrollNoDrivers').hidden=visible!==0;total();
  };
@@ -4827,7 +4827,7 @@ async function payrollDocument(id){
   const listed=document.querySelector('[data-document-view="'+Number(id)+'"]')?.closest('tr');
   const totalCell=listed?.querySelector('[data-label="مبلغ سند (ریال)"]');if(totalCell)totalCell.textContent=number(doc.total_amount);
   const editable=doc.status==='draft'&&can('payroll','manage');
-  const tariffDisclosure=id=>{
+  const documentTariff=id=>{
    const d=doc.report_details?.[id],keys=['parent','driver','supervision','coordination','overhead','insurance','certificate','difference'];
    const labels=['شهریه رسمی','سهم راننده تاکسی','نظارت نرخ‌نامه','هماهنگی نرخ‌نامه','بالاسری نرخ‌نامه','بیمه نرخ‌نامه','گواهی صلاحیت','اختلاف نرخ و گردکردن'];
    const totals=Object.fromEntries(keys.map(k=>[k,0]));
@@ -4842,21 +4842,19 @@ async function payrollDocument(id){
      for(const k of keys)totals[k]+=Number(e[k]);
     }
    }
-   if(!known)return '<div class="sy-payroll-services"><strong>تفکیک مالی نرخ‌نامه</strong><p>مستندات کامل سهم‌های نرخ‌نامه در دسترس نیست؛ مبالغ نامشخص هستند، نه صفر.</p></div>';
-   if(!taxi)return '<div class="sy-payroll-services">این ردیف فاقد سهم تعرفه تاکسیرانی است.</div>';
-   return '<div class="sy-payroll-services"><strong>تفکیک مالی نرخ‌نامه (بدون کسر مجدد از حقوق)</strong><p>'+(d.source==='draft_reconciled_reference'?'مرجع فعلی منطبق با مبنای پیش‌نویس':'مستند ثبت‌شده همراه سند')+'</p>'+keys.map((k,i)=>'<p>'+labels[i]+': <b>'+number(totals[k])+' ریال</b></p>').join('')+'</div>';
+   return {status:known?(taxi?'verified':'not_applicable'):'incomplete',amounts:known&&taxi?totals:null};
   };
   const lineHtml=doc.lines.map(r=>{
-   const id=Number(r.driver_id),name=esc(person(r));
-   return '<tr data-doc-driver="'+id+'" data-driver-name="'+name+'"><td data-label="راننده"><strong>'+name+'</strong></td><td data-label="ناخالص">'+number(r.earned)+'</td><td data-label="کسورات">'+number(r.total_deductions)+'</td><td data-label="خالص محاسباتی">'+number(r.expected_net_salary)+'</td><td data-label="حقوق سند"><input data-doc-salary="'+id+'" type="number" min="0" step="0.01" value="'+esc(r.salary)+'" '+(editable?'':'readonly')+' aria-label="حقوق '+name+'"></td><td data-label="عملیات"><button type="button" data-driver-payslip="'+id+'" class="primary">فیش انفرادی / PDF</button><button type="button" data-expand-payroll="'+id+'" aria-expanded="false">جزئیات حقوق</button></td></tr>'+
+   const id=Number(r.driver_id),name=esc(person(r)),tariff=documentTariff(id),d=payrollDisplayAmounts({...r,tariff_disclosure:tariff});
+   return '<tr data-doc-driver="'+id+'" data-driver-name="'+name+'"><td data-label="راننده"><strong>'+name+'</strong></td><td data-label="ناخالص">'+number(d.gross)+'</td><td data-label="کسورات">'+number(d.total)+'</td><td data-label="خالص محاسباتی">'+number(r.expected_net_salary)+'</td><td data-label="حقوق سند"><input data-doc-salary="'+id+'" type="number" min="0" step="0.01" value="'+esc(r.salary)+'" '+(editable?'':'readonly')+' aria-label="حقوق '+name+'"></td><td data-label="عملیات"><button type="button" data-driver-payslip="'+id+'" class="primary">فیش انفرادی / PDF</button><button type="button" data-expand-payroll="'+id+'" aria-expanded="false">جزئیات حقوق</button></td></tr>'+
    '<tr class="sy-payroll-detail-row" data-doc-details="'+id+'" hidden><td colspan="6"><div class="sy-payroll-detail-grid">'+
-   [['نظارت',r.supervision_deduction],['هماهنگی',r.coordination_deduction],['بالاسری',r.overhead_deduction],['بیمه',r.insurance_deduction],['پرداخت ثبت‌شده',r.paid],['ماهیانه توافق‌شده',r.agreed]].map(item=>'<span>'+item[0]+': <b>'+number(item[1])+'</b></span>').join('')+
-   tariffDisclosure(id)+'<div class="sy-payroll-services">'+(doc.service_details?.[id]||[]).map(s=>'<p>'+esc(s.title)+' · '+number(s.days)+' روز · مبلغ '+number(s.earnedGross)+' ریال</p>').join('')+'</div><span>بانک: <b>'+esc(r.bank_name||'—')+'</b></span><span>حساب: <b>'+esc(r.bank_account||'—')+'</b></span></div></td></tr>';
+   [['نظارت',d.supervision],['هماهنگی',d.coordination],['بالاسری',d.overhead],['بیمه',d.insurance],...(d.a?[['گواهی صلاحیت',d.a.certificate],['اختلاف نرخ و گردکردن',d.a.difference],['جمع کسورات',d.total]]:[]),['پرداخت ثبت‌شده',r.paid],['ماهیانه توافق‌شده',r.agreed]].map(item=>'<span>'+item[0]+': <b>'+number(item[1])+'</b></span>').join('')+
+   (tariff.status==='incomplete'?'<span class="sy-payroll-evidence-note">مستندات نرخ‌نامه ناقص است؛ فقط کسورات ثبت‌شده نمایش داده می‌شود.</span>':'')+'<div class="sy-payroll-services">'+(doc.service_details?.[id]||[]).map(s=>'<p>'+esc(s.title)+' · '+number(s.days)+' روز · مبلغ '+number(s.earnedGross)+' ریال</p>').join('')+'</div><span>بانک: <b>'+esc(r.bank_name||'—')+'</b></span><span>حساب: <b>'+esc(r.bank_account||'—')+'</b></span></div></td></tr>';
   }).join('');
   dialog('سند حقوق '+doc.document_no,'<section class="sy-payroll-doc-detail"><header class="sy-payroll-doc-intro"><div><span class="sy-operation-kicker">سند حقوق رانندگان</span><h3>'+esc(doc.document_no)+'</h3><p>دوره: '+dateText(doc.date_from)+' تا '+dateText(doc.date_to)+' · '+number(doc.lines.length)+' راننده</p></div><span class="sy-payroll-status '+(doc.status==='approved'?'is-approved':'is-draft')+'">'+(doc.status==='approved'?'تأییدشده':'پیش‌نویس')+'</span></header>'+
   (doc.has_estimated_lines?'<p class="sy-payroll-legacy-warning">این سند برآوردی است و برای تأیید نهایی نیازمند بررسی دستی تاریخچه تخصیص و روزهای خدمت است.</p>':'')+
   (editable&&doc.has_estimated_lines?'<div class="member-actions"><button type="button" id="reviewDuplicateDeductions">بررسی و اصلاح کسورات</button><span id="deductionCorrectionStatus" role="status"></span></div>':'')+
-  '<p class="sy-payroll-doc-guide">برای چاپ فیش هر راننده، گزینه «فیش انفرادی / PDF» را انتخاب کنید. در جزئیات حقوق، کسورات واقعی شرکت و سهم‌های نرخ‌نامه به‌صورت مستقل نمایش داده می‌شوند.</p>'+
+  '<p class="sy-payroll-doc-guide">برای چاپ فیش هر راننده، گزینه «فیش انفرادی / PDF» را انتخاب کنید. در صورت وجود مستندات، سهم‌های نرخ‌نامه در مبالغ ناخالص و کسورات نمایش داده می‌شوند و دوباره از حقوق کسر نمی‌شوند.</p>'+
   (doc.lines.some(r=>r.salary_differs_from_calculated_net)?'<p class="sy-payroll-legacy-warning">مبلغ برخی ردیف‌ها با خالص محاسباتی تفاوت دارد؛ قبل از تأیید بررسی کنید.</p>':'')+
   '<label class="sy-payroll-doc-search">جست‌وجوی راننده<input id="payrollDocumentDriverSearch" type="search" placeholder="نام راننده" autocomplete="off"></label>'+
   '<form id="payrollDocumentForm"><div class="table-wrap sy-payroll-detail-table-wrap" role="region" aria-label="فیش‌های رانندگان سند" tabindex="0"><table class="sy-payroll-detail-table"><thead><tr><th scope="col">راننده</th><th scope="col">ناخالص</th><th scope="col">کسورات</th><th scope="col">خالص</th><th scope="col">حقوق سند</th><th scope="col">عملیات</th></tr></thead><tbody>'+lineHtml+'</tbody></table></div>'+
@@ -4865,7 +4863,7 @@ async function payrollDocument(id){
    const q=e.target.value.trim().toLocaleLowerCase('fa');let visible=0;
    $('payrollDocumentForm').querySelectorAll('[data-doc-driver]').forEach(tr=>{
     const show=tr.dataset.driverName.toLocaleLowerCase('fa').includes(q);tr.hidden=!show;
-    if(!show){const extra=$('payrollDocumentForm').querySelector('[data-doc-details="'+tr.dataset.docDriver+'"]');if(extra)extra.hidden=true;}if(show)visible++;
+    if(!show){const extra=$('payrollDocumentForm').querySelector('[data-doc-details="'+tr.dataset.docDriver+'"]');if(extra)extra.hidden=true;tr.querySelector('[data-expand-payroll]')?.setAttribute('aria-expanded','false');}if(show)visible++;
    });
    $('payrollDocumentDriversEmpty').hidden=visible!==0;
   };
