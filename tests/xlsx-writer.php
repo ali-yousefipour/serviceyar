@@ -52,6 +52,19 @@ foreach(['draft','approved'] as $status){
             if(!str_contains($shared,$expected))throw new RuntimeException('Missing report metadata: '.$expected);
         $comments=$zip->getFromName('xl/comments1.xml');$vml=$zip->getFromName('xl/drawings/vmlDrawing1.vml');
         foreach(['R5','S5','T5','U5','سرویس الف','دانش آموز الف'] as $expected)if(!str_contains($comments,$expected))throw new RuntimeException('Missing note '.$expected);
+        // Excel requires zero-based authorId values that index the authors list.
+        $commentDoc=new DOMDocument();if(!$commentDoc->loadXML($comments,LIBXML_NONET))throw new RuntimeException('Bad comments XML');
+        $cx=new DOMXPath($commentDoc);$cx->registerNamespace('s',$commentDoc->documentElement->namespaceURI);
+        $authorCount=$cx->query('/s:comments/s:authors/s:author')->length;
+        if($authorCount!==1)throw new RuntimeException('Repeated note author must be deduplicated');
+        foreach($cx->query('//s:comment') as $note){
+            $authorId=$note->getAttribute('authorId');
+            if(!ctype_digit($authorId)||(int)$authorId>=$authorCount)throw new RuntimeException('Invalid note authorId: '.$authorId);
+        }
+        $workbook=new DOMDocument();if(!$workbook->loadXML($zip->getFromName('xl/workbook.xml'),LIBXML_NONET))throw new RuntimeException('Bad workbook XML');
+        $wx=new DOMXPath($workbook);$wx->registerNamespace('s',$workbook->documentElement->namespaceURI);
+        if($wx->query('/s:workbook/s:bookViews/s:workbookView')->length!==1)throw new RuntimeException('Missing workbook view');
+        if($xpath->evaluate('string(//s:selection/@pane)')!==$xpath->evaluate('string(//s:pane/@activePane)'))throw new RuntimeException('Frozen pane selection mismatch');
         if(!str_contains($vml,'width:')||!str_contains($vml,'height:'))throw new RuntimeException('Missing adaptive note dimensions');
         if($xpath->query('//s:f')->length!==0)throw new RuntimeException('Unexpected formula in read-only report');
         foreach(['FF005B35','FFFFBD00','FFEDF5EE','FF003B25','#,##0'] as $expected)
