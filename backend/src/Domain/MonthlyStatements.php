@@ -385,6 +385,42 @@ final class MonthlyStatements
                 $item[$field]['reconciliationDifferenceRials']=$item[$field]['remainingRials']-(int)$item['net'];
             }
         }unset($item);
+        // Rebuild the official rollups after applying the central engine's
+        // documented service-day coverage. The official and contractual
+        // amounts are separate; a driver discount must not change official fees.
+        $referenceTotals=array_fill_keys($referenceKeys,0.0);$referenceDrivers=[];$schools=[];
+        $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
+        foreach($items as &$item){
+            $ref=$item['reference'];$weightedDays=0.0;
+            foreach($item['contractual_members'] as $member)
+                $weightedDays+=(int)$member['activeDays']*(int)$member['serviceDays']/$periodDays;
+            $days=max(0.0,min(30.0,$weightedDays));
+            $ratio=$days/30.0;
+            $ref['service_days']=$days;
+            foreach(['driver_fee','oversight_3pct','municipality_2_75pct','municipality_vat_10pct',
+                'road_police_0_25pct','education_1pct','company_7pct','statement_excluding_certificate_insurance'] as $field)
+                $ref[$field]=(float)$ref[$field]*$ratio;
+            // The reference workbook charges qualification only on a positive
+            // service row; insurance is on the official subtotal, not payroll.
+            $ref['certificate_fee']=$ref['driver_fee']>0?(float)$ref['certificate_fee']:0.0;
+            if(abs($ratio-1.0)>0.0000001){
+                $subtotal=$ref['statement_excluding_certificate_insurance']+$ref['certificate_fee'];
+                $ref['insurance_fee']=$subtotal*0.078;
+                $ref['parent_total']=$subtotal+$ref['insurance_fee'];
+            }
+            $item['reference']=$ref;
+            $id=(int)$item['driver_id'];
+            if(!isset($referenceDrivers[$id]))$referenceDrivers[$id]=[
+                'driver_id'=>$id,'driver_name'=>$item['driver_name']?:'راننده نامشخص',
+                'driver_iban'=>$item['driver_iban'],'student_count'=>0
+            ]+array_fill_keys($referenceKeys,0.0);
+            $referenceDrivers[$id]['student_count']++;
+            foreach($referenceKeys as $field){
+                $referenceTotals[$field]+=(float)$ref[$field];
+                $referenceDrivers[$id][$field]+=(float)$ref[$field];
+            }
+            $schools[(string)$item['school_name']]=true;
+        }unset($item);
         foreach(['gross','deductions','net','supervision','coordination','overhead','insurance'] as $key)
             $totals[$key]=array_sum(array_column($central,$key));
         $drivers=$central;
