@@ -28,6 +28,7 @@ final class TaxiFixtureStatement extends PDOStatement {
     }
     public function fetchColumn(int $column=0): mixed {
         if(str_contains($this->query,'FROM schools'))return $this->fixture->region;
+        if(str_contains($this->query,'FROM agency_settings'))return false;
         throw new RuntimeException('Unexpected query in school test: '.$this->query);
     }
 }
@@ -36,7 +37,7 @@ final class TaxiFixturePdo extends PDO {
     public array $overrides=[];
     public function __construct() {}
     public function prepare(string $query,array $options=[]): PDOStatement|false {
-        if(!str_contains($query,'FROM taxi_organization_tariffs')&&!str_contains($query,'FROM schools'))
+        if(!str_contains($query,'FROM taxi_organization_tariffs')&&!str_contains($query,'FROM schools')&&!str_contains($query,'FROM agency_settings'))
             throw new RuntimeException('Unexpected SQL in read-only integration test: '.$query);
         return new TaxiFixtureStatement($query,$this);
     }
@@ -77,6 +78,19 @@ equals(125000,$q['parentFareComponents']['coordinationParentShare'],'parent 1 pe
 $deductions=DriverDeductionPolicy::calculate((float)$q['driverBaseMonthly'],DriverDeductionPolicy::DEFAULTS);
 equals('agency_driver_payroll_policy',$deductions['deduction_origin'],'contractual payroll policy kept separate');
 equals(true,$deductions['independent_of_parent_fare_shares'],'parent shares not automatic driver withholding');
+$settlement=DriverDeductionPolicy::settlement((float)$q['driverBaseMonthly'],0,DriverDeductionPolicy::DEFAULTS);
+equals(12500000,(int)$settlement['net_earned'],'Official independent driver share is payable without repeated parent deduction');
+$allocation=$q['parentShareAllocation'];
+equals(375000,$allocation['supervisionRials'],'Official supervision uses driver basis');
+equals(125000,$allocation['coordinationRials'],'Official coordination uses driver basis');
+equals(875000,$allocation['overheadRials'],'Official overhead uses driver basis');
+equals($q['parentFareComponents']['insuranceParentShare'],$allocation['insuranceRials'],'Insurance uses official pre-insurance subtotal');
+equals($q['monthlyFee'],$q['driverBaseMonthly']+$allocation['totalSharesRials']+$allocation['certificateRials']+$allocation['roundingRials']+$allocation['reconciliationDifferenceRials'],'Official parent components reconcile including explicit difference');
+$comparison=$q['parentCommonBasisComparison'];
+equals('company_common_basis_comparison_only',$comparison['basis'],'Company percentages are not the official tariff formula');
+equals((int)round($q['monthlyFee']*0.03),$comparison['supervisionRials'],'Common-basis comparison is separate');
+check($comparison['totalSharesRials']!==$allocation['totalSharesRials'],'Official shares are not assumed to equal 18.8 percent of tuition');
+equals(false,$allocation['posted'],'A tariff preview must not create financial entries');
 
 // Beyond 20km: the incremental parent rate must include traffic on incremental driver pay.
 $at20=Taxi::quote($pdo,6,'1',20);$at21=Taxi::quote($pdo,6,'1',21);
@@ -115,6 +129,9 @@ $student['tariff_distance_km']=3;
 $specialPricing=ServicePricing::quote($pdo,1,$student,'taxi',['specialService'=>'exceptional_school','tripartiteAgreementReference'=>'SIGNED-TEST-001']);
 equals($special['parentPayableMonthly'],$specialPricing['monthlyFee'],'special student quote invoices only parent share');
 equals($special['parentMonthly'],$specialPricing['fullParentSideFare'],'full service cost retained separately');
+equals(0,$specialPricing['parentShareAllocation']['supervisionRials'],'Special service allocation remains exempt');
+equals($special['parentMonthly'],$specialPricing['parentShareAllocation']['tuitionRials'],'Official shares use full cost, not one-third parent payment');
+equals($special['parentPayableMonthly'],$specialPricing['parentShareAllocation']['parentPayableRials'],'Parent payable separately disclosed');
 
 $coordination=TaxiFareComponents::previewCoordinationAllocation(
     125001,['municipality'=>30,'agency'=>30,'other_approved_party'=>40],'CITY-COUNCIL-TEST-001');

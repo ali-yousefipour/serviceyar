@@ -91,7 +91,7 @@ final class TaxiTariffApplication
                 }
             }
             if(!$entry['errors']&&$list){
-                $entry['newServiceFee']=(int)ServiceFinancialBasis::netOfGross($grossDriver,$aid)['net_earned'];
+                $entry['newServiceFee']=$grossDriver;
                 if((int)$entry['oldServiceFee']!==$entry['newServiceFee']){$changes++;$entry['changeCount']++;}
             }
             $rows[]=$entry;

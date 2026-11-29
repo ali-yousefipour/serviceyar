@@ -38,6 +38,18 @@ $half=Deductions::calculate((float)Finance::prorate($quote['driverGross'],15),De
 same(40600000,(int)$half['net_earned'],'Half-month deduction applied once');
 $custom=Deductions::calculate((float)$quote['driverGross'],['supervision'=>2.0,'coordination'=>0.0,'overhead'=>5.0,'insurance'=>3.0]);
 same(90000000,(int)$custom['net_earned'],'Agency-specific rates override defaults');
+same(0.0,Deductions::deductibleBasis(10000000,'taxi'),'Independent official driver share is exempt');
+same(10000000.0,Deductions::deductibleBasis(10000000,'agency'),'Company fee basis retains existing settlement');
+same(10000000.0,Deductions::deductibleBasis(10000000,'agreed'),'Agreed gross retains existing settlement');
+$taxi=Deductions::settlement(10000000,0,Deductions::DEFAULTS);
+same(10000000,(int)$taxi['net_earned'],'Taxi net equals official driver share');
+same(0,(int)$taxi['total_deductions'],'No duplicate deductions');
+$mixed=Deductions::settlement(30000000,20000000,Deductions::DEFAULTS);
+same(26240000,(int)$mixed['net_earned'],'Mixed sources only deduct non-taxi gross');
+same(3760000,(int)$mixed['total_deductions'],'Mixed deductions reconcile');
+$parent=Deductions::parentAllocation(10000000,Deductions::DEFAULTS);
+same(1880000,$parent['totalSharesRials'],'Parent allocation is 18.8% of billed tuition');
+same(8120000,$parent['remainingRials'],'Parent allocation reconciles exactly');
 $edge=Deductions::calculate(2,['supervision'=>25.0,'coordination'=>25.0,'overhead'=>25.0,'insurance'=>25.0]);
 same(2,(int)$edge['total_deductions'],'Rounded deductions must not exceed gross');
 same(0,(int)$edge['net_earned'],'Net and deduction ledger reconcile');

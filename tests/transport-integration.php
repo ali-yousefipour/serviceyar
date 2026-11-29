@@ -248,6 +248,15 @@ try{
  $deductionSample=O::driverDeductions(43125000.0);
  check($deductionSample['supervision_deduction']===1293750.0&&$deductionSample['coordination_deduction']===431250.0&&$deductionSample['overhead_deduction']===3018750.0&&$deductionSample['insurance_deduction']===3363750.0&&$deductionSample['total_deductions']===8107500.0&&$deductionSample['net_earned']===35017500.0,'Default driver deductions are 3+1+7+7.8=18.8 percent');
  $pay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$paid=array_values(array_filter($pay['items'],fn($r)=>(int)$r['id']===(int)$driver['id']))[0];check((float)$paid['gross_earned']===1000.0&&(float)$paid['total_deductions']===188.0&&(float)$paid['insurance_deduction']===78.0&&(float)$paid['balance']===512.0,'Payroll deducts 18.8 percent including 7.8 insurance before real payments');
+ $p->exec('SAVEPOINT explicit_work_basis_fixture');
+ $netWork=D::save($uid,$a,'driver-work',['driverId'=>$driver['id'],'workDate'=>$date,'amount'=>2000,'amountBasis'=>'driver_share']);
+ $mixedPay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$mixedRow=array_column($mixedPay['items'],null,'id')[$driver['id']];
+ check((float)$mixedRow['gross_earned']===3000.0&&(float)$mixedRow['total_deductions']===188.0&&(float)$mixedRow['net_earned']===2812.0,'Recorded gross and final driver share never double deduct');
+ $p->prepare("UPDATE driver_work SET amount_basis='legacy_unknown' WHERE id=?")->execute([$netWork['id']]);
+ $unknown=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$unknownRow=array_column($unknown['items'],null,'id')[$driver['id']];
+ check($unknownRow['recorded_basis_review_required']===true,'Unknown legacy work is flagged');
+ rejected(fn()=>PayrollDocuments::create($uid,$a,['from'=>$date,'to'=>$date,'lines'=>[['driverId'=>$driver['id'],'amount'=>1]]]),'DRIVER_WORK_BASIS_REQUIRED');
+ $p->exec('ROLLBACK TO SAVEPOINT explicit_work_basis_fixture');$p->exec('RELEASE SAVEPOINT explicit_work_basis_fixture');
  $change=D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$replacement['id']]);O::changeDriver($uid,$a,(int)$change['id'],'approved');check((int)D::get($uid,$a,'services',(int)$service['id'])['driver_id']===(int)$replacement['id'],'Approved change updates service driver');rejected(fn()=>O::changeDriver($uid,$a,(int)$change['id'],'approved'),'ALREADY_REVIEWED');
  rejected(fn()=>D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$driver['id'],'status'=>'approved']),'WORKFLOW_REQUIRED');
  D::removeStudent($uid,$a,(int)$service['id'],(int)$s1['id']);check(D::get($uid,$a,'students',(int)$s1['id'])['service_status']==='waiting','Removal restores waiting status');
@@ -778,7 +787,7 @@ try{
  if($ownsArtaFixture)$p->rollBack();
  else{$p->exec('ROLLBACK TO SAVEPOINT arta_full_name_fixture');$p->exec('RELEASE SAVEPOINT arta_full_name_fixture');}
  $driverGross=(float)\ServiceYar\Domain\ServiceFinancialBasis::grossOfService($p,$a,(int)$newService['id']);
- check((float)$newService['monthly_fee']===\ServiceYar\Domain\OperationsService::driverDeductions($driverGross,$a)['net_earned'],'Wizard saves net driver remuneration from independent driver rates, not parent tuition');
+ check((float)$newService['monthly_fee']===\ServiceYar\Domain\ServiceFinancialBasis::payableOfService($p,$a,(int)$newService['id'])['net_earned'],'Wizard saves net driver remuneration from independent driver rates, not parent tuition');
  $matches=D::list($uid,$a,'services',['schoolId'=>$secondSchool['id'],'driverId'=>$ad['id'],'status'=>'active','search'=>'مدرسه دوم همین شرکت']);
  check(array_map('intval',array_column($matches['items'],'id'))===[(int)$newService['id']],'Service filters combine driver, status and a secondary school name');
  check(D::list($uid,$a,'services',['search'=>'تخصیص آزمون','shift'=>'no-such-shift'])['pagination']['total']===0,'Shift constrains service search by driver name');
@@ -1135,10 +1144,10 @@ try{
   'is_active'=>1]);
  $contractPrimary=insertFixture('students',['uuid'=>Uuid::v4(),'agency_id'=>$a,
   'school_id'=>$school['id'],'first_name'=>'اول','last_name'=>'ابتدایی',
-  'grade'=>'ابتدایی','monthly_fee'=>18000000,'driver_base_monthly'=>10000000]);
+  'grade'=>'ابتدایی','fee_source'=>'agency','monthly_fee'=>18000000,'driver_base_monthly'=>10000000]);
  $contractSecondary=insertFixture('students',['uuid'=>Uuid::v4(),'agency_id'=>$a,
   'school_id'=>$school['id'],'first_name'=>'دوم','last_name'=>'دبیرستان',
-  'grade'=>'متوسطه','monthly_fee'=>30000000,'driver_base_monthly'=>20000000]);
+  'grade'=>'متوسطه','fee_source'=>'taxi','monthly_fee'=>30000000,'driver_base_monthly'=>20000000]);
  $firstService=insertFixture('services',['uuid'=>Uuid::v4(),'agency_id'=>$a,
   'driver_id'=>$contractDriver,'school_id'=>$school['id'],'title'=>'سرویس دبستان',
   'status'=>'active','monthly_fee'=>111111]);
@@ -1149,7 +1158,7 @@ try{
   ->execute([$firstService,$contractPrimary,$secondService,$contractSecondary]);
  $policy=\ServiceYar\Domain\DriverDeductionPolicy::rates($a);
  $primaryNet=\ServiceYar\Domain\DriverDeductionPolicy::calculate(10000000,$policy)['net_earned'];
- $secondaryNet=\ServiceYar\Domain\DriverDeductionPolicy::calculate(20000000,$policy)['net_earned'];
+ $secondaryNet=20000000; // official taxi entitlement is exempt
  $expectedAnnual=(int)round($primaryNet*8.5)+(int)round($secondaryNet*9);
  $driverPreview=$docApi::draftData($uid,$a,'driver',(int)$contractDriver);
  check($driverPreview['suggestedTotal']===$expectedAnnual,
@@ -1183,7 +1192,7 @@ try{
     \ServiceYar\Domain\DriverDeductionPolicy::validate($customRates)]);
  $newAnnual=$docApi::draftData($uid,$a,'driver',(int)$contractDriver)['driverAnnual'];
  $customExpected=(int)round(\ServiceYar\Domain\DriverDeductionPolicy::calculate(10000000,$customRates)['net_earned']*8.5)
-  +(int)round(\ServiceYar\Domain\DriverDeductionPolicy::calculate(20000000,$customRates)['net_earned']*9);
+  +20000000*9;
  check($newAnnual['netAnnual']===$customExpected,
   'Driver contract uses current company-specific deduction percentages');
  check($docApi::printable($uid,$a,(int)$driverDoc['id'])['html']===$driverPrint,

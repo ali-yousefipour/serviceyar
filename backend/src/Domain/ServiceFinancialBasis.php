@@ -48,6 +48,19 @@ final class ServiceFinancialBasis
         return (int)round((float)($totals['driver_gross']??0));
     }
 
+    public static function payableOfService(PDO $pdo,int $agencyId,int $serviceId):array
+    {
+        $gross=self::grossOfService($pdo,$agencyId,$serviceId);
+        $q=$pdo->prepare("SELECT st.fee_source,SUM(st.driver_base_monthly) AS amount
+            FROM service_students ss JOIN students st ON st.id=ss.student_id
+            JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=st.agency_id
+            WHERE ss.service_id=? AND sv.agency_id=? AND st.is_active=1 GROUP BY st.fee_source");
+        $q->execute([$serviceId,$agencyId]);$deductible=0;
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)
+            $deductible+=DriverDeductionPolicy::deductibleBasis((float)$row['amount'],(string)$row['fee_source']);
+        return DriverDeductionPolicy::settlement($gross,$deductible,DriverDeductionPolicy::rates($agencyId));
+    }
+
     public static function netOfGross(int $gross,int $agencyId): array
     {
         return OperationsService::driverDeductions((float)$gross,$agencyId);

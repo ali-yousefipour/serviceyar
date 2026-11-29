@@ -60,7 +60,11 @@ final class ServicePricing {
             if(!is_numeric($amount)||!is_finite((float)$amount)||(float)$amount<0||(float)$amount>999999999999)
                 throw new AuthException(422,'برای مبلغ توافقی، هزینه ماهانه معتبر را وارد کنید.','AGREED_FEE_REQUIRED');
             $fee=(int)round((float)$amount);
-            return ['monthlyFee'=>$fee,'driverBaseMonthly'=>$fee,'feeSource'=>$source,'currency'=>'IRR'];
+            $allocation=DriverDeductionPolicy::parentAllocation($fee,DriverDeductionPolicy::rates($aid,$pdo));
+            $allocation['driverNetRials']=$allocation['remainingRials'];
+            $allocation['reconciliationDifferenceRials']=0;
+            $allocation['requiresReview']=false;
+            return ['monthlyFee'=>$fee,'driverBaseMonthly'=>$fee,'feeSource'=>$source,'currency'=>'IRR','parentShareAllocation'=>$allocation];
         }
         if($school<1||$class===null||$class===''||$distance===null||$distance==='')
             throw new AuthException(422,'برای محاسبه تعرفه، مدرسه، کلاس خودرو و مسافت الزامی هستند.','TARIFF_INPUT_REQUIRED');
@@ -71,13 +75,28 @@ final class ServicePricing {
                 'requiresConfirmedSpecialAgreement'=>($options['specialService']??'normal')==='exceptional_school',
                 // Parent-side fare components are informational, not driver deductions.
                 'parentFareComponents'=>$quote['parentComponents']??null,
+                'parentShareAllocation'=>TaxiFareComponents::allocation($quote['parentComponents'],(int)($quote['parentPayableMonthly']??$quote['parentMonthly'])),
+                'parentCommonBasisComparison'=>self::parentAllocation($pdo,$aid,(int)($quote['parentPayableMonthly']??$quote['parentMonthly']),(int)$quote['driverMonthly']),
                 'feeSource'=>$source,'distanceAppliedKm'=>$quote['distanceKm'],'currency'=>'IRR'];
         }
         $fee=AgencySchoolTariffs::quote($pdo,$aid,$school,$year,$distance,$class);
         if($fee===null)throw new AuthException(422,'برای کلاس خودرو، ناحیه و مسافت انتخاب‌شده، تعرفه شرکت ثبت نشده است.','AGENCY_RATE_NOT_FOUND');
         // Until an agency driver-only schedule exists, its agreed student amount
         // is the payout calculation base; do not pretend it came from the taxi schedule.
-        return ['monthlyFee'=>$fee,'driverBaseMonthly'=>$fee,'feeSource'=>$source,'currency'=>'IRR'];
+        $allocation=DriverDeductionPolicy::parentAllocation($fee,DriverDeductionPolicy::rates($aid,$pdo));
+            $allocation['driverNetRials']=$allocation['remainingRials'];
+            $allocation['reconciliationDifferenceRials']=0;
+            $allocation['requiresReview']=false;
+            return ['monthlyFee'=>$fee,'driverBaseMonthly'=>$fee,'feeSource'=>$source,'currency'=>'IRR','parentShareAllocation'=>$allocation];
+    }
+    private static function parentAllocation(PDO $pdo,int $aid,int $tuition,int $driverShare):array
+    {
+        $allocation=DriverDeductionPolicy::parentAllocation($tuition,DriverDeductionPolicy::rates($aid,$pdo));
+        $allocation['basis']='company_common_basis_comparison_only';
+        $allocation['officialDriverShareRials']=$driverShare;
+        $allocation['reconciliationDifferenceRials']=$allocation['remainingRials']-$driverShare;
+        $allocation['requiresReview']=$allocation['reconciliationDifferenceRials']!==0;
+        return $allocation;
     }
     /** Apply an explicitly selected, approved vehicle family/class from a
      * service editor to the driver's actual registered vehicle. This is part
@@ -157,7 +176,7 @@ final class ServicePricing {
             $updated++;
         }
         $gross=ServiceFinancialBasis::grossOfService($pdo,$agencyId,$serviceId);
-        $net=ServiceFinancialBasis::netOfGross($gross,$agencyId)['net_earned'];
+        $net=ServiceFinancialBasis::payableOfService($pdo,$agencyId,$serviceId)['net_earned'];
         if($reprice)$pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
             ->execute([$net,$serviceId,$agencyId]);
         return ['updatedStudents'=>$updated,'vehicleClass'=>(int)$class];

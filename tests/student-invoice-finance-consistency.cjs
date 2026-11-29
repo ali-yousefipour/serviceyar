@@ -16,11 +16,11 @@ assert.match(domain,/\$effective=\(float\)\$item\['amount'\]\+\$delta-\$discount
 assert.match(domain,/\$discountSql=StudentInvoiceAdjustments::discountSql\('invoices',\$pdo\)/);
 assert.match(domain,/\$row\['effective_amount'\]=\(int\)\$row\['amount'\]\+\$delta-\$studentDiscount/);
 assert.match(service,/ServiceFinancialBasis::grossOfService\(\$pdo,\$agencyId,\(int\)\$service\['id'\]\)/);
-assert.match(service,/ServiceFinancialBasis::netOfGross\(\$gross,\$agencyId\)/);
+assert.match(service,/ServiceFinancialBasis::payableOfService\(\$pdo,\$agencyId,\(int\)\$service\['id'\]\)/);
 assert.doesNotMatch(service,/\$monthly=\(float\)array_sum\(array_column\(\$services,'monthly_fee'\)\)/);
 const ui=read('frontend/assets/operations.js');
-assert.match(ui,/const net=driverFeeBreakdown\(officialDriver,rates\)\.net/);
-assert.match(ui,/const breakdown=driverFeeBreakdown\(driverBaseTotal,driverRates\)/);
+assert.match(ui,/const net=driverFeeBreakdown\(officialDriver,rates,mode\)\.net/);
+assert.match(ui,/const breakdown=driverFeeBreakdown\(driverBaseTotal,driverRates,form\.elements\.feeSource\.value\)/);
 assert.doesNotMatch(ui,/const breakdown=driverFeeBreakdown\(total,driverRates\)/);
 assert.match(ui,/کسورات از مبنای حقوق راننده/);
 assert.match(ui,/number\(i\.studentDiscountAmount\|\|0\)/);

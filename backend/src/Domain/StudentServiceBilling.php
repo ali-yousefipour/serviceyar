@@ -106,7 +106,7 @@ final class StudentServiceBilling {
   $monthly=0;
   foreach($services as &$service){
     $gross=ServiceFinancialBasis::grossOfService($pdo,$agencyId,(int)$service['id']);
-    $net=ServiceFinancialBasis::netOfGross($gross,$agencyId);
+    $net=ServiceFinancialBasis::payableOfService($pdo,$agencyId,(int)$service['id']);
     $service['driver_gross_monthly']=$gross;
     $service['driver_net_monthly']=(int)$net['net_earned'];
     $service['driver_deduction_total']=(int)$net['total_deductions'];
@@ -116,7 +116,7 @@ final class StudentServiceBilling {
   unset($service);
   // Full academic-year driver entitlement is based on each student's driver
   // tariff and actual school duration, with agency deductions applied once.
-  $grossQuery=$pdo->prepare("SELECT st.id AS student_id,st.academic_year,sv.id AS service_id,st.grade,sc.school_type,sc.education_levels,st.driver_base_monthly base_monthly
+  $grossQuery=$pdo->prepare("SELECT st.id AS student_id,st.academic_year,sv.id AS service_id,st.grade,sc.school_type,sc.education_levels,st.driver_base_monthly base_monthly,st.fee_source
    FROM service_students ss JOIN services sv ON sv.id=ss.service_id
    JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
    JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
@@ -133,7 +133,7 @@ final class StudentServiceBilling {
   foreach($rateQuery->fetchAll(PDO::FETCH_ASSOC) as $entry)
       $ratePeriods[(int)$entry['subject_id'].':'.(int)$entry['service_id']][]=$entry;
   }
-  $annualGross=0;
+  $annualGross=0;$annualDeductible=0;
   foreach($grossQuery->fetchAll(PDO::FETCH_ASSOC) as $row){
     if($row['base_monthly']===null || (float)$row['base_monthly']<0)
       throw new AuthException(409,'مبنای حقوق راننده برای یک دانش‌آموز مشخص نیست.','DRIVER_BASE_MONTHLY_REQUIRED');
@@ -141,15 +141,17 @@ final class StudentServiceBilling {
     $rate=$ratePeriods[(int)$row['student_id'].':'.(int)$row['service_id']]??[];
     if($rate && !empty($row['academic_year'])){
       $year=ContractBilling::year((string)$row['academic_year']);
-      $annualGross+=VehicleClassEffectiveDates::annualEntitlement($year,$months===8.5,
+      $annual=VehicleClassEffectiveDates::annualEntitlement($year,$months===8.5,
           (int)round((float)$row['base_monthly']),$rate);
     }else{
-      $annualGross+=(int)round((float)$row['base_monthly']*$months);
+      $annual=(int)round((float)$row['base_monthly']*$months);
     }
+    $annualGross+=$annual;
+    $annualDeductible+=DriverDeductionPolicy::deductibleBasis($annual,(string)$row['fee_source']);
   }
   $driverDiscounts=[];
   if(StudentDiscountSchema::exists($pdo)){
-   $q=$pdo->prepare("SELECT e.id,e.student_id,e.service_id,e.effective_date,CASE WHEN e.event_type='create' THEN e.driver_discount_irr ELSE -e.driver_discount_irr END driver_discount_irr
+   $q=$pdo->prepare("SELECT e.id,e.student_id,e.service_id,e.effective_date,st.fee_source,CASE WHEN e.event_type='create' THEN e.driver_discount_irr ELSE -e.driver_discount_irr END driver_discount_irr
        FROM student_discount_financial_effects e
        JOIN students st ON st.id=e.student_id AND st.agency_id=e.agency_id AND st.is_active=1
        JOIN service_students ss ON ss.student_id=st.id AND ss.service_id=e.service_id
@@ -161,9 +163,11 @@ final class StudentServiceBilling {
    $q->execute([$agencyId,$driverId]);
    $driverDiscounts=$q->fetchAll(PDO::FETCH_ASSOC);
    $annualGross-=(int)array_sum(array_column($driverDiscounts,'driver_discount_irr'));
+   foreach($driverDiscounts as $discount)
+     $annualDeductible-=DriverDeductionPolicy::deductibleBasis((float)$discount['driver_discount_irr'],(string)$discount['fee_source']);
    if($annualGross<0)throw new AuthException(409,'کسر تخفیف از مبنای سالانه راننده بیشتر است؛ بررسی مالی لازم است.','DISCOUNT_DRIVER_RECONCILIATION_REQUIRED');
   }
-  $deductions=OperationsService::driverDeductions($annualGross,$agencyId);
+  $deductions=DriverDeductionPolicy::settlement($annualGross,$annualDeductible,DriverDeductionPolicy::rates($agencyId,$pdo));
   $annualNet=(float)$deductions['net_earned'];
   $p=$pdo->prepare('SELECT id,amount,payment_date,reference_no FROM driver_payments WHERE agency_id=? AND driver_id=? ORDER BY payment_date DESC,id DESC');
   $p->execute([$agencyId,$driverId]);$paid=$p->fetchAll(PDO::FETCH_ASSOC);

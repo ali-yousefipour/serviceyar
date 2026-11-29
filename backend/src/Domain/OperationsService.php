@@ -215,7 +215,7 @@ final class OperationsService
             // Keep the saved driver net consistent for direct assignments as well
             // as the new-service wizard; avoid leaving a zero legacy monthly total.
             $driverGross=ServiceFinancialBasis::grossOfService($p,$aid,$serviceId);
-            $net=self::driverDeductions((float)$driverGross,$aid)['net_earned'];
+            $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
             $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
         });
         self::audit($uid,$aid,'assign_student','services',$serviceId);
@@ -237,7 +237,7 @@ final class OperationsService
             $serviceIds->execute(array_merge([$aid],$ids));
             foreach($serviceIds->fetchAll(PDO::FETCH_COLUMN) as $serviceId){
                 $gross=ServiceFinancialBasis::grossOfService($p,$aid,(int)$serviceId);
-                $net=ServiceFinancialBasis::netOfGross($gross,$aid)['net_earned'];
+                $net=ServiceFinancialBasis::payableOfService($p,$aid,(int)$serviceId)['net_earned'];
                 $p->prepare('UPDATE services SET monthly_fee=? WHERE agency_id=? AND id=?')->execute([$net,$aid,$serviceId]);
             }
         });self::audit($uid,$aid,'bulk_fees','students',null);return ['updated'=>count($ids)];
@@ -428,6 +428,15 @@ final class OperationsService
           FROM drivers d WHERE d.agency_id=:a AND (d.is_active=1'.$extraDriverSql.') ORDER BY d.last_name,d.first_name');
         $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to]);$rows=$q->fetchAll();
         $knownDrivers=array_fill_keys(array_map('intval',array_column($rows,'id')),true);
+        $recordedBases=[];
+        $workBasisReady=DriverDeductionPolicy::workBasisSchemaReady($p);
+        if($workBasisReady){
+            $work=$p->prepare("SELECT driver_id,COALESCE(SUM(CASE WHEN amount_basis='driver_share' THEN 0 ELSE amount END),0) AS deductible,
+                SUM(CASE WHEN amount_basis NOT IN ('gross_before_deductions','driver_share') THEN 1 ELSE 0 END) AS unknown_count
+                FROM driver_work WHERE agency_id=? AND work_date BETWEEN ? AND ? AND status<>'cancelled' GROUP BY driver_id");
+            $work->execute([$aid,$from,$to]);
+            foreach($work->fetchAll(\PDO::FETCH_ASSOC) as $row)$recordedBases[(int)$row['driver_id']]=$row;
+        }
         // Use date-scoped signed vehicle-class rates in assignment estimates
         // only. Recorded driver_work and approved payroll remain immutable.
         $rateHistory=[];$ratePreviewMatched=[];
@@ -504,7 +513,7 @@ final class OperationsService
                   AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,0 AS has_closed_assignment';
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
-            st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.tariff_distance_km,
+            st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
             vh.id AS vehicle_id,vh.is_active AS vehicle_active,
@@ -613,6 +622,8 @@ final class OperationsService
                         if($includeMembers)$servicesMap[$key]['members'][]=self::payrollMember($member);
                     }
                     $servicesMap[$key]['monthly_gross']+=$amount['amount'];
+                    $servicesMap[$key]['deductible_gross']=($servicesMap[$key]['deductible_gross']??0)+
+                        DriverDeductionPolicy::deductibleBasis((float)$amount['amount'],(string)$member['student_fee_source']);
                     $servicesMap[$key]['student_discount_irr']=($servicesMap[$key]['student_discount_irr']??0)+$amount['discount'];
                     $servicesMap[$key]['historical_assignment']=true;
                 }
@@ -711,6 +722,8 @@ final class OperationsService
             $servicesMap[$serviceKey]['student_count']++;
             if($includeMembers)$servicesMap[$serviceKey]['members'][]=self::payrollMember($member);
             $servicesMap[$serviceKey]['monthly_gross']+=$monthly-$individualDiscount;
+            $servicesMap[$serviceKey]['deductible_gross']=($servicesMap[$serviceKey]['deductible_gross']??0)+
+                DriverDeductionPolicy::deductibleBasis((float)($monthly-$individualDiscount),(string)$member['student_fee_source']);
             $servicesMap[$serviceKey]['student_discount_irr']=($servicesMap[$serviceKey]['student_discount_irr']??0)+$individualDiscount;
         }
         $byDriver=[];
@@ -727,8 +740,9 @@ final class OperationsService
                 throw new AuthException(422,'روزهای کارکرد هر سرویس باید عدد صحیح بین صفر تا ۳۰ باشد.','INVALID_SERVICE_DAYS');
         }
         $rows=array_values(array_filter($rows,static fn($row)=>(int)$row['driver_current_active']===1||!empty($byDriver[(int)$row['id']])));
+        $policyRates=DriverDeductionPolicy::rates($aid);
         foreach($rows as &$r){
-            $serviceRows=[];$monthlyGross=0;$proratedGross=0;
+            $serviceRows=[];$monthlyGross=0;$proratedGross=0;$monthlyDeductible=0;$proratedDeductible=0;
             foreach($byDriver[(int)$r['id']]??[] as $service){
                 $serviceId=(int)$service['service_id'];
                 $days=array_key_exists($serviceId,$overrides)?(int)$overrides[$serviceId]:30;
@@ -736,11 +750,14 @@ final class OperationsService
                     throw new AuthException(422,'روزهای تخصیص تاریخی مستند هستند و نباید دوباره تعدیل شوند.','HISTORICAL_ASSIGNMENT_DAYS_LOCKED');
                 $amount=(int)round((float)$service['monthly_gross']);
                 $prorated=ServiceFinancialBasis::prorate($amount,$days);
+                $deductible=(int)round((float)($service['deductible_gross']??0));
+                $periodDeductible=ServiceFinancialBasis::prorate($deductible,$days);
                 $monthlyGross+=$amount;$proratedGross+=$prorated;
+                $monthlyDeductible+=$deductible;$proratedDeductible+=$periodDeductible;
                 $serviceRows[]=['serviceId'=>$serviceId,'title'=>$service['title'],
                   'code'=>$service['code'],'studentCount'=>(int)$service['student_count'],
                   'feeSource'=>$service['fee_source'],'monthlyGross'=>$amount,
-                  'days'=>$days,'earnedGross'=>$prorated,'historicalAssignment'=>!empty($service['historical_assignment']),
+                  'days'=>$days,'earnedGross'=>$prorated,'deductibleGross'=>$periodDeductible,'historicalAssignment'=>!empty($service['historical_assignment']),
                   'studentDiscountIrr'=>ServiceFinancialBasis::prorate((int)($service['student_discount_irr']??0),$days)];
                 if($includeMembers)$serviceRows[count($serviceRows)-1]['members']=$service['members']??[];
             }
@@ -759,7 +776,11 @@ final class OperationsService
             $r['estimate_requires_confirmation']=$canEstimate;
             $r['missing_work_records']=(int)$r['recorded_work_count']===0;
             $r['estimated_monthly_gross']=(float)$r['assigned_monthly_base'];
-            $deductions=self::driverDeductions($gross,$aid);
+            $recordedBasis=$recordedBases[(int)$r['id']]??null;
+            $r['recorded_unknown_basis_count']=$workBasisReady?(int)($recordedBasis['unknown_count']??0):(int)$r['recorded_work_count'];
+            $r['recorded_basis_review_required']=!$canEstimate&&$r['recorded_unknown_basis_count']>0;
+            $recordedDeductible=$workBasisReady?(float)($recordedBasis['deductible']??0):$gross;
+            $deductions=DriverDeductionPolicy::settlement($gross,$canEstimate?$proratedDeductible:$recordedDeductible,$policyRates);
             $r=array_merge($r,$deductions);
             $r['paid']=(float)$r['paid']+(float)$r['ledger_paid'];
             $r['gross_earned']=$gross;
@@ -767,7 +788,7 @@ final class OperationsService
             // monthly reference, not historical work performed in this date range.
             // Never replace driver_work earnings or mutate approved payroll snapshots.
             $assignedMonthly=(float)$r['assigned_monthly_base'];
-            $r['assigned_monthly_net']=self::driverDeductions($assignedMonthly,$aid)['net_earned'];
+            $r['assigned_monthly_net']=DriverDeductionPolicy::settlement($assignedMonthly,$monthlyDeductible,$policyRates)['net_earned'];
             $r['work_vs_assigned_monthly_delta']=(float)$r['recorded_earned']-$assignedMonthly;
             $r['reconciliation_basis']='current_active_assignments_monthly_vs_recorded_period_work';
             $r['reconciliation_requires_review']=abs((float)$r['recorded_earned']-$assignedMonthly)>=1;

@@ -14,7 +14,7 @@ final class DomainService {
   'services'=>['table'=>'services','permission'=>'services','fields'=>['title','code','school_id','driver_id','capacity','status','start_address','end_address','pack_id','shift','monthly_fee','agreed_amount','fee_source','is_active'],'search'=>['title','code']],
   'packs'=>['table'=>'packs','permission'=>'services','fields'=>['title','status','capacity'],'search'=>['title']],
   'contracts'=>['table'=>'contracts','permission'=>'services','fields'=>['title','contract_no','party_type','party_id','start_date','end_date','amount','status'],'search'=>['title','contract_no']],
-  'driver-work'=>['table'=>'driver_work','permission'=>'finance','fields'=>['driver_id','work_date','service_id','amount','status','note'],'search'=>['note']],
+  'driver-work'=>['table'=>'driver_work','permission'=>'finance','fields'=>['driver_id','work_date','service_id','amount','amount_basis','status','note'],'search'=>['note']],
   'driver-payments'=>['table'=>'driver_payments','permission'=>'finance','fields'=>['driver_id','payment_date','amount','reference_no','note'],'search'=>['reference_no','note']],
   'school-charges'=>['table'=>'school_charges','permission'=>'finance','fields'=>['school_id','title','amount','due_date','status'],'search'=>['title']],
   'service-charges'=>['table'=>'service_charges','permission'=>'finance','fields'=>['service_id','title','amount','due_date','status'],'search'=>['title']],
@@ -419,6 +419,7 @@ final class DomainService {
   if($resource==='services')$select="services.*,
    (SELECT COALESCE(SUM(st.monthly_fee),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id) AS students_monthly_total,
     (SELECT COALESCE(SUM(st.driver_base_monthly),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id) AS driver_base_monthly_total,
+     (SELECT COALESCE(SUM(CASE WHEN st.fee_source='taxi' THEN 0 ELSE st.driver_base_monthly END),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id) AS driver_deductible_monthly_total,
    (SELECT COALESCE(SUM(ROUND(COALESCE(st.monthly_fee,0) *
      ".ServiceFinancialBasis::monthsSql('st.grade','sc.education_levels','sc.school_type').",0)),0)
     FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id
@@ -536,7 +537,7 @@ final class DomainService {
  }
  private static function attachServicePayable(array &$row): void {
   $gross=max(0,(float)($row['driver_base_monthly_total']??0));
-  $parts=OperationsService::driverDeductions($gross,(int)($row['agency_id']??0));
+  $parts=DriverDeductionPolicy::settlement($gross,(float)$row['driver_deductible_monthly_total'],DriverDeductionPolicy::rates((int)($row['agency_id']??0)));
   $row['driver_gross_monthly']=$gross;
   $row['driver_net_monthly']=$parts['net_earned'];
   $row['driver_deduction_total']=$parts['total_deductions'];
@@ -630,7 +631,7 @@ final class DomainService {
    $row['effective_owner_name']=$owner!==''?$owner:$driverName;
   }
   if($resource==='services'){
-   $summary=Connection::get()->prepare("SELECT COALESCE(SUM(st.monthly_fee),0) AS students_monthly_total,COALESCE(SUM(st.driver_base_monthly),0) AS driver_base_monthly_total FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=:agency AND st.is_active=1 WHERE ss.service_id=:service");
+   $summary=Connection::get()->prepare("SELECT COALESCE(SUM(st.monthly_fee),0) AS students_monthly_total,COALESCE(SUM(st.driver_base_monthly),0) AS driver_base_monthly_total,COALESCE(SUM(CASE WHEN st.fee_source='taxi' THEN 0 ELSE st.driver_base_monthly END),0) AS driver_deductible_monthly_total FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=:agency AND st.is_active=1 WHERE ss.service_id=:service");
    $summary->execute(['agency'=>$aid,'service'=>$id]);$row=array_merge($row,$summary->fetch()?:[]);
    self::attachServicePayable($row);
   }
@@ -736,7 +737,7 @@ final class DomainService {
       ServicePricing::source($b['feeSource']??'taxi'),true,array_key_exists('feeSource',$b));
    if ($students && !array_key_exists('monthlyFee', $b)) {
     $gross=ServiceFinancialBasis::grossOfService($pdo,$aid,(int)$service['id']);
-    $net=ServiceFinancialBasis::netOfGross($gross,$aid)['net_earned'];
+    $net=ServiceFinancialBasis::payableOfService($pdo,$aid,(int)$service['id'])['net_earned'];
     $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$service['id'],$aid]);
     $service=self::get($uid,$aid,'services',(int)$service['id']);
    }
@@ -800,6 +801,26 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    if(!in_array($normalized,['1','2','3','4','5','6','7','تبادکان'],true))
     throw new AuthException(422,'ناحیه مدرسه باید یکی از نواحی ۱ تا ۷ یا تبادکان باشد.','INVALID_SCHOOL_REGION');
    $data['region']=$normalized;
+  }
+  if($resource==='driver-work'){
+   if(!DriverDeductionPolicy::workBasisSchemaReady($pdo)){
+    if(array_key_exists('amount_basis',$data))
+      throw new AuthException(503,'ابتدا میگریشن ۰۱۸۱ مبنای کارکرد راننده را اجرا کنید.','DRIVER_WORK_BASIS_SCHEMA_REQUIRED');
+   }else{
+    if(!$id&&!array_key_exists('amount_basis',$data))$data['amount_basis']='gross_before_deductions';
+    if(array_key_exists('amount_basis',$data)){
+     $basis=$data['amount_basis'];
+     if(!in_array($basis,['gross_before_deductions','driver_share'],true)&&
+        !($id&&$basis==='legacy_unknown'&&($existing['amount_basis']??null)==='legacy_unknown'))
+       throw new AuthException(422,'مبنای مبلغ کارکرد را مشخص کنید.','INVALID_DRIVER_WORK_BASIS');
+    }
+    if($id&&($data['amount_basis']??$existing['amount_basis']??'legacy_unknown')==='legacy_unknown'
+      &&array_intersect(['amount','driver_id','service_id','work_date'],array_keys($data))){
+     foreach(['amount','driver_id','service_id','work_date'] as $f)
+       if(array_key_exists($f,$data)&&(string)$data[$f]!==(string)($existing[$f]??''))
+         throw new AuthException(422,'برای تغییر کارکرد قدیمی ابتدا مبنای مبلغ را تعیین کنید.','DRIVER_WORK_BASIS_REQUIRED');
+    }
+   }
   }
   if($resource==='services'){
    // Ordinary codes are generated by the server. Preserve the special
@@ -1167,7 +1188,7 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    $linked->execute([$aid,$id]);
    foreach($linked->fetchAll(\PDO::FETCH_COLUMN) as $serviceId){
     $gross=ServiceFinancialBasis::grossOfService($pdo,$aid,(int)$serviceId);
-    $net=ServiceFinancialBasis::netOfGross($gross,$aid)['net_earned'];
+    $net=ServiceFinancialBasis::payableOfService($pdo,$aid,(int)$serviceId)['net_earned'];
     $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
    }
   }

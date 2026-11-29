@@ -157,6 +157,20 @@ try{
     $p->exec('RELEASE SAVEPOINT driver_basis_fixture');
 
     $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')->execute([1000000,$student,$agency]);
+    // Same independent driver base, two explicit fee sources: the official
+    // tariff is payable as-is while an agreed gross is subject to policy.
+    $p->exec('SAVEPOINT source_deduction_fixture');
+    $p->prepare("UPDATE students SET fee_source='taxi' WHERE id=? AND agency_id=?")->execute([$student,$agency]);
+    $taxiPayroll=OperationsService::payroll($user,$agency,$filter);
+    $taxiRow=array_column($taxiPayroll['items'],null,'id')[$driver];
+    requireInvariant((int)$taxiRow['gross_earned']===1000000&&(int)$taxiRow['net_earned']===1000000
+        &&(int)$taxiRow['total_deductions']===0,'Official entitlement must not be deducted twice');
+    $p->prepare("UPDATE students SET fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$student,$agency]);
+    $agreedPayroll=OperationsService::payroll($user,$agency,$filter);
+    $agreedRow=array_column($agreedPayroll['items'],null,'id')[$driver];
+    $expected=OperationsService::driverDeductions(1000000,$agency);
+    requireInvariant((int)$agreedRow['net_earned']===(int)$expected['net_earned'],'Agreed gross applies current policy once');
+    $p->exec('ROLLBACK TO SAVEPOINT source_deduction_fixture');$p->exec('RELEASE SAVEPOINT source_deduction_fixture');
     $good=OperationsService::payroll($user,$agency,$filter);
     $row=array_values(array_filter($good['items'],static fn($r)=>(int)$r['id']===$driver))[0]??null;
     requireInvariant($row!==null&&(int)$row['gross_earned']>=1000000,'Valid driver remuneration not calculated');
@@ -193,6 +207,22 @@ try{
         'confirmEstimate'=>true,'lines'=>[['driverId'=>$driver,'amount'=>800000]]
     ]);
     $docId=(int)$draft['id'];
+    // Rehearse legacy duplicate deductions without mutating the real fixture.
+    $p->exec('SAVEPOINT deduction_repair_fixture');
+    $p->prepare("UPDATE students SET fee_source='taxi' WHERE id=? AND agency_id=?")->execute([$student,$agency]);
+    $old=OperationsService::driverDeductions(1000000,$agency);
+    $p->prepare('UPDATE payroll_document_lines SET salary=?,supervision_deduction=?,coordination_deduction=?,overhead_deduction=?,insurance_deduction=?,total_deductions=? WHERE document_id=? AND driver_id=?')
+        ->execute([$old['net_earned'],$old['supervision_deduction'],$old['coordination_deduction'],$old['overhead_deduction'],$old['insurance_deduction'],$old['total_deductions'],$docId,$driver]);
+    $p->prepare('UPDATE payroll_documents SET total_amount=? WHERE id=?')->execute([$old['net_earned'],$docId]);
+    $preview=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['deductionCorrection'=>'preview']);
+    requireInvariant(count($preview['changes'])===1&&$preview['newTotal']===1000000,'Legacy draft correction preview');
+    try{\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['deductionCorrection'=>'apply','confirmed'=>true,'version'=>'bad']);throw new RuntimeException('Stale correction accepted');}
+    catch(AuthException $e){requireInvariant($e->codeName==='PAYROLL_CORRECTION_STALE','Stale correction rejected');}
+    $applied=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['deductionCorrection'=>'apply','confirmed'=>true,'version'=>$preview['version']]);
+    requireInvariant($applied['updated']===1,'Draft correction applied');
+    $repaired=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId);
+    requireInvariant((int)$repaired['lines'][0]['salary']===1000000&&(int)$repaired['lines'][0]['total_deductions']===0,'Draft and snapshot reconcile');
+    $p->exec('ROLLBACK TO SAVEPOINT deduction_repair_fixture');$p->exec('RELEASE SAVEPOINT deduction_repair_fixture');
     $savedReport=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true)['report_details'][$driver];
     requireInvariant($savedReport['source']==='snapshot'&&count($savedReport['services'])===1
         &&(int)$savedReport['services'][0]['members'][0]['id']===$student,
