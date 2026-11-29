@@ -4,7 +4,7 @@
 -- No changes to created_at, rates, contracts, invoices, payments or payroll.
 -- recorded_by/changed_by=0 denotes a DBA-operated migration, not a user.
 -- Existing dates, duplicate assignments and historical driver changes are excluded.
-SET NAMES utf8mb4;
+SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 START TRANSACTION;
 SET @sy_arta_agency = (
  SELECT IF(COUNT(*)=1,MIN(id),NULL) FROM agencies
