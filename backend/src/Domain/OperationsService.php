@@ -721,7 +721,15 @@ final class OperationsService
             }
             if($individualDiscount>$monthly)throw new AuthException(409,'تخفیف راننده از مبنای سرویس بیشتر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
             $servicesMap[$serviceKey]['student_count']++;
-            if($includeMembers)$servicesMap[$serviceKey]['members'][]=self::payrollMember($member)+['periodGross'=>$monthly-$individualDiscount,'feeSource'=>(string)$member['student_fee_source'],'activeDays'=>$activeDays??$periodDays,'periodDiscount'=>$individualDiscount,'tariffEvidence'=>self::payrollTariffEvidence($p,$aid,$member,$history,$activeDays,$periodDays,$individualDiscount,$tariffEvidenceCache)];
+            $evidence=null;
+            if(($includeMembers||$estimateRequested)&&$member['student_fee_source']==='taxi'){
+                $evidence=self::payrollTariffEvidence($p,$aid,$member,$history,$activeDays,$periodDays,$individualDiscount,$tariffEvidenceCache);
+                $servicesMap[$serviceKey]['tariff_count']=($servicesMap[$serviceKey]['tariff_count']??0)+1;
+                if($evidence===null)$servicesMap[$serviceKey]['tariff_missing']=true;
+                else foreach($evidence as $field=>$value)
+                    $servicesMap[$serviceKey]['tariff_totals'][$field]=($servicesMap[$serviceKey]['tariff_totals'][$field]??0)+$value;
+            }
+            if($includeMembers)$servicesMap[$serviceKey]['members'][]=self::payrollMember($member)+['periodGross'=>$monthly-$individualDiscount,'feeSource'=>(string)$member['student_fee_source'],'activeDays'=>$activeDays??$periodDays,'periodDiscount'=>$individualDiscount,'tariffEvidence'=>$evidence];
             $servicesMap[$serviceKey]['monthly_gross']+=$monthly-$individualDiscount;
             $servicesMap[$serviceKey]['deductible_gross']=($servicesMap[$serviceKey]['deductible_gross']??0)+
                 DriverDeductionPolicy::deductibleBasis((float)($monthly-$individualDiscount),(string)$member['student_fee_source']);
@@ -743,6 +751,7 @@ final class OperationsService
         $rows=array_values(array_filter($rows,static fn($row)=>(int)$row['driver_current_active']===1||!empty($byDriver[(int)$row['id']])));
         $policyRates=DriverDeductionPolicy::rates($aid);
         foreach($rows as &$r){
+            $tariffTotals=array_fill_keys(['parent','driver','supervision','coordination','overhead','insurance','certificate','difference'],0);$tariffKnown=true;$tariffCount=0;
             $serviceRows=[];$monthlyGross=0;$proratedGross=0;$monthlyDeductible=0;$proratedDeductible=0;
             foreach($byDriver[(int)$r['id']]??[] as $service){
                 $serviceId=(int)$service['service_id'];
@@ -755,6 +764,10 @@ final class OperationsService
                 $periodDeductible=ServiceFinancialBasis::prorate($deductible,$days);
                 $monthlyGross+=$amount;$proratedGross+=$prorated;
                 $monthlyDeductible+=$deductible;$proratedDeductible+=$periodDeductible;
+                if(!empty($service['historical_assignment']))$tariffKnown=false;
+                $tariffCount+=(int)($service['tariff_count']??0);
+                if(!empty($service['tariff_missing'])||($days!==30&&!empty($service['tariff_count'])))$tariffKnown=false;
+                foreach($service['tariff_totals']??[] as $field=>$value)$tariffTotals[$field]+=$value;
                 $serviceRows[]=['serviceId'=>$serviceId,'title'=>$service['title'],
                   'code'=>$service['code'],'studentCount'=>(int)$service['student_count'],
                   'feeSource'=>$service['fee_source'],'monthlyGross'=>$amount,
@@ -774,6 +787,9 @@ final class OperationsService
                     $serviceRows[count($serviceRows)-1]['members']=$members;
                 }
             }
+            $r['tariff_disclosure']=['status'=>!$estimateRequested||!$serviceRows?'unavailable':(!$tariffKnown?'incomplete':($tariffCount?'verified':'not_applicable')),
+                'amounts'=>$estimateRequested&&$serviceRows&&$tariffKnown?$tariffTotals:null,
+                'basis'=>'parent_tariff_not_payroll_withholding'];
             $r['service_details']=$serviceRows;
             $r['assigned_monthly_base']=$monthlyGross;
             $gross=(float)$r['earned'];
