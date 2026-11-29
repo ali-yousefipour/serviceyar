@@ -293,28 +293,70 @@ final class MonthlyStatements
             }
             $schools[(string)$row['school_name']]=true;
         }
-        // Use the central payroll engine, including signed start dates, discounts,
-        // historical assignments and per-service day overrides. Never use recorded
-        // work as a substitute for an unavailable assignment estimate.
+        // Reconcile every official member with the central contractual engine.
+        // Do not silently substitute current assignments for historical splits.
         $payroll=OperationsService::payroll($uid,$aid,[
             'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate',
             'serviceDays'=>$input['serviceDays']??[]
         ],true);
-        $central=[];
+        $central=[];$membersByKey=[];$officialKeys=[];
+        foreach($items as $item)$officialKeys[(int)$item['service_id'].':'.(int)$item['student_id']]=true;
         foreach($payroll['items'] as $pay){
             if(empty($pay['estimate_requires_confirmation']))continue;
             $id=(int)$pay['id'];
             $central[$id]=[
                 'driver_id'=>$id,'driver_name'=>trim($pay['first_name'].' '.$pay['last_name']),
-                'driver_iban'=>$pay['iban'],'student_count'=>array_sum(array_column($pay['service_details'],'studentCount')),
-                'gross'=>(float)$pay['gross_earned'],'deductions'=>(float)$pay['total_deductions'],
-                'net'=>(float)$pay['net_earned'],'supervision'=>(float)$pay['supervision_deduction'],
-                'coordination'=>(float)$pay['coordination_deduction'],'overhead'=>(float)$pay['overhead_deduction'],
-                'insurance'=>(float)$pay['insurance_deduction'],'service_details'=>$pay['service_details']
+                'driver_iban'=>$pay['iban'],'student_count'=>0,
+                'gross'=>0.0,'deductions'=>0.0,'net'=>0.0,'supervision'=>0.0,
+                'coordination'=>0.0,'overhead'=>0.0,'insurance'=>0.0,'service_details'=>[]
             ];
+            foreach($pay['service_details'] as $service){
+                foreach($service['members']??[] as $member){
+                    $key=(int)$service['serviceId'].':'.(int)$member['id'];
+                    if(!isset($officialKeys[$key]))continue;
+                    $membersByKey[$key][]=$member+['driver_id'=>$id];
+                    $central[$id]['gross']+=(int)$member['earnedGross'];
+                    $central[$id]['student_count']++;
+                }
+            }
+            if(!$central[$id]['student_count']){unset($central[$id]);continue;}
+            $calc=DriverDeductionPolicy::settlement($central[$id]['gross'],$central[$id]['gross'],$rates);
+            foreach(['supervision','coordination','overhead','insurance'] as $key)$central[$id][$key]=$calc[$key.'_deduction'];
+            $central[$id]['deductions']=$calc['total_deductions'];$central[$id]['net']=$calc['net_earned'];
         }
-        // Official reference rows remain independent. Their per-student
-        // contractual estimate is not a payable ledger; the central totals are.
+        foreach($items as &$item){
+            $key=(int)$item['service_id'].':'.(int)$item['student_id'];
+            $members=$membersByKey[$key]??[];
+            $item['contractual_members']=$members;
+            $item['gross']=array_sum(array_column($members,'earnedGross'));
+            $item['driver_discount']=array_sum(array_column($members,'periodDiscount'));
+            $item['actual_service_days']=array_sum(array_column($members,'activeDays'));
+            // Per-member deductions are allocated below from driver totals,
+            // so rounding cannot change the aggregate payable.
+            foreach(['supervision','coordination','overhead','insurance','deductions','net'] as $field)$item[$field]=0;
+        }unset($item);
+        // Allocate each rounded driver deduction cumulatively to its members.
+        $cumulative=[];$allocated=[];
+        foreach($items as &$item){
+            foreach($item['contractual_members'] as &$member){
+                $id=$member['driver_id'];$gross=$central[$id]['gross'];
+                $cumulative[$id]=($cumulative[$id]??0)+(int)$member['earnedGross'];
+                $member['deductions']=0;
+                foreach(['supervision','coordination','overhead','insurance'] as $field){
+                    $target=$gross>0?(int)round($central[$id][$field]*$cumulative[$id]/$gross):0;
+                    $part=$target-($allocated[$id][$field]??0);
+                    $allocated[$id][$field]=$target;
+                    $member[$field]=$part;$member['deductions']+=$part;$item[$field]+=$part;
+                }
+                $member['net']=(int)$member['earnedGross']-$member['deductions'];
+                $item['deductions']+=$member['deductions'];$item['net']+=$member['net'];
+            }unset($member);
+            foreach(['parent_share_allocation','parent_common_basis_comparison'] as $field){
+                if(!is_array($item[$field]??null))continue;
+                $item[$field]['driverNetRials']=(int)$item['net'];
+                $item[$field]['reconciliationDifferenceRials']=$item[$field]['remainingRials']-(int)$item['net'];
+            }
+        }unset($item);
         foreach(['gross','deductions','net','supervision','coordination','overhead','insurance'] as $key)
             $totals[$key]=array_sum(array_column($central,$key));
         $drivers=$central;
