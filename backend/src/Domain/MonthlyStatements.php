@@ -96,6 +96,7 @@ final class MonthlyStatements
             'from'=>$data['from'],'to'=>$data['to'],
             'items'=>$data['items'],'reference_totals'=>$data['reference_totals'],
             'reference_drivers'=>$data['reference_drivers'],
+            'contractual_drivers'=>$data['drivers']??[],
             'rates'=>$data['rates']
         ];
         return hash('sha256',json_encode($business,JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION|JSON_THROW_ON_ERROR));
@@ -126,6 +127,7 @@ final class MonthlyStatements
           ORDER BY dr.last_name,dr.first_name,sc.name,st.last_name,st.first_name");
         $q->execute(['a'=>$aid,'agency'=>$aid,'academic'=>$academic]);
         $rates=DriverDeductionPolicy::rates($aid);
+        $tariffCache=[];
         $items=[];$drivers=[];$seenStudents=[];$totals=['students'=>0,'drivers'=>0,'schools'=>0,'gross'=>0.0,'deductions'=>0.0,'net'=>0.0,
             'supervision'=>0.0,'coordination'=>0.0,'overhead'=>0.0,'insurance'=>0.0];
         $schools=[];
@@ -217,26 +219,42 @@ final class MonthlyStatements
                     $from,$to,$parentPeriods,(int)($row['tariff_vehicle_class']??0));
                 $reference=[];
                 foreach($weights as $historicClass=>$share){
-                    $quote=SchoolServiceStatement::fromSchoolTariff(
-                        (string)$historicClass,$row['tariff_distance_km']??null,$region,30);
+                    // Current approved organization quotes replace the obsolete
+                    // embedded rate table. A historical parent rate must still
+                    // reconcile with the frozen amount, otherwise finalization
+                    // remains blocked pending documentary evidence.
+                    $district=TaxiOrganizationTariffs::district($region);
+                    $cacheKey=$district.':'.$historicClass.':'.(string)$row['tariff_distance_km'];
+                    if(!isset($tariffCache[$cacheKey])){
+                        $official=TaxiOrganizationTariffs::quote($pdo,$district,$historicClass,$row['tariff_distance_km']??null);
+                        $components=$official['parentComponents'];
+                        $quote=SchoolServiceStatement::fromWorkbookRate((string)$official['driverMonthly'],30,true,true);
+                        $quote['certificate_fee']=(float)$components['certificateParentShare'];
+                        $quote['insurance_fee']=(float)$components['insuranceParentShare'];
+                        $quote['parent_total']=(float)$official['parentMonthly'];
+                        $quote['official_component_difference']=$quote['parent_total']-($quote['statement_excluding_certificate_insurance']+$quote['certificate_fee']+$quote['insurance_fee']);
+                        $quote['source']='taxi-organization-approved-quote';
+                        $tariffCache[$cacheKey]=$quote;
+                    }
+                    $quote=$tariffCache[$cacheKey];
                     foreach($quote as $key=>$value){
                         if(is_numeric($value))$reference[$key]=($reference[$key]??0)+(float)$value*$share;
                         elseif(!array_key_exists($key,$reference))$reference[$key]=$value;
                     }
                 }
-                if(count($weights)>1)$reference['source']='school-workbook-rates-1405-effective-dated';
+                if(count($weights)>1)$reference['source']='taxi-organization-class-weighted-quote';
                 $row['historic_class_weights']=$weights;
                 $row['reference_tariff_verified']=true;
                 $parentMonthly=VehicleClassEffectiveDates::blendedRate(
                     $from,$to,(int)round((float)$row['monthly_fee']),$parentPeriods);
-                if($parentMonthly>0 && abs((float)$reference['parent_total']-$parentMonthly)>1.0){
+                if($row['fee_source']!=='taxi'||abs((float)$reference['parent_total']-$parentMonthly)>1.0||abs((float)($reference['official_component_difference']??0))>3.0){
                     $reconciliationWarnings[]=[
                         'student_id'=>(int)$row['student_id'],
                         'student_name'=>$row['student_name'],
                         'recorded_monthly_fee'=>(float)$row['monthly_fee'],
                         'effective_parent_monthly_fee'=>(float)$parentMonthly,
                         'reference_parent_fee'=>$reference['parent_total'],
-                        'message'=>'مبلغ ماهانه ذخیره‌شده با بهای خدمات محاسبه‌شده از نرخ‌نامه مرجع برابر نیست.'
+                        'message'=>'تعرفه ثبت‌شده یا اجزای نرخ مصوب با صورت‌وضعیت رسمی تطبیق ندارد؛ مستندات نرخ و اجزا را بررسی کنید.'
                     ];
                 }
             }catch(AuthException $e){
@@ -292,16 +310,132 @@ final class MonthlyStatements
             }
             $schools[(string)$row['school_name']]=true;
         }
+        // Reconcile every official member with the central contractual engine.
+        // Do not silently substitute current assignments for historical splits.
+        $payroll=OperationsService::payroll($uid,$aid,[
+            'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate',
+            'serviceDays'=>$input['serviceDays']??[]
+        ],true);
+        $central=[];$membersByKey=[];$officialKeys=[];
+        foreach($items as $item)$officialKeys[(int)$item['service_id'].':'.(int)$item['student_id']]=true;
+        foreach($payroll['items'] as $pay){
+            if(empty($pay['estimate_requires_confirmation']))continue;
+            $id=(int)$pay['id'];
+            $central[$id]=[
+                'driver_id'=>$id,'driver_name'=>trim($pay['first_name'].' '.$pay['last_name']),
+                'driver_iban'=>$pay['iban'],'student_count'=>0,
+                'gross'=>0.0,'deductions'=>0.0,'net'=>0.0,'supervision'=>0.0,
+                'coordination'=>0.0,'overhead'=>0.0,'insurance'=>0.0,'service_details'=>[]
+            ];
+            foreach($pay['service_details'] as $service){
+                foreach($service['members']??[] as $member){
+                    $key=(int)$service['serviceId'].':'.(int)$member['id'];
+                    if(!isset($officialKeys[$key]))continue;
+                    $membersByKey[$key][]=$member+['driver_id'=>$id];
+                    $central[$id]['gross']+=(int)$member['earnedGross'];
+                    $central[$id]['student_count']++;
+                }
+            }
+            if(!$central[$id]['student_count']){unset($central[$id]);continue;}
+            $calc=DriverDeductionPolicy::settlement($central[$id]['gross'],$central[$id]['gross'],$rates);
+            foreach(['supervision','coordination','overhead','insurance'] as $key)$central[$id][$key]=$calc[$key.'_deduction'];
+            $central[$id]['deductions']=$calc['total_deductions'];$central[$id]['net']=$calc['net_earned'];
+        }
+        foreach($items as &$item){
+            $key=(int)$item['service_id'].':'.(int)$item['student_id'];
+            $members=$membersByKey[$key]??[];
+            $item['contractual_members']=$members;
+            $item['gross']=array_sum(array_column($members,'earnedGross'));
+            $item['driver_discount']=array_sum(array_column($members,'periodDiscount'));
+            $item['actual_service_days']=array_sum(array_column($members,'activeDays'));
+            // Per-member deductions are allocated below from driver totals,
+            // so rounding cannot change the aggregate payable.
+            foreach(['supervision','coordination','overhead','insurance','deductions','net'] as $field)$item[$field]=0;
+        }unset($item);
+        // The official template has a single driver per student. Until a
+        // documented split is represented in that template, do not approve
+        // a statement that silently attributes a former driver's work to
+        // the current driver. Contractual totals above retain the split.
+        foreach($items as $item){
+            $owners=array_unique(array_column($item['contractual_members'],'driver_id'));
+            if(count($owners)>1||($owners&& (int)reset($owners)!==(int)$item['driver_id'])){
+                $validationErrors[]=['student_id'=>(int)$item['student_id'],'student_name'=>$item['student_name'],
+                    'message'=>'تخصیص تاریخی چند راننده در قالب رسمی تک‌راننده نیازمند مستندات و بازبینی است.'];
+            }
+        }
+        // Allocate each rounded driver deduction cumulatively to its members.
+        $cumulative=[];$allocated=[];
+        foreach($items as &$item){
+            foreach($item['contractual_members'] as &$member){
+                $id=$member['driver_id'];$gross=$central[$id]['gross'];
+                $cumulative[$id]=($cumulative[$id]??0)+(int)$member['earnedGross'];
+                $member['deductions']=0;
+                foreach(['supervision','coordination','overhead','insurance'] as $field){
+                    $target=$gross>0?(int)round($central[$id][$field]*$cumulative[$id]/$gross):0;
+                    $part=$target-($allocated[$id][$field]??0);
+                    $allocated[$id][$field]=$target;
+                    $member[$field]=$part;$member['deductions']+=$part;$item[$field]+=$part;
+                }
+                $member['net']=(int)$member['earnedGross']-$member['deductions'];
+                $item['deductions']+=$member['deductions'];$item['net']+=$member['net'];
+            }unset($member);
+            foreach(['parent_share_allocation','parent_common_basis_comparison'] as $field){
+                if(!is_array($item[$field]??null))continue;
+                $item[$field]['driverNetRials']=(int)$item['net'];
+                $item[$field]['reconciliationDifferenceRials']=$item[$field]['remainingRials']-(int)$item['net'];
+            }
+        }unset($item);
+        // Rebuild the official rollups after applying the central engine's
+        // documented service-day coverage. The official and contractual
+        // amounts are separate; a driver discount must not change official fees.
+        $referenceTotals=array_fill_keys($referenceKeys,0.0);$referenceDrivers=[];$schools=[];
+        $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
+        foreach($items as &$item){
+            $ref=$item['reference'];$weightedDays=0.0;
+            foreach($item['contractual_members'] as $member)
+                $weightedDays+=(int)$member['activeDays']*(int)$member['serviceDays']/$periodDays;
+            $days=max(0.0,min(30.0,$weightedDays));
+            $ratio=$days/30.0;
+            $ref['service_days']=$days;
+            foreach(['driver_fee','oversight_3pct','municipality_2_75pct','municipality_vat_10pct',
+                'road_police_0_25pct','education_1pct','company_7pct','statement_excluding_certificate_insurance'] as $field)
+                $ref[$field]=(float)$ref[$field]*$ratio;
+            // The reference workbook charges qualification only on a positive
+            // service row; insurance is on the official subtotal, not payroll.
+            $ref['certificate_fee']=$ref['driver_fee']>0?(float)$ref['certificate_fee']:0.0;
+            if(abs($ratio-1.0)>0.0000001){
+                $subtotal=$ref['statement_excluding_certificate_insurance']+$ref['certificate_fee'];
+                $ref['insurance_fee']=$subtotal*0.078;
+                $ref['parent_total']=$subtotal+$ref['insurance_fee'];
+            }
+            $item['reference']=$ref;
+            $id=(int)$item['driver_id'];
+            if(!isset($referenceDrivers[$id]))$referenceDrivers[$id]=[
+                'driver_id'=>$id,'driver_name'=>$item['driver_name']?:'راننده نامشخص',
+                'driver_iban'=>$item['driver_iban'],'student_count'=>0
+            ]+array_fill_keys($referenceKeys,0.0);
+            $referenceDrivers[$id]['student_count']++;
+            foreach($referenceKeys as $field){
+                $referenceTotals[$field]+=(float)$ref[$field];
+                $referenceDrivers[$id][$field]+=(float)$ref[$field];
+            }
+            $schools[(string)$item['school_name']]=true;
+        }unset($item);
+        foreach(['gross','deductions','net','supervision','coordination','overhead','insurance'] as $key)
+            $totals[$key]=array_sum(array_column($central,$key));
+        $drivers=$central;
         $totals['students']=count($items);$totals['drivers']=count($drivers);$totals['schools']=count($schools);
         $data=['year'=>$year,'month'=>$month,'month_name'=>self::MONTHS[$month],'from'=>$from,'to'=>$to,
           'academic_year'=>$academic,'rates'=>$rates,'totals'=>$totals,'drivers'=>array_values($drivers),
           'items'=>$items,'reference_totals'=>$referenceTotals,
+          'contractual_basis'=>'central_payroll_assignment_estimate',
+          'service_days_overrides'=>$input['serviceDays']??[],
           'reference_drivers'=>array_values($referenceDrivers),
           'validation_errors'=>$validationErrors,
           'missing_driver_errors'=>$missingDriver,
           'reconciliation_warnings'=>$reconciliationWarnings,
           'reference_basis'=>['service_days'=>30,'certificate_on_positive_fee'=>true,
-              'insured'=>true,'currency'=>'IRR','tariff_source'=>'students.monthly_fee',
+              'insured'=>true,'currency'=>'IRR','tariff_source'=>'taxi_organization_approved_quote_with_recorded_rate_reconciliation',
               'review_required'=>true,'tariff_verified'=>!$validationErrors],
           'status'=>'preview','source'=>'current_active_service_assignments'];
         $data['approval_digest']=self::approvalDigest($data);
