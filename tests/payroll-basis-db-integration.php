@@ -277,6 +277,28 @@ try{
 
     $p->prepare('UPDATE students SET created_at=? WHERE id=? AND agency_id=?')->execute(['2026-11-25 08:00:00',$student,$agency]);
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
+    // The entry timestamp is deliberately late. An independent Mehr 1
+    // start must produce the entire selected period, not a false conflict.
+    $p->exec('SAVEPOINT payroll_actual_start_regression');
+    \ServiceYar\Domain\PayrollAssignmentDates::record($p,$user,$agency,(int)$service['id'],$student,
+        '2026-09-23','Verified start independent of late data entry');
+    $fullPeriod=OperationsService::payroll($user,$agency,$filter);
+    $fullPeriodRow=array_values(array_filter($fullPeriod['items'],static fn($r)=>(int)$r['id']===$driver))[0]??null;
+    requireInvariant($fullPeriodRow!==null&&(int)$fullPeriodRow['gross_earned']===1000000,
+        'Actual Mehr start must yield full monthly driver gross despite late entry');
+    // A confirmed first assignment after the period must not generate a
+    // missing-rate conflict or a service entitlement in the older period.
+    \ServiceYar\Domain\PayrollAssignmentDates::record($p,$user,$agency,(int)$service['id'],$student,
+        '2026-12-22','Documented start after selected period');
+    $p->prepare('UPDATE students SET driver_base_monthly=NULL WHERE agency_id=? AND id=?')->execute([$agency,$student]);
+    $futurePeriod=OperationsService::payroll($user,$agency,$filter);
+    $futureRow=array_values(array_filter($futurePeriod['items'],static fn($r)=>(int)$r['id']===$driver))[0]??null;
+    requireInvariant($futureRow!==null&&!in_array((int)$service['id'],
+        array_map('intval',array_column($futureRow['service_details'],'serviceId')),true),
+        'Future first assignment must not appear in prior payroll');
+    $p->exec('ROLLBACK TO SAVEPOINT payroll_actual_start_regression');
+    $p->exec('RELEASE SAVEPOINT payroll_actual_start_regression');
+    expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
     $datePreview=\ServiceYar\Domain\PayrollDiscrepancyWizard::plan($user,$agency,[
         'serviceId'=>(int)$service['id'],'driverId'=>$driver,
         'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',
