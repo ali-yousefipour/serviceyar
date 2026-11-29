@@ -31,6 +31,12 @@ $fixture=['status'=>'draft','agency_name'=>'شرکت آزمایشی','document_n
 ]];
 $fixture['lines'][0]['driver_id']=1;$fixture['lines'][1]['driver_id']=2;
 $fixture['report_details']=[1=>['source'=>'snapshot','services'=>[['title'=>'سرویس الف','studentCount'=>2,'earnedGross'=>1000000,'days'=>30,'members'=>[['id'=>1,'name'=>'دانش آموز الف','distanceKm'=>2.5],['id'=>2,'name'=>'دانش آموز ب','distanceKm'=>3.75]]]]]];
+$fixture['report_details'][1]['services'][0]['members'][0]+=['feeSource'=>'taxi','tariffEvidence'=>['parent'=>1200000,'driver'=>1000000,'supervision'=>30000,'coordination'=>10000,'overhead'=>70000,'insurance'=>80000,'certificate'=>10000,'difference'=>0]];
+$fixture['report_details'][1]['services'][0]['members'][1]['feeSource']='agreed';
+$disclosure=\ServiceYar\Reports\PayrollWorkbook::tariffBreakdownRows($fixture);
+if($disclosure[1][2]!==1200000||$disclosure[1][4]!==30000||$disclosure[1][10]!==100000.0||$disclosure[1][11]!==899000.0)
+    throw new RuntimeException('Official tariff disclosure must not modify payroll withholding or salary');
+if($disclosure[2][2]!=='نامشخص')throw new RuntimeException('Missing evidence must not appear as zero');
 foreach(['draft','approved'] as $status){
     $fixture['status']=$status;
     $book=\ServiceYar\Reports\PayrollWorkbook::standardWorkbook($fixture);
@@ -38,6 +44,8 @@ foreach(['draft','approved'] as $status){
     try{
         if(!$book->saveAs($tmp)||$zip->open($tmp)!==true)throw new RuntimeException('Cannot open payroll report');
         $sheet=$zip->getFromName('xl/worksheets/sheet1.xml');
+        $tariff=$zip->getFromName('xl/worksheets/sheet2.xml');
+        if(!is_string($tariff)||!str_contains($tariff,'1200000')||!str_contains($tariff,'30000'))throw new RuntimeException('Tariff disclosure worksheet missing');
         $shared=$zip->getFromName('xl/sharedStrings.xml');
         $styles=$zip->getFromName('xl/styles.xml');
         $xml=new DOMDocument();if(!$xml->loadXML($sheet,LIBXML_NONET))throw new RuntimeException('Bad payroll sheet XML');
