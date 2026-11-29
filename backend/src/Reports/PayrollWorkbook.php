@@ -85,13 +85,13 @@ final class PayrollWorkbook
         $color=$draft?'#FFF4E5':self::BRAND_SOFT;
         $statusInk=$draft?'#956017':self::BRAND_GREEN;
         $period=ExcelLocalization::jalali((string)$payroll['date_from']).' تا '.ExcelLocalization::jalali((string)$payroll['date_to']);
-        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','مبنای حقوق (سهم تاکسی + ناخالص سایر)','نظارت ـ کسر حقوق','هماهنگی ـ کسر حقوق','بالاسری ـ کسر حقوق','بیمه ـ کسر حقوق','جمع کسورات مجدد','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع مبنای حقوق سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)'];
+        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','مبنای حقوق (سهم تاکسی + ناخالص سایر)','نظارت ـ کسر حقوق','هماهنگی ـ کسر حقوق','بالاسری ـ کسر حقوق','بیمه ـ کسر حقوق','جمع کسورات مجدد','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع مبنای حقوق سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)','وضعیت مستندات نرخ‌نامه','شهریه رسمی تاکسیرانی','سهم نهایی راننده تاکسی','نظارت نرخ‌نامه','هماهنگی نرخ‌نامه','بالاسری نرخ‌نامه','بیمه نرخ‌نامه','گواهی صلاحیت','اختلاف نرخ و گردکردن','جمع سهم‌های نرخ‌نامه'];
         $legacy=false;
         foreach($payroll['lines'] as $line)if(empty($line['deductions_historical']))$legacy=true;
         $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
             .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
             .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'')
-            .' | سهم‌های نرخ‌نامه در شیت تفکیک مالی، جدا از کسورات حقوق هستند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
+            .' | سهم‌های نرخ‌نامه در ستون‌های مستقل همین شیت، جدا از کسورات حقوق هستند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
         $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
@@ -104,7 +104,7 @@ final class PayrollWorkbook
             return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" nf="'.$format.'" font-size="'.$size.'" height="'.$height.'" border="none none thin'.self::BRAND_LINE.' none"><center><middle>'.number_format($v,2,'.','').'</middle></center></style>'.($bold?'</b>':'');
         };
         $band=static function(string $value,string $bg,string $fg,int $height,int $size=11)use($label):array{
-            return array_merge([$label($value,$bg,$fg,true,$height,$size)],array_fill(0,20,$label(' ',$bg,$fg,true,$height,$size)));
+            return array_merge([$label($value,$bg,$fg,true,$height,$size)],array_fill(0,30,$label(' ',$bg,$fg,true,$height,$size)));
         };
         $rows=[
             $band('سرویس‌یار | لیست حقوق رانندگان | '.(string)$payroll['agency_name'],self::BRAND_GREEN,'#FFFFFF',40,18),
@@ -114,6 +114,7 @@ final class PayrollWorkbook
         ];
         $fields=['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','agreed','paid','salary'];
         $totals=array_fill(0,count($fields),0.0);
+        $tariffRows=self::tariffBreakdownRows($payroll);$tariffTotals=array_fill(0,9,0);$tariffComplete=true;
         $notes=[];$detailTotals=[0,0,0,0];$detailComplete=[true,true,true,true];
         foreach($payroll['lines'] as $i=>$line){
             $bg=$i%2===0?'#FFFFFF':self::BRAND_SOFT;
@@ -162,6 +163,13 @@ final class PayrollWorkbook
                 else{$row[]=$money((float)$value,$bg);$detailTotals[$j]+=$value;}
                 $notes[chr(82+$j).($i+5)]=$provenance."\n".implode("\n",$texts[$j]?:['موردی ثبت نشده است.']);
             }
+            $tariff=$tariffRows[$i+1];$row[]=$label($tariff[1],$bg);
+            $values=array_slice($tariff,2,8);
+            $values[]=is_numeric($tariff[2])&&is_numeric($tariff[3])?$tariff[2]-$tariff[3]:'نامشخص';
+            foreach($values as $j=>$value){
+                if(!is_numeric($value)){$tariffComplete=false;$row[]=$label('نامشخص','#FFF4E5','#956017');}
+                else{$tariffTotals[$j]+=(float)$value;$row[]=$money((float)$value,$bg);}
+            }
             $rows[]=$row;
         }
         $lastData=count($rows);
@@ -169,18 +177,18 @@ final class PayrollWorkbook
         foreach($totals as $j=>$value)$summary[]=$money($value,$fields[$j]==='salary'?self::BRAND_GOLD:self::BRAND_GREEN,$fields[$j]==='salary'?self::BRAND_INK:'#FFFFFF',true,13,34);
         $summary[]=$label('جمع مبالغ ردیف‌ها',self::BRAND_GREEN,'#FFFFFF',true,34,11);
         foreach($detailTotals as $j=>$value)$summary[]=$detailComplete[$j]?$money($value,self::BRAND_GREEN,'#FFFFFF',true,13,34):$label('ناقص',self::BRAND_GREEN,'#FFFFFF',true,34,11);
+        $summary[]=$label($tariffComplete?'مستند':'ناقص',self::BRAND_GREEN,'#FFFFFF',true);
+        foreach($tariffTotals as $value)$summary[]=$tariffComplete?$money($value,self::BRAND_GREEN,'#FFFFFF',true):$label('ناقص',self::BRAND_GREEN,'#FFFFFF',true);
         $rows[]=$summary;
         $writer=\Shuchkin\SimpleXLSXGen::fromArray($rows,$draft?'حقوق - پیش‌نویس':'حقوق - قطعی')
             ->setDefaultFont('Vazirmatn')->setDefaultFontSize(11)->rightToLeft()
-            ->freezePanes('D5')->autoFilter('A4:U'.max(4,$lastData))->a4Landscape(false)->setAuthor('ServiceYar');
-        foreach([1,2,3] as $r)$writer->mergeCells('A'.$r.':U'.$r);
+            ->freezePanes('D5')->autoFilter('A4:AE'.max(4,$lastData))->a4Landscape(false)->setAuthor('ServiceYar');
+        foreach([1,2,3] as $r)$writer->mergeCells('A'.$r.':AE'.$r);
         $writer->mergeCells('A'.($lastData+1).':F'.($lastData+1));
         // Widths fit numeric cells (including large document totals) and
         // preserve account identifiers; wrapped headings avoid wasted space.
-        foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24] as $i=>$width)$writer->setColWidth($i+1,$width);
+        foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24,35,24,24,20,20,20,20,20,24,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         foreach($notes as $cell=>$note)$writer->addCellNote($cell,$note);
-        $writer->addSheet(self::tariffBreakdownRows($payroll),'تفکیک مالی نرخ‌نامه')->rightToLeft()->freezePanes('C2')->autoFilter('A1:L'.(count($payroll['lines'])+1));
-        foreach([28,35,24,24,20,20,20,20,20,24,24,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         return $writer;
     }
 
