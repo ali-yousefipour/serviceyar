@@ -201,7 +201,7 @@ class SimpleXLSXGen
             'xl/worksheets/_rels/sheet1.xml.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'."\r\n"
                 .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{RELS}</Relationships>',
             'xl/sharedStrings.xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'."\r\n"
-                .'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{CNT}" uniqueCount="{CNT}">{STRINGS}</sst>',
+                .'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" uniqueCount="{CNT}">{STRINGS}</sst>',
             'xl/styles.xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'."\r\n"
                 .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
                 ."\r\n{NUMFMTS}\r\n{FONTS}\r\n{FILLS}\r\n{BORDERS}\r\n"
@@ -210,7 +210,7 @@ class SimpleXLSXGen
                 .'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
             'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'."\r\n"
                 .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'."\r\n"
-                .'<fileVersion appName="{APP}"/><sheets>{SHEETS}</sheets></workbook>',
+                .'<fileVersion appName="{APP}"/><bookViews><workbookView/></bookViews><sheets>{SHEETS}</sheets></workbook>',
             'xl/comments1.xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'."\r\n"
                 . '<comments' . "\r\n"
                 . ' xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"' . "\r\n"
@@ -448,11 +448,13 @@ class SimpleXLSXGen
                     $C = [];
                     $A = [];
                     foreach ($v['comments'] as $com) {
-                        $A[$com['A']] = count($A);
+                        if (!array_key_exists($com['A'], $A)) {
+                            $A[$com['A']] = count($A);
+                        }
                     }
                     foreach ($v['comments'] as $com) {
                         $C[] = '<comment ref="' . $com['N'] . '" authorId="' . $A[$com['A']] . '"><text>' . "\r\n"
-                              . ($com['A'] ? ('<r><rPr><b/><sz val="10"/><family val="2"/></rPr><t xml:space="preserve">' . $com['A']  . ":\r\n" .'</t></r>' . "\r\n") : '')
+                              . ($com['A'] ? ('<r><rPr><b/><sz val="10"/><family val="2"/></rPr><t xml:space="preserve">' . self::esc($com['A']) . ":\r\n" .'</t></r>' . "\r\n") : '')
                             .'<r><rPr><sz val="10"/><family val="2"/></rPr><t xml:space="preserve">' . self::esc($com['T']) . '</t></r>' . "\r\n"
 //                            .'<t xml:space="preserve">' . self::esc($com['T']) . ($com['A'] ? "\r\n\t-" . $com['A'] : '') . '</t>' . "\r\n"
                             . '</text></comment>';
@@ -461,7 +463,7 @@ class SimpleXLSXGen
                         $filename = 'xl/comments' . ($k + 1) . '.xml';
                         $xml = str_replace(
                             array('{AUTHORS}', '{COMMENTS}'),
-                            array('<author>' . implode("</author>\r\n<author>", array_keys($A)) . '</author>',
+                            array('<author>' . implode("</author>\r\n<author>", array_map([self::class, 'esc'], array_keys($A))) . '</author>',
                                 implode("\r\n", $C)), $template
                         );
                         $this->_writeEntry($fh, $cdrec, $filename, $xml);
@@ -791,7 +793,7 @@ class SimpleXLSXGen
                         $activepane = 'bottomLeft';
                     }
                     $PANE .= '<pane' . $split . ' topLeftCell="' . $AC . '" activePane="' . $activepane . '" state="frozen"/>';
-                    $PANE .= '<selection activeCell="' . $AC . '" sqref="' . $AC . '"/>';
+                    $PANE .= '<selection pane="' . $activepane . '" activeCell="' . $AC . '" sqref="' . $AC . '"/>';
                 }
             }
             if ($this->rtl || $PANE) {
