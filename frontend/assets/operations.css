@@ -3818,9 +3818,16 @@ dialog.sy-contract-edit-dialog::backdrop{background:rgba(10,30,23,.55)}
 #content .sy-payroll-list-actions .sy-payroll-excel:hover:not(:disabled){background:#00452a;color:#fff;border-color:var(--brand-green)}
 #content .sy-payroll-list-actions .sy-payroll-excel:focus-visible{outline:2px solid var(--brand-gold);outline-offset:2px}
 
-/* Payroll service details occupy a full grid row; no overlapping text. */
-#content .sy-payroll-detail-grid{align-items:start}
-#content .sy-payroll-detail-grid>.sy-payroll-services{grid-column:1/-1;min-width:0;display:grid;gap:8px;padding:10px;border:1px solid #dfeae2;border-radius:8px;background:#fff;overflow-wrap:anywhere}
-#content .sy-payroll-detail-grid .sy-payroll-service-days{display:flex;flex-wrap:wrap;align-items:center;gap:6px;white-space:normal;min-width:0;line-height:1.8}
-#content .sy-payroll-detail-grid .sy-payroll-service-days input{width:64px;max-width:100%;flex:0 0 64px}
-#content .sy-payroll-detail-grid>span{min-width:0;line-height:1.8}
+/* Shared detail layout for live payroll and document dialogs (RTL). */
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:8px 12px;min-width:0;font-size:12px}
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid>.sy-payroll-services{grid-column:1/-1;min-width:0;display:grid;gap:8px;padding:10px 12px;border:1px solid #dfeae2;border-radius:8px;background:#fff;overflow-wrap:anywhere}
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid>.sy-payroll-services:empty{display:none}
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-services p{margin:0;line-height:1.8}
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-service-days{display:flex;flex-wrap:wrap;align-items:center;gap:6px;white-space:normal;min-width:0;line-height:1.8}
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-service-days input{width:64px;max-width:100%;flex:0 0 64px;min-height:36px}
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid>span{min-width:0;padding:8px 10px;border:1px solid #dfeae2;border-radius:8px;background:#fff;line-height:1.8;overflow-wrap:anywhere}
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid>span b{font-variant-numeric:tabular-nums;unicode-bidi:isolate}
+:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid>.sy-payroll-evidence-note{grid-column:1/-1;background:#fff8e8;color:#79520e;border-color:#e9d6a5}
+#content .sy-payroll-row-actions button,.sy-payroll-detail-table td button{min-height:44px;white-space:normal}
+@media(max-width:900px){:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid{grid-template-columns:minmax(0,1fr)}.sy-payroll-detail-table .sy-payroll-detail-row>td{display:block;width:100%;box-sizing:border-box;padding:10px!important}#content .sy-payroll-driver-table .sy-payroll-detail-row>td{display:block;width:100%;box-sizing:border-box;padding:10px!important}}
