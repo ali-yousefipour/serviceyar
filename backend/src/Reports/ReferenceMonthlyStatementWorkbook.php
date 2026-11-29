@@ -521,7 +521,7 @@ final class ReferenceMonthlyStatementWorkbook
                         'N'=>['formula'=>"M{$r}*10%"],'O'=>['formula'=>"K{$r}*0.25%"],
                         'P'=>['formula'=>"K{$r}*1%"],'Q'=>['formula'=>"K{$r}*7%"],
                         'R'=>(float)$ref['certificate_fee'],
-                        'S'=>['formula'=>"SUM(K{$r},L{$r},P{$r},Q{$r},R{$r})"],
+                        'S'=>isset($ref['official_component_difference'])?(float)$ref['parent_total']-(float)$ref['insurance_fee']:['formula'=>"SUM(K{$r},L{$r},P{$r},Q{$r},R{$r})"],
                         'T'=>isset($ref['official_component_difference'])?(float)$ref['insurance_fee']:['formula'=>"S{$r}*7.8%"],
                         'U'=>isset($ref['official_component_difference'])?(float)$ref['parent_total']:['formula'=>"S{$r}+T{$r}"],
                         'V'=>['formula'=>"SUM(K{$r},L{$r},P{$r},Q{$r})"],
@@ -558,8 +558,8 @@ final class ReferenceMonthlyStatementWorkbook
                     $r=$i+4;
                     $final[]=['A'=>$i+1,'B'=>$v['driver_name']??'','C'=>$v['driver_iban']??'',
                         'D'=>(float)($v['driver_fee']??0),
-                        'E'=>['formula'=>"D{$r}*3%"],'F'=>['formula'=>"D{$r}*1%"],
-                        'G'=>['formula'=>"D{$r}*7%"],'H'=>['formula'=>"SUM(D{$r}:G{$r})"]];
+                        'E'=>isset($v['oversight_3pct'])?(float)$v['oversight_3pct']:['formula'=>"D{$r}*3%"],'F'=>isset($v['education_1pct'])?(float)$v['education_1pct']:['formula'=>"D{$r}*1%"],
+                        'G'=>isset($v['company_7pct'])?(float)$v['company_7pct']:['formula'=>"D{$r}*7%"],'H'=>['formula'=>"SUM(D{$r}:G{$r})"]];
                 }
                 $stage='NORMALIZE_FORMULAS';$progress(28,$stage);
                 self::normalizeSharedFormulas($zip,7);
