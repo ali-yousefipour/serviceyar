@@ -85,13 +85,13 @@ final class PayrollWorkbook
         $color=$draft?'#FFF4E5':self::BRAND_SOFT;
         $statusInk=$draft?'#956017':self::BRAND_GREEN;
         $period=ExcelLocalization::jalali((string)$payroll['date_from']).' تا '.ExcelLocalization::jalali((string)$payroll['date_to']);
-        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی','اطلاع‌رسانی و هماهنگی','بالاسری شرکت','بیمه راننده','جمع کسورات','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع ناخالص سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)'];
+        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','مبنای حقوق (سهم تاکسی + ناخالص سایر)','نظارت ـ کسر حقوق','هماهنگی ـ کسر حقوق','بالاسری ـ کسر حقوق','بیمه ـ کسر حقوق','جمع کسورات مجدد','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع مبنای حقوق سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)'];
         $legacy=false;
         foreach($payroll['lines'] as $line)if(empty($line['deductions_historical']))$legacy=true;
         $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
             .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
             .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'')
-            .' | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
+            .' | سهم‌های نرخ‌نامه در شیت تفکیک مالی، جدا از کسورات حقوق هستند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
         $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
@@ -178,7 +178,33 @@ final class PayrollWorkbook
         // preserve account identifiers; wrapped headings avoid wasted space.
         foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         foreach($notes as $cell=>$note)$writer->addCellNote($cell,$note);
+        $writer->addSheet(self::tariffBreakdownRows($payroll),'تفکیک مالی نرخ‌نامه');
         return $writer;
+    }
+
+    /** Official parent-side components are disclosure only, never a new withholding. */
+    public static function tariffBreakdownRows(array $payroll):array
+    {
+        $rows=[['راننده','وضعیت مستندات','شهریه رسمی','سهم راننده تاکسی','نظارت تعرفه','هماهنگی تعرفه','بالاسری تعرفه','بیمه تعرفه','صلاحیت','اختلاف نرخ یا گردکردن','کسورات واقعی حقوق','حقوق سند']];
+        foreach($payroll['lines'] as $line){
+            $detail=$payroll['report_details'][(int)($line['driver_id']??0)]??[];
+            $tot=array_fill_keys(['parent','driver','supervision','coordination','overhead','insurance','certificate','difference'],0);$known=true;$taxi=false;
+            if(($detail['source']??'')!=='snapshot')$known=false;
+            foreach($detail['services']??[] as $s){
+                if(count($s['members']??[])!==(int)$s['studentCount'])$known=false;
+                foreach($s['members']??[] as $m){
+                    if(!isset($m['feeSource'])){$known=false;continue;}
+                    if($m['feeSource']!=='taxi')continue;
+                    $taxi=true;$e=$m['tariffEvidence']??null;
+                    if(!$e||(int)$s['days']!==30){$known=false;continue;}
+                    foreach($tot as $k=>$_)$tot[$k]+=(int)$e[$k];
+                }
+            }
+            $label=$known?($taxi?'منطبق با نرخ ثبت‌شده':'بدون سهم تاکسی'):'ناقص ـ نیازمند مستندات';
+            $name=chr(0).trim((string)($line['first_name']??'').' '.(string)($line['last_name']??''));
+            $rows[]=array_merge([$name,$label],$known?array_values($tot):array_fill(0,8,'نامشخص'),[(float)($line['total_deductions']??0),(float)($line['salary']??0)]);
+        }
+        return $rows;
     }
 
     private static function downloadStandardWithLibrary(array $payroll,int $id): never

@@ -513,7 +513,7 @@ final class OperationsService
                   AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,0 AS has_closed_assignment';
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
-            st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,
+            st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
             vh.id AS vehicle_id,vh.is_active AS vehicle_active,
@@ -524,7 +524,7 @@ final class OperationsService
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
             WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
             ORDER BY sv.id,st.id");
-        $details->execute([$aid]);$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
+        $details->execute([$aid]);$tariffEvidenceCache=[];$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];
@@ -721,7 +721,7 @@ final class OperationsService
             }
             if($individualDiscount>$monthly)throw new AuthException(409,'تخفیف راننده از مبنای سرویس بیشتر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
             $servicesMap[$serviceKey]['student_count']++;
-            if($includeMembers)$servicesMap[$serviceKey]['members'][]=self::payrollMember($member)+['periodGross'=>$monthly-$individualDiscount,'feeSource'=>(string)$member['student_fee_source'],'activeDays'=>$activeDays??$periodDays,'periodDiscount'=>$individualDiscount];
+            if($includeMembers)$servicesMap[$serviceKey]['members'][]=self::payrollMember($member)+['periodGross'=>$monthly-$individualDiscount,'feeSource'=>(string)$member['student_fee_source'],'activeDays'=>$activeDays??$periodDays,'periodDiscount'=>$individualDiscount,'tariffEvidence'=>self::payrollTariffEvidence($p,$aid,$member,$history,$activeDays,$periodDays,$individualDiscount,$tariffEvidenceCache)];
             $servicesMap[$serviceKey]['monthly_gross']+=$monthly-$individualDiscount;
             $servicesMap[$serviceKey]['deductible_gross']=($servicesMap[$serviceKey]['deductible_gross']??0)+
                 DriverDeductionPolicy::deductibleBasis((float)($monthly-$individualDiscount),(string)$member['student_fee_source']);
@@ -846,6 +846,23 @@ final class OperationsService
             ]);
         }
         return ['items'=>$rows,'from'=>$from,'to'=>$to,'calculationMode'=>$estimateRequested?'assignment_estimate':'recorded','estimatedOnly'=>$estimateRequested,'estimatedWarning'=>'برآورد بر اساس تخصیص‌های جاری و دوره‌های تاریخ‌دار نرخ خودرو است؛ سوابق کارکرد و اسناد قطعی تغییر نمی‌کنند. روزهای واقعی سرویس را پیش از تأیید کنترل کنید.'];
+    }
+
+    /** Current quote is evidence only when both stored monetary bases agree; never reconstruct historical components from today's rate. */
+    private static function payrollTariffEvidence(\PDO $p,int $aid,array $m,array $history,int $days,int $periodDays,int $discount,array &$cache):?array
+    {
+        if($m['student_fee_source']!=='taxi'||$history||$days!==$periodDays||$discount!==0)return null;
+        $key=$m['school_id'].':'.$m['tariff_vehicle_class'].':'.$m['tariff_distance_km'];
+        if(!array_key_exists($key,$cache)){
+            try{$cache[$key]=TaxiOrganizationTariffs::quoteStudent($p,$aid,(int)$m['school_id'],$m['tariff_vehicle_class'],$m['tariff_distance_km']);}
+            catch(AuthException $e){if($e->status!==422)throw $e;$cache[$key]=null;}
+        }
+        $q=$cache[$key];if(!$q||(int)$q['driverMonthly']!==(int)$m['driver_base_monthly']||(int)$q['parentMonthly']!==(int)$m['monthly_fee'])return null;
+        $c=$q['parentComponents'];
+        return ['parent'=>(int)$q['parentMonthly'],'driver'=>(int)$q['driverMonthly'],
+            'supervision'=>(int)$c['supervisionParentShare'],'coordination'=>(int)$c['coordinationParentShare'],
+            'overhead'=>(int)$c['overheadParentShare'],'insurance'=>(int)$c['insuranceParentShare'],
+            'certificate'=>(int)$c['certificateParentShare'],'difference'=>(int)$c['tariffOverrideDifference']+(int)$c['roundingAdjustment']];
     }
 
     private static function payrollMember(array $member):array
