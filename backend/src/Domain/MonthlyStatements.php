@@ -352,6 +352,17 @@ final class MonthlyStatements
             // so rounding cannot change the aggregate payable.
             foreach(['supervision','coordination','overhead','insurance','deductions','net'] as $field)$item[$field]=0;
         }unset($item);
+        // The official template has a single driver per student. Until a
+        // documented split is represented in that template, do not approve
+        // a statement that silently attributes a former driver's work to
+        // the current driver. Contractual totals above retain the split.
+        foreach($items as $item){
+            $owners=array_unique(array_column($item['contractual_members'],'driver_id'));
+            if(count($owners)>1||($owners&& (int)reset($owners)!==(int)$item['driver_id'])){
+                $validationErrors[]=['student_id'=>(int)$item['student_id'],'student_name'=>$item['student_name'],
+                    'message'=>'تخصیص تاریخی چند راننده در قالب رسمی تک‌راننده نیازمند مستندات و بازبینی است.'];
+            }
+        }
         // Allocate each rounded driver deduction cumulatively to its members.
         $cumulative=[];$allocated=[];
         foreach($items as &$item){
