@@ -717,6 +717,33 @@ try{
      'Service member annual factor matches authoritative student billing period');
  }
 
+ // Run the exact one-time migration on disposable fixtures in a savepoint.
+ $p->exec('SAVEPOINT arta_start_fixture');
+ $p->prepare("UPDATE agencies SET name='آرتا نوین' WHERE id=?")->execute([$a]);
+ $p->prepare("UPDATE services SET created_at='2026-11-10 08:00:00',fee_source='agency' WHERE id=? AND agency_id=?")->execute([$newService['id'],$a]);
+ $p->prepare("UPDATE students SET created_at='2026-11-10 08:00:00' WHERE id IN (?,?) AND agency_id=?")->execute([$tariffStudent['id'],$secondStudent['id'],$a]);
+ $p->prepare('DELETE FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?')->execute([$a,$newService['id'],$tariffStudent['id']]);
+ $p->prepare("UPDATE service_assignment_effective_dates SET effective_from='2026-11-05' WHERE agency_id=? AND service_id=? AND student_id=?")->execute([$a,$newService['id'],$secondStudent['id']]);
+ $script=file_get_contents(dirname(__DIR__).'/database/migrations/0178_arta_ab1405_actual_service_start.sql');
+ $runArta=static function()use($p,$script):void{
+   // The outer integration transaction owns BEGIN/COMMIT. Execute the same DML.
+   $script=preg_replace('/^--[^\n]*\n/m','',$script);
+   foreach(explode(';',$script) as $statement){
+     $statement=trim($statement);
+     if($statement===''||in_array($statement,['START TRANSACTION','COMMIT'],true)||str_starts_with($statement,'SELECT @sy_arta_agency'))continue;
+     $p->exec($statement);
+   }
+ };
+ $runArta();
+ $dateCheck=$p->prepare('SELECT effective_from,recorded_by FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL');
+ $dateCheck->execute([$a,$newService['id'],$tariffStudent['id']]);$backfilled=$dateCheck->fetch(PDO::FETCH_ASSOC);
+ check($backfilled && $backfilled['effective_from']==='2026-09-23' && (int)$backfilled['recorded_by']===0,'Arta migration restores missing start only');
+ $dateCheck->execute([$a,$newService['id'],$secondStudent['id']]);check($dateCheck->fetchColumn()==='2026-11-05','Existing real start is preserved');
+ $q=$p->prepare("SELECT COUNT(*) FROM service_assignment_date_audit WHERE agency_id=? AND service_id=? AND student_id=? AND changed_by=0 AND reason LIKE '%migration 0178%'");
+ $q->execute([$a,$newService['id'],$tariffStudent['id']]);check((int)$q->fetchColumn()===1,'Migration records exactly one audit row');
+ $runArta();$q->execute([$a,$newService['id'],$tariffStudent['id']]);check((int)$q->fetchColumn()===1,'Repeated migration does not add audit duplicates');
+ $q=$p->prepare('SELECT created_at FROM students WHERE id=? AND agency_id=?');$q->execute([$tariffStudent['id'],$a]);check($q->fetchColumn()==='2026-11-10 08:00:00','Migration preserves data entry timestamp');
+ $p->exec('ROLLBACK TO SAVEPOINT arta_start_fixture');$p->exec('RELEASE SAVEPOINT arta_start_fixture');
  $driverGross=(float)\ServiceYar\Domain\ServiceFinancialBasis::grossOfService($p,$a,(int)$newService['id']);
  check((float)$newService['monthly_fee']===\ServiceYar\Domain\OperationsService::driverDeductions($driverGross,$a)['net_earned'],'Wizard saves net driver remuneration from independent driver rates, not parent tuition');
  $matches=D::list($uid,$a,'services',['schoolId'=>$secondSchool['id'],'driverId'=>$ad['id'],'status'=>'active','search'=>'مدرسه دوم همین شرکت']);
