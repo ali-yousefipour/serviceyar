@@ -13,6 +13,12 @@ use ZipArchive;
 final class PayrollWorkbook
 {
     private const SHEET = 'xl/worksheets/sheet1.xml';
+    // Keep aligned with frontend/assets/operations.css :root brand tokens.
+    private const BRAND_GREEN = '#005B35';
+    private const BRAND_GOLD = '#FFBD00';
+    private const BRAND_SOFT = '#EDF5EE';
+    private const BRAND_INK = '#003B25';
+    private const BRAND_LINE = '#D4E6D9';
 
     public static function download(int $uid, int $aid, int $id): never
     {
@@ -76,7 +82,8 @@ final class PayrollWorkbook
             throw new AuthException(422,'وضعیت سند برای گزارش اکسل معتبر نیست.','INVALID_PAYROLL_STATUS');
         $draft=$payroll['status']==='draft';
         $status=$draft?'پیش‌نویس ـ غیرقطعی':'سند قطعی (تأییدشده)';
-        $color=$draft?'#92400E':'#166534';
+        $color=$draft?'#FFF4E5':self::BRAND_SOFT;
+        $statusInk=$draft?'#956017':self::BRAND_GREEN;
         $period=ExcelLocalization::jalali((string)$payroll['date_from']).' تا '.ExcelLocalization::jalali((string)$payroll['date_to']);
         $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی','اطلاع‌رسانی و هماهنگی','بالاسری شرکت','بیمه راننده','جمع کسورات','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات'];
         $legacy=false;
@@ -86,48 +93,53 @@ final class PayrollWorkbook
             .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'');
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
-        $label=static function(string $value,string $bg,string $fg='#183E32',bool $bold=false,int $height=24,int $size=11):string{
+        $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
             $value=preg_replace('/[\x00-\x1F\x7F]/u',' ',$value)??'';
-            return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" height="'.$height.'" font-size="'.$size.'"><center><middle><wraptext><raw>'.htmlspecialchars($value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</raw></wraptext></middle></center></style>'.($bold?'</b>':'');
+            return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" height="'.$height.'" font-size="'.$size.'" border="none none thin'.self::BRAND_LINE.' none"><'.$align.'><middle><wraptext><raw>'.htmlspecialchars($value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</raw></wraptext></middle></'.$align.'></style>'.($bold?'</b>':'');
         };
-        $money=static fn(float $v,string $bg,string $fg='#183E32',bool $bold=false):string=>
-            ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" nf="#,##0.##" height="24"><center><middle>'.number_format($v,2,'.','').'</middle></center></style>'.($bold?'</b>':'');
+        $money=static function(float $v,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $size=12,int $height=28):string{
+            // Keep the cell numeric; whole rials do not need a decimal suffix.
+            $format=round($v,2)===floor(round($v,2))?'#,##0':'#,##0.00';
+            return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" nf="'.$format.'" font-size="'.$size.'" height="'.$height.'" border="none none thin'.self::BRAND_LINE.' none"><center><middle>'.number_format($v,2,'.','').'</middle></center></style>'.($bold?'</b>':'');
+        };
         $band=static function(string $value,string $bg,string $fg,int $height,int $size=11)use($label):array{
             return array_merge([$label($value,$bg,$fg,true,$height,$size)],array_fill(0,16,$label(' ',$bg,$fg,true,$height,$size)));
         };
         $rows=[
-            $band('لیست حقوق رانندگان | '.(string)$payroll['agency_name'],'#124B3B','#FFFFFF',35,16),
-            $band($status.' | شماره سند: '.(string)$payroll['document_no'].' | دوره: '.$period.' | تعداد رانندگان: '.ExcelLocalization::digits((string)count($payroll['lines'])).' | مبالغ به ریال',$color,'#FFFFFF',31,12),
-            $band($note,$draft?'#FFF1D6':'#E5F3EA',$draft?'#78350F':'#14532D',32),
-            array_map(static fn($h)=>$label($h,'#176B53','#FFFFFF',true,38),$headers),
+            $band('سرویس‌یار | لیست حقوق رانندگان | '.(string)$payroll['agency_name'],self::BRAND_GREEN,'#FFFFFF',40,18),
+            $band($status.' | شماره سند: '.(string)$payroll['document_no'].' | دوره: '.$period.' | تعداد رانندگان: '.ExcelLocalization::digits((string)count($payroll['lines'])).' | مبالغ به ریال',$color,$statusInk,34,12),
+            $band($note,self::BRAND_SOFT,self::BRAND_INK,34,11),
+            array_map(static fn($h,$i)=>$label($h,$i===15?self::BRAND_GOLD:self::BRAND_GREEN,$i===15?self::BRAND_INK:'#FFFFFF',true,40,12),$headers,array_keys($headers)),
         ];
         $fields=['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','agreed','paid','salary'];
         $totals=array_fill(0,count($fields),0.0);
         foreach($payroll['lines'] as $i=>$line){
-            $bg=$i%2===0?'#FFFFFF':'#EEF5F1';
-            $row=[$money($i+1,$bg)];
+            $bg=$i%2===0?'#FFFFFF':self::BRAND_SOFT;
+            $row=[$money($i+1,$bg,self::BRAND_INK,false,11)];
             foreach(['first_name','last_name','national_code','bank_account','iban'] as $field)
-                $row[]=$label((string)($line[$field]??''),$bg);
+                $row[]=$label((string)($line[$field]??''),$bg,self::BRAND_INK,false,28,11,in_array($field,['first_name','last_name'],true)?'right':'center');
             foreach($fields as $j=>$field){
                 $value=(float)($line[$field]??0);
                 $totals[$j]+=$value;
-                $row[]=$money($value,$field==='salary'?'#DCEDE2':$bg,$field==='total_deductions'?'#9A3412':'#183E32',in_array($field,['net_earned','salary'],true));
+                $row[]=$money($value,$field==='salary'?'#FFF5D6':($field==='net_earned'?'#DCEDE2':$bg),$field==='total_deductions'?'#956017':self::BRAND_INK,in_array($field,['net_earned','salary'],true),$field==='salary'?13:12);
             }
             $historical=!empty($line['deductions_historical']);
-            $row[]=$label($historical?'ثبت‌شده در سند':'برآورد نرخ فعلی',$historical?$bg:'#FFF1D6',$historical?'#183E32':'#92400E');
+            $row[]=$label($historical?'ثبت‌شده در سند':'برآورد نرخ فعلی',$historical?$bg:'#FFF4E5',$historical?self::BRAND_INK:'#956017');
             $rows[]=$row;
         }
         $lastData=count($rows);
-        $summary=array_merge([$label('جمع کل','#124B3B','#FFFFFF',true)],array_fill(0,5,$label(' ','#124B3B','#FFFFFF',true)));
-        foreach($totals as $value)$summary[]=$money($value,'#124B3B','#FFFFFF',true);
-        $summary[]=$label('جمع مبالغ ردیف‌ها','#124B3B','#FFFFFF',true);
+        $summary=array_merge([$label('جمع کل',self::BRAND_GREEN,'#FFFFFF',true,34,13)],array_fill(0,5,$label(' ',self::BRAND_GREEN,'#FFFFFF',true,34,13)));
+        foreach($totals as $j=>$value)$summary[]=$money($value,$fields[$j]==='salary'?self::BRAND_GOLD:self::BRAND_GREEN,$fields[$j]==='salary'?self::BRAND_INK:'#FFFFFF',true,13,34);
+        $summary[]=$label('جمع مبالغ ردیف‌ها',self::BRAND_GREEN,'#FFFFFF',true,34,11);
         $rows[]=$summary;
         $writer=\Shuchkin\SimpleXLSXGen::fromArray($rows,$draft?'حقوق - پیش‌نویس':'حقوق - قطعی')
             ->setDefaultFont('Vazirmatn')->setDefaultFontSize(11)->rightToLeft()
             ->freezePanes('D5')->autoFilter('A4:Q'.max(4,$lastData))->a4Landscape(false)->setAuthor('ServiceYar');
         foreach([1,2,3] as $r)$writer->mergeCells('A'.$r.':Q'.$r);
         $writer->mergeCells('A'.($lastData+1).':F'.($lastData+1));
-        foreach([8,21,24,17,24,34,22,20,22,20,20,22,22,22,22,23,24] as $i=>$width)$writer->setColWidth($i+1,$width);
+        // Widths fit numeric cells (including large document totals) and
+        // preserve account identifiers; wrapped headings avoid wasted space.
+        foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22] as $i=>$width)$writer->setColWidth($i+1,$width);
         return $writer;
     }
 
