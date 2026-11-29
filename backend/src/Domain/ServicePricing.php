@@ -71,6 +71,7 @@ final class ServicePricing {
                 'requiresConfirmedSpecialAgreement'=>($options['specialService']??'normal')==='exceptional_school',
                 // Parent-side fare components are informational, not driver deductions.
                 'parentFareComponents'=>$quote['parentComponents']??null,
+                'parentShareAllocation'=>DriverDeductionPolicy::parentAllocation((int)($quote['parentPayableMonthly']??$quote['parentMonthly']),DriverDeductionPolicy::rates($aid)),
                 'feeSource'=>$source,'distanceAppliedKm'=>$quote['distanceKm'],'currency'=>'IRR'];
         }
         $fee=AgencySchoolTariffs::quote($pdo,$aid,$school,$year,$distance,$class);
@@ -157,7 +158,7 @@ final class ServicePricing {
             $updated++;
         }
         $gross=ServiceFinancialBasis::grossOfService($pdo,$agencyId,$serviceId);
-        $net=ServiceFinancialBasis::netOfGross($gross,$agencyId)['net_earned'];
+        $net=ServiceFinancialBasis::payableOfService($pdo,$agencyId,$serviceId)['net_earned'];
         if($reprice)$pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
             ->execute([$net,$serviceId,$agencyId]);
         return ['updatedStudents'=>$updated,'vehicleClass'=>(int)$class];

@@ -86,7 +86,7 @@ final class AgencySchoolTariffs {
    $serviceUpdate=$pdo->prepare("UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?");
    foreach(array_keys($serviceIds) as $serviceId){
     $gross->execute([$aid,$serviceId]);
-    $net=OperationsService::driverDeductions((float)$gross->fetchColumn(),$aid)['net_earned'];
+    $net=ServiceFinancialBasis::payableOfService($pdo,$aid,(int)$serviceId)['net_earned'];
     $serviceUpdate->execute([$net,$serviceId,$aid]);
    }
    return [

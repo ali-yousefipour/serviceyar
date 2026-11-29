@@ -78,7 +78,7 @@ final class LegacyServiceTariffMigration {
    }
    $eligibleServices++;
    $gross=0;foreach($memberIds as $studentId)$gross+=$changeByStudent[$studentId]['newDriverBase'];
-   $net=(int)round(OperationsService::driverDeductions((float)$gross,$aid)['net_earned']);
+   $net=$gross;
    $old=(int)round((float)$service['monthly_fee']);
    if($old!==$net||(string)$service['fee_source']!=='taxi'){
     $servicesToChange++;
@@ -166,7 +166,7 @@ final class LegacyServiceTariffMigration {
      $issues[]=['serviceId'=>(int)$s['id'],'reason'=>'اطلاعات تعرفه یا فاکتور یک یا چند دانش‌آموز ناقص است؛ از درج مبلغ ناقص برای راننده جلوگیری شد.'];
      continue;
     }
-    $driverGross=ServiceFinancialBasis::grossOfService($pdo,$aid,(int)$s['id']);$net=ServiceFinancialBasis::netOfGross($driverGross,$aid)['net_earned'];
+    $driverGross=ServiceFinancialBasis::grossOfService($pdo,$aid,(int)$s['id']);$net=ServiceFinancialBasis::payableOfService($pdo,$aid,(int)$s['id'])['net_earned'];
     $newFee=(int)round($net);$oldFee=(int)round((float)$s['monthly_fee']);
     $changed=$newFee!==$oldFee||(string)$s['fee_source']!=='taxi';
     if($changed){

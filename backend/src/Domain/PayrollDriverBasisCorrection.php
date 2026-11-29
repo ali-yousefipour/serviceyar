@@ -128,7 +128,7 @@ final class PayrollDriverBasisCorrection
             catch(AuthException $e){if($e->codeName!=='DRIVER_BASE_MONTHLY_REQUIRED')throw $e;$gross=null;}
             if($gross!==null){
                 $q=$pdo->prepare('SELECT monthly_fee FROM services WHERE agency_id=? AND id=?');$q->execute([$agency,$scope['serviceId']]);$before=$q->fetchColumn();
-                $net=ServiceFinancialBasis::netOfGross($gross,$agency)['net_earned'];
+                $net=ServiceFinancialBasis::payableOfService($pdo,$agency,$scope['serviceId'])['net_earned'];
                 $pdo->prepare('UPDATE services SET monthly_fee=? WHERE agency_id=? AND id=?')->execute([$net,$agency,$scope['serviceId']]);
                 $changes[]=['field'=>'service_monthly_fee_cache','serviceId'=>$scope['serviceId'],'before'=>$before,'after'=>$net];
                 $cacheRefreshed=true;

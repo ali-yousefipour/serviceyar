@@ -102,7 +102,7 @@ final class VehicleClassRateApplication
                 if((int)($result['invalid_driver_rates']??0)>0)
                     throw new AuthException(409,'مبنای حقوق برخی دانش‌آموزان ثبت نشده است؛ بدون اصلاح داده‌های پایه، مبلغ سرویس به‌روزرسانی نمی‌شود.','DRIVER_BASE_MONTHLY_REQUIRED');
                 $gross=(float)($result['gross']??0);
-                $net=OperationsService::driverDeductions($gross,$agencyId)['net_earned'];
+                $net=ServiceFinancialBasis::payableOfService($pdo,$agencyId,(int)$serviceId)['net_earned'];
                 $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
                     ->execute([$net,$serviceId,$agencyId]);
             }

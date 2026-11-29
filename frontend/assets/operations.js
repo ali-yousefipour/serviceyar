@@ -67,7 +67,8 @@ const number=v=>Number(v||0).toLocaleString('fa-IR',{maximumFractionDigits:0,min
 const km=v=>v===null||v===undefined||v===''?'—':number(Math.round(Number(v)));
 const percent=v=>Number(v||0).toLocaleString('fa-IR',{maximumFractionDigits:3});
 const defaultDriverRates={supervision:3,coordination:1,overhead:7,insurance:7.8};
-const driverFeeBreakdown=(gross,rates=defaultDriverRates)=>{
+const driverFeeBreakdown=(gross,rates=defaultDriverRates,source='agency')=>{
+ if(source==='taxi')return {deducted:0,net:Math.round(Math.max(0,Number(gross)||0)),rate:0};
  const fee=Math.max(0,Number(gross)||0),amounts=Object.keys(defaultDriverRates).map(k=>Math.round(fee*(Number(rates[k])||0)/100));
  const deducted=amounts.reduce((a,b)=>a+b,0);
  return {deducted,net:Math.max(0,Math.round(fee)-deducted),rate:Object.keys(defaultDriverRates).reduce((a,k)=>a+(Number(rates[k])||0),0)};
@@ -2488,7 +2489,7 @@ async function formResource(key,id,onSaved){
      total+=Number(result.monthlyFee);officialDriver+=Number(result.driverBaseMonthly);
     }
     if(version!==priceRequest||!form.isConnected)return;
-    const net=driverFeeBreakdown(officialDriver,rates).net;
+    const net=driverFeeBreakdown(officialDriver,rates,mode).net;
     status.innerHTML='<h5>مبالغ ماهانه (ریال)</h5><dl class="sy-service-price-summary">'+
       [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net]]
         .map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+number(value)+'</dd></div>').join('')+'</dl>';
@@ -5404,7 +5405,7 @@ async function newServicePage(token,initialDriverId){
     lines.push([person(s),km(distance),routeText,rate.monthlyFee===null?'نرخ ثبت نشده':number(rate.monthlyFee),!validRate||months===null?'—':number(Math.round(quotedMonthly*months)),rate.saved?'مبلغ ثبت‌شده':rate.monthlyFee===null?'—':can('students','manage')?'نرخ‌نامه · ذخیره با ثبت سرویس':'نرخ‌نامه · پیش‌نمایش']);
    }
    if(!current())return;
-   const breakdown=driverFeeBreakdown(driverBaseTotal,driverRates);
+   const breakdown=driverFeeBreakdown(driverBaseTotal,driverRates,form.elements.feeSource.value);
    result.innerHTML=
     '<section class="sy-service-quote-head"><h3>برآورد مالی سرویس</h3><span>بر اساس تعرفهٔ جاری مدرسه، مسافت و کلاس خودرو</span></section>'+
     '<div class="sy-service-quote-metrics">'+

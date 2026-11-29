@@ -165,7 +165,7 @@ HTML;
   */
  private static function driverAnnualAmount(PDO $pdo,int $agencyId,int $driverId): array {
   $query=$pdo->prepare("SELECT sv.id service_id,sv.title service_title,st.id student_id,
-   st.grade,st.academic_year,sc.school_type,sc.education_levels,st.driver_base_monthly base_monthly
+   st.grade,st.academic_year,sc.school_type,sc.education_levels,st.driver_base_monthly base_monthly,st.fee_source
    FROM services sv
    JOIN service_students ss ON ss.service_id=sv.id
    JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
@@ -189,10 +189,10 @@ HTML;
   $grouped=[];
   foreach($rows as $row){
    $months=ServiceFinancialBasis::monthsOfStudent($row);
-   $key=(int)$row['service_id'].':'.$months;
+   $key=(int)$row['service_id'].':'.$months.':'.$row['fee_source'];
    if(!isset($grouped[$key]))$grouped[$key]=['serviceId'=>(int)$row['service_id'],
     'serviceTitle'=>(string)$row['service_title'],'months'=>$months,
-    'students'=>0,'grossMonthly'=>0,'grossAnnual'=>0];
+    'students'=>0,'grossMonthly'=>0,'grossAnnual'=>0,'feeSource'=>$row['fee_source']];
    if($row['base_monthly']===null)
     throw new AuthException(409,'مبنای حقوق راننده برای دانش‌آموز مشخص نشده است.','DRIVER_BASE_MONTHLY_REQUIRED');
    $base=(float)$row['base_monthly'];
@@ -213,8 +213,8 @@ HTML;
   $totalGross=0;$totalDeducted=0;$totalNet=0;$detail=[];
   foreach($grouped as $row){
    $gross=(int)round($row['grossAnnual']);
-   $annualPolicy=DriverDeductionPolicy::calculate($gross,$rates);
-   $monthly=DriverDeductionPolicy::calculate($gross/$row['months'],$rates);
+   $annualPolicy=DriverDeductionPolicy::settlement($gross,DriverDeductionPolicy::deductibleBasis($gross,$row['feeSource']),$rates);
+   $monthly=DriverDeductionPolicy::settlement($gross/$row['months'],DriverDeductionPolicy::deductibleBasis($gross/$row['months'],$row['feeSource']),$rates);
    $net=(int)round($annualPolicy['net_earned']);
    $deductions=[];
    foreach(array_keys(DriverDeductionPolicy::DEFAULTS) as $key)

@@ -419,6 +419,7 @@ final class DomainService {
   if($resource==='services')$select="services.*,
    (SELECT COALESCE(SUM(st.monthly_fee),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id) AS students_monthly_total,
     (SELECT COALESCE(SUM(st.driver_base_monthly),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id) AS driver_base_monthly_total,
+     (SELECT COALESCE(SUM(CASE WHEN st.fee_source='taxi' THEN 0 ELSE st.driver_base_monthly END),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id) AS driver_deductible_monthly_total,
    (SELECT COALESCE(SUM(ROUND(COALESCE(st.monthly_fee,0) *
      ".ServiceFinancialBasis::monthsSql('st.grade','sc.education_levels','sc.school_type').",0)),0)
     FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id
@@ -536,7 +537,7 @@ final class DomainService {
  }
  private static function attachServicePayable(array &$row): void {
   $gross=max(0,(float)($row['driver_base_monthly_total']??0));
-  $parts=OperationsService::driverDeductions($gross,(int)($row['agency_id']??0));
+  $parts=DriverDeductionPolicy::settlement($gross,(float)$row['driver_deductible_monthly_total'],DriverDeductionPolicy::rates((int)($row['agency_id']??0)));
   $row['driver_gross_monthly']=$gross;
   $row['driver_net_monthly']=$parts['net_earned'];
   $row['driver_deduction_total']=$parts['total_deductions'];
@@ -630,7 +631,7 @@ final class DomainService {
    $row['effective_owner_name']=$owner!==''?$owner:$driverName;
   }
   if($resource==='services'){
-   $summary=Connection::get()->prepare("SELECT COALESCE(SUM(st.monthly_fee),0) AS students_monthly_total,COALESCE(SUM(st.driver_base_monthly),0) AS driver_base_monthly_total FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=:agency AND st.is_active=1 WHERE ss.service_id=:service");
+   $summary=Connection::get()->prepare("SELECT COALESCE(SUM(st.monthly_fee),0) AS students_monthly_total,COALESCE(SUM(st.driver_base_monthly),0) AS driver_base_monthly_total,COALESCE(SUM(CASE WHEN st.fee_source='taxi' THEN 0 ELSE st.driver_base_monthly END),0) AS driver_deductible_monthly_total FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=:agency AND st.is_active=1 WHERE ss.service_id=:service");
    $summary->execute(['agency'=>$aid,'service'=>$id]);$row=array_merge($row,$summary->fetch()?:[]);
    self::attachServicePayable($row);
   }
@@ -736,7 +737,7 @@ final class DomainService {
       ServicePricing::source($b['feeSource']??'taxi'),true,array_key_exists('feeSource',$b));
    if ($students && !array_key_exists('monthlyFee', $b)) {
     $gross=ServiceFinancialBasis::grossOfService($pdo,$aid,(int)$service['id']);
-    $net=ServiceFinancialBasis::netOfGross($gross,$aid)['net_earned'];
+    $net=ServiceFinancialBasis::payableOfService($pdo,$aid,(int)$service['id'])['net_earned'];
     $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$service['id'],$aid]);
     $service=self::get($uid,$aid,'services',(int)$service['id']);
    }
@@ -1167,7 +1168,7 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    $linked->execute([$aid,$id]);
    foreach($linked->fetchAll(\PDO::FETCH_COLUMN) as $serviceId){
     $gross=ServiceFinancialBasis::grossOfService($pdo,$aid,(int)$serviceId);
-    $net=ServiceFinancialBasis::netOfGross($gross,$aid)['net_earned'];
+    $net=ServiceFinancialBasis::payableOfService($pdo,$aid,(int)$serviceId)['net_earned'];
     $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
    }
   }

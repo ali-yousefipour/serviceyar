@@ -53,6 +53,41 @@ final class DriverDeductionPolicy
         catch (\Throwable) {return self::DEFAULTS;}
     }
 
+    /** Official taxi rates already identify the driver's independent share.
+     * Agency and agreed tuition bases retain their existing settlement policy.
+     * Recorded work with unknown provenance is handled separately by callers.
+     */
+    public static function deductibleBasis(float $amount,string $source):float
+    {
+        if(!in_array($source,['taxi','agency','agreed'],true))
+            throw new AuthException(422,'منبع مبنای مالی نامعتبر است.','INVALID_FEE_SOURCE');
+        return $source==='taxi'?0.0:$amount;
+    }
+
+    public static function settlement(float $gross,float $deductible,array $rates):array
+    {
+        if(!is_finite($gross)||!is_finite($deductible)||$gross<0||$deductible<0||$deductible>$gross)
+            throw new AuthException(422,'مبنای کسورات با مبلغ حقوق سازگار نیست.','INVALID_DRIVER_BASE');
+        $parts=self::calculate($deductible,$rates);
+        $parts['net_earned']=max(0,round($gross)-$parts['total_deductions']);
+        $parts['deductible_gross']=$deductible;
+        $parts['exempt_gross']=$gross-$deductible;
+        $parts['deduction_rate']=$gross>0?100*$parts['total_deductions']/$gross:0.0;
+        $parts['deduction_origin']='source_aware_driver_settlement';
+        return $parts;
+    }
+
+    /** Informational allocation of billed parent tuition, not a driver
+     * deduction or a cash receipt. The published tariff itself is unchanged. */
+    public static function parentAllocation(int $tuition,array $rates):array
+    {
+        $parts=self::calculate((float)$tuition,$rates);
+        return ['tuitionRials'=>$tuition,'supervisionRials'=>(int)$parts['supervision_deduction'],
+            'coordinationRials'=>(int)$parts['coordination_deduction'],'overheadRials'=>(int)$parts['overhead_deduction'],'insuranceRials'=>(int)$parts['insurance_deduction'],
+            'totalSharesRials'=>(int)$parts['total_deductions'],'remainingRials'=>(int)$parts['net_earned'],
+            'basis'=>'billed_parent_tuition','posted'=>false];
+    }
+
     public static function calculate(float $gross,array $rates): array
     {
         $gross=max(0,$gross);
