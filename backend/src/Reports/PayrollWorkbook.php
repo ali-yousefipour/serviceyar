@@ -234,7 +234,7 @@ final class PayrollWorkbook
             $xpath->query('/s:worksheet/s:dimension')->item(0)->setAttribute('ref', 'A1:AZ'.(114 + $offset));
         }
         // Keep the original Mehr layout intact; append an auditable deduction ledger after column AS.
-        $headers=['AT'=>'کارکرد ناخالص (ریال)','AU'=>'مدیریت، نظارت و بازرسی ۳٪','AV'=>'اطلاع‌رسانی و هماهنگی ۱٪','AW'=>'بالاسری شرکت ۷٪','AX'=>'بیمه راننده ۷٫۸٪','AY'=>'جمع کسورات ۱۸٫۸٪','AZ'=>'خالص محاسباتی (ریال)'];
+        $headers=['AT'=>'کارکرد ناخالص (ریال)','AU'=>'مدیریت، نظارت و بازرسی','AV'=>'اطلاع‌رسانی و هماهنگی','AW'=>'بالاسری شرکت','AX'=>'بیمه راننده','AY'=>'جمع کسورات','AZ'=>'خالص محاسباتی (ریال)'];
         foreach($headers as $column=>$label)self::put($byNumber[3],$column,$label);
         $xpath->query('/s:worksheet/s:dimension')->item(0)->setAttribute('ref','A1:AZ'.(114+$offset));
         self::put($byNumber[1], 'A', 'لیست حقوق '.$payroll['agency_name'].' | '.$payroll['date_from'].' تا '.$payroll['date_to']);
