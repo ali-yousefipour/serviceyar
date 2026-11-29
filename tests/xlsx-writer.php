@@ -49,16 +49,16 @@ foreach(['draft','approved'] as $status){
         $styles=$zip->getFromName('xl/styles.xml');
         $xml=new DOMDocument();if(!$xml->loadXML($sheet,LIBXML_NONET))throw new RuntimeException('Bad payroll sheet XML');
         $xpath=new DOMXPath($xml);$xpath->registerNamespace('s',$xml->documentElement->namespaceURI);
-        foreach(['G5'=>'1000000','L5'=>'100000','M5'=>'900000','P5'=>'899000','G7'=>'3000000','P7'=>'2699000','R5'=>'1','S5'=>'2','T5'=>'1000000','U5'=>'6.25','W5'=>'1200000','X5'=>'1000000','Y5'=>'30000','Z5'=>'10000','AA5'=>'70000','AB5'=>'80000','AC5'=>'10000','AD5'=>'0','AE5'=>'200000'] as $cell=>$value){
+        foreach(['G5'=>'1200000','H5'=>'50000','I5'=>'20000','J5'=>'110000','K5'=>'110000','L5'=>'300000','M5'=>'900000','P5'=>'899000','G7'=>'3200000','P7'=>'2699000','R5'=>'1','S5'=>'2','T5'=>'1000000','U5'=>'6.25'] as $cell=>$value){
             $actual=$xpath->evaluate("string(//s:c[@r='$cell']/s:v)");
             if(!is_numeric($actual)||(float)$actual!==(float)$value)throw new RuntimeException('Wrong stored amount: '.$cell.' '.$actual);
         }
-        foreach(['A4:AE6','A1:AE1','rightToLeft="1"','orientation="landscape"','topLeftCell="D5"'] as $expected)
+        foreach(['A4:U6','A1:U1','rightToLeft="1"','orientation="landscape"','topLeftCell="D5"'] as $expected)
             if(!str_contains($sheet,$expected))throw new RuntimeException('Missing report layout: '.$expected);
         foreach(['0012345678','0000123456','IR001234567890123456789012','۱۴۰۵/۰۸/۰۱','برآورد نرخ فعلی',$status==='draft'?'پیش‌نویس':'سند قطعی'] as $expected)
             if(!str_contains($shared,$expected))throw new RuntimeException('Missing report metadata: '.$expected);
         $comments=$zip->getFromName('xl/comments1.xml');$vml=$zip->getFromName('xl/drawings/vmlDrawing1.vml');
-        foreach(['R5','S5','T5','U5','سرویس الف','دانش آموز الف'] as $expected)if(!str_contains($comments,$expected))throw new RuntimeException('Missing note '.$expected);
+        foreach(['K5','L5','R5','S5','T5','U5','گواهی صلاحیت','سرویس الف','دانش آموز الف'] as $expected)if(!str_contains($comments,$expected))throw new RuntimeException('Missing note '.$expected);
         // Excel requires zero-based authorId values that index the authors list.
         $commentDoc=new DOMDocument();if(!$commentDoc->loadXML($comments,LIBXML_NONET))throw new RuntimeException('Bad comments XML');
         $cx=new DOMXPath($commentDoc);$cx->registerNamespace('s',$commentDoc->documentElement->namespaceURI);
