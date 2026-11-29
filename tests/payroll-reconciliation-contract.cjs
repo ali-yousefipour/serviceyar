@@ -22,4 +22,17 @@ assert.match(documents,/if\(\$status!=='draft'\)throw new AuthException\(409,'س
 assert.match(ui,/r\.assigned_monthly_base/,'UI shows monthly assignment reference');
 assert.match(ui,/r\.work_vs_assigned_monthly_delta/,'UI shows non-authoritative discrepancy');
 assert.match(ui,/اختلاف آن بدهی قطعی محسوب نمی‌شود/,'UI warns against equating different periods');
-console.log('Payroll read-only reconciliation contract passed');
+// Execute the actual calculator apply callback with a gross/net fixture.
+const applyStart=ui.indexOf("box.querySelector('[data-apply]').onclick=()=>{if(!quote)return;");
+assert.ok(applyStart>=0,'Calculator apply handler exists');
+const applyEnd=ui.indexOf('\n',applyStart);
+const apply=new Function('box','quote','key','form','notify',ui.slice(applyStart,applyEnd));
+const control={}, form={elements:{amount:{value:0}}};
+apply({querySelector:()=>control},{driverGross:100000000,driverNet:81200000},'driver-work',form,()=>{});
+control.onclick();
+assert.equal(form.elements.amount.value,100000000,'Recorded driver work must be gross, never the already reduced net');
+assert.match(ui,/purpose:key==='driver-work'\?'driver_work'/);
+assert.match(ui,/deductions:d\.payroll\.total_deductions,driverNet:d\.payroll\.net_earned/);
+const rules=fs.readFileSync('backend/src/Domain/FinancialRules.php','utf8');
+assert.match(rules,/OperationsService::driverDeductions\(\(float\)\$quote\['driverGross'\],\$aid\)/);
+console.log('Payroll read-only reconciliation and gross work entry contract passed');

@@ -32,4 +32,9 @@ assert.ok(!/\s(onerror|onclick|onchange|oninput)\s*=\s*["']/i.test(ui),'Dynamic 
 assert.match(ui,/addEventListener\('error',event=>/,'Image fallback uses delegated CSP-safe listener');
 assert.ok(workflow.includes('Stage, publish and verify hosting payload'),'Existing FTP publication verification stays enabled');
 new Function(ui);
-console.log('Global tariff scope, individual official quote/apply, transactional billing, and CSP contracts: OK');
+assert.match(service,/\$grossDriver\+=\(int\)\$quote\['driverBaseMonthly'\]/,'Preview aggregates independent driver gross');
+assert.match(service,/netOfGross\(\$grossDriver,\$aid\)/,'Preview applies deductions to driver gross');
+const legacy=fs.readFileSync('backend/src/Domain/LegacyServiceTariffMigration.php','utf8');
+assert.match(legacy,/\$gross\+=\$changeByStudent\[\$studentId\]\['newDriverBase'\]/,'Legacy preview uses driver gross');
+assert.match(legacy,/ServiceFinancialBasis::grossOfService\(\$pdo,\$aid,\(int\)\$s\['id'\]\)/,'Legacy apply reuses authoritative service gross');
+console.log('Global tariff scope, independent driver basis, transactional billing, and CSP contracts: OK');

@@ -77,7 +77,7 @@ final class LegacyServiceTariffMigration {
     $skippedServices++;continue;
    }
    $eligibleServices++;
-   $gross=0;foreach($memberIds as $studentId)$gross+=$changeByStudent[$studentId]['newFee'];
+   $gross=0;foreach($memberIds as $studentId)$gross+=$changeByStudent[$studentId]['newDriverBase'];
    $net=(int)round(OperationsService::driverDeductions((float)$gross,$aid)['net_earned']);
    $old=(int)round((float)$service['monthly_fee']);
    if($old!==$net||(string)$service['fee_source']!=='taxi'){
@@ -151,7 +151,6 @@ final class LegacyServiceTariffMigration {
    }
    $services=$pdo->prepare('SELECT id,monthly_fee,fee_source,status,is_active FROM services WHERE agency_id=? ORDER BY id FOR UPDATE');
    $services->execute([$aid]);$rows=$services->fetchAll(PDO::FETCH_ASSOC);
-   $gross=$pdo->prepare('SELECT COALESCE(SUM(st.monthly_fee),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=? AND st.is_active=1 WHERE ss.service_id=?');
    $updateService=$pdo->prepare("UPDATE services SET fee_source='taxi',monthly_fee=? WHERE id=? AND agency_id=?");
    $updatedServices=0;$unchangedServices=0;$verifiedServices=0;$actualServiceChanges=[];
    $serviceAmountsChanged=0;$serviceSourcesOnly=0;
@@ -167,7 +166,7 @@ final class LegacyServiceTariffMigration {
      $issues[]=['serviceId'=>(int)$s['id'],'reason'=>'اطلاعات تعرفه یا فاکتور یک یا چند دانش‌آموز ناقص است؛ از درج مبلغ ناقص برای راننده جلوگیری شد.'];
      continue;
     }
-    $gross->execute([$aid,$s['id']]);$net=OperationsService::driverDeductions((float)$gross->fetchColumn(),$aid)['net_earned'];
+    $driverGross=ServiceFinancialBasis::grossOfService($pdo,$aid,(int)$s['id']);$net=ServiceFinancialBasis::netOfGross($driverGross,$aid)['net_earned'];
     $newFee=(int)round($net);$oldFee=(int)round((float)$s['monthly_fee']);
     $changed=$newFee!==$oldFee||(string)$s['fee_source']!=='taxi';
     if($changed){

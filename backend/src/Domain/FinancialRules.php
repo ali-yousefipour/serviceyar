@@ -36,7 +36,14 @@ final class FinancialRules
     {
         Authorization::requireAgencyAccess($uid,$aid);
         Authorization::requirePermission($uid,isset($body['rules'])?'settings.view':'finance.view');
-        return self::calculate(isset($body['rules'])?self::validate($body['rules']):self::stored($aid),$body['input']??[]);
+        $quote=self::calculate(isset($body['rules'])?self::validate($body['rules']):self::stored($aid),$body['input']??[]);
+        // Driver-work records are gross earnings. Use the payroll policy for
+        // this preview, not a second layer of generic calculator deductions.
+        if(($body['purpose']??null)==='driver_work'){
+            Authorization::requirePermission($uid,'finance.view');
+            $quote['payroll']=OperationsService::driverDeductions((float)$quote['driverGross'],$aid);
+        }
+        return $quote;
     }
     public static function calculate(array $rules,mixed $input): array
     {
