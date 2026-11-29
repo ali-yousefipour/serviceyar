@@ -2480,18 +2480,19 @@ async function formResource(key,id,onSaved){
    if(mode==='agreed'){status.textContent='مبلغ توافقی راننده را وارد کنید.';return;}
    if(!id){status.textContent='پس از انتخاب دانش‌آموزان مبلغ تعرفه محاسبه می‌شود.';return;}
    status.textContent='در حال دریافت محاسبه بر اساس '+(mode==='taxi'?'نرخ سازمان':'تعرفه شرکت')+'…';
-   try{const [members,rates]=await Promise.all([api(scoped('/api/v1/services/'+id+'/students')),api(scoped('/api/v1/operations/driver-deduction-rates'))]);let total=0,officialDriver=0;
+   try{const [members,rates]=await Promise.all([api(scoped('/api/v1/services/'+id+'/students')),api(scoped('/api/v1/operations/driver-deduction-rates'))]);let total=0,officialDriver=0,parentShares=0,parentDifference=0;
     const activeMembers=members.filter(student=>Number(student.is_active)===1);
     if(!activeMembers.length){if(version===priceRequest)status.textContent='دانش‌آموز فعالی به این سرویس متصل نیست.';return;}
     for(const student of activeMembers){
      if(version!==priceRequest||!form.isConnected)return;
      const result=await write('/api/v1/operations/tariffs/quote',{studentId:student.id,driverId:form.elements.driverId?.value||row.driver_id,vehicleClass:form.elements.vehicleClass?.value||undefined,feeSource:mode});
      total+=Number(result.monthlyFee);officialDriver+=Number(result.driverBaseMonthly);
+     parentShares+=Number(result.parentShareAllocation?.totalSharesRials||0);parentDifference+=Number(result.parentShareAllocation?.reconciliationDifferenceRials||0);
     }
     if(version!==priceRequest||!form.isConnected)return;
     const net=driverFeeBreakdown(officialDriver,rates,mode).net;
     status.innerHTML='<h5>مبالغ ماهانه (ریال)</h5><dl class="sy-service-price-summary">'+
-      [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net]]
+      [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net],...(mode==='taxi'?[['سهم‌های چهارگانه از شهریه (غیر از کسورات راننده)',parentShares],['اختلاف تطبیق نرخ‌نامه و سهم‌ها (نیازمند بررسی)',parentDifference]]:[])]
         .map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+number(value)+'</dd></div>').join('')+'</dl>';
    }catch(e){if(version===priceRequest&&form.isConnected)status.textContent='محاسبه ناموفق: '+e.message;}
   };
@@ -4464,7 +4465,7 @@ $('transportSettings').onsubmit=async e=>{e.preventDefault();try{await write('/a
  const deductionPanel=document.createElement('section');
  deductionPanel.className='panel sy-settings-panel sy-deductions-panel';
  deductionPanel.dataset.settingsTab='deductions';
- deductionPanel.innerHTML=`<header class="sy-settings-section-head"><div><h2>کسورات قراردادی رانندگان</h2><p>این درصدها صرفاً سیاست تسویه شرکت با راننده هستند و با سهم‌های ۳٪ نظارت، ۱٪ هماهنگی و ۷٪ بالاسری مندرج در بهای خدمات اولیا یکسان فرض نمی‌شوند. سهم هماهنگی اولیا بدون مصوبه شورای ترافیک قابل توزیع نیست.</p></div></header>
+ deductionPanel.innerHTML=`<header class="sy-settings-section-head"><div><h2>کسورات قراردادی رانندگان</h2><p>سهم‌های چهارگانه در شهریه اولیا از کل شهریه محاسبه می‌شوند. سهم مستقل راننده در تعرفه تاکسیرانی از این کسورات معاف است؛ برای تعرفه شرکت و مبلغ توافقی ناخالص، سیاست تسویه قبلی حفظ می‌شود. سهم هماهنگی بدون مصوبه قابل توزیع نیست.</p></div></header>
  <form id="driverDeductionSettings" class="sy-deduction-form">
  <div class="form-grid sy-settings-grid">
  ${Object.entries({supervision:'مدیریت، نظارت و بازرسی',coordination:'اطلاع‌رسانی و هماهنگی',overhead:'بالاسری شرکت',insurance:'بیمه راننده'}).map(([key,label])=>`<label>${label} (درصد)<input type="number" name="${key}" inputmode="decimal" min="0" max="100" step="0.001" required value="${esc(rates[key])}" ${can('settings','manage')?'':'disabled'}></label>`).join('')}
@@ -4821,6 +4822,7 @@ async function payrollDocument(id){
   }).join('');
   dialog('سند حقوق '+doc.document_no,'<section class="sy-payroll-doc-detail"><header class="sy-payroll-doc-intro"><div><span class="sy-operation-kicker">سند حقوق رانندگان</span><h3>'+esc(doc.document_no)+'</h3><p>دوره: '+dateText(doc.date_from)+' تا '+dateText(doc.date_to)+' · '+number(doc.lines.length)+' راننده</p></div><span class="sy-payroll-status '+(doc.status==='approved'?'is-approved':'is-draft')+'">'+(doc.status==='approved'?'تأییدشده':'پیش‌نویس')+'</span></header>'+
   (doc.has_estimated_lines?'<p class="sy-payroll-legacy-warning">این سند برآوردی است و برای تأیید نهایی نیازمند بررسی دستی تاریخچه تخصیص و روزهای خدمت است.</p>':'')+
+  (editable&&doc.has_estimated_lines?'<div class="member-actions"><button type="button" id="reviewDuplicateDeductions">بررسی و اصلاح کسورات تکراری</button><span id="deductionCorrectionStatus" role="status"></span></div>':'')+
   '<p class="sy-payroll-doc-guide">برای چاپ فیش هر راننده، گزینه «فیش انفرادی / PDF» را انتخاب کنید. نمایش جزئیات کسورات به‌صورت اختیاری است.</p>'+
   (doc.lines.some(r=>r.salary_differs_from_calculated_net)?'<p class="sy-payroll-legacy-warning">مبلغ برخی ردیف‌ها با خالص محاسباتی تفاوت دارد؛ قبل از تأیید بررسی کنید.</p>':'')+
   '<label class="sy-payroll-doc-search">جست‌وجوی راننده<input id="payrollDocumentDriverSearch" type="search" placeholder="نام راننده" autocomplete="off"></label>'+
@@ -4842,6 +4844,26 @@ async function payrollDocument(id){
    const line=doc.lines.find(r=>Number(r.driver_id)===Number(button.dataset.driverPayslip));
    if(line)showDriverPayslip(doc,line);
   });
+  if($('reviewDuplicateDeductions'))$('reviewDuplicateDeductions').onclick=async e=>{
+   const button=e.currentTarget;button.disabled=true;
+   const status=$('deductionCorrectionStatus');
+   try{
+    const url='/api/v1/operations/payroll-documents/'+id;
+    const p=await write(url,{deductionCorrection:'preview'},'PUT');
+    if(!p.changes.length){status.textContent='مغایرت قابل اصلاح در کسورات یافت نشد.';return;}
+    const rows=p.changes.map(x=>[esc(x.driverName),number(x.before.salary),number(x.after.salary),number(x.after.salary-x.before.salary)]);
+    const preview=await new Promise(resolve=>{
+      dialog('پیش‌نمایش اصلاح کسورات تکراری','<p>فقط ردیف‌های دارای الگوی کسر تکراری و بدون تغییر دستی اصلاح می‌شوند؛ هیچ سند قطعی تغییر نمی‌کند.</p><p>جمع قبلی: '+number(p.oldTotal)+' ریال · جمع اصلاحی: '+number(p.newTotal)+' ریال</p>'+simpleTable(['راننده','حقوق قبلی','حقوق اصلاحی','اختلاف'],rows)+'<div class="member-actions"><button type="button" id="confirmDeductionRepair" class="primary">تأیید و ثبت اصلاح</button><button type="button" id="cancelDeductionRepair">بازگشت</button></div>');
+      $('confirmDeductionRepair').onclick=()=>resolve(true);
+      $('cancelDeductionRepair').onclick=()=>resolve(false);
+    });
+    if(!preview){await payrollDocument(id);return;}
+    $('confirmDeductionRepair').disabled=true;
+    const applied=await write(url,{deductionCorrection:'apply',confirmed:true,version:p.version},'PUT');
+    notify(number(applied.updated)+' ردیف حقوق اصلاح شد.');await payrollDocument(id);
+   }catch(err){notify(err.message,true);if(!button.isConnected)await payrollDocument(id);}
+   finally{if(button.isConnected)button.disabled=false;}
+  };
   if(editable)$('payrollDocumentForm').onsubmit=async e=>{
    e.preventDefault();const button=e.currentTarget.querySelector('[type=submit]');button.disabled=true;
    try{

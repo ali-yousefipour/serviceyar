@@ -119,6 +119,8 @@ final class PayrollDocuments
             if($hasSnapshot){
                 foreach($snapshotFields as $field)$deductions[$field]=(float)$line[$field];
                 $deductions['net_earned']=(float)$line['earned']-(float)$line['total_deductions'];
+                $deductions['deduction_origin']='stored_document_snapshot';
+                $deductions['deduction_rate']=(float)$line['earned']>0?100*(float)$line['total_deductions']/(float)$line['earned']:0.0;
             }
             $line=array_merge($line,$deductions);
             $line['deductions_historical']=$hasSnapshot;
@@ -190,9 +192,9 @@ final class PayrollDocuments
      * driver, rate, day count, deduction and prior payment still matches its
      * immutable draft snapshot. A changed basis requires a new draft.
      */
-    private static function verifyEstimatedDraft(PDO $p,int $uid,int $aid,int $id,string $from,string $to): void
+    private static function verifyEstimatedDraft(PDO $p,int $uid,int $aid,int $id,string $from,string $to,bool $correctDeductions=false): array
     {
-        $snap=$p->prepare("SELECT s.driver_id,s.service_id,s.monthly_gross,s.service_days,s.earned_gross
+        $snap=$p->prepare("SELECT s.driver_id,s.service_id,s.monthly_gross,s.service_days,s.earned_gross,s.fee_source,s.student_count
             FROM payroll_service_day_snapshots s
             JOIN payroll_documents d ON d.id=s.document_id AND d.agency_id=?
             WHERE s.document_id=? ORDER BY s.driver_id,s.service_id");
@@ -215,21 +217,40 @@ final class PayrollDocuments
         ]);
         $currentDrivers=[];
         foreach($current['items'] as $driver)$currentDrivers[(int)$driver['id']]=$driver;
-        $lines=$p->prepare("SELECT l.driver_id,l.earned,l.paid,l.supervision_deduction,
+        $lines=$p->prepare("SELECT l.driver_id,l.earned,l.paid,l.salary,l.supervision_deduction,
             l.coordination_deduction,l.overhead_deduction,l.insurance_deduction,l.total_deductions
             FROM payroll_document_lines l JOIN payroll_documents d ON d.id=l.document_id
-            WHERE d.agency_id=? AND d.id=?");
+            WHERE d.agency_id=? AND d.id=? ORDER BY l.driver_id");
         $lines->execute([$aid,$id]);
-        $checked=[];
+        $checked=[];$corrections=[];
+        $fields=['supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions'];
         foreach($lines->fetchAll(PDO::FETCH_ASSOC) as $line){
             $driverId=(int)$line['driver_id'];
             $calculated=$currentDrivers[$driverId]??null;
             if($calculated===null)
                 throw new AuthException(409,'راننده سند برآوردی دیگر در محاسبات معتبر نیست.','PAYROLL_ESTIMATE_STALE');
-            foreach(['earned','paid','supervision_deduction','coordination_deduction',
-                     'overhead_deduction','insurance_deduction','total_deductions'] as $field){
+            foreach(['earned','paid'] as $field){
                 if(abs((float)$line[$field]-(float)$calculated[$field])>0.01)
-                    throw new AuthException(409,'مبنای حقوق یا کسورات سند پس از پیش‌نویس تغییر کرده است.','PAYROLL_ESTIMATE_STALE');
+                    throw new AuthException(409,'مبنای حقوق یا پرداخت سند پس از پیش‌نویس تغییر کرده است.','PAYROLL_ESTIMATE_STALE');
+            }
+            $changed=false;
+            foreach($fields as $field)if($line[$field]===null||abs((float)$line[$field]-(float)$calculated[$field])>0.01)$changed=true;
+            if($changed){
+                if(!$correctDeductions)throw new AuthException(409,'مبنای کسورات تغییر کرده است؛ پیش‌نویس را بازبینی و اصلاح کنید.','PAYROLL_ESTIMATE_STALE');
+                $old=OperationsService::driverDeductions((float)$line['earned'],$aid);
+                foreach($fields as $field){
+                    if($line[$field]===null||abs((float)$line[$field]-(float)$old[$field])>0.01
+                      ||(float)$calculated[$field]>(float)$line[$field])
+                        throw new AuthException(409,'کسورات تاریخی با الگوی کسر تکراری سازگار نیست؛ بررسی دستی لازم است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+                }
+                if(abs((float)$line['salary']-((float)$line['earned']-(float)$line['total_deductions']))>0.01)
+                    throw new AuthException(409,'مبلغ حقوق این سند دستی تغییر کرده است؛ اصلاح گروهی مجاز نیست.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+                $after=['salary'=>(int)$calculated['net_earned']];
+                foreach($fields as $field)$after[$field]=(int)$calculated[$field];
+                $before=['salary'=>(int)$line['salary']];
+                foreach($fields as $field)$before[$field]=(int)$line[$field];
+                $corrections[]=['driverId'=>$driverId,'driverName'=>trim($calculated['first_name'].' '.$calculated['last_name']),
+                    'earned'=>(int)$line['earned'],'before'=>$before,'after'=>$after];
             }
             $currentServices=[];
             foreach($calculated['service_details']??[] as $service){
@@ -238,6 +259,8 @@ final class PayrollDocuments
                 $snapshot=$storedServices[$serviceKey]??null;
                 if($snapshot===null)
                     throw new AuthException(409,'سرویس جدید یا تخصیص تغییریافته در برآورد مشاهده شد.','PAYROLL_ESTIMATE_STALE');
+                if((string)$snapshot['fee_source']!==(string)$service['feeSource']||(int)$snapshot['student_count']!==(int)$service['studentCount'])
+                    throw new AuthException(409,'منبع تعرفه یا تعداد دانش‌آموزان تغییر کرده است؛ بازبینی دستی لازم است.','PAYROLL_ESTIMATE_STALE');
                 foreach(['monthly_gross'=>'monthlyGross','service_days'=>'days','earned_gross'=>'earnedGross'] as $stored=>$now){
                     if(abs((float)$snapshot[$stored]-(float)$service[$now])>0.01)
                         throw new AuthException(409,'نرخ یا روزهای خدمت با پیش‌نویس تأییدنشده مغایرت دارد.','PAYROLL_ESTIMATE_STALE');
@@ -247,6 +270,33 @@ final class PayrollDocuments
         }
         if(count($checked)!==count($storedServices))
             throw new AuthException(409,'تخصیص سرویس در سند برآوردی تغییر کرده است.','PAYROLL_ESTIMATE_STALE');
+        return $corrections;
+    }
+
+    /** Read-only preview and explicit, stale-safe application. Only the legacy
+     * four-share deduction is replaced, not work, rates, payments or contracts. */
+    private static function correctDraftDeductions(PDO $p,int $uid,int $aid,int $id,array $body):array
+    {
+        $q=$p->prepare('SELECT document_no,date_from,date_to,status,total_amount FROM payroll_documents WHERE agency_id=? AND id=? FOR UPDATE');
+        $q->execute([$aid,$id]);$doc=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$doc||$doc['status']!=='draft'||!str_starts_with($doc['document_no'],'EST-'))
+            throw new AuthException(409,'فقط پیش‌نویس برآوردی قابل اصلاح خودکار است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+        $changes=self::verifyEstimatedDraft($p,$uid,$aid,$id,$doc['date_from'],$doc['date_to'],true);
+        $version=hash('sha256',json_encode([$aid,$id,$doc,$changes],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+        $delta=0;foreach($changes as $change)$delta+=$change['after']['salary']-$change['before']['salary'];
+        $result=['changes'=>$changes,'version'=>$version,'oldTotal'=>(int)$doc['total_amount'],'newTotal'=>(int)$doc['total_amount']+$delta];
+        if(($body['deductionCorrection']??null)==='preview')return $result;
+        if(($body['deductionCorrection']??null)!=='apply'||($body['confirmed']??false)!==true||
+            !is_string($body['version']??null)||!hash_equals($version,$body['version']))
+            throw new AuthException(409,'پیش‌نمایش اصلاح حقوق معتبر نیست؛ مجدداً بررسی کنید.','PAYROLL_CORRECTION_STALE');
+        if(!$changes)return $result+['updated'=>0];
+        $update=$p->prepare('UPDATE payroll_document_lines SET salary=?,supervision_deduction=?,coordination_deduction=?,overhead_deduction=?,insurance_deduction=?,total_deductions=? WHERE document_id=? AND driver_id=?');
+        foreach($changes as $change){$a=$change['after'];$update->execute([$a['salary'],$a['supervision_deduction'],$a['coordination_deduction'],$a['overhead_deduction'],$a['insurance_deduction'],$a['total_deductions'],$id,$change['driverId']]);}
+        $p->prepare('UPDATE payroll_documents SET total_amount=(SELECT COALESCE(SUM(l.salary),0) FROM payroll_document_lines l WHERE l.document_id=?) WHERE id=? AND agency_id=? AND status=\'draft\'')->execute([$id,$id,$aid]);
+        $p->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
+            ->execute([$aid,'payroll_documents',$id,$uid,'رفع کسر مجدد سهم‌های شهریه از پیش‌نویس حقوق',json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),count($changes)]);
+        OperationsService::audit($uid,$aid,'correct_payroll_deductions','payroll_documents',$id);
+        return $result+['updated'=>count($changes)];
     }
 
     public static function approve(int $uid,int $aid,int $id,array $body=[]): array
@@ -277,6 +327,7 @@ final class PayrollDocuments
         Authorization::requirePermission($uid,'finance.manage');Authorization::requireAgencyAccess($uid,$aid);
         return OperationsService::transaction(function(PDO $p)use($uid,$aid,$id,$body){
             $q=$p->prepare('SELECT status FROM payroll_documents WHERE id=:id AND agency_id=:a FOR UPDATE');$q->execute(['id'=>$id,'a'=>$aid]);$status=$q->fetchColumn();if($status===false)throw new AuthException(404,'سند پیدا نشد.','NOT_FOUND');if($status!=='draft')throw new AuthException(409,'سند تأییدشده قابل تغییر نیست.','PAYROLL_LOCKED');
+            if(isset($body['deductionCorrection']))return self::correctDraftDeductions($p,$uid,$aid,$id,$body);
             $q=$p->prepare('SELECT driver_id FROM payroll_document_lines WHERE document_id=?');$q->execute([$id]);$drivers=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));$lines=$body['lines']??null;if(!is_array($lines)||count($lines)!==count($drivers))throw new AuthException(422,'همه ردیف‌های سند را ارسال کنید.','VALIDATION_ERROR');
             $seen=[];$total=0;$q=$p->prepare('UPDATE payroll_document_lines SET salary=:v WHERE document_id=:doc AND driver_id=:driver');
             foreach($lines as $line){if(!is_array($line))throw new AuthException(422,'ردیف حقوق نامعتبر است.','VALIDATION_ERROR');$driver=(int)($line['driverId']??0);$value=$line['amount']??null;if(!in_array($driver,$drivers,true)||isset($seen[$driver]))throw new AuthException(422,'ردیف حقوق نامعتبر است.','VALIDATION_ERROR');$seen[$driver]=true;$value=self::salaryRials($value);$total+=$value;$q->execute(['v'=>$value,'doc'=>$id,'driver'=>$driver]);}
