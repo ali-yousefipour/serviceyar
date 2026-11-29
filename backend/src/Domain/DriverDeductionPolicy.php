@@ -62,6 +62,18 @@ final class DriverDeductionPolicy
             $amounts[$key.'_rate']=(float)$rates[$key];
         }
         $total=array_sum(array_filter($amounts,fn($k)=>str_ends_with($k,'_deduction'),ARRAY_FILTER_USE_KEY));
+        // Independent rounding of components can exceed gross by a rial or
+        // two at near-100% rates. Reduce the largest rounded components only
+        // in this edge case so the ledger and net amount always reconcile.
+        $excess=max(0,$total-round($gross));
+        if($excess>0){
+            $keys=array_map(static fn($k)=>$k.'_deduction',array_keys(self::DEFAULTS));
+            usort($keys,static fn($a,$b)=>$amounts[$b]<=>$amounts[$a]);
+            foreach($keys as $key){
+                $reduce=min($excess,$amounts[$key]);$amounts[$key]-=$reduce;$excess-=$reduce;$total-=$reduce;
+                if($excess<=0)break;
+            }
+        }
         return $amounts+[
             'deduction_origin'=>'agency_driver_payroll_policy',
             'independent_of_parent_fare_shares'=>true,

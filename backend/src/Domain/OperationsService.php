@@ -600,14 +600,18 @@ final class OperationsService
                     if($did)$discounts[$did]=$discountHistory[$studentId.':'.$serviceId.':'.$did]??[];
                 }
                 $amounts=PayrollHistoricalAssignments::amounts($segments,$periodDays,$discounts);
-                // A current driver with no documented days must not acquire a phantom student.
+                // Retain the zero-entitlement estimate for the current driver
+                // (do not fall back to recorded work); never count phantom students.
+                if(!isset($amounts[$currentDriver]))$amounts[$currentDriver]=['amount'=>0,'discount'=>0,'days'=>0];
                 foreach($amounts as $did=>$amount){
                     $key=$serviceId.':'.$did;
                     if(!isset($servicesMap[$key]))$servicesMap[$key]=[
                         'service_id'=>$serviceId,'driver_id'=>$did,'title'=>$member['title'],'code'=>$member['code'],
                         'fee_source'=>$member['fee_source'],'student_count'=>0,'monthly_gross'=>0];
-                    $servicesMap[$key]['student_count']++;
-                    if($includeMembers)$servicesMap[$key]['members'][]=self::payrollMember($member);
+                    if($amount['days']>0){
+                        $servicesMap[$key]['student_count']++;
+                        if($includeMembers)$servicesMap[$key]['members'][]=self::payrollMember($member);
+                    }
                     $servicesMap[$key]['monthly_gross']+=$amount['amount'];
                     $servicesMap[$key]['student_discount_irr']=($servicesMap[$key]['student_discount_irr']??0)+$amount['discount'];
                     $servicesMap[$key]['historical_assignment']=true;
@@ -686,7 +690,6 @@ final class OperationsService
             $monthly=$estimateRequested && $history && $effectiveRateStart<=$to
                 ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$to,$base,$history)
                 :$base;
-            $undiscountedMonthly=$monthly;
             // A proven actual start replaces the record creation timestamp.
             // For part-month service, apportion the original monthly basis once.
             if($estimateRequested && $actualStart!==null && $actualStart!==''){
@@ -701,15 +704,7 @@ final class OperationsService
                     $lo=max($from,(string)$discount['effective_from'],(string)($actualStart?:$from));
                     $hi=min($to,(new \DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
                     if($lo>$hi)continue;
-                    $days=(new \DateTimeImmutable($lo))->diff(new \DateTimeImmutable($hi))->days+1;
-                    $allDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
-                    $discountNumerator=0;
-                    for($day=new \DateTimeImmutable($lo);$day->format('Y-m-d')<=$hi;$day=$day->modify('+1 day')){
-                        $date=$day->format('Y-m-d');
-                        $dailyMonthly=$history?VehicleClassEffectiveDates::blendedRate($date,$date,$base,$history):$base;
-                        $discountNumerator+=StudentDiscountMath::calculate(0,$dailyMonthly,(int)$discount['rate_milli_percent'],false,true)['driverDiscount'];
-                    }
-                    $individualDiscount+=intdiv($discountNumerator+intdiv($allDays,2),$allDays);
+                    $individualDiscount+=StudentDiscountMath::driverPeriodDiscount($lo,$hi,$periodDays,$base,$history,(int)$discount['rate_milli_percent']);
                 }
             }
             if($individualDiscount>$monthly)throw new AuthException(409,'تخفیف راننده از مبنای سرویس بیشتر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
@@ -720,7 +715,7 @@ final class OperationsService
         }
         $byDriver=[];
         foreach($servicesMap as $service){
-            if($estimateRequested&&(int)$service['student_count']===0)continue;
+            if($estimateRequested&&(int)$service['student_count']===0&&empty($service['historical_assignment']))continue;
             $byDriver[(int)$service['driver_id']][]=$service;
         }
         $overrides=$filter['serviceDays']??[];

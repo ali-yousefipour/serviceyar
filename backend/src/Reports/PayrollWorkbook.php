@@ -90,7 +90,8 @@ final class PayrollWorkbook
         foreach($payroll['lines'] as $line)if(empty($line['deductions_historical']))$legacy=true;
         $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
             .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
-            .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'');
+            .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'')
+            .' | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
         $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
@@ -127,7 +128,10 @@ final class PayrollWorkbook
             $historical=!empty($line['deductions_historical']);
             $row[]=$label($historical?'ثبت‌شده در سند':'برآورد نرخ فعلی',$historical?$bg:'#FFF4E5',$historical?self::BRAND_INK:'#956017');
             $detail=$payroll['report_details'][(int)($line['driver_id']??0)]??['source'=>'unavailable','services'=>[]];
-            $source=$detail['source'];$services=$detail['services'];
+            $source=$detail['source'];
+            // Zero-day historical placeholders are retained in the financial
+            // evidence but are not real service/student counts in this report.
+            $services=array_values(array_filter($detail['services'],static fn($s)=>(int)$s['studentCount']>0));
             $provenance=match($source){
                 'snapshot'=>'جزئیات ثبت‌شده هنگام ایجاد سند؛ مسافت تعرفه در زمان ثبت سند.',
                 'recorded_reference'=>'تخصیص جاری هنگام ایجاد سند؛ مبنای کارکرد ثبت‌شده نیست.',
@@ -137,11 +141,11 @@ final class PayrollWorkbook
             };
             $names=[];$members=[];$amounts=[];$distances=[];$count=0;$gross=0;$distance=0;$distanceKnown=true;$memberKnown=true;
             $clean=static fn($s)=>preg_replace('/[\x00-\x1F\x7F]/u',' ',(string)$s)??'';
-            $fmt=static fn($n)=>ExcelLocalization::digits(number_format((float)$n,2,'.',','));
+            $fmt=static fn($n)=>ExcelLocalization::digits(number_format((float)$n,floor((float)$n)===(float)$n?0:2,'.',','));
             foreach($services as $s){
                 $title=$clean($s['title']);$names[]=$title;
                 $count+=(int)$s['studentCount'];$gross+=(float)$s['earnedGross'];
-                $amounts[]=$title.' — '.$fmt($s['earnedGross']).' ریال ('.$s['days'].' روز)';
+                $amounts[]=$title.' — '.$fmt($s['earnedGross']).' ریال ('.ExcelLocalization::digits((string)$s['days']).' روز)';
                 if(!isset($s['members'])||count($s['members'])!==(int)$s['studentCount']){$memberKnown=false;$distanceKnown=false;continue;}
                 foreach($s['members'] as $m){
                     $name=$clean($m['name']);$members[]=$title.' — '.$name;
