@@ -91,7 +91,7 @@ final class PayrollWorkbook
         $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
             .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
             .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'')
-            .' | کسورات شامل سهم‌های مستند نرخ‌نامه و کسورات واقعی حقوق است؛ گواهی صلاحیت و اختلاف گردکردن در یادداشت سلول بیمه و جمع کسورات مشخص شده‌اند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
+            .' | کسورات شامل سهم‌های مستند نرخ‌نامه و کسورات واقعی حقوق است؛ گواهی صلاحیت و اختلاف گردکردن فقط در جمع کسورات لحاظ شده و در یادداشت آن تفکیک شده‌اند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
         $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
@@ -129,10 +129,9 @@ final class PayrollWorkbook
                 $display['earned']=(float)$line['earned']+$share;
                 foreach(['supervision_deduction'=>4,'coordination_deduction'=>5,'overhead_deduction'=>6,'insurance_deduction'=>7] as $key=>$index)
                     $display[$key]=(float)($line[$key]??0)+(float)$tariff[$index];
-                $display['insurance_deduction']+=(float)$tariff[8]+(float)$tariff[9];
                 $display['total_deductions']=(float)$line['total_deductions']+$share;
-                $notes['K'.($i+5)]='بیمه: '.(string)$tariff[7].' | گواهی صلاحیت: '.(string)$tariff[8].' | اختلاف نرخ و گردکردن: '.(string)$tariff[9].' | کسورات واقعی بیمه حقوق: '.(string)($line['insurance_deduction']??0);
-                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه: '.$share.' | کسورات واقعی حقوق: '.(string)$line['total_deductions'].'؛ این مبالغ دوباره از حقوق کسر نمی‌شوند.';
+                $notes['K'.($i+5)]='بیمه نرخ‌نامه: '.(string)$tariff[7].' | کسورات واقعی بیمه حقوق: '.(string)($line['insurance_deduction']??0);
+                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه: '.$share.' | گواهی صلاحیت (در جمع لحاظ شده): '.(string)$tariff[8].' | اختلاف نرخ و گردکردن: '.(string)$tariff[9].' | کسورات واقعی حقوق: '.(string)$line['total_deductions'].'؛ سهم نرخ‌نامه دوباره از حقوق کسر نمی‌شود.';
             }else{
                 $notes['L'.($i+5)]='سهم‌های نرخ‌نامه نامشخص؛ فقط کسورات واقعی ثبت‌شده حقوق نمایش داده شده است.';
             }
