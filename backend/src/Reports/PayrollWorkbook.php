@@ -18,6 +18,11 @@ final class PayrollWorkbook
     {
         Authorization::requirePermission($uid, 'drivers.view');
         $payroll = PayrollDocuments::get($uid, $aid, $id, true);
+        // A reporting workbook is read-only and explicitly labelled. The
+        // legacy reference and bank-transfer formats remain approval-gated.
+        if (($_GET['workbookFormat']??'')==='standard') {
+            self::downloadStandardWithLibrary($payroll,$id);
+        }
         if ($payroll['status'] !== 'approved') {
             throw new AuthException(422, 'ابتدا سند حقوق را تأیید کنید.', 'PAYROLL_NOT_APPROVED');
         }
@@ -62,37 +67,84 @@ final class PayrollWorkbook
         exit;
     }
 
-    /** Data-only fallback; source Mehr template is never overwritten. */
-    private static function downloadStandardWithLibrary(array $payroll,int $id): never
+    /** Styled, read-only reporting workbook for the stored document snapshot. */
+    public static function standardWorkbook(array $payroll): \Shuchkin\SimpleXLSXGen
     {
         require_once __DIR__.'/../Vendor/SimpleXLSXGen.php';
-        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی ۳٪','اطلاع‌رسانی ۱٪','بالاسری ۷٪','بیمه راننده ۷٫۸٪','جمع کسورات','خالص محاسباتی','حقوق سند'];
         require_once __DIR__.'/ExcelLocalization.php';
-        $rows=[array_map(static fn($name)=>'<b><style color="#FFFFFF" bgcolor="#165F3C"><wraptext>'.htmlspecialchars(ExcelLocalization::header($name),ENT_XML1|ENT_QUOTES,'UTF-8').'</wraptext></style></b>',$headers)];
-        $totals=array_fill(0,count($headers),0);
+        if(!in_array($payroll['status']??null,['draft','approved'],true))
+            throw new AuthException(422,'وضعیت سند برای گزارش اکسل معتبر نیست.','INVALID_PAYROLL_STATUS');
+        $draft=$payroll['status']==='draft';
+        $status=$draft?'پیش‌نویس ـ غیرقطعی':'سند قطعی (تأییدشده)';
+        $color=$draft?'#92400E':'#166534';
+        $period=ExcelLocalization::jalali((string)$payroll['date_from']).' تا '.ExcelLocalization::jalali((string)$payroll['date_to']);
+        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی','اطلاع‌رسانی و هماهنگی','بالاسری شرکت','بیمه راننده','جمع کسورات','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات'];
+        $legacy=false;
+        foreach($payroll['lines'] as $line)if(empty($line['deductions_historical']))$legacy=true;
+        $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
+            .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
+            .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'');
+        // All text, including account IDs and names, is forced to string.
+        // Escape before the vendor tag parser to prevent formula/tag injection.
+        $label=static function(string $value,string $bg,string $fg='#183E32',bool $bold=false,int $height=24,int $size=11):string{
+            $value=preg_replace('/[\x00-\x1F\x7F]/u',' ',$value)??'';
+            return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" height="'.$height.'" font-size="'.$size.'"><center><middle><wraptext><raw>'.htmlspecialchars($value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</raw></wraptext></middle></center></style>'.($bold?'</b>':'');
+        };
+        $money=static fn(float $v,string $bg,string $fg='#183E32',bool $bold=false):string=>
+            ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" nf="#,##0.##" height="24"><center><middle>'.number_format($v,2,'.','').'</middle></center></style>'.($bold?'</b>':'');
+        $band=static function(string $value,string $bg,string $fg,int $height,int $size=11)use($label):array{
+            return array_merge([$label($value,$bg,$fg,true,$height,$size)],array_fill(0,16,$label(' ',$bg,$fg,true,$height,$size)));
+        };
+        $rows=[
+            $band('لیست حقوق رانندگان | '.(string)$payroll['agency_name'],'#124B3B','#FFFFFF',35,16),
+            $band($status.' | شماره سند: '.(string)$payroll['document_no'].' | دوره: '.$period.' | تعداد رانندگان: '.ExcelLocalization::digits((string)count($payroll['lines'])).' | مبالغ به ریال',$color,'#FFFFFF',31,12),
+            $band($note,$draft?'#FFF1D6':'#E5F3EA',$draft?'#78350F':'#14532D',32),
+            array_map(static fn($h)=>$label($h,'#176B53','#FFFFFF',true,38),$headers),
+        ];
+        $fields=['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','agreed','paid','salary'];
+        $totals=array_fill(0,count($fields),0.0);
         foreach($payroll['lines'] as $i=>$line){
-            $row=[$i+1,(string)($line['first_name']??''),(string)($line['last_name']??''),(string)($line['national_code']??''),(string)($line['bank_account']??''),(string)($line['iban']??''),(float)($line['earned']??0),(float)($line['supervision_deduction']??0),(float)($line['coordination_deduction']??0),(float)($line['overhead_deduction']??0),(float)($line['insurance_deduction']??0),(float)($line['total_deductions']??0),(float)($line['net_earned']??0),(float)($line['salary']??0)];
-            foreach($row as $col=>$value){
-                if($col>=6)$totals[$col]+=$value;
-                elseif($col>0)$row[$col]=\Shuchkin\SimpleXLSXGen::raw((string)ExcelLocalization::value($value));
+            $bg=$i%2===0?'#FFFFFF':'#EEF5F1';
+            $row=[$money($i+1,$bg)];
+            foreach(['first_name','last_name','national_code','bank_account','iban'] as $field)
+                $row[]=$label((string)($line[$field]??''),$bg);
+            foreach($fields as $j=>$field){
+                $value=(float)($line[$field]??0);
+                $totals[$j]+=$value;
+                $row[]=$money($value,$field==='salary'?'#DCEDE2':$bg,$field==='total_deductions'?'#9A3412':'#183E32',in_array($field,['net_earned','salary'],true));
             }
+            $historical=!empty($line['deductions_historical']);
+            $row[]=$label($historical?'ثبت‌شده در سند':'برآورد نرخ فعلی',$historical?$bg:'#FFF1D6',$historical?'#183E32':'#92400E');
             $rows[]=$row;
         }
-        $summary=array_fill(0,count($headers),'');$summary[0]=\Shuchkin\SimpleXLSXGen::raw('جمع کل');
-        for($i=6;$i<count($headers);$i++)$summary[$i]=$totals[$i];
+        $lastData=count($rows);
+        $summary=array_merge([$label('جمع کل','#124B3B','#FFFFFF',true)],array_fill(0,5,$label(' ','#124B3B','#FFFFFF',true)));
+        foreach($totals as $value)$summary[]=$money($value,'#124B3B','#FFFFFF',true);
+        $summary[]=$label('جمع مبالغ ردیف‌ها','#124B3B','#FFFFFF',true);
         $rows[]=$summary;
-        $writer=\Shuchkin\SimpleXLSXGen::fromArray($rows,'حقوق رانندگان')
+        $writer=\Shuchkin\SimpleXLSXGen::fromArray($rows,$draft?'حقوق - پیش‌نویس':'حقوق - قطعی')
             ->setDefaultFont('Vazirmatn')->setDefaultFontSize(11)->rightToLeft()
-            ->freezePanes('A2')->autoFilter('A1:N'.max(1,count($rows)))->setAuthor('ServiceYar');
-        foreach($headers as $i=>$heading)$writer->setColWidth($i+1,($i>=6?22:($i===5?33:23)));
+            ->freezePanes('D5')->autoFilter('A4:Q'.max(4,$lastData))->a4Landscape(false)->setAuthor('ServiceYar');
+        foreach([1,2,3] as $r)$writer->mergeCells('A'.$r.':Q'.$r);
+        $writer->mergeCells('A'.($lastData+1).':F'.($lastData+1));
+        foreach([8,21,24,17,24,34,22,20,22,20,20,22,22,22,22,23,24] as $i=>$width)$writer->setColWidth($i+1,$width);
+        return $writer;
+    }
+
+    private static function downloadStandardWithLibrary(array $payroll,int $id): never
+    {
+        if(!extension_loaded('mbstring')||!extension_loaded('zlib'))
+            throw new AuthException(500,'امکان ساخت فایل اکسل روی سرور فعال نیست.','EXPORT_DEPENDENCY_MISSING');
+        $writer=self::standardWorkbook($payroll);
         $tmp=tempnam(sys_get_temp_dir(),'serviceyar-payroll-xlsx-');
         if($tmp===false)throw new \RuntimeException('Cannot allocate payroll XLSX');
         try{
             if(!$writer->saveAs($tmp))throw new \RuntimeException('Cannot create payroll XLSX');
             while(ob_get_level()>0)ob_end_clean();
             header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-            header('Content-Disposition: attachment; filename="payroll-standard-'.$id.'.xlsx"');
-            header('Cache-Control: no-store');header('X-Content-Type-Options: nosniff');
+            $status=$payroll['status']==='draft'?'draft':'approved';
+            header('Content-Disposition: attachment; filename="payroll-'.$status.'-'.$id.'.xlsx"');
+            header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
             header('Content-Length: '.filesize($tmp));
             readfile($tmp);
         }finally{@unlink($tmp);}
