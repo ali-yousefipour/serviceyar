@@ -696,10 +696,11 @@ try{
  insertFixture('school_service_import_fees',['agency_id'=>$a,'academic_year'=>'1405-1406','period'=>'Mehr','student_national_code'=>$tag,'driver_id'=>$ad['id']]);
  $historical=D::list($uid,$a,'students',['search'=>$tag])['items'][0];
  check($historical['mehr_driver_name']==='تخصیص آزمون'&&(int)$historical['mehr_driver_id']===(int)$ad['id']&&$historical['driver_name']===null,'Imported driver history is separate from active assignment');
- $wizard=['title'=>'سرویس چند مدرسه','capacity'=>2,'schoolIds'=>[$school['id'],$secondSchool['id']],'studentIds'=>[$tariffStudent['id'],$secondStudent['id']]];
+ $wizard=['title'=>'سرویس چند مدرسه','actualServiceStart'=>'2026-09-23','startReason'=>'Documented school start fixture','capacity'=>2,'schoolIds'=>[$school['id'],$secondSchool['id']],'studentIds'=>[$tariffStudent['id'],$secondStudent['id']]];
  rejected(fn()=>D::save($uid,$a,'services',$wizard),'VALIDATION_ERROR');
 
  $p->prepare('UPDATE students SET monthly_fee=0 WHERE id=?')->execute([$tariffStudent['id']]);
+ rejected(fn()=>D::save($uid,$a,'services',array_diff_key(['capacity'=>5,'driverId'=>$ad['id']]+$wizard,['actualServiceStart'=>true])),'ACTUAL_SERVICE_START_REQUIRED');
  $newService=D::save($uid,$a,'services',['capacity'=>5,'driverId'=>$ad['id']]+$wizard);
  check((int)D::get($uid,$a,'vehicles',(int)$av['id'])['capacity']===5,'New service expands registered vehicle capacity');
  check((int)$newService['capacity']===5,'New service retains expanded capacity');
@@ -708,19 +709,51 @@ try{
  check(count(D::serviceStudents($uid,$a,(int)$newService['id']))===2,'New service saves selected schools and students together');
  $annualFactorMembers=D::serviceStudents($uid,$a,(int)$newService['id']);
  foreach($annualFactorMembers as $member){
+   check($member['actual_service_start']==='2026-09-23','Wizard persists independent service start');
+   check(isset($member['student_created_at'],$member['service_created_at']),'Separate creation timestamps');
    $singleFactor=D::get($uid,$a,'students',(int)$member['id'])['annual_months'];
    check(($member['annual_months']===null&&$singleFactor===null) ||
      (float)$member['annual_months']===(float)$singleFactor,
      'Service member annual factor matches authoritative student billing period');
  }
 
+ // Run the exact one-time migration on disposable fixtures in a savepoint.
+ $ownsArtaFixture=!$p->inTransaction();
+ if($ownsArtaFixture)$p->beginTransaction();
+ else $p->exec('SAVEPOINT arta_start_fixture');
+ $p->prepare("UPDATE agencies SET name='آرتا نوین' WHERE id=?")->execute([$a]);
+ $p->prepare("UPDATE services SET created_at='2026-11-10 08:00:00',fee_source='agency' WHERE id=? AND agency_id=?")->execute([$newService['id'],$a]);
+ $p->prepare("UPDATE students SET created_at='2026-11-10 08:00:00' WHERE id IN (?,?) AND agency_id=?")->execute([$tariffStudent['id'],$secondStudent['id'],$a]);
+ $p->prepare('DELETE FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?')->execute([$a,$newService['id'],$tariffStudent['id']]);
+ $p->prepare("UPDATE service_assignment_effective_dates SET effective_from='2026-11-05' WHERE agency_id=? AND service_id=? AND student_id=?")->execute([$a,$newService['id'],$secondStudent['id']]);
+ $script=file_get_contents(dirname(__DIR__).'/database/migrations/0178_arta_ab1405_actual_service_start.sql');
+ $runArta=static function()use($p,$script):void{
+   // The outer integration transaction owns BEGIN/COMMIT. Execute the same DML.
+   $script=preg_replace('/^--[^\n]*\n/m','',$script);
+   foreach(explode(';',$script) as $statement){
+     $statement=trim($statement);
+     if($statement===''||in_array($statement,['START TRANSACTION','COMMIT'],true)||str_starts_with($statement,'SELECT @sy_arta_agency'))continue;
+     $p->exec($statement);
+   }
+ };
+ $runArta();
+ $dateCheck=$p->prepare('SELECT effective_from,recorded_by FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL');
+ $dateCheck->execute([$a,$newService['id'],$tariffStudent['id']]);$backfilled=$dateCheck->fetch(PDO::FETCH_ASSOC);
+ check($backfilled && $backfilled['effective_from']==='2026-09-23' && (int)$backfilled['recorded_by']===0,'Arta migration restores missing start only');
+ $dateCheck->execute([$a,$newService['id'],$secondStudent['id']]);check($dateCheck->fetchColumn()==='2026-11-05','Existing real start is preserved');
+ $q=$p->prepare("SELECT COUNT(*) FROM service_assignment_date_audit WHERE agency_id=? AND service_id=? AND student_id=? AND changed_by=0 AND reason LIKE '%migration 0178%'");
+ $q->execute([$a,$newService['id'],$tariffStudent['id']]);check((int)$q->fetchColumn()===1,'Migration records exactly one audit row');
+ $runArta();$q->execute([$a,$newService['id'],$tariffStudent['id']]);check((int)$q->fetchColumn()===1,'Repeated migration does not add audit duplicates');
+ $q=$p->prepare('SELECT created_at FROM students WHERE id=? AND agency_id=?');$q->execute([$tariffStudent['id'],$a]);check($q->fetchColumn()==='2026-11-10 08:00:00','Migration preserves data entry timestamp');
+ if($ownsArtaFixture)$p->rollBack();
+ else{$p->exec('ROLLBACK TO SAVEPOINT arta_start_fixture');$p->exec('RELEASE SAVEPOINT arta_start_fixture');}
  $driverGross=(float)\ServiceYar\Domain\ServiceFinancialBasis::grossOfService($p,$a,(int)$newService['id']);
  check((float)$newService['monthly_fee']===\ServiceYar\Domain\OperationsService::driverDeductions($driverGross,$a)['net_earned'],'Wizard saves net driver remuneration from independent driver rates, not parent tuition');
  $matches=D::list($uid,$a,'services',['schoolId'=>$secondSchool['id'],'driverId'=>$ad['id'],'status'=>'active','search'=>'مدرسه دوم همین شرکت']);
  check(array_map('intval',array_column($matches['items'],'id'))===[(int)$newService['id']],'Service filters combine driver, status and a secondary school name');
  check(D::list($uid,$a,'services',['search'=>'تخصیص آزمون','shift'=>'no-such-shift'])['pagination']['total']===0,'Shift constrains service search by driver name');
  check((int)D::get($uid,$a,'students',(int)$tariffStudent['id'])['monthly_fee']===18852524,'Service creation saves a missing student fee from the stored tariff inputs');
- rejected(fn()=>D::save($uid,$a,'services',['title'=>'rollback-service-'.$tag,'capacity'=>2,'driverId'=>$ad['id'],'schoolIds'=>[$school['id']],'studentIds'=>[$secondStudent['id']]]),'SCHOOL_MISMATCH');
+ rejected(fn()=>D::save($uid,$a,'services',['title'=>'rollback-service-'.$tag,'actualServiceStart'=>'2026-09-23','startReason'=>'Documented start fixture','capacity'=>2,'driverId'=>$ad['id'],'schoolIds'=>[$school['id']],'studentIds'=>[$secondStudent['id']]]),'SCHOOL_MISMATCH');
  $q=$p->prepare('SELECT COUNT(*) FROM services WHERE agency_id=? AND title=?');$q->execute([$a,'rollback-service-'.$tag]);check((int)$q->fetchColumn()===0,'Failed member assignment rolls back service creation');
  $draftStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'آزمون','lastName'=>'مهر','mobile'=>'09120000982']);
  $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')

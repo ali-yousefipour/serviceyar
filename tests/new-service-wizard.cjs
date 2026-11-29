@@ -57,4 +57,8 @@ assert(source.includes("Number(service.capacity)-rows.length"),'Available seats 
 assert(wizard.includes('id="editServiceVehicle"'),'Missing selected vehicle editor');
 assert(wizard.includes("formResource('vehicles',vehicleId,")&&wizard.includes('driverVehicleCache.set(vehicleId,updated)'),'Vehicle editor must reload saved vehicle');
 assert(wizard.includes('driverId!==selectedId')&&wizard.includes('selectDriver(driver);'),'Vehicle refresh must guard driver changes and synchronize capacity');
-console.log('New-service wizard financial and capacity checks passed');
+assert(wizard.includes('name="actualServiceStart" required'),'New service requires actual start');
+assert(wizard.includes('name="startReason" type="text" required'),'New service requires evidence');
+assert(wizard.includes("form.elements.actualServiceStart.checkValidity()"),'Submission checks date');
+assert(!memberSource.includes('form.elements.actualServiceStart.value=now'),'Data entry time must not be prefilled as service start');
+console.log('New-service wizard financial, actual service start and capacity checks passed');
