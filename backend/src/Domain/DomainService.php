@@ -424,11 +424,7 @@ final class DomainService {
     FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id
     LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
     WHERE ss.service_id=services.id) AS students_annual_total,
-   (SELECT COUNT(*) FROM service_students ss WHERE ss.service_id=services.id) AS student_count,
-   ROUND((SELECT COALESCE(SUM(st.driver_base_monthly),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id)*0.03,0) AS supervision_deduction,
-   ROUND((SELECT COALESCE(SUM(st.driver_base_monthly),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id)*0.01,0) AS coordination_deduction,
-   ROUND((SELECT COALESCE(SUM(st.driver_base_monthly),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id)*0.07,0) AS overhead_deduction,
-   ROUND((SELECT COALESCE(SUM(st.driver_base_monthly),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id)*0.078,0) AS insurance_deduction";
+   (SELECT COUNT(*) FROM service_students ss WHERE ss.service_id=services.id) AS student_count";
   if($resource==='vehicles')$select="vehicles.*, (SELECT GROUP_CONCAT(CONCAT_WS(' ',vd.first_name,vd.last_name) ORDER BY vd.id DESC SEPARATOR '، ') FROM drivers vd WHERE vd.vehicle_id=vehicles.id AND vd.agency_id=vehicles.agency_id AND vd.is_active=1) AS driver_name, COALESCE(NULLIF(TRIM(vehicles.owner_name),''),(SELECT NULLIF(TRIM(CONCAT_WS(' ',vd.first_name,vd.last_name)),'') FROM drivers vd WHERE vd.vehicle_id=vehicles.id AND vd.agency_id=vehicles.agency_id AND vd.is_active=1 ORDER BY vd.id DESC LIMIT 1)) AS effective_owner_name";
   if($resource==='students')$select="students.*, ".self::studentHasContractSql()." AS has_contract,
    ".self::studentAnnualMonthsSql()." AS annual_months,
