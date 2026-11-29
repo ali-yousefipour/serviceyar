@@ -85,13 +85,13 @@ final class PayrollWorkbook
         $color=$draft?'#FFF4E5':self::BRAND_SOFT;
         $statusInk=$draft?'#956017':self::BRAND_GREEN;
         $period=ExcelLocalization::jalali((string)$payroll['date_from']).' تا '.ExcelLocalization::jalali((string)$payroll['date_to']);
-        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','مبنای حقوق (سهم تاکسی + ناخالص سایر)','نظارت ـ کسر حقوق','هماهنگی ـ کسر حقوق','بالاسری ـ کسر حقوق','بیمه ـ کسر حقوق','جمع کسورات مجدد','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع مبنای حقوق سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)'];
+        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی','اطلاع‌رسانی و هماهنگی','بالاسری شرکت','بیمه راننده','جمع کسورات','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع ناخالص سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)'];
         $legacy=false;
         foreach($payroll['lines'] as $line)if(empty($line['deductions_historical']))$legacy=true;
         $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
             .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
             .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'')
-            .' | سهم‌های نرخ‌نامه در شیت تفکیک مالی، جدا از کسورات حقوق هستند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
+            .' | کسورات شامل سهم‌های مستند نرخ‌نامه و کسورات واقعی حقوق است؛ گواهی صلاحیت و اختلاف گردکردن فقط در جمع کسورات لحاظ شده و در یادداشت آن تفکیک شده‌اند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
         $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
@@ -114,14 +114,29 @@ final class PayrollWorkbook
         ];
         $fields=['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','agreed','paid','salary'];
         $totals=array_fill(0,count($fields),0.0);
+        $tariffRows=self::tariffBreakdownRows($payroll);
         $notes=[];$detailTotals=[0,0,0,0];$detailComplete=[true,true,true,true];
         foreach($payroll['lines'] as $i=>$line){
             $bg=$i%2===0?'#FFFFFF':self::BRAND_SOFT;
             $row=[$money($i+1,$bg,self::BRAND_INK,false,11)];
             foreach(['first_name','last_name','national_code','bank_account','iban'] as $field)
                 $row[]=$label((string)($line[$field]??''),$bg,self::BRAND_INK,false,28,11,in_array($field,['first_name','last_name'],true)?'right':'center');
+            $tariff=$tariffRows[$i+1];
+            // Presentation bridge only: do not modify the saved salary or ledger.
+            $display=$line;
+            if(is_numeric($tariff[2])&&is_numeric($tariff[3])){
+                $share=(float)$tariff[2]-(float)$tariff[3];
+                $display['earned']=(float)$line['earned']+$share;
+                foreach(['supervision_deduction'=>4,'coordination_deduction'=>5,'overhead_deduction'=>6,'insurance_deduction'=>7] as $key=>$index)
+                    $display[$key]=(float)($line[$key]??0)+(float)$tariff[$index];
+                $display['total_deductions']=(float)$line['total_deductions']+$share;
+                $notes['K'.($i+5)]='بیمه نرخ‌نامه: '.(string)$tariff[7].' | کسورات واقعی بیمه حقوق: '.(string)($line['insurance_deduction']??0);
+                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه: '.$share.' | گواهی صلاحیت (در جمع لحاظ شده): '.(string)$tariff[8].' | اختلاف نرخ و گردکردن: '.(string)$tariff[9].' | کسورات واقعی حقوق: '.(string)$line['total_deductions'].'؛ سهم نرخ‌نامه دوباره از حقوق کسر نمی‌شود.';
+            }else{
+                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه نامشخص؛ فقط کسورات واقعی ثبت‌شده حقوق نمایش داده شده است.';
+            }
             foreach($fields as $j=>$field){
-                $value=(float)($line[$field]??0);
+                $value=(float)($display[$field]??0);
                 $totals[$j]+=$value;
                 $row[]=$money($value,$field==='salary'?'#FFF5D6':($field==='net_earned'?'#DCEDE2':$bg),$field==='total_deductions'?'#956017':self::BRAND_INK,in_array($field,['net_earned','salary'],true),$field==='salary'?13:12);
             }
@@ -179,8 +194,6 @@ final class PayrollWorkbook
         // preserve account identifiers; wrapped headings avoid wasted space.
         foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         foreach($notes as $cell=>$note)$writer->addCellNote($cell,$note);
-        $writer->addSheet(self::tariffBreakdownRows($payroll),'تفکیک مالی نرخ‌نامه')->rightToLeft()->freezePanes('C2')->autoFilter('A1:L'.(count($payroll['lines'])+1));
-        foreach([28,35,24,24,20,20,20,20,20,24,24,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         return $writer;
     }
 

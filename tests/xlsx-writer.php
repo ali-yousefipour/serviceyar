@@ -44,13 +44,12 @@ foreach(['draft','approved'] as $status){
     try{
         if(!$book->saveAs($tmp)||$zip->open($tmp)!==true)throw new RuntimeException('Cannot open payroll report');
         $sheet=$zip->getFromName('xl/worksheets/sheet1.xml');
-        $tariff=$zip->getFromName('xl/worksheets/sheet2.xml');
-        if(!is_string($tariff)||!str_contains($tariff,'1200000')||!str_contains($tariff,'30000'))throw new RuntimeException('Tariff disclosure worksheet missing');
+        if($zip->getFromName('xl/worksheets/sheet2.xml')!==false)throw new RuntimeException('Payroll report must have exactly one worksheet');
         $shared=$zip->getFromName('xl/sharedStrings.xml');
         $styles=$zip->getFromName('xl/styles.xml');
         $xml=new DOMDocument();if(!$xml->loadXML($sheet,LIBXML_NONET))throw new RuntimeException('Bad payroll sheet XML');
         $xpath=new DOMXPath($xml);$xpath->registerNamespace('s',$xml->documentElement->namespaceURI);
-        foreach(['G5'=>'1000000','L5'=>'100000','M5'=>'900000','P5'=>'899000','G7'=>'3000000','P7'=>'2699000','R5'=>'1','S5'=>'2','T5'=>'1000000','U5'=>'6.25'] as $cell=>$value){
+        foreach(['G5'=>'1200000','H5'=>'50000','I5'=>'20000','J5'=>'110000','K5'=>'110000','L5'=>'300000','M5'=>'900000','P5'=>'899000','G7'=>'3200000','P7'=>'2699000','R5'=>'1','S5'=>'2','T5'=>'1000000','U5'=>'6.25'] as $cell=>$value){
             $actual=$xpath->evaluate("string(//s:c[@r='$cell']/s:v)");
             if(!is_numeric($actual)||(float)$actual!==(float)$value)throw new RuntimeException('Wrong stored amount: '.$cell.' '.$actual);
         }
@@ -59,7 +58,7 @@ foreach(['draft','approved'] as $status){
         foreach(['0012345678','0000123456','IR001234567890123456789012','۱۴۰۵/۰۸/۰۱','برآورد نرخ فعلی',$status==='draft'?'پیش‌نویس':'سند قطعی'] as $expected)
             if(!str_contains($shared,$expected))throw new RuntimeException('Missing report metadata: '.$expected);
         $comments=$zip->getFromName('xl/comments1.xml');$vml=$zip->getFromName('xl/drawings/vmlDrawing1.vml');
-        foreach(['R5','S5','T5','U5','سرویس الف','دانش آموز الف'] as $expected)if(!str_contains($comments,$expected))throw new RuntimeException('Missing note '.$expected);
+        foreach(['K5','L5','R5','S5','T5','U5','گواهی صلاحیت','سرویس الف','دانش آموز الف'] as $expected)if(!str_contains($comments,$expected))throw new RuntimeException('Missing note '.$expected);
         // Excel requires zero-based authorId values that index the authors list.
         $commentDoc=new DOMDocument();if(!$commentDoc->loadXML($comments,LIBXML_NONET))throw new RuntimeException('Bad comments XML');
         $cx=new DOMXPath($commentDoc);$cx->registerNamespace('s',$commentDoc->documentElement->namespaceURI);
