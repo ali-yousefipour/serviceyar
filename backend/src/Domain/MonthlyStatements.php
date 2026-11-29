@@ -96,6 +96,7 @@ final class MonthlyStatements
             'from'=>$data['from'],'to'=>$data['to'],
             'items'=>$data['items'],'reference_totals'=>$data['reference_totals'],
             'reference_drivers'=>$data['reference_drivers'],
+            'contractual_drivers'=>$data['drivers']??[],
             'rates'=>$data['rates']
         ];
         return hash('sha256',json_encode($business,JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION|JSON_THROW_ON_ERROR));
@@ -292,10 +293,37 @@ final class MonthlyStatements
             }
             $schools[(string)$row['school_name']]=true;
         }
+        // Use the central payroll engine, including signed start dates, discounts,
+        // historical assignments and per-service day overrides. Never use recorded
+        // work as a substitute for an unavailable assignment estimate.
+        $payroll=OperationsService::payroll($uid,$aid,[
+            'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate',
+            'serviceDays'=>$input['serviceDays']??[]
+        ],true);
+        $central=[];
+        foreach($payroll['items'] as $pay){
+            if(empty($pay['estimate_requires_confirmation']))continue;
+            $id=(int)$pay['id'];
+            $central[$id]=[
+                'driver_id'=>$id,'driver_name'=>trim($pay['first_name'].' '.$pay['last_name']),
+                'driver_iban'=>$pay['iban'],'student_count'=>array_sum(array_column($pay['service_details'],'studentCount')),
+                'gross'=>(float)$pay['gross_earned'],'deductions'=>(float)$pay['total_deductions'],
+                'net'=>(float)$pay['net_earned'],'supervision'=>(float)$pay['supervision_deduction'],
+                'coordination'=>(float)$pay['coordination_deduction'],'overhead'=>(float)$pay['overhead_deduction'],
+                'insurance'=>(float)$pay['insurance_deduction'],'service_details'=>$pay['service_details']
+            ];
+        }
+        // Official reference rows remain independent. Their per-student
+        // contractual estimate is not a payable ledger; the central totals are.
+        foreach(['gross','deductions','net','supervision','coordination','overhead','insurance'] as $key)
+            $totals[$key]=array_sum(array_column($central,$key));
+        $drivers=$central;
         $totals['students']=count($items);$totals['drivers']=count($drivers);$totals['schools']=count($schools);
         $data=['year'=>$year,'month'=>$month,'month_name'=>self::MONTHS[$month],'from'=>$from,'to'=>$to,
           'academic_year'=>$academic,'rates'=>$rates,'totals'=>$totals,'drivers'=>array_values($drivers),
           'items'=>$items,'reference_totals'=>$referenceTotals,
+          'contractual_basis'=>'central_payroll_assignment_estimate',
+          'service_days_overrides'=>$input['serviceDays']??[],
           'reference_drivers'=>array_values($referenceDrivers),
           'validation_errors'=>$validationErrors,
           'missing_driver_errors'=>$missingDriver,
