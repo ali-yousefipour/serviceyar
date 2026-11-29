@@ -498,7 +498,10 @@ final class OperationsService
             $multiplyAssigned=array_fill_keys(array_map('intval',$duplicates->fetchAll(\PDO::FETCH_COLUMN)),true);
         }
         $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
-        $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start':',NULL AS actual_service_start';
+        $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start,
+            EXISTS(SELECT 1 FROM service_assignment_effective_dates oldad
+                WHERE oldad.agency_id=sv.agency_id AND oldad.student_id=st.id
+                  AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,0 AS has_closed_assignment';
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,
@@ -516,6 +519,19 @@ final class OperationsService
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];
+            // A documented future first assignment does not belong to this period.
+            // Never suppress unresolved transfers or closed historical periods.
+            $actualStart=$member['actual_service_start']??null;
+            $previewKey=$serviceId.':'.$studentId;
+            if($startPreview!==null && isset($startPreview['starts'][$previewKey]) &&
+                (int)$member['driver_id']===$startPreview['driverId']){
+                $actualStart=$startPreview['starts'][$previewKey];$previewMatched[$previewKey]=true;
+            }
+            if($actualStart!==null && $actualStart!=='' && !self::validDate((string)$actualStart))
+                throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
+            $changes=$driverChangesByService[$serviceId]??[];
+            if($estimateRequested && $actualStart!==null && $actualStart!=='' && $actualStart>$to &&
+                empty($member['has_closed_assignment']) && !$changes && !isset($multiplyAssigned[$studentId]))continue;
             $vehicleIssue=PayrollDataHealth::vehicleIssue($member);
             if($estimateRequested&&$vehicleIssue!==null){
                 $conflicts[]=[
@@ -547,7 +563,6 @@ final class OperationsService
                 $rateHistory[$studentId.':'.$serviceId]??[],
                 static fn(array $rate): bool=>(int)$rate['rate_driver_id']===(int)$member['driver_id']
             ));
-            $changes=$driverChangesByService[$serviceId]??[];
             if($estimateRequested && isset($multiplyAssigned[$studentId])){
                 $conflicts[]=[
                     'studentId'=>$studentId,
@@ -567,15 +582,6 @@ final class OperationsService
             }
             // Approval timestamp is evidence of a reassignment, not an
             // authoritative effective date for daily salary apportionment.
-            $actualStart=$member['actual_service_start']??null;
-            $previewKey=$serviceId.':'.$studentId;
-            if($startPreview!==null && isset($startPreview['starts'][$previewKey]) &&
-                (int)$member['driver_id']===$startPreview['driverId']){
-                $actualStart=$startPreview['starts'][$previewKey];$previewMatched[$previewKey]=true;
-            }
-            if($actualStart!==null && $actualStart!=='' &&
-                !self::validDate((string)$actualStart))
-                throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
             // An exact-period documentary split may supersede ambiguous historic
             // assignment only. Current records and signed source rates are untouched.
             $evidence=$assignmentEvidence[$previewKey]??null;
@@ -608,6 +614,7 @@ final class OperationsService
                 if(isset($startPreview['assignments'][$previewKey]))$previewMatched['assignment:'.$previewKey]=true;
                 continue;
             }
+            // Creation time is only a signal of missing legacy evidence, never the actual start.
             $createdInOrAfterPeriod=($actualStart===null||$actualStart==='') &&
                 (substr((string)$member['student_created_at'],0,10)>$from ||
                  substr((string)$member['service_created_at'],0,10)>$from);
@@ -615,7 +622,7 @@ final class OperationsService
                 $reasonCode=$changes?'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED':'HISTORICAL_SERVICE_DAYS_UNVERIFIED';
                 $reason=$changes
                     ?'راننده این سرویس تغییر کرده است؛ تاریخچه تخصیص برای برآورد کل ماه کافی نیست.'
-                    :'دانش‌آموز یا سرویس پس از شروع دوره ثبت شده و خدمت کامل ماه تأیید نشده است.';
+                    :'تاریخ واقعی آغاز خدمت ثبت نشده است؛ تاریخ ورود اطلاعات پس از شروع دوره است و به معنای شروع خدمت نیست.';
                 $conflicts[]=[
                     'studentId'=>$studentId,
                     'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),

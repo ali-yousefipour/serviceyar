@@ -696,10 +696,11 @@ try{
  insertFixture('school_service_import_fees',['agency_id'=>$a,'academic_year'=>'1405-1406','period'=>'Mehr','student_national_code'=>$tag,'driver_id'=>$ad['id']]);
  $historical=D::list($uid,$a,'students',['search'=>$tag])['items'][0];
  check($historical['mehr_driver_name']==='تخصیص آزمون'&&(int)$historical['mehr_driver_id']===(int)$ad['id']&&$historical['driver_name']===null,'Imported driver history is separate from active assignment');
- $wizard=['title'=>'سرویس چند مدرسه','capacity'=>2,'schoolIds'=>[$school['id'],$secondSchool['id']],'studentIds'=>[$tariffStudent['id'],$secondStudent['id']]];
+ $wizard=['title'=>'سرویس چند مدرسه','actualServiceStart'=>'2026-09-23','startReason'=>'Documented school start fixture','capacity'=>2,'schoolIds'=>[$school['id'],$secondSchool['id']],'studentIds'=>[$tariffStudent['id'],$secondStudent['id']]];
  rejected(fn()=>D::save($uid,$a,'services',$wizard),'VALIDATION_ERROR');
 
  $p->prepare('UPDATE students SET monthly_fee=0 WHERE id=?')->execute([$tariffStudent['id']]);
+ rejected(fn()=>D::save($uid,$a,'services',array_diff_key(['capacity'=>5,'driverId'=>$ad['id']]+$wizard,['actualServiceStart'=>true])),'ACTUAL_SERVICE_START_REQUIRED');
  $newService=D::save($uid,$a,'services',['capacity'=>5,'driverId'=>$ad['id']]+$wizard);
  check((int)D::get($uid,$a,'vehicles',(int)$av['id'])['capacity']===5,'New service expands registered vehicle capacity');
  check((int)$newService['capacity']===5,'New service retains expanded capacity');
@@ -708,6 +709,8 @@ try{
  check(count(D::serviceStudents($uid,$a,(int)$newService['id']))===2,'New service saves selected schools and students together');
  $annualFactorMembers=D::serviceStudents($uid,$a,(int)$newService['id']);
  foreach($annualFactorMembers as $member){
+   check($member['actual_service_start']==='2026-09-23','Wizard persists independent service start');
+   check(isset($member['student_created_at'],$member['service_created_at']),'Separate creation timestamps');
    $singleFactor=D::get($uid,$a,'students',(int)$member['id'])['annual_months'];
    check(($member['annual_months']===null&&$singleFactor===null) ||
      (float)$member['annual_months']===(float)$singleFactor,
@@ -720,7 +723,7 @@ try{
  check(array_map('intval',array_column($matches['items'],'id'))===[(int)$newService['id']],'Service filters combine driver, status and a secondary school name');
  check(D::list($uid,$a,'services',['search'=>'تخصیص آزمون','shift'=>'no-such-shift'])['pagination']['total']===0,'Shift constrains service search by driver name');
  check((int)D::get($uid,$a,'students',(int)$tariffStudent['id'])['monthly_fee']===18852524,'Service creation saves a missing student fee from the stored tariff inputs');
- rejected(fn()=>D::save($uid,$a,'services',['title'=>'rollback-service-'.$tag,'capacity'=>2,'driverId'=>$ad['id'],'schoolIds'=>[$school['id']],'studentIds'=>[$secondStudent['id']]]),'SCHOOL_MISMATCH');
+ rejected(fn()=>D::save($uid,$a,'services',['title'=>'rollback-service-'.$tag,'actualServiceStart'=>'2026-09-23','startReason'=>'Documented start fixture','capacity'=>2,'driverId'=>$ad['id'],'schoolIds'=>[$school['id']],'studentIds'=>[$secondStudent['id']]]),'SCHOOL_MISMATCH');
  $q=$p->prepare('SELECT COUNT(*) FROM services WHERE agency_id=? AND title=?');$q->execute([$a,'rollback-service-'.$tag]);check((int)$q->fetchColumn()===0,'Failed member assignment rolls back service creation');
  $draftStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'آزمون','lastName'=>'مهر','mobile'=>'09120000982']);
  $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')
