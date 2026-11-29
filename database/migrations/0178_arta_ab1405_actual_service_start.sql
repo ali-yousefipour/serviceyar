@@ -11,15 +11,10 @@ SET @sy_arta_agency = (
  WHERE REPLACE(REPLACE(REPLACE(name,' ',''),'‌',''),'آ','ا')='ارتانوین'
  AND is_active=1
 );
-DROP TEMPORARY TABLE IF EXISTS sy_arta_start_candidates;
-CREATE TEMPORARY TABLE sy_arta_start_candidates (
- agency_id BIGINT UNSIGNED NOT NULL,
- service_id BIGINT UNSIGNED NOT NULL,
- student_id BIGINT UNSIGNED NOT NULL,
- PRIMARY KEY(agency_id,service_id,student_id)
-) ENGINE=InnoDB;
-INSERT INTO sy_arta_start_candidates(agency_id,service_id,student_id)
-SELECT sv.agency_id,sv.id,st.id
+SET @sy_arta_reason = 'اصلاح گروهی آرتا نوین؛ شروع خدمت ۱۴۰۵/۰۷/۰۱ طبق دستور مدیر سامانه (migration 0178)';
+INSERT INTO service_assignment_effective_dates
+ (agency_id,service_id,student_id,effective_from,recorded_by,reason)
+SELECT sv.agency_id,sv.id,st.id,'2026-09-23',0,@sy_arta_reason
 FROM services sv
 JOIN service_students ss ON ss.service_id=sv.id
 JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id AND st.is_active=1
@@ -38,20 +33,21 @@ WHERE sv.agency_id=@sy_arta_agency AND sv.is_active=1 AND sv.status='active'
    AND other_sv.is_active=1 AND other_sv.status='active')
  AND NOT EXISTS (SELECT 1 FROM driver_changes dc WHERE dc.agency_id=sv.agency_id
    AND dc.service_id=sv.id AND dc.status='approved' AND dc.reviewed_at>='2026-09-23');
-SET @sy_arta_count = (SELECT COUNT(*) FROM sy_arta_start_candidates);
-INSERT INTO service_assignment_effective_dates
- (agency_id,service_id,student_id,effective_from,recorded_by,reason)
-SELECT agency_id,service_id,student_id,'2026-09-23',0,
- 'اصلاح گروهی آرتا نوین؛ شروع خدمت ۱۴۰۵/۰۷/۰۱ طبق دستور مدیر سامانه (migration 0178)'
-FROM sy_arta_start_candidates;
 SET @sy_arta_inserted = ROW_COUNT();
+SET @sy_arta_count = @sy_arta_inserted;
+-- Audit the migration-owned date records only. A rerun neither modifies
+-- an existing date nor duplicates a matching audit row.
 INSERT INTO service_assignment_date_audit
  (agency_id,service_id,student_id,changed_by,old_effective_from,new_effective_from,reason)
-SELECT agency_id,service_id,student_id,0,NULL,'2026-09-23',
- 'اصلاح گروهی آرتا نوین؛ شروع خدمت ۱۴۰۵/۰۷/۰۱ طبق دستور مدیر سامانه (migration 0178)'
-FROM sy_arta_start_candidates;
+SELECT ad.agency_id,ad.service_id,ad.student_id,0,NULL,ad.effective_from,@sy_arta_reason
+FROM service_assignment_effective_dates ad
+WHERE ad.agency_id=@sy_arta_agency AND ad.recorded_by=0
+ AND ad.effective_from='2026-09-23' AND ad.reason=@sy_arta_reason
+ AND NOT EXISTS (SELECT 1 FROM service_assignment_date_audit au
+   WHERE au.agency_id=ad.agency_id AND au.service_id=ad.service_id
+   AND au.student_id=ad.student_id AND au.changed_by=0
+   AND au.new_effective_from=ad.effective_from AND au.reason=@sy_arta_reason);
 SET @sy_arta_audited = ROW_COUNT();
-DROP TEMPORARY TABLE sy_arta_start_candidates;
 COMMIT;
 SELECT @sy_arta_agency AS agency_id,@sy_arta_count AS candidates,
  @sy_arta_inserted AS inserted_dates,@sy_arta_audited AS audit_rows;
