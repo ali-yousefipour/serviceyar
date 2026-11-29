@@ -140,7 +140,45 @@ final class PayrollDocuments
             foreach($details->fetchAll(PDO::FETCH_ASSOC) as $detail)
                 $doc['service_details'][(int)$detail['driver_id']][]=$detail;
         }
-        if($forWorkbook)self::loadReportDetails($uid,$aid,$p,$doc);
+        self::loadReportDetails($uid,$aid,$p,$doc);
+        // For an existing draft, enrich missing disclosures only if the exact
+        // saved student identities, service amounts and days still reconcile.
+        // Never mutate historical or approved financial snapshots.
+        if($doc['status']==='draft'&&$doc['has_estimated_lines']){
+            $days=[];$needs=false;
+            foreach($doc['service_details'] as $services)foreach($services as $s)$days[(int)$s['serviceId']]=(int)$s['days'];
+            foreach($doc['report_details'] as $detail)foreach($detail['services'] as $s)foreach($s['members']??[] as $m)
+                if(($m['feeSource']??null)==='taxi'&&empty($m['tariffEvidence']))$needs=true;
+            if($needs&&$days){
+                try{
+                    $current=OperationsService::payroll($uid,$aid,['from'=>$doc['date_from'],'to'=>$doc['date_to'],'calculationMode'=>'assignment_estimate','serviceDays'=>$days],true);
+                    $byDriver=array_column($current['items'],null,'id');
+                    foreach($doc['report_details'] as $did=>&$detail){
+                        if($detail['source']!=='snapshot')continue;
+                        $now=array_column($byDriver[$did]['service_details']??[],null,'serviceId');
+                        if(count($now)!==count($detail['services']))continue;
+                        $copy=$detail['services'];$valid=true;$added=false;
+                        foreach($copy as &$s){
+                            $n=$now[$s['serviceId']]??null;
+                            if(!$n){$valid=false;break;}
+                            foreach(['studentCount','monthlyGross','days','earnedGross'] as $field)
+                                if((float)$s[$field]!== (float)$n[$field]){$valid=false;break 2;}
+                            $members=array_column($n['members']??[],null,'id');
+                            if(count($members)!==count($s['members']??[])){$valid=false;break;}
+                            foreach($s['members'] as &$m){
+                                $v=$members[$m['id']]??null;
+                                if(!$v||($m['feeSource']??null)!==($v['feeSource']??null)||
+                                    !isset($m['earnedGross'],$v['earnedGross'])||(int)$m['earnedGross']!==(int)$v['earnedGross']){$valid=false;break 2;}
+                                if(empty($m['tariffEvidence'])&&!empty($v['tariffEvidence'])){
+                                    $m['tariffEvidence']=$v['tariffEvidence'];$added=true;
+                                }
+                            }unset($m);
+                        }unset($s,$m);
+                        if($valid&&$added){$detail['services']=$copy;$detail['source']='draft_reconciled_reference';}
+                    }unset($detail);
+                }catch(AuthException $e){if(!in_array($e->status,[409,422],true))throw $e;}
+            }
+        }
         $doc['deduction_policy']='کسورات اسناد جدید هنگام ثبت ثابت می‌شوند. کسورات اسناد قدیمی که نسخه تاریخی ندارند صرفاً برآورد با نرخ فعلی هستند.';
         return $doc;
     }
