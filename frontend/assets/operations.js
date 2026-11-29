@@ -2480,19 +2480,20 @@ async function formResource(key,id,onSaved){
    if(mode==='agreed'){status.textContent='مبلغ توافقی راننده را وارد کنید.';return;}
    if(!id){status.textContent='پس از انتخاب دانش‌آموزان مبلغ تعرفه محاسبه می‌شود.';return;}
    status.textContent='در حال دریافت محاسبه بر اساس '+(mode==='taxi'?'نرخ سازمان':'تعرفه شرکت')+'…';
-   try{const [members,rates]=await Promise.all([api(scoped('/api/v1/services/'+id+'/students')),api(scoped('/api/v1/operations/driver-deduction-rates'))]);let total=0,officialDriver=0,parentShares=0,parentDifference=0;
+   try{const [members,rates]=await Promise.all([api(scoped('/api/v1/services/'+id+'/students')),api(scoped('/api/v1/operations/driver-deduction-rates'))]);let total=0,officialDriver=0,parentShares=0,parentDifference=0;const parentParts={supervisionRials:0,coordinationRials:0,overheadRials:0,insuranceRials:0};
     const activeMembers=members.filter(student=>Number(student.is_active)===1);
     if(!activeMembers.length){if(version===priceRequest)status.textContent='دانش‌آموز فعالی به این سرویس متصل نیست.';return;}
     for(const student of activeMembers){
      if(version!==priceRequest||!form.isConnected)return;
      const result=await write('/api/v1/operations/tariffs/quote',{studentId:student.id,driverId:form.elements.driverId?.value||row.driver_id,vehicleClass:form.elements.vehicleClass?.value||undefined,feeSource:mode});
      total+=Number(result.monthlyFee);officialDriver+=Number(result.driverBaseMonthly);
+     for(const key of Object.keys(parentParts))parentParts[key]+=Number(result.parentShareAllocation?.[key]||0);
      parentShares+=Number(result.parentShareAllocation?.totalSharesRials||0);parentDifference+=Number(result.parentShareAllocation?.reconciliationDifferenceRials||0);
     }
     if(version!==priceRequest||!form.isConnected)return;
     const net=driverFeeBreakdown(officialDriver,rates,mode).net;
     status.innerHTML='<h5>مبالغ ماهانه (ریال)</h5><dl class="sy-service-price-summary">'+
-      [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net],['سهم‌های چهارگانه از شهریه (مبنای صورتحساب)',parentShares],...(mode==='taxi'?[['اختلاف تطبیق نرخ‌نامه و سهم‌ها (نیازمند بررسی)',parentDifference]]:[])]
+      [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net],['نظارت از شهریه',parentParts.supervisionRials],['هماهنگی از شهریه',parentParts.coordinationRials],['بالاسری از شهریه',parentParts.overheadRials],['بیمه از شهریه',parentParts.insuranceRials],['سهم‌های چهارگانه از شهریه (مبنای صورتحساب)',parentShares],...(mode==='taxi'?[['اختلاف تطبیق نرخ‌نامه و سهم‌ها (نیازمند بررسی)',parentDifference]]:[])]
         .map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+number(value)+'</dd></div>').join('')+'</dl>';
    }catch(e){if(version===priceRequest&&form.isConnected)status.textContent='محاسبه ناموفق: '+e.message;}
   };
@@ -4812,6 +4813,8 @@ function showDriverPayslip(doc,line){
 async function payrollDocument(id){
  try{
   const doc=await api(scoped('/api/v1/operations/payroll-documents/'+id));
+  const listed=document.querySelector('[data-document-view="'+Number(id)+'"]')?.closest('tr');
+  const totalCell=listed?.querySelector('[data-label="مبلغ سند (ریال)"]');if(totalCell)totalCell.textContent=number(doc.total_amount);
   const editable=doc.status==='draft'&&can('payroll','manage');
   const lineHtml=doc.lines.map(r=>{
    const id=Number(r.driver_id),name=esc(person(r));
@@ -4852,15 +4855,16 @@ async function payrollDocument(id){
     const p=await write(url,{deductionCorrection:'preview'},'PUT');
     if(!p.changes.length){status.textContent='مغایرت قابل اصلاح در کسورات یافت نشد.';return;}
     const rows=p.changes.map(x=>[esc(x.driverName),number(x.before.salary),number(x.after.salary),number(x.after.salary-x.before.salary)]);
-    const preview=await new Promise(resolve=>{
-      dialog('پیش‌نمایش اصلاح کسورات تکراری','<p>فقط ردیف‌های دارای الگوی کسر تکراری و بدون تغییر دستی اصلاح می‌شوند؛ هیچ سند قطعی تغییر نمی‌کند.</p><p>جمع قبلی: '+number(p.oldTotal)+' ریال · جمع اصلاحی: '+number(p.newTotal)+' ریال</p>'+simpleTable(['راننده','حقوق قبلی','حقوق اصلاحی','اختلاف'],rows)+'<div class="member-actions"><button type="button" id="confirmDeductionRepair" class="primary">تأیید و ثبت اصلاح</button><button type="button" id="cancelDeductionRepair">بازگشت</button></div>');
-      $('confirmDeductionRepair').onclick=()=>resolve(true);
-      $('cancelDeductionRepair').onclick=()=>resolve(false);
-    });
-    if(!preview){await payrollDocument(id);return;}
-    $('confirmDeductionRepair').disabled=true;
-    const applied=await write(url,{deductionCorrection:'apply',confirmed:true,version:p.version},'PUT');
-    notify(number(applied.updated)+' ردیف حقوق اصلاح شد.');await payrollDocument(id);
+    dialog('پیش‌نمایش اصلاح کسورات تکراری','<p>فقط ردیف‌های دارای الگوی کسر تکراری و بدون تغییر دستی اصلاح می‌شوند؛ هیچ سند قطعی تغییر نمی‌کند.</p><p>جمع قبلی: '+number(p.oldTotal)+' ریال · جمع اصلاحی: '+number(p.newTotal)+' ریال</p>'+simpleTable(['راننده','حقوق قبلی','حقوق اصلاحی','اختلاف'],rows)+'<div class="member-actions"><button type="button" id="confirmDeductionRepair" class="primary">تأیید و ثبت اصلاح</button><button type="button" id="cancelDeductionRepair">بازگشت</button></div>');
+    $('cancelDeductionRepair').onclick=()=>payrollDocument(id);
+    $('confirmDeductionRepair').onclick=async ev=>{
+     const applyButton=ev.currentTarget;applyButton.disabled=true;
+     try{
+      const applied=await write(url,{deductionCorrection:'apply',confirmed:true,version:p.version},'PUT');
+      notify(number(applied.updated)+' ردیف حقوق اصلاح شد.');await payrollDocument(id);
+     }catch(err){notify(err.message,true);await payrollDocument(id);}
+     finally{if(applyButton.isConnected)applyButton.disabled=false;}
+    };
    }catch(err){notify(err.message,true);if(!button.isConnected)await payrollDocument(id);}
    finally{if(button.isConnected)button.disabled=false;}
   };
