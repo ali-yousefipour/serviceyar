@@ -778,7 +778,7 @@ try{
  if($ownsArtaFixture)$p->rollBack();
  else{$p->exec('ROLLBACK TO SAVEPOINT arta_full_name_fixture');$p->exec('RELEASE SAVEPOINT arta_full_name_fixture');}
  $driverGross=(float)\ServiceYar\Domain\ServiceFinancialBasis::grossOfService($p,$a,(int)$newService['id']);
- check((float)$newService['monthly_fee']===\ServiceYar\Domain\OperationsService::driverDeductions($driverGross,$a)['net_earned'],'Wizard saves net driver remuneration from independent driver rates, not parent tuition');
+ check((float)$newService['monthly_fee']===\ServiceYar\Domain\ServiceFinancialBasis::payableOfService($p,$a,(int)$newService['id'])['net_earned'],'Wizard saves net driver remuneration from independent driver rates, not parent tuition');
  $matches=D::list($uid,$a,'services',['schoolId'=>$secondSchool['id'],'driverId'=>$ad['id'],'status'=>'active','search'=>'مدرسه دوم همین شرکت']);
  check(array_map('intval',array_column($matches['items'],'id'))===[(int)$newService['id']],'Service filters combine driver, status and a secondary school name');
  check(D::list($uid,$a,'services',['search'=>'تخصیص آزمون','shift'=>'no-such-shift'])['pagination']['total']===0,'Shift constrains service search by driver name');
@@ -1135,10 +1135,10 @@ try{
   'is_active'=>1]);
  $contractPrimary=insertFixture('students',['uuid'=>Uuid::v4(),'agency_id'=>$a,
   'school_id'=>$school['id'],'first_name'=>'اول','last_name'=>'ابتدایی',
-  'grade'=>'ابتدایی','monthly_fee'=>18000000,'driver_base_monthly'=>10000000]);
+  'grade'=>'ابتدایی','fee_source'=>'agency','monthly_fee'=>18000000,'driver_base_monthly'=>10000000]);
  $contractSecondary=insertFixture('students',['uuid'=>Uuid::v4(),'agency_id'=>$a,
   'school_id'=>$school['id'],'first_name'=>'دوم','last_name'=>'دبیرستان',
-  'grade'=>'متوسطه','monthly_fee'=>30000000,'driver_base_monthly'=>20000000]);
+  'grade'=>'متوسطه','fee_source'=>'taxi','monthly_fee'=>30000000,'driver_base_monthly'=>20000000]);
  $firstService=insertFixture('services',['uuid'=>Uuid::v4(),'agency_id'=>$a,
   'driver_id'=>$contractDriver,'school_id'=>$school['id'],'title'=>'سرویس دبستان',
   'status'=>'active','monthly_fee'=>111111]);
@@ -1149,7 +1149,7 @@ try{
   ->execute([$firstService,$contractPrimary,$secondService,$contractSecondary]);
  $policy=\ServiceYar\Domain\DriverDeductionPolicy::rates($a);
  $primaryNet=\ServiceYar\Domain\DriverDeductionPolicy::calculate(10000000,$policy)['net_earned'];
- $secondaryNet=\ServiceYar\Domain\DriverDeductionPolicy::calculate(20000000,$policy)['net_earned'];
+ $secondaryNet=20000000; // official taxi entitlement is exempt
  $expectedAnnual=(int)round($primaryNet*8.5)+(int)round($secondaryNet*9);
  $driverPreview=$docApi::draftData($uid,$a,'driver',(int)$contractDriver);
  check($driverPreview['suggestedTotal']===$expectedAnnual,
@@ -1183,7 +1183,7 @@ try{
     \ServiceYar\Domain\DriverDeductionPolicy::validate($customRates)]);
  $newAnnual=$docApi::draftData($uid,$a,'driver',(int)$contractDriver)['driverAnnual'];
  $customExpected=(int)round(\ServiceYar\Domain\DriverDeductionPolicy::calculate(10000000,$customRates)['net_earned']*8.5)
-  +(int)round(\ServiceYar\Domain\DriverDeductionPolicy::calculate(20000000,$customRates)['net_earned']*9);
+  +20000000*9;
  check($newAnnual['netAnnual']===$customExpected,
   'Driver contract uses current company-specific deduction percentages');
  check($docApi::printable($uid,$a,(int)$driverDoc['id'])['html']===$driverPrint,

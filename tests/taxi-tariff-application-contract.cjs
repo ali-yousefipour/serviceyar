@@ -33,7 +33,7 @@ assert.match(ui,/addEventListener\('error',event=>/,'Image fallback uses delegat
 assert.ok(workflow.includes('Stage, publish and verify hosting payload'),'Existing FTP publication verification stays enabled');
 new Function(ui);
 assert.match(service,/\$grossDriver\+=\(int\)\$quote\['driverBaseMonthly'\]/,'Preview aggregates independent driver gross');
-assert.match(service,/netOfGross\(\$grossDriver,\$aid\)/,'Preview applies deductions to driver gross');
+assert.match(service,/\$entry\['newServiceFee'\]=\$grossDriver/,'Official driver tariff is already independent and payable');
 const legacy=fs.readFileSync('backend/src/Domain/LegacyServiceTariffMigration.php','utf8');
 assert.match(legacy,/\$gross\+=\$changeByStudent\[\$studentId\]\['newDriverBase'\]/,'Legacy preview uses driver gross');
 assert.match(legacy,/ServiceFinancialBasis::grossOfService\(\$pdo,\$aid,\(int\)\$s\['id'\]\)/,'Legacy apply reuses authoritative service gross');

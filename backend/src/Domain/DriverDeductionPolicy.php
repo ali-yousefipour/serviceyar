@@ -40,10 +40,10 @@ final class DriverDeductionPolicy
         return json_encode($out,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
     }
 
-    public static function rates(int $agencyId): array
+    public static function rates(int $agencyId,?\PDO $pdo=null): array
     {
         if ($agencyId<=0) return self::DEFAULTS;
-        $stmt=Connection::get()->prepare('SELECT setting_value FROM agency_settings WHERE agency_id=:a AND setting_key=:k LIMIT 1');
+        $stmt=($pdo??Connection::get())->prepare('SELECT setting_value FROM agency_settings WHERE agency_id=:a AND setting_key=:k LIMIT 1');
         $stmt->execute(['a'=>$agencyId,'k'=>self::KEY]);
         $stored=$stmt->fetchColumn();
         if ($stored===false||$stored===null||$stored==='') return self::DEFAULTS;

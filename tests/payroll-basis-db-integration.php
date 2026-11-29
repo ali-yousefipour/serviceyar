@@ -157,6 +157,20 @@ try{
     $p->exec('RELEASE SAVEPOINT driver_basis_fixture');
 
     $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')->execute([1000000,$student,$agency]);
+    // Same independent driver base, two explicit fee sources: the official
+    // tariff is payable as-is while an agreed gross is subject to policy.
+    $p->exec('SAVEPOINT source_deduction_fixture');
+    $p->prepare("UPDATE students SET fee_source='taxi' WHERE id=? AND agency_id=?")->execute([$student,$agency]);
+    $taxiPayroll=OperationsService::payroll($user,$agency,$filter);
+    $taxiRow=array_column($taxiPayroll['items'],null,'id')[$driver];
+    requireInvariant((int)$taxiRow['gross_earned']===1000000&&(int)$taxiRow['net_earned']===1000000
+        &&(int)$taxiRow['total_deductions']===0,'Official entitlement must not be deducted twice');
+    $p->prepare("UPDATE students SET fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$student,$agency]);
+    $agreedPayroll=OperationsService::payroll($user,$agency,$filter);
+    $agreedRow=array_column($agreedPayroll['items'],null,'id')[$driver];
+    $expected=OperationsService::driverDeductions(1000000,$agency);
+    requireInvariant((int)$agreedRow['net_earned']===(int)$expected['net_earned'],'Agreed gross applies current policy once');
+    $p->exec('ROLLBACK TO SAVEPOINT source_deduction_fixture');$p->exec('RELEASE SAVEPOINT source_deduction_fixture');
     $good=OperationsService::payroll($user,$agency,$filter);
     $row=array_values(array_filter($good['items'],static fn($r)=>(int)$r['id']===$driver))[0]??null;
     requireInvariant($row!==null&&(int)$row['gross_earned']>=1000000,'Valid driver remuneration not calculated');
