@@ -2480,7 +2480,7 @@ async function formResource(key,id,onSaved){
    if(mode==='agreed'){status.textContent='مبلغ توافقی راننده را وارد کنید.';return;}
    if(!id){status.textContent='پس از انتخاب دانش‌آموزان مبلغ تعرفه محاسبه می‌شود.';return;}
    status.textContent='در حال دریافت محاسبه بر اساس '+(mode==='taxi'?'نرخ سازمان':'تعرفه شرکت')+'…';
-   try{const [members,rates]=await Promise.all([api(scoped('/api/v1/services/'+id+'/students')),api(scoped('/api/v1/operations/driver-deduction-rates'))]);let total=0,officialDriver=0,parentShares=0,parentDifference=0;const parentParts={supervisionRials:0,coordinationRials:0,overheadRials:0,insuranceRials:0};
+   try{const [members,rates]=await Promise.all([api(scoped('/api/v1/services/'+id+'/students')),api(scoped('/api/v1/operations/driver-deduction-rates'))]);let total=0,officialDriver=0,parentShares=0,parentDifference=0,certificate=0,rounding=0,comparisonShares=0;const parentParts={supervisionRials:0,coordinationRials:0,overheadRials:0,insuranceRials:0};
     const activeMembers=members.filter(student=>Number(student.is_active)===1);
     if(!activeMembers.length){if(version===priceRequest)status.textContent='دانش‌آموز فعالی به این سرویس متصل نیست.';return;}
     for(const student of activeMembers){
@@ -2489,11 +2489,13 @@ async function formResource(key,id,onSaved){
      total+=Number(result.monthlyFee);officialDriver+=Number(result.driverBaseMonthly);
      for(const key of Object.keys(parentParts))parentParts[key]+=Number(result.parentShareAllocation?.[key]||0);
      parentShares+=Number(result.parentShareAllocation?.totalSharesRials||0);parentDifference+=Number(result.parentShareAllocation?.reconciliationDifferenceRials||0);
+     certificate+=Number(result.parentShareAllocation?.certificateRials||0);rounding+=Number(result.parentShareAllocation?.roundingRials||0);
+     comparisonShares+=Number(result.parentCommonBasisComparison?.totalSharesRials||0);
     }
     if(version!==priceRequest||!form.isConnected)return;
     const net=driverFeeBreakdown(officialDriver,rates,mode).net;
     status.innerHTML='<h5>مبالغ ماهانه (ریال)</h5><dl class="sy-service-price-summary">'+
-      [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net],['نظارت از شهریه',parentParts.supervisionRials],['هماهنگی از شهریه',parentParts.coordinationRials],['بالاسری از شهریه',parentParts.overheadRials],['بیمه از شهریه',parentParts.insuranceRials],['سهم‌های چهارگانه از شهریه (مبنای صورتحساب)',parentShares],...(mode==='taxi'?[['اختلاف تطبیق نرخ‌نامه و سهم‌ها (نیازمند بررسی)',parentDifference]]:[])]
+      [['جمع شهریه اولیا',total],['حق‌الزحمه مرجع راننده',officialDriver],['خالص قابل پرداخت به راننده',net],['نظارت از شهریه',parentParts.supervisionRials],['هماهنگی از شهریه',parentParts.coordinationRials],['بالاسری از شهریه',parentParts.overheadRials],['بیمه از شهریه',parentParts.insuranceRials],['سهم‌های چهارگانه از شهریه (مبنای صورتحساب)',parentShares],...(mode==='taxi'?[['گواهی صلاحیت طبق نرخ‌نامه',certificate],['تعدیل گرد کردن',rounding],['اختلاف تطبیق نرخ‌نامه (نیازمند بررسی)',parentDifference],['مقایسه فرضی درصدهای شرکت از کل شهریه (غیرمصوب)',comparisonShares]]:[])]
         .map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+number(value)+'</dd></div>').join('')+'</dl>';
    }catch(e){if(version===priceRequest&&form.isConnected)status.textContent='محاسبه ناموفق: '+e.message;}
   };
@@ -4466,7 +4468,7 @@ $('transportSettings').onsubmit=async e=>{e.preventDefault();try{await write('/a
  const deductionPanel=document.createElement('section');
  deductionPanel.className='panel sy-settings-panel sy-deductions-panel';
  deductionPanel.dataset.settingsTab='deductions';
- deductionPanel.innerHTML=`<header class="sy-settings-section-head"><div><h2>کسورات قراردادی رانندگان</h2><p>سهم‌های چهارگانه در شهریه اولیا از کل شهریه محاسبه می‌شوند. سهم مستقل راننده در تعرفه تاکسیرانی از این کسورات معاف است؛ برای تعرفه شرکت و مبلغ توافقی ناخالص، سیاست تسویه قبلی حفظ می‌شود. سهم هماهنگی بدون مصوبه قابل توزیع نیست.</p></div></header>
+ deductionPanel.innerHTML=`<header class="sy-settings-section-head"><div><h2>کسورات قراردادی رانندگان</h2><p>در نرخ‌نامه تاکسیرانی مبنای نظارت، هماهنگی، بالاسری و بیمه یکسان نیست. سهم مستقل راننده از کسر مجدد این سهم‌ها معاف است. درصدهای قابل تنظیم فقط سیاست تسویه ناخالص شرکت و توافقی هستند؛ مقایسه آنها با کل شهریه رسمی صرفاً برای بررسی است. سهم هماهنگی بدون مصوبه قابل توزیع نیست.</p></div></header>
  <form id="driverDeductionSettings" class="sy-deduction-form">
  <div class="form-grid sy-settings-grid">
  ${Object.entries({supervision:'مدیریت، نظارت و بازرسی',coordination:'اطلاع‌رسانی و هماهنگی',overhead:'بالاسری شرکت',insurance:'بیمه راننده'}).map(([key,label])=>`<label>${label} (درصد)<input type="number" name="${key}" inputmode="decimal" min="0" max="100" step="0.001" required value="${esc(rates[key])}" ${can('settings','manage')?'':'disabled'}></label>`).join('')}

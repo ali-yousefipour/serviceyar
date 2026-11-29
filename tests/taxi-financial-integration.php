@@ -81,10 +81,15 @@ equals(true,$deductions['independent_of_parent_fare_shares'],'parent shares not 
 $settlement=DriverDeductionPolicy::settlement((float)$q['driverBaseMonthly'],0,DriverDeductionPolicy::DEFAULTS);
 equals(12500000,(int)$settlement['net_earned'],'Official independent driver share is payable without repeated parent deduction');
 $allocation=$q['parentShareAllocation'];
-equals((int)round($q['monthlyFee']*0.03),$allocation['supervisionRials'],'Company allocation uses total billed tuition as common base');
-equals((int)round($q['monthlyFee']*0.078),$allocation['insuranceRials'],'Insurance allocation uses same billed tuition base');
-equals($q['monthlyFee'],$allocation['remainingRials']+$allocation['totalSharesRials'],'Parent allocation reconciles');
-equals($allocation['remainingRials']-$q['driverBaseMonthly'],$allocation['reconciliationDifferenceRials'],'Difference with immutable official driver tariff is explicit');
+equals(375000,$allocation['supervisionRials'],'Official supervision uses driver basis');
+equals(125000,$allocation['coordinationRials'],'Official coordination uses driver basis');
+equals(875000,$allocation['overheadRials'],'Official overhead uses driver basis');
+equals($q['parentFareComponents']['insuranceParentShare'],$allocation['insuranceRials'],'Insurance uses official pre-insurance subtotal');
+equals($q['monthlyFee'],$q['driverBaseMonthly']+$allocation['totalSharesRials']+$allocation['certificateRials']+$allocation['roundingRials']+$allocation['reconciliationDifferenceRials'],'Official parent components reconcile including explicit difference');
+$comparison=$q['parentCommonBasisComparison'];
+equals('company_common_basis_comparison_only',$comparison['basis'],'Company percentages are not the official tariff formula');
+equals((int)round($q['monthlyFee']*0.03),$comparison['supervisionRials'],'Common-basis comparison is separate');
+check($comparison['totalSharesRials']!==$allocation['totalSharesRials'],'Official shares are not assumed to equal 18.8 percent of tuition');
 equals(false,$allocation['posted'],'A tariff preview must not create financial entries');
 
 // Beyond 20km: the incremental parent rate must include traffic on incremental driver pay.
@@ -124,6 +129,9 @@ $student['tariff_distance_km']=3;
 $specialPricing=ServicePricing::quote($pdo,1,$student,'taxi',['specialService'=>'exceptional_school','tripartiteAgreementReference'=>'SIGNED-TEST-001']);
 equals($special['parentPayableMonthly'],$specialPricing['monthlyFee'],'special student quote invoices only parent share');
 equals($special['parentMonthly'],$specialPricing['fullParentSideFare'],'full service cost retained separately');
+equals(0,$specialPricing['parentShareAllocation']['supervisionRials'],'Special service allocation remains exempt');
+equals($special['parentMonthly'],$specialPricing['parentShareAllocation']['tuitionRials'],'Official shares use full cost, not one-third parent payment');
+equals($special['parentPayableMonthly'],$specialPricing['parentShareAllocation']['parentPayableRials'],'Parent payable separately disclosed');
 
 $coordination=TaxiFareComponents::previewCoordinationAllocation(
     125001,['municipality'=>30,'agency'=>30,'other_approved_party'=>40],'CITY-COUNCIL-TEST-001');

@@ -82,6 +82,33 @@ final class TaxiFareComponents
             'currency'=>'IRR',
         ];
     }
+    /** Keep the official component bases distinct from the optional company
+     * allocation on billed tuition. A third-party payer split is not a change
+     * to the total service cost or to the underlying statutory shares. */
+    public static function allocation(array $components,int $parentPayable):array
+    {
+        $total=(int)$components['parentMonthly'];
+        $driver=(int)$components['driverMonthly'];
+        $shares=[
+            'supervisionRials'=>(int)$components['supervisionParentShare'],
+            'coordinationRials'=>(int)$components['coordinationParentShare'],
+            'overheadRials'=>(int)$components['overheadParentShare'],
+            'insuranceRials'=>(int)$components['insuranceParentShare'],
+        ];
+        $sum=array_sum($shares);
+        $certificate=(int)$components['certificateParentShare'];
+        $rounding=(int)$components['roundingAdjustment'];
+        $difference=$total-$driver-$sum-$certificate-$rounding;
+        return $shares+[
+            'tuitionRials'=>$total,'parentPayableRials'=>$parentPayable,
+            'totalSharesRials'=>$sum,'certificateRials'=>$certificate,'roundingRials'=>$rounding,
+            'remainingRials'=>$total-$sum,'officialDriverShareRials'=>$driver,
+            'reconciliationDifferenceRials'=>$difference,'requiresReview'=>$difference!==0,
+            'basis'=>'official_taxi_components','posted'=>false,
+            'coordinationAllocationStatus'=>$components['coordinationAllocationStatus'],
+        ];
+    }
+
     /**
      * Non-posting preview only. Beneficiaries and ratios MUST come from the
      * actual Mashhad Traffic Council resolution, not guessed defaults.

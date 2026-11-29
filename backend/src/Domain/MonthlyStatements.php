@@ -183,9 +183,20 @@ final class MonthlyStatements
                 $from,$to,(int)round((float)$row['driver_base_monthly']),$periods));
             $calc=DriverDeductionPolicy::settlement($gross,DriverDeductionPolicy::deductibleBasis($gross,(string)$row['fee_source']),$rates);
             $effectiveParent=VehicleClassEffectiveDates::blendedRate($from,$to,(int)round((float)$row['monthly_fee']),$parentPeriods);
-            $row['parent_share_allocation']=DriverDeductionPolicy::parentAllocation($effectiveParent,$rates);
-            $row['parent_share_allocation']['driverNetRials']=(int)$calc['net_earned'];
-            $row['parent_share_allocation']['reconciliationDifferenceRials']=$row['parent_share_allocation']['remainingRials']-(int)$calc['net_earned'];
+            $allocation=DriverDeductionPolicy::parentAllocation($effectiveParent,$rates);
+            $allocation['driverNetRials']=(int)$calc['net_earned'];
+            $allocation['reconciliationDifferenceRials']=$allocation['remainingRials']-(int)$calc['net_earned'];
+            // Historical parent charges and driver rates may have independent
+            // effective dates. Never invent historical statutory components by
+            // applying the company's percentages to billed tuition.
+            if($row['fee_source']==='taxi'){
+                $allocation['basis']='company_common_basis_comparison_only';
+                $row['parent_common_basis_comparison']=$allocation;
+                $row['parent_share_allocation']=null;
+                $row['parent_share_allocation_status']='historical_components_require_evidence';
+            }else{
+                $row['parent_share_allocation']=$allocation;
+            }
             // SchoolServiceStatement follows the original 1405 reference file:
             // service fee + 3% oversight + 1% coordination + 7% company
             // + qualification + 7.8% insurance on that subtotal.

@@ -75,7 +75,8 @@ final class ServicePricing {
                 'requiresConfirmedSpecialAgreement'=>($options['specialService']??'normal')==='exceptional_school',
                 // Parent-side fare components are informational, not driver deductions.
                 'parentFareComponents'=>$quote['parentComponents']??null,
-                'parentShareAllocation'=>self::parentAllocation($pdo,$aid,(int)($quote['parentPayableMonthly']??$quote['parentMonthly']),(int)$quote['driverMonthly']),
+                'parentShareAllocation'=>TaxiFareComponents::allocation($quote['parentComponents'],(int)($quote['parentPayableMonthly']??$quote['parentMonthly'])),
+                'parentCommonBasisComparison'=>self::parentAllocation($pdo,$aid,(int)($quote['parentPayableMonthly']??$quote['parentMonthly']),(int)$quote['driverMonthly']),
                 'feeSource'=>$source,'distanceAppliedKm'=>$quote['distanceKm'],'currency'=>'IRR'];
         }
         $fee=AgencySchoolTariffs::quote($pdo,$aid,$school,$year,$distance,$class);
@@ -91,6 +92,7 @@ final class ServicePricing {
     private static function parentAllocation(PDO $pdo,int $aid,int $tuition,int $driverShare):array
     {
         $allocation=DriverDeductionPolicy::parentAllocation($tuition,DriverDeductionPolicy::rates($aid,$pdo));
+        $allocation['basis']='company_common_basis_comparison_only';
         $allocation['officialDriverShareRials']=$driverShare;
         $allocation['reconciliationDifferenceRials']=$allocation['remainingRials']-$driverShare;
         $allocation['requiresReview']=$allocation['reconciliationDifferenceRials']!==0;
