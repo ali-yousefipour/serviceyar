@@ -59,7 +59,7 @@ final class DriverDeductionPolicy
         catch(\PDOException $e){if((int)($e->errorInfo[1]??0)===1054)return false;throw $e;}
     }
 
-    /** The stored service entitlement is the contractual payroll base for every source.
+    /** The taxi tariff stores an independent driver share, not a deductible gross.
      * Official parent-side tariff components remain independent.
      * Recorded work with unknown provenance is handled separately by callers.
      */
@@ -67,7 +67,7 @@ final class DriverDeductionPolicy
     {
         if(!in_array($source,['taxi','agency','agreed'],true))
             throw new AuthException(422,'منبع مبنای مالی نامعتبر است.','INVALID_FEE_SOURCE');
-        return $amount;
+        return $source==='taxi'?0.0:$amount;
     }
 
     public static function settlement(float $gross,float $deductible,array $rates):array

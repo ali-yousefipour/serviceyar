@@ -324,7 +324,7 @@ final class MonthlyStatements
             $central[$id]=[
                 'driver_id'=>$id,'driver_name'=>trim($pay['first_name'].' '.$pay['last_name']),
                 'driver_iban'=>$pay['iban'],'student_count'=>0,
-                'gross'=>0.0,'deductions'=>0.0,'net'=>0.0,'supervision'=>0.0,
+                'gross'=>0.0,'deductible_gross'=>0.0,'deductions'=>0.0,'net'=>0.0,'supervision'=>0.0,
                 'coordination'=>0.0,'overhead'=>0.0,'insurance'=>0.0,'service_details'=>[]
             ];
             foreach($pay['service_details'] as $service){
@@ -333,11 +333,12 @@ final class MonthlyStatements
                     if(!isset($officialKeys[$key]))continue;
                     $membersByKey[$key][]=$member+['driver_id'=>$id];
                     $central[$id]['gross']+=(int)$member['earnedGross'];
+                    $central[$id]['deductible_gross']+=(int)$member['deductibleGross'];
                     $central[$id]['student_count']++;
                 }
             }
             if(!$central[$id]['student_count']){unset($central[$id]);continue;}
-            $calc=DriverDeductionPolicy::settlement($central[$id]['gross'],$central[$id]['gross'],$rates);
+            $calc=DriverDeductionPolicy::settlement($central[$id]['gross'],$central[$id]['deductible_gross'],$rates);
             foreach(['supervision','coordination','overhead','insurance'] as $key)$central[$id][$key]=$calc[$key.'_deduction'];
             $central[$id]['deductions']=$calc['total_deductions'];$central[$id]['net']=$calc['net_earned'];
         }
@@ -367,8 +368,8 @@ final class MonthlyStatements
         $cumulative=[];$allocated=[];
         foreach($items as &$item){
             foreach($item['contractual_members'] as &$member){
-                $id=$member['driver_id'];$gross=$central[$id]['gross'];
-                $cumulative[$id]=($cumulative[$id]??0)+(int)$member['earnedGross'];
+                $id=$member['driver_id'];$gross=$central[$id]['deductible_gross'];
+                $cumulative[$id]=($cumulative[$id]??0)+(int)$member['deductibleGross'];
                 $member['deductions']=0;
                 foreach(['supervision','coordination','overhead','insurance'] as $field){
                     $target=$gross>0?(int)round($central[$id][$field]*$cumulative[$id]/$gross):0;

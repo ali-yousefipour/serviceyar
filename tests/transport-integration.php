@@ -1158,7 +1158,7 @@ try{
   ->execute([$firstService,$contractPrimary,$secondService,$contractSecondary]);
  $policy=\ServiceYar\Domain\DriverDeductionPolicy::rates($a);
  $primaryNet=\ServiceYar\Domain\DriverDeductionPolicy::calculate(10000000,$policy)['net_earned'];
- $secondaryNet=\ServiceYar\Domain\DriverDeductionPolicy::calculate(20000000,$policy)['net_earned'];
+ $secondaryNet=20000000;
  $expectedAnnual=(int)round($primaryNet*8.5)+(int)round($secondaryNet*9);
  $driverPreview=$docApi::draftData($uid,$a,'driver',(int)$contractDriver);
  check($driverPreview['suggestedTotal']===$expectedAnnual,
@@ -1192,7 +1192,7 @@ try{
     \ServiceYar\Domain\DriverDeductionPolicy::validate($customRates)]);
  $newAnnual=$docApi::draftData($uid,$a,'driver',(int)$contractDriver)['driverAnnual'];
  $customExpected=(int)round(\ServiceYar\Domain\DriverDeductionPolicy::calculate(10000000,$customRates)['net_earned']*8.5)
-  + (int)round(\ServiceYar\Domain\DriverDeductionPolicy::calculate(20000000,$customRates)['net_earned']*9);
+  +20000000*9;
  check($newAnnual['netAnnual']===$customExpected,
   'Driver contract uses current company-specific deduction percentages');
  check($docApi::printable($uid,$a,(int)$driverDoc['id'])['html']===$driverPrint,

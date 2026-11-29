@@ -619,7 +619,7 @@ final class OperationsService
                         'fee_source'=>$member['fee_source'],'student_count'=>0,'monthly_gross'=>0];
                     if($amount['days']>0){
                         $servicesMap[$key]['student_count']++;
-                        if($includeMembers)$servicesMap[$key]['members'][]=self::payrollMember($member)+['periodGross'=>(int)$amount['amount'],'activeDays'=>(int)$amount['days'],'periodDiscount'=>(int)$amount['discount']];
+                        if($includeMembers)$servicesMap[$key]['members'][]=self::payrollMember($member)+['periodGross'=>(int)$amount['amount'],'feeSource'=>(string)$member['student_fee_source'],'activeDays'=>(int)$amount['days'],'periodDiscount'=>(int)$amount['discount']];
                     }
                     $servicesMap[$key]['monthly_gross']+=$amount['amount'];
                     $servicesMap[$key]['deductible_gross']=($servicesMap[$key]['deductible_gross']??0)+
@@ -721,7 +721,7 @@ final class OperationsService
             }
             if($individualDiscount>$monthly)throw new AuthException(409,'تخفیف راننده از مبنای سرویس بیشتر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
             $servicesMap[$serviceKey]['student_count']++;
-            if($includeMembers)$servicesMap[$serviceKey]['members'][]=self::payrollMember($member)+['periodGross'=>$monthly-$individualDiscount,'activeDays'=>$activeDays??$periodDays,'periodDiscount'=>$individualDiscount];
+            if($includeMembers)$servicesMap[$serviceKey]['members'][]=self::payrollMember($member)+['periodGross'=>$monthly-$individualDiscount,'feeSource'=>(string)$member['student_fee_source'],'activeDays'=>$activeDays??$periodDays,'periodDiscount'=>$individualDiscount];
             $servicesMap[$serviceKey]['monthly_gross']+=$monthly-$individualDiscount;
             $servicesMap[$serviceKey]['deductible_gross']=($servicesMap[$serviceKey]['deductible_gross']??0)+
                 DriverDeductionPolicy::deductibleBasis((float)($monthly-$individualDiscount),(string)$member['student_fee_source']);
@@ -761,11 +761,14 @@ final class OperationsService
                   'days'=>$days,'earnedGross'=>$prorated,'deductibleGross'=>$periodDeductible,'historicalAssignment'=>!empty($service['historical_assignment']),
                   'studentDiscountIrr'=>ServiceFinancialBasis::prorate((int)($service['student_discount_irr']??0),$days)];
                 if($includeMembers){
-                    $members=$service['members']??[];$allocated=0;$cumulative=0;
+                    $members=$service['members']??[];$allocated=0;$cumulative=0;$deductibleCumulative=0;$deductibleAllocated=0;
                     foreach($members as &$m){
                         $cumulative+=(int)$m['periodGross'];
                         $next=ServiceFinancialBasis::prorate($cumulative,$days);
                         $m['earnedGross']=$next-$allocated;$allocated=$next;
+                        $deductibleCumulative+=(int)DriverDeductionPolicy::deductibleBasis((float)$m['periodGross'],$m['feeSource']);
+                        $nextDeductible=ServiceFinancialBasis::prorate($deductibleCumulative,$days);
+                        $m['deductibleGross']=$nextDeductible-$deductibleAllocated;$deductibleAllocated=$nextDeductible;
                         $m['serviceDays']=$days;
                     }unset($m);
                     $serviceRows[count($serviceRows)-1]['members']=$members;

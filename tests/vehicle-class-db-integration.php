@@ -124,7 +124,7 @@ if(\ServiceYar\Domain\VehicleClassRateApplication::applyDue(1)!==1)
  throw new RuntimeException('Reinstated approved driver did not receive its due rate');
 if((int)$pdo->query("SELECT driver_base_monthly FROM students WHERE id=101")->fetchColumn()!==1600000)
  throw new RuntimeException('Approved driver remuneration not applied');
-$expectedNet=1299200; // company deductions on service gross, once
+$expectedNet=1600000; // official driver share is already final
 if((int)$pdo->query("SELECT monthly_fee FROM services WHERE id=102")->fetchColumn()!==$expectedNet)
  throw new RuntimeException('Stored service payable did not follow approved dated driver remuneration');
 $pdo->exec('UPDATE students SET driver_base_monthly=800000 WHERE id=101');
