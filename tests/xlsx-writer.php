@@ -49,7 +49,26 @@ foreach(['draft','approved'] as $status){
         foreach(['0012345678','0000123456','IR001234567890123456789012','۱۴۰۵/۰۸/۰۱','برآورد نرخ فعلی',$status==='draft'?'پیش‌نویس':'سند قطعی'] as $expected)
             if(!str_contains($shared,$expected))throw new RuntimeException('Missing report metadata: '.$expected);
         if($xpath->query('//s:f')->length!==0)throw new RuntimeException('Unexpected formula in read-only report');
-        if(!str_contains($styles,'FF124B3B')||!str_contains($styles,'#,##0.##'))throw new RuntimeException('Missing styled amount format');
+        foreach(['FF005B35','FFFFBD00','FFEDF5EE','FF003B25','#,##0'] as $expected)
+            if(!str_contains($styles,$expected))throw new RuntimeException('Missing brand or number style: '.$expected);
+        $styleDoc=new DOMDocument();if(!$styleDoc->loadXML($styles,LIBXML_NONET))throw new RuntimeException('Bad payroll style XML');
+        $sx=new DOMXPath($styleDoc);$sx->registerNamespace('s',$styleDoc->documentElement->namespaceURI);
+        foreach(['A1'=>18,'A2'=>12,'A4'=>12,'B5'=>11,'G5'=>12,'P5'=>13,'P7'=>13] as $cell=>$size){
+            $styleIndex=(int)$xpath->evaluate("string(//s:c[@r='$cell']/@s)");
+            $fontId=(int)$sx->evaluate('string(/s:styleSheet/s:cellXfs/s:xf['.($styleIndex+1).']/@fontId)');
+            $actual=(int)$sx->evaluate('string(/s:styleSheet/s:fonts/s:font['.($fontId+1).']/s:sz/@val)');
+            if($actual!==$size)throw new RuntimeException('Unexpected font size: '.$cell.' '.$actual);
+        }
+        foreach(['P4','P7'] as $cell){
+            $styleIndex=(int)$xpath->evaluate("string(//s:c[@r='$cell']/@s)");
+            $fillId=(int)$sx->evaluate('string(/s:styleSheet/s:cellXfs/s:xf['.($styleIndex+1).']/@fillId)');
+            $fill=$sx->evaluate('string(/s:styleSheet/s:fills/s:fill['.($fillId+1).']/s:patternFill/s:fgColor/@rgb)');
+            if($fill!=='FFFFBD00')throw new RuntimeException('Missing gold emphasis: '.$cell);
+        }
+        foreach([1=>40,2=>34,3=>34,4=>40,5=>28,7=>34] as $row=>$height){
+            $actual=(float)$xpath->evaluate("string(//s:row[@r='$row']/@ht)");
+            if($actual!== (float)$height)throw new RuntimeException('Unexpected row height: '.$row.' '.$actual);
+        }
     }finally{$zip->close();@unlink($tmp);}
 }
 echo "Styled payroll draft and approved XLSX report: OK\n";
