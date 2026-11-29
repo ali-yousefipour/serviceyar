@@ -36,3 +36,7 @@ assert.match(ui,/deductions:d\.payroll\.total_deductions,driverNet:d\.payroll\.n
 const rules=fs.readFileSync('backend/src/Domain/FinancialRules.php','utf8');
 assert.match(rules,/OperationsService::driverDeductions\(\(float\)\$quote\['driverGross'\],\$aid\)/);
 console.log('Payroll read-only reconciliation and gross work entry contract passed');
+
+assert.match(ui,/\['draft','approved'\]\.includes\(d\.status\)&&can\('drivers'\)/,'Both saved document statuses expose Excel');
+assert.match(ui,/data-document-standard-xlsx/);
+assert.match(ui,/workbookFormat=standard/);
