@@ -363,15 +363,24 @@ final class MonthlyStatements
             // so rounding cannot change the aggregate payable.
             foreach(['supervision','coordination','overhead','insurance','deductions','net'] as $field)$item[$field]=0;
         }unset($item);
-        // The official template has a single driver per student. Until a
-        // documented split is represented in that template, do not approve
-        // a statement that silently attributes a former driver's work to
-        // the current driver. Contractual totals above retain the split.
+        // Source payroll must be complete before a dated multi-driver
+        // statement can be approved. A missing member is never attributed
+        // silently to the most recent service driver.
         foreach($items as $item){
-            $owners=array_unique(array_column($item['contractual_members'],'driver_id'));
-            if(count($owners)>1||($owners&& (int)reset($owners)!==(int)$item['driver_id'])){
-                $validationErrors[]=['student_id'=>(int)$item['student_id'],'student_name'=>$item['student_name'],
-                    'message'=>'تخصیص تاریخی چند راننده در قالب رسمی تک‌راننده نیازمند مستندات و بازبینی است.'];
+            $members=$item['contractual_members'];
+            if(!$members){
+                $validationErrors[]=['student_id'=>(int)$item['student_id'],
+                    'student_name'=>$item['student_name'],
+                    'message'=>'کارکرد مستند رانندگان این دانش‌آموز برای دوره موجود نیست.'];
+                continue;
+            }
+            foreach($members as $member){
+                $memberDriver=(int)($member['driver_id']??0);
+                if(!$memberDriver||!isset($central[$memberDriver])){
+                    $validationErrors[]=['student_id'=>(int)$item['student_id'],
+                        'student_name'=>$item['student_name'],
+                        'message'=>'راننده تاریخی دارای اطلاعات مالی معتبر نیست.'];
+                }
             }
         }
         // Allocate each rounded driver deduction cumulatively to its members.
@@ -403,6 +412,7 @@ final class MonthlyStatements
         // documented service-day coverage. The official and contractual
         // amounts are separate; a driver discount must not change official fees.
         $referenceTotals=array_fill_keys($referenceKeys,0.0);$referenceDrivers=[];$schools=[];
+        $statementRows=[];
         $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
         foreach($items as &$item){
             $ref=$item['reference'];$weightedDays=0.0;
@@ -414,8 +424,6 @@ final class MonthlyStatements
             foreach(['driver_fee','oversight_3pct','municipality_2_75pct','municipality_vat_10pct',
                 'road_police_0_25pct','education_1pct','company_7pct','statement_excluding_certificate_insurance'] as $field)
                 $ref[$field]=(float)$ref[$field]*$ratio;
-            // The reference workbook charges qualification only on a positive
-            // service row; insurance is on the official subtotal, not payroll.
             $ref['certificate_fee']=$ref['driver_fee']>0?(float)$ref['certificate_fee']:0.0;
             if(abs($ratio-1.0)>0.0000001){
                 $subtotal=$ref['statement_excluding_certificate_insurance']+$ref['certificate_fee'];
@@ -423,15 +431,59 @@ final class MonthlyStatements
                 $ref['parent_total']=$subtotal+$ref['insurance_fee'];
             }
             $item['reference']=$ref;
-            $id=(int)$item['driver_id'];
-            if(!isset($referenceDrivers[$id]))$referenceDrivers[$id]=[
-                'driver_id'=>$id,'driver_name'=>$item['driver_name']?:'راننده نامشخص',
-                'driver_iban'=>$item['driver_iban'],'student_count'=>0
-            ]+array_fill_keys($referenceKeys,0.0);
-            $referenceDrivers[$id]['student_count']++;
-            foreach($referenceKeys as $field){
-                $referenceTotals[$field]+=(float)$ref[$field];
-                $referenceDrivers[$id][$field]+=(float)$ref[$field];
+            // Group repeated segments of the same driver within one student
+            // and distribute each official amount exactly once. Remainder
+            // stays on the last row; summed reference totals are unchanged.
+            $driverDays=[];
+            foreach($item['contractual_members'] as $member){
+                $driver=(int)($member['driver_id']??0);
+                if($driver<=0)continue;
+                $driverDays[$driver]=($driverDays[$driver]??0)+max(0,(int)$member['activeDays']);
+            }
+            $totalDriverDays=array_sum($driverDays);
+            if(!$totalDriverDays){
+                // Even an entirely zero-service month is accounted for in
+                // the parent totals, never invented as driver remuneration.
+                foreach($referenceKeys as $field)$referenceTotals[$field]+=(float)$ref[$field];
+                $schools[(string)$item['school_name']]=true;
+                continue;
+            }
+            $driverIds=array_keys($driverDays);
+            $remaining=$ref;
+            foreach($driverIds as $i=>$id){
+                $last=$i===count($driverIds)-1;
+                $driverRef=$ref;
+                foreach($referenceKeys as $field){
+                    $value=(float)$ref[$field];
+                    $share=$last?(float)$remaining[$field]:
+                        round($value*$driverDays[$id]/$totalDriverDays,6);
+                    $driverRef[$field]=$share;
+                    $remaining[$field]=(float)$remaining[$field]-$share;
+                    $referenceTotals[$field]+=$share;
+                }
+                $dayShare=$last?(float)$remaining['service_days']:
+                    round($days*$driverDays[$id]/$totalDriverDays,6);
+                $driverRef['service_days']=$dayShare;
+                $remaining['service_days']=(float)$remaining['service_days']-$dayShare;
+                $driver=$central[$id]??null;
+                if(!$driver)continue;
+                $row=$item;
+                $row['driver_id']=$id;$row['driver_name']=$driver['driver_name'];
+                $row['driver_iban']=$driver['driver_iban'];
+                $row['reference']=$driverRef;
+                $row['gross']=array_sum(array_map(
+                    static fn($m)=>(int)($m['driver_id']??0)===$id?(int)$m['earnedGross']:0,
+                    $item['contractual_members']));
+                $row['actual_service_days']=$driverDays[$id];
+                $row['statement_split_driver_count']=count($driverIds);
+                $statementRows[]=$row;
+                if(!isset($referenceDrivers[$id]))$referenceDrivers[$id]=[
+                    'driver_id'=>$id,'driver_name'=>$driver['driver_name'],
+                    'driver_iban'=>$driver['driver_iban'],'student_count'=>0
+                ]+array_fill_keys($referenceKeys,0.0);
+                $referenceDrivers[$id]['student_count']++;
+                foreach($referenceKeys as $field)
+                    $referenceDrivers[$id][$field]+=(float)$driverRef[$field];
             }
             $schools[(string)$item['school_name']]=true;
         }unset($item);
@@ -441,7 +493,7 @@ final class MonthlyStatements
         $totals['students']=count($items);$totals['drivers']=count($drivers);$totals['schools']=count($schools);
         $data=['year'=>$year,'month'=>$month,'month_name'=>self::MONTHS[$month],'from'=>$from,'to'=>$to,
           'academic_year'=>$academic,'rates'=>$rates,'totals'=>$totals,'drivers'=>array_values($drivers),
-          'items'=>$items,'reference_totals'=>$referenceTotals,
+          'items'=>$items,'statement_rows'=>$statementRows,'reference_totals'=>$referenceTotals,
           'contractual_basis'=>'central_payroll_assignment_estimate',
           'service_days_overrides'=>$input['serviceDays']??[],
           'reference_drivers'=>array_values($referenceDrivers),
