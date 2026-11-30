@@ -84,3 +84,13 @@ php tools/payroll-shadow-compare.php tests/fixtures/payroll-129-drivers.json > /
 - `tests/transport-integration.php` و `tests/xlsx-writer.php`: Snapshot قابل‌ممیزی، قفل سند قطعی و صحت ستون‌های فایل.
 
 **دقت ادعا:** موفقیت تست‌ها اثبات سلامت کد و دادهٔ مصنوعی است؛ صحت ۱۲۹ ردیف واقعی و ایمنی فعال‌سازی در محیط عملیاتی هنوز تأیید نشده است.
+
+## Follow-up: read-only production export of draft 9
+
+- Source: user-provided SQL export, agency 1, 2026-10-23 through 2026-11-21. No raw identifiers or source export are committed.
+- 129 document lines, 164 service snapshots, 634 member snapshots, all taxi source; 10 zero-earning drivers. Posted driver share and salary each 11,178,750,000 IRR; posted deductions zero. Service and member totals independently equal the document gross.
+- 617 members have tariff disclosure; 17 across three positive-earning drivers lack it. Verified tariff shares: driver 10,860,625,000 IRR; parent 13,072,589,045 IRR. The historical report bridge adds 2,211,964,045 IRR, reproducing displayed gross 13,390,714,045 IRR. For the three incomplete drivers the original report left the driver share unchanged. This is NOT independent proof of gross contractual salary.
+- Financial pairs in database export order and anonymized Excel fixture have matching FNV-1a checksums (a9c8d8aa ordered, 90c58cb4 sorted); four rows have non-unique name sort keys. Do not use row position alone as legal identity proof.
+- 114 contract reference records for 109 distinct drivers (108 distinct active). These contain contract totals and dates, not a verified monthly contractual gross. Existing paid amounts total 9,148,958,806 IRR; do not automatically post the Excel target as a new bank payment.
+- The requested 18.8% scenario is valid arithmetic on the reconstructed historical display basis, not verified contractual payroll. Keep the old source-aware treatment until an authorized basis has been explicitly recorded per affected driver, including missing evidence. No approved documents or production data modified.
+- Operational exact whole-rial source-aware settlement is now wired in the development branch (previous sections describe its earlier shadow-only state); deployment remains blocked. Latest CI issue: two standalone tests must load new engine dependencies, addressed in this commit.

@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require __DIR__.'/../backend/src/Auth/AuthException.php';
 require __DIR__.'/../backend/src/Domain/ServiceFinancialBasis.php';
+foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','PayrollEngine'] as $dependency)
+    require_once __DIR__.'/../backend/src/Domain/'.$dependency.'.php';
 require __DIR__.'/../backend/src/Domain/DriverDeductionPolicy.php';
 require __DIR__.'/../backend/src/Domain/FinancialRules.php';
 require __DIR__.'/../backend/src/Domain/VehicleClassEffectiveDates.php';
