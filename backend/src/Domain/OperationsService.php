@@ -155,6 +155,21 @@ final class OperationsService
         self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason){
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
+            // A fully ended service cannot quietly accept new students while
+            // keeping its former driver's historical entitlement.
+            if(PayrollAssignmentDates::schemaReady($p)){
+                $ended=$p->prepare('SELECT COUNT(DISTINCT ss.student_id) AS members,
+                    COUNT(DISTINCT IF(ad.effective_to IS NULL,ad.student_id,NULL)) AS open_members,
+                    COUNT(DISTINCT IF(ad.effective_to IS NOT NULL,ad.student_id,NULL)) AS ended_members
+                    FROM service_students ss
+                    LEFT JOIN service_assignment_effective_dates ad
+                      ON ad.service_id=ss.service_id AND ad.student_id=ss.student_id AND ad.agency_id=?
+                    WHERE ss.service_id=?');
+                $ended->execute([$aid,$serviceId]);$state=$ended->fetch(PDO::FETCH_ASSOC);
+                if((int)$state['members']>0 && (int)$state['open_members']===0 &&
+                   (int)$state['ended_members']===(int)$state['members'])
+                    throw new AuthException(409,'خدمت این سرویس خاتمه یافته است؛ ابتدا جایگزینی راننده را با تاریخ واقعی تأیید کنید.','SERVICE_ACTUALLY_ENDED');
+            }
             $q=$p->prepare('SELECT * FROM students WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$studentId,'a'=>$aid]);$student=$q->fetch();
             if(!$student)throw new AuthException(404,'دانش‌آموز پیدا نشد.','NOT_FOUND');
             $q=$p->prepare('SELECT school_id FROM service_schools WHERE service_id=:s');$q->execute(['s'=>$serviceId]);$allowed=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));if($service['school_id'])$allowed[]=(int)$service['school_id'];
