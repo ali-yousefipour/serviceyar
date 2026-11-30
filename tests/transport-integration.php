@@ -493,6 +493,13 @@ try{
  check(O::schoolReport($uid,$a)['items'][0]['students']==3,'School report aggregates actual students');
  rejected(fn()=>PayrollDocuments::create($uid,$a,['from'=>$date,'to'=>$date,'lines'=>[['driverId'=>$driver['id'],'amount'=>700.5]]]),'INVALID_PAYROLL_SALARY');
  $doc=PayrollDocuments::create($uid,$a,['from'=>$date,'to'=>$date,'lines'=>[['driverId'=>$driver['id'],'amount'=>700]]]);check(PayrollDocuments::get($uid,$a,$doc['id'])['status']==='draft','Payroll snapshot is a draft, not a payment');
+ $policyLine=PayrollDocuments::get($uid,$a,$doc['id'])['lines'][0];
+ check((string)($policyLine['policy_version']??'')==='source_aware_driver_settlement'
+   && $policyLine['net_earned']!==null
+   && $policyLine['deductible_gross']!==null
+   && $policyLine['exempt_gross']!==null
+   && (int)$policyLine['earned']===(int)$policyLine['net_earned']+(int)$policyLine['total_deductions'],
+   'New payroll draft snapshots store the original financial policy and reconcile gross to net');
  rejected(fn()=>PayrollDocuments::create($uid,$a,['from'=>$date,'to'=>$date,'lines'=>[['driverId'=>$driver['id'],'amount'=>700]]]),'PAYROLL_EXISTS');
  rejected(fn()=>PayrollDocuments::update($uid,$a,$doc['id'],['lines'=>[['driverId'=>$driver['id'],'amount'=>750.25]]]),'INVALID_PAYROLL_SALARY');
  PayrollDocuments::update($uid,$a,$doc['id'],['lines'=>[['driverId'=>$driver['id'],'amount'=>750]]]);check((float)PayrollDocuments::get($uid,$a,$doc['id'])['total_amount']===750.0,'Draft payroll amounts can be corrected');
