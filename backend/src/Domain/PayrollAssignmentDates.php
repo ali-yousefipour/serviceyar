@@ -52,6 +52,16 @@ final class PayrollAssignmentDates
         $conflict->execute([$agency,$service,$student,$old['id']??0,$date]);
         if($conflict->fetchColumn())
             throw new AuthException(409,'تاریخ جدید با دوره پیشین خدمت تداخل دارد.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES');
+        // A student must never earn driver entitlement from two distinct
+        // services on the same calendar day. Including closed historic rows
+        // prevents a backdated transfer from silently double-paying drivers.
+        $cross=$pdo->prepare('SELECT service_id,effective_from,effective_to
+            FROM service_assignment_effective_dates
+            WHERE agency_id=? AND student_id=? AND service_id<>?
+              AND (effective_to IS NULL OR effective_to>=?) LIMIT 1 FOR UPDATE');
+        $cross->execute([$agency,$student,$service,$date]);
+        if($cross->fetch(PDO::FETCH_ASSOC))
+            throw new AuthException(409,'شروع خدمت با دوره تاریخی یا فعال سرویس دیگری برای همین دانش‌آموز هم‌پوشانی دارد.','CROSS_SERVICE_HISTORICAL_OVERLAP');
         if($old && $old['effective_from']===$date)return;
         if($old){
             $q=$pdo->prepare('UPDATE service_assignment_effective_dates SET effective_from=?,recorded_by=?,reason=?,updated_at=NOW() WHERE id=? AND agency_id=?');
