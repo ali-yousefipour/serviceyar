@@ -551,7 +551,7 @@ final class OperationsService
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
             WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
             ORDER BY sv.id,st.id");
-        $details->execute([$aid]);$tariffEvidenceCache=[];$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
+        $details->execute([$aid]);$tariffEvidenceCache=[];$transitionHistoryCache=[];$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];
@@ -654,7 +654,7 @@ final class OperationsService
                 $allowed=array_values(array_filter(PayrollHistoricalAssignments::allowedDriverIds($currentDriver,$changes),
                     static fn($id)=>isset($knownDrivers[$id])));
                 try{
-                    $timeline=ServiceDriverTransitions::history($p,$aid,$serviceId);
+                    $timeline=$transitionHistoryCache[$serviceId]??=ServiceDriverTransitions::history($p,$aid,$serviceId);
                     $segments=PayrollHistoricalAssignments::normalize($from,$to,$actualStart,$allowed,$evidence['segments'],$currentDriver,$timeline);
                 }
                 catch(AuthException $e){if($e->status!==422)throw $e;}
