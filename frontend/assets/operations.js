@@ -3047,6 +3047,19 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const annualMonths=row=>serviceAcademicMonths(row);
   const annualUnknown=activeRows.some(row=>annualMonths(row)===null);
   const annualTotal=annualUnknown?null:activeRows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
+  // Archived identity is independent from the current service driver.
+  // Never synthesize old drivers or vehicles from today's selections.
+  const identityHistoryMarkup=rows.filter(r=>Array.isArray(r.identity_periods)&&r.identity_periods.length).map(r=>{
+    const periods=r.identity_periods.map(period=>{
+      const from=period.from?dateText(period.from):'ثبت نشده';
+      const to=period.to?dateText(period.to):'ادامه دارد';
+      const driver=esc(period.driverName||'راننده ثبت نشده');
+      const vehicle=esc([period.vehicleModel,period.vehiclePlate].filter(Boolean).join(' · ')||'خودرو ثبت نشده');
+      const status=({active:'فعال',suspended:'تعلیق',terminated:'پایان‌یافته',pending_replacement:'در انتظار جایگزین'})[period.state]||'ثبت نشده';
+      return '<li><span>'+esc(from)+' تا '+esc(to)+'</span> · '+driver+' · '+vehicle+' · '+esc(status)+'</li>';
+    }).join('');
+    return '<section class="sy-member-identity-timeline"><strong>'+esc(person(r))+'</strong><ol>'+periods+'</ol></section>';
+  }).join('');
   if(adding&&(!canAssign||free===0)){notify('امکان تخصیص دانش‌آموز به این سرویس وجود ندارد.',true);adding=false;}
   dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص جاری ${number(activeRows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0&&!serviceActuallyEnded?'':'disabled'}>+ افزودن دانش‌آموز</button>${serviceActuallyEnded?'<small role="status">خدمت خاتمه یافته؛ ابتدا جایگزینی راننده را ثبت کنید.</small>':!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص جاری ${number(activeRows.length)} · جای خالی ${number(free)}</p>
    ${serviceActuallyEnded?'<p role="status" class="sy-payroll-legacy-warning">خدمت این سرویس در تاریخ ثبت‌شده خاتمه یافته است؛ برای شروع مجدد، درخواست جایگزینی راننده را با تاریخ واقعی تأیید کنید. قراردادها و اسناد قبلی محفوظ‌اند.</p>':''}
@@ -3054,6 +3067,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    ${canEndWholeService?'<div class="member-actions"><button type="button" class="danger" id="endWholeService">ثبت پایان واقعی خدمت کل سرویس</button></div>':''}
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
    ${simpleTable(['نام','شروع واقعی خدمت','پایان دوره فعلی','وضعیت خدمت','عضویت','تاریخ ثبت دانش‌آموز','تاریخ ثبت سرویس','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),r.actual_service_start?dateText(r.actual_service_start):(r.last_service_start?dateText(r.last_service_start):'ثبت نشده'),r.actual_service_end?dateText(r.actual_service_end):'—',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending_replacement:'در انتظار جایگزین'})[r.actual_service_status]||'ثبت نشده',Number(r.current_membership)===0?'تاریخی':'جاری',r.student_created_at?dateText(r.student_created_at.slice(0,10)):'—',r.service_created_at?dateText(r.service_created_at.slice(0,10)):'—',km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
+   ${identityHistoryMarkup?'<details class="sy-member-identity-history"><summary>تاریخچه رانندگان و خودروهای خدمت</summary>'+identityHistoryMarkup+'</details>':''}
    ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${activeRows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}${r.actual_service_start?`<button type="button" data-end-member="${r.id}">ثبت پایان واقعی خدمت</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
    `}${adding?`
    <div class="sy-service-member-header"><div><strong>${esc(service.title)}</strong><span>جای خالی: ${number(free)} نفر</span></div><button type="button" id="backToServiceMembers">بازگشت به فهرست</button></div>
