@@ -282,6 +282,9 @@ final class PayrollDocuments
             $calculated=$currentDrivers[$driverId]??null;
             if($calculated===null)
                 throw new AuthException(409,'راننده سند برآوردی دیگر در محاسبات معتبر نیست.','PAYROLL_ESTIMATE_STALE');
+            if(($line['policy_version']??null)!==null
+                &&(string)$line['policy_version']!==(string)($calculated['deduction_origin']??''))
+                throw new AuthException(409,'نسخه سیاست محاسبه حقوق نسبت به پیش‌نویس تغییر کرده است.','PAYROLL_POLICY_VERSION_STALE');
             foreach(['earned','paid'] as $field){
                 if(abs((float)$line[$field]-(float)$calculated[$field])>0.01)
                     throw new AuthException(409,'مبنای حقوق یا پرداخت سند پس از پیش‌نویس تغییر کرده است.','PAYROLL_ESTIMATE_STALE');
@@ -394,6 +397,9 @@ final class PayrollDocuments
                     $row=$rows[(int)$line['driver_id']]??null;
                     if(!$row||!empty($row['recorded_basis_review_required']))
                       throw new AuthException(409,'کارکرد ثبت‌شده نیازمند تعیین مبنای مبلغ است.','DRIVER_WORK_BASIS_REQUIRED');
+                    if(($line['policy_version']??null)!==null
+                        &&(string)$line['policy_version']!==(string)($row['deduction_origin']??''))
+                        throw new AuthException(409,'نسخه سیاست محاسبه حقوق در سند تغییر کرده است.','PAYROLL_POLICY_VERSION_STALE');
                     foreach(['earned','paid','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions'] as $field)
                       if($line[$field]===null||abs((float)$line[$field]-(float)$row[$field])>0.01)
                         throw new AuthException(409,'محاسبات سند کارکرد تغییر کرده است؛ پیش‌نویس را بازبینی و مجدداً ایجاد کنید.','PAYROLL_ESTIMATE_STALE');
