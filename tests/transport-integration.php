@@ -259,7 +259,15 @@ try{
  $p->exec('ROLLBACK TO SAVEPOINT explicit_work_basis_fixture');$p->exec('RELEASE SAVEPOINT explicit_work_basis_fixture');
  $change=D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$replacement['id']]);O::changeDriver($uid,$a,(int)$change['id'],'approved',$date,'تاریخ واقعی مستند آزمون',(new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d'));check((int)D::get($uid,$a,'services',(int)$service['id'])['driver_id']===(int)$replacement['id'],'Approved dated change updates service driver');rejected(fn()=>O::changeDriver($uid,$a,(int)$change['id'],'approved',$date,'تاریخ واقعی مستند آزمون',(new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d')),'ALREADY_REVIEWED');
  rejected(fn()=>D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$driver['id'],'status'=>'approved']),'WORKFLOW_REQUIRED');
- D::removeStudent($uid,$a,(int)$service['id'],(int)$s1['id']);check(D::get($uid,$a,'students',(int)$s1['id'])['service_status']==='waiting','Removal restores waiting status');
+ $detachRoute=['type'=>'detach','serviceId'=>(int)$service['id'],
+   'studentId'=>(int)$s1['id'],'from'=>$date,'reason'=>'پایان واقعی خدمت و حذف تاریخ‌دار آزمایشی',
+   'cause'=>'parent_request'];
+ $detachQuote=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$detachRoute);
+ \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$detachRoute+[
+   'requestKey'=>hash('sha256','integration-first-service-'.$tag),'confirmed'=>true,
+   'previewFingerprint'=>$detachQuote['previewFingerprint']]);
+ check(D::get($uid,$a,'students',(int)$s1['id'])['service_status']==='waiting',
+   'Dated change-center detachment restores waiting status');
  $before=(int)$p->query('SELECT COUNT(*) FROM services')->fetchColumn();rejected(fn()=>O::createGroup($uid,$a,['title'=>'bad','schoolId'=>$school['id'],'capacity'=>2,'ids'=>[$s1['id'],$foreign['id']]]),'NOT_FOUND');check((int)$p->query('SELECT COUNT(*) FROM services')->fetchColumn()===$before,'Failed group creates no orphan service');
  $group=O::createGroup($uid,$a,['title'=>'group','schoolId'=>$school['id'],'capacity'=>2,'ids'=>[$s1['id'],$s2['id']]]);check($group['assigned']===2,'Group creation assigns all students');
  // The operational statement keeps tariff estimates and invoice balances separate.
@@ -343,7 +351,18 @@ try{
  rejected(fn()=>\ServiceYar\Domain\ServiceFinanceReport::report($viewer,$feeAgency,$filter),'SCOPE_FORBIDDEN');
  rejected(fn()=>\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,['months'=>13]+$filter),'VALIDATION_ERROR');
  rejected(fn()=>\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,$filter,(int)$foreign['id']),'NOT_FOUND');
- D::removeStudent($uid,$feeAgency,(int)$feeService['id'],(int)$feeStudent['id']);
+ O::transaction(static function(PDO $pdo)use($uid,$feeAgency,$feeService,$feeStudent):void{
+   \ServiceYar\Domain\PayrollAssignmentDates::record($pdo,$uid,$feeAgency,
+     (int)$feeService['id'],(int)$feeStudent['id'],'2026-11-01',
+     'شروع واقعی خدمت پیش از خاتمه تاریخ‌دار');
+ });
+ $financeDetach=['type'=>'detach','serviceId'=>(int)$feeService['id'],
+   'studentId'=>(int)$feeStudent['id'],'from'=>'2026-11-25',
+   'reason'=>'خاتمه و حذف مستند برای گزارش مالی','cause'=>'parent_request'];
+ $financePreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$feeAgency,$financeDetach);
+ \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$feeAgency,$financeDetach+[
+   'requestKey'=>hash('sha256','integration-finance-service-'.$tag),
+   'previewFingerprint'=>$financePreview['previewFingerprint'],'confirmed'=>true]);
  check(\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,$filter)['items']===[],'Operational report omits a removed assignment');
  $individual=\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,$filter,(int)$feeStudent['id']);
  check($individual['items'][0]['service']===null&&abs((float)$individual['items'][0]['balance']-($automaticDebt+900000.25))<0.01,'Student retains invoice history after assignment removal');
