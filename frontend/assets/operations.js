@@ -2960,8 +2960,8 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0?'':'disabled'}>+ افزودن دانش‌آموز</button>${!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
-   ${simpleTable(['نام','شروع واقعی خدمت','تاریخ ثبت دانش‌آموز','تاریخ ثبت سرویس','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),r.actual_service_start?dateText(r.actual_service_start):'ثبت نشده',r.student_created_at?dateText(r.student_created_at.slice(0,10)):'—',r.service_created_at?dateText(r.service_created_at.slice(0,10)):'—',km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
-   ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
+   ${simpleTable(['نام','شروع واقعی خدمت','آخرین پایان واقعی خدمت','تاریخ ثبت دانش‌آموز','تاریخ ثبت سرویس','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),r.actual_service_start?dateText(r.actual_service_start):'ثبت نشده',r.actual_service_end?dateText(r.actual_service_end):'—',r.student_created_at?dateText(r.student_created_at.slice(0,10)):'—',r.service_created_at?dateText(r.service_created_at.slice(0,10)):'—',km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
+   ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}${r.actual_service_start?`<button type="button" data-end-member="${r.id}">ثبت پایان واقعی خدمت</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
    `}${adding?`
    <div class="sy-service-member-header"><div><strong>${esc(service.title)}</strong><span>جای خالی: ${number(free)} نفر</span></div><button type="button" id="backToServiceMembers">بازگشت به فهرست</button></div>
    <form id="assignForm">
@@ -2998,6 +2998,31 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   }
   if(back&&$('backToDriverServices'))$('backToDriverServices').onclick=back;
   $('modal').querySelectorAll('[data-edit-member]').forEach(button=>button.onclick=()=>formResource('students',Number(button.dataset.editMember),()=>serviceMembers(id,back,backLabel)));
+  $('modal').querySelectorAll('[data-end-member]').forEach(button=>button.onclick=()=>{
+   const student=rows.find(r=>Number(r.id)===Number(button.dataset.endMember));
+   if(!student||!student.actual_service_start)return;
+   dialog('ثبت پایان واقعی خدمت',`<form id="serviceEndForm" class="form-grid">
+    <p>پایان خدمت ${esc(person(student))} مستقل از تاریخ پایان قرارداد است. سند حقوق قبلی و فاکتورهای قطعی تغییر نمی‌کنند؛ پیش از تسویه، مغایرت‌گیری مالی انجام دهید.</p>
+    <p>تاریخ شروع واقعی خدمت: ${esc(dateText(student.actual_service_start))}</p>
+    <label>آخرین روز واقعی خدمت<input type="date" name="actualServiceEnd" min="${esc(student.actual_service_start)}" required></label>
+    <label>علت و مستند خاتمه خدمت<textarea name="endReason" maxlength="400" required placeholder="مثلاً انصراف راننده یا خاتمه خدمت"></textarea></label>
+    <div class="member-actions"><button type="button" id="cancelServiceEnd">انصراف</button><button type="submit" class="primary">ثبت پایان خدمت</button></div>
+    </form>`);
+   $('cancelServiceEnd').onclick=()=>serviceMembers(id,back,backLabel);
+   const form=$('serviceEndForm');
+   form.onsubmit=async e=>{
+    e.preventDefault();if(!form.reportValidity())return;
+    const end=form.elements.actualServiceEnd.value;
+    if(end<student.actual_service_start){notify('تاریخ پایان پیش از شروع واقعی خدمت است.',true);return;}
+    if(!confirm('پایان خدمت ثبت شود؟ این اقدام تاریخ قرارداد و اسناد مالی قطعی را تغییر نمی‌دهد.'))return;
+    const submit=form.querySelector('[type=submit]');submit.disabled=true;
+    try{
+     await write('/api/v1/services/'+id+'/students/'+student.id+'/actual-end',{actualServiceEnd:end,endReason:form.elements.endReason.value.trim()});
+     lookupCache={};notify('پایان واقعی خدمت ثبت شد؛ حقوق دوره را مغایرت‌گیری کنید.');
+     await serviceMembers(id,back,backLabel);
+    }catch(error){if(form.isConnected){submit.disabled=false;notify(error.message,true);}}
+   };
+  });
   $('modal').querySelectorAll('[data-remove-member]').forEach(button=>button.onclick=async()=>{
    if(!confirm('این دانش‌آموز از سرویس حذف شود؟ پرونده دانش‌آموز حذف نخواهد شد.'))return;
    button.disabled=true;
