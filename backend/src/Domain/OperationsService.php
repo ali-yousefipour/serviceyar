@@ -1010,14 +1010,52 @@ final class OperationsService
         return ['queued'=>count($ids),'delivery'=>'pending_provider'];
     }
 
-    public static function changeDriver(int $uid,int $aid,int $id,string $status): array
+    public static function changeDriver(int $uid,int $aid,int $id,string $status,?string $effectiveStart=null,?string $reason=null): array
     {
-        self::scope($uid,$aid,'services.manage');if(!in_array($status,['approved','rejected'],true))throw new AuthException(422,'وضعیت نامعتبر است.','VALIDATION_ERROR');
-        return self::transaction(function(PDO $p)use($uid,$aid,$id,$status){
-            $q=$p->prepare('SELECT * FROM driver_changes WHERE id=:id AND agency_id=:a FOR UPDATE');$q->execute(['id'=>$id,'a'=>$aid]);$row=$q->fetch();
-            if(!$row)throw new AuthException(404,'درخواست پیدا نشد.','NOT_FOUND');if($row['status']!=='pending')throw new AuthException(409,'این درخواست قبلاً بررسی شده است.','ALREADY_REVIEWED');
-            if($status==='approved'){DomainService::party($p,$aid,'driver',(int)$row['new_driver_id']);$q=$p->prepare('SELECT driver_id FROM services WHERE id=:id AND agency_id=:a FOR UPDATE');$q->execute(['id'=>$row['service_id'],'a'=>$aid]);$driver=$q->fetchColumn();if($driver===false)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');if((int)$driver!==(int)$row['old_driver_id'])throw new AuthException(409,'راننده سرویس تغییر کرده است؛ درخواست جدید ثبت کنید.','STALE_DRIVER');$p->prepare('UPDATE services SET driver_id=:d WHERE id=:s AND agency_id=:a')->execute(['d'=>$row['new_driver_id'],'s'=>$row['service_id'],'a'=>$aid]);}
-            $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP WHERE id=:id AND agency_id=:a')->execute(['s'=>$status,'u'=>$uid,'id'=>$id,'a'=>$aid]);self::audit($uid,$aid,'driver_change_'.$status,'driver_changes',$id);return ['status'=>$status];
+        self::scope($uid,$aid,'services.manage');
+        if(!in_array($status,['approved','rejected'],true))
+            throw new AuthException(422,'وضعیت نامعتبر است.','VALIDATION_ERROR');
+        if($status==='approved'){
+            if($effectiveStart===null||!self::validDate($effectiveStart)||trim((string)$reason)===''||mb_strlen(trim((string)$reason))>350)
+                throw new AuthException(422,'برای تأیید، تاریخ واقعی شروع راننده جدید و مستند تغییر الزامی است.','DRIVER_CHANGE_EFFECTIVE_DATE_REQUIRED');
+        }
+        return self::transaction(function(PDO $p)use($uid,$aid,$id,$status,$effectiveStart,$reason){
+            $q=$p->prepare('SELECT * FROM driver_changes WHERE id=:id AND agency_id=:a FOR UPDATE');
+            $q->execute(['id'=>$id,'a'=>$aid]);$row=$q->fetch();
+            if(!$row)throw new AuthException(404,'درخواست پیدا نشد.','NOT_FOUND');
+            if($row['status']!=='pending')throw new AuthException(409,'این درخواست قبلاً بررسی شده است.','ALREADY_REVIEWED');
+            if($status==='approved'){
+                DomainService::party($p,$aid,'driver',(int)$row['new_driver_id']);
+                $q=$p->prepare('SELECT driver_id FROM services WHERE id=:id AND agency_id=:a FOR UPDATE');
+                $q->execute(['id'=>$row['service_id'],'a'=>$aid]);$driver=$q->fetchColumn();
+                if($driver===false)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
+                if((int)$driver!==(int)$row['old_driver_id'])
+                    throw new AuthException(409,'راننده سرویس تغییر کرده است؛ درخواست جدید ثبت کنید.','STALE_DRIVER');
+                $serviceId=(int)$row['service_id'];
+                $previousDay=(new \DateTimeImmutable($effectiveStart))->modify('-1 day')->format('Y-m-d');
+                $q=$p->prepare('SELECT student_id FROM service_students WHERE service_id=? ORDER BY student_id FOR UPDATE');
+                $q->execute([$serviceId]);$studentIds=$q->fetchAll(PDO::FETCH_COLUMN);
+                $check=$p->prepare('SELECT effective_from FROM service_assignment_effective_dates
+                    WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
+                foreach($studentIds as $studentId){
+                    if(!PayrollAssignmentDates::schemaReady($p))
+                        throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
+                    $check->execute([$aid,$serviceId,$studentId]);
+                    $openStart=$check->fetchColumn();
+                    if($openStart!==false){
+                        PayrollAssignmentDates::endAt($p,$uid,$aid,$serviceId,(int)$studentId,$previousDay,
+                            'تغییر راننده؛ '.trim((string)$reason));
+                    }
+                    PayrollAssignmentDates::record($p,$uid,$aid,$serviceId,(int)$studentId,$effectiveStart,
+                        'شروع خدمت راننده جایگزین؛ '.trim((string)$reason));
+                }
+                $p->prepare('UPDATE services SET driver_id=:d WHERE id=:s AND agency_id=:a')
+                    ->execute(['d'=>$row['new_driver_id'],'s'=>$serviceId,'a'=>$aid]);
+            }
+            $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP
+                WHERE id=:id AND agency_id=:a')->execute(['s'=>$status,'u'=>$uid,'id'=>$id,'a'=>$aid]);
+            self::audit($uid,$aid,'driver_change_'.$status,'driver_changes',$id);
+            return ['status'=>$status,'actualServiceStart'=>$status==='approved'?$effectiveStart:null];
         });
     }
 
