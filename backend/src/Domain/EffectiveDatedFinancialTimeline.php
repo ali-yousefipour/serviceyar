@@ -76,6 +76,25 @@ final class EffectiveDatedFinancialTimeline
             intdiv(($monthly%$denominator)*$numerator+intdiv($denominator,2),$denominator);
     }
 
+    /** Existing assignment rows have inclusive ends. Only the documented
+     * handover gap may be absent from an otherwise complete membership. */
+    public static function assertHandoverMembership(array $periods,string $start,string $end,string $oldLast,string $newFirst):void
+    {
+        $cursor=self::date($start);
+        $limit=self::next($end);
+        $gapFrom=self::next($oldLast);
+        foreach($periods as $period){
+            $from=max($start,self::date((string)$period['effective_from']));
+            $to=$period['effective_to']===null?$limit:min($limit,self::next((string)$period['effective_to']));
+            if($from >= $to)continue;
+            if($from<$cursor || ($from>$cursor && !($cursor >= $gapFrom && $from <= $newFirst)))
+                throw new AuthException(409,'بازه عضویت دارای تداخل یا وقفه مستقل است.','COMPLEX_MEMBERSHIP_REQUIRES_TIMELINE');
+            $cursor=$to;
+        }
+        if($cursor!==$limit)
+            throw new AuthException(409,'عضویت تا پایان قرارداد ادامه ندارد.','COMPLEX_MEMBERSHIP_REQUIRES_TIMELINE');
+    }
+
     public static function aggregate(array $segments):array
     {
         $totals=[];

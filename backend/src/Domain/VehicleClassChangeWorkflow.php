@@ -151,7 +151,8 @@ final class VehicleClassChangeWorkflow
             if($service['fee_source']==='taxi'&&$service['status']==='active')throw new AuthException(409,'کلاس تعرفه خودرو معتبر نیست.','VEHICLE_TARIFF_CLASS_REQUIRED');
             return ['changeId'=>null,'affectedStudents'=>0];
         }
-        if((int)$old['tariff_vehicle_class']===$class)return ['changeId'=>null,'affectedStudents'=>0];
+        // Even an unchanged class needs a signed handover rate boundary.
+        $sameClass=(int)$old['tariff_vehicle_class']===$class;
         Authorization::requirePermission($uid,'finance.manage');
         self::assertSchema($pdo);
         $vehicleId=(int)$new['id'];$linked=[$service];$capacityWarnings=[];
@@ -159,6 +160,10 @@ final class VehicleClassChangeWorkflow
             'updateStudentDebt'=>true,'studentDebtEffectiveDate'=>$date,
             'updateDriverPay'=>true,'driverPayEffectiveDate'=>$date,
             'source'=>'driver_handover','driverChangeId'=>$driverChangeId,'serviceId'=>$serviceId];
+        if($sameClass){
+            $choices['preserveHandoverRates']=true;
+            $choices['updateContract']=false;
+        }
         $oldRates=self::collectRates($pdo,$aid,$linked,$class,$choices);
         return self::recordFinancialChange($pdo,$uid,$aid,$vehicleId,$driverId,$old,$new,$class,$choices,$oldRates,$linked,$capacityWarnings);
     }
@@ -181,7 +186,7 @@ final class VehicleClassChangeWorkflow
                     throw new AuthException(409,'دانش‌آموز به چند سرویس فعال متصل است؛ ابتدا تخصیص تکراری را اصلاح کنید.','DUPLICATE_STUDENT_ASSIGNMENT');
                 $newRow=$student;$newRow['tariff_vehicle_class']=(int)$class;
                 $mode=ServicePricing::source($service['fee_source']??'taxi');
-                $quote=(!$choices['updateStudentDebt']&&!$choices['updateDriverPay'])||$mode==='agreed'
+                $quote=(!$choices['updateStudentDebt']&&!$choices['updateDriverPay'])||$mode==='agreed'||!empty($choices['preserveHandoverRates'])
                     ?['monthlyFee'=>(int)$student['monthly_fee'],'driverBaseMonthly'=>(int)($student['driver_base_monthly']??0)]
                     :ServicePricing::quote($pdo,$aid,$newRow,$mode);
                 $oldRates[$sid]=[
@@ -280,6 +285,13 @@ final class VehicleClassChangeWorkflow
             }
         }
         unset($rate);
+        if(!empty($choices['preserveHandoverRates'])){
+            foreach($oldRates as &$rate){
+                $rate['newParent']=$rate['oldParent'];
+                $rate['newDriver']=$rate['oldDriver'];
+            }
+            unset($rate);
+        }
         $period=$pdo->prepare("INSERT INTO vehicle_class_rate_periods
             (agency_id,change_id,subject_type,subject_id,service_id,effective_date,old_class,new_class,
              old_monthly_irr,new_monthly_irr,fee_source,calculation_snapshot)
