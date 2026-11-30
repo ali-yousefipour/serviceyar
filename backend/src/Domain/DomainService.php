@@ -1310,6 +1310,34 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
      'status'=>$period['effective_to']===null?'active':'closed'];
    foreach($rows as &$row)$row['service_periods']=$periods[(int)$row['id']]??[];
    unset($row);
+   if(ServiceIdentityLedger::schemaReady($pdo)){
+    $identityQuery=$pdo->prepare("SELECT ip.student_id,ip.driver_id,ip.vehicle_id,
+      ip.effective_from,ip.effective_to,ip.service_state,ip.change_event_id,
+      ip.driver_change_id,CONCAT_WS(' ',d.first_name,d.last_name) AS driver_name,
+      v.plate AS vehicle_plate,v.model AS vehicle_model,v.tariff_vehicle_class
+      FROM school_service_identity_periods ip
+      LEFT JOIN drivers d ON d.id=ip.driver_id AND d.agency_id=ip.agency_id
+      LEFT JOIN vehicles v ON v.id=ip.vehicle_id AND v.agency_id=ip.agency_id
+      WHERE ip.agency_id=? AND ip.service_id=?
+      ORDER BY ip.student_id,ip.effective_from,ip.id");
+    $identityQuery->execute([$aid,$serviceId]);$identities=[];
+    foreach($identityQuery->fetchAll(\PDO::FETCH_ASSOC) as $identity){
+     $identities[(int)$identity['student_id']][]=[
+      'from'=>$identity['effective_from'],'to'=>$identity['effective_to'],
+      'driverId'=>$identity['driver_id']===null?null:(int)$identity['driver_id'],
+      'vehicleId'=>$identity['vehicle_id']===null?null:(int)$identity['vehicle_id'],
+      'driverName'=>$identity['driver_name']?:null,
+      'vehiclePlate'=>$identity['vehicle_plate'],
+      'vehicleModel'=>$identity['vehicle_model'],
+      'vehicleTariffClass'=>$identity['tariff_vehicle_class']===null?null:(int)$identity['tariff_vehicle_class'],
+      'state'=>$identity['service_state'],'changeEventId'=>$identity['change_event_id'],
+      'driverChangeId'=>$identity['driver_change_id']
+     ];
+    }
+    foreach($rows as &$row)$row['identity_periods']=$identities[(int)$row['id']]??[];
+    unset($row);
+   }
+
   }
   return $rows;
  }
