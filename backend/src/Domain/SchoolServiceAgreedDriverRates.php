@@ -283,7 +283,7 @@ final class SchoolServiceAgreedDriverRates
     {
         if(!self::schemaReady($pdo))return [];
         $q=$pdo->prepare('SELECT rp.student_id AS subject_id,rp.service_id,
-             (0-rp.id) AS id,rp.effective_from AS effective_date,
+             (-CAST(rp.id AS SIGNED)) AS id,rp.effective_from AS effective_date,
              rp.old_monthly_irr,rp.new_monthly_irr,rp.driver_id AS rate_driver_id
              FROM school_service_agreed_driver_rate_periods rp
              WHERE rp.agency_id=? ORDER BY rp.student_id,rp.service_id,rp.effective_from,rp.id');
