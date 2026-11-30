@@ -39,7 +39,10 @@ final class SchoolServiceChangeCenter
     {
         Authorization::requireAgencyAccess($user,$agency);
         Authorization::requirePermission($user,'services.'.($write?'manage':'view'));
-        if($write)Authorization::requirePermission($user,'finance.manage');
+        // Preview/history disclose contractual fees, driver gross and signed
+        // parent adjustment effects. A service-only viewer must not obtain
+        // sensitive financial data through a less privileged endpoint.
+        Authorization::requirePermission($user,'finance.'.($write?'manage':'view'));
         $pdo=Connection::get();
         if(!self::schemaReady($pdo)||!PayrollAssignmentDates::schemaReady($pdo))
             throw new AuthException(503,'میگریشن ۰۱۸۵ و میگریشن تاریخ خدمت ۰۱۷۲ باید اجرا شوند.','SERVICE_CHANGE_SCHEMA_REQUIRED');
