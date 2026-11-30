@@ -25,6 +25,7 @@ final class SchoolServiceChangeCenter
         'direction_cancel'=>'عدم ارائه مسیر رفت یا برگشت',
         'temporary_driver'=>'راننده و خودروی جایگزین موقت',
         'transfer'=>'انتقال دانش‌آموز بین سرویس‌ها',
+        'school_transfer'=>'انتقال دانش‌آموز به مدرسه و سرویس جدید',
     ];
     private const CAUSES=['driver_resignation','student_absence','vehicle_failure',
         'official_school_closure','emergency_closure','parent_request','other'];
@@ -71,13 +72,13 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(422,'راننده موقت، نرخ ناخالص ریالی مستقل و تاریخ بازگشت الزامی است.','TEMPORARY_DRIVER_INPUT_REQUIRED');
         }
         $target=null;
-        if($type==='transfer'){
+        if(in_array($type,['transfer','school_transfer'],true)){
             $target=filter_var($input['targetServiceId']??null,FILTER_VALIDATE_INT);
             if(!$target||$target===$service)
                 throw new AuthException(422,'سرویس مقصد معتبر و متفاوت از مبدأ انتخاب کنید.','SERVICE_TRANSFER_DESTINATION_REQUIRED');
         }
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
-        if(in_array($type,['terminate','detach','suspend','transfer','resume','temporary_driver'],true)&&$from>$today)
+        if(in_array($type,['terminate','detach','suspend','transfer','school_transfer','resume','temporary_driver'],true)&&$from>$today)
             throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
         if($type==='temporary_driver'&&$to>$today)
             throw new AuthException(422,'ثبت کارکرد جایگزین موقت فقط برای بازه انجام‌شده مجاز است.','TEMPORARY_DRIVER_FUTURE_END');
@@ -88,10 +89,16 @@ final class SchoolServiceChangeCenter
         $key=$input['requestKey']??null;
         if($key!==null&&(!is_string($key)||!preg_match('/^[a-f0-9]{64}$/D',$key)))
             throw new AuthException(422,'شناسه یکتای درخواست معتبر نیست.','INVALID_REQUEST_KEY');
-        return ['type'=>$type,'serviceId'=>$service,'studentId'=>$student,'from'=>$from,'to'=>$to,
+        $result=['type'=>$type,'serviceId'=>$service,'studentId'=>$student,'from'=>$from,'to'=>$to,
             'reason'=>trim($reason),'cause'=>$cause,'direction'=>$type==='direction_cancel'?$input['direction']:null,
             'targetServiceId'=>$target,'temporaryDriverId'=>$temporaryDriver,
             'temporaryMonthlyIrr'=>$temporaryMonthly,'requestKey'=>$key];
+        if($type==='school_transfer'){
+            $school=filter_var($input['targetSchoolId']??null,FILTER_VALIDATE_INT);
+            if(!$school)throw new AuthException(422,'مدرسه مقصد را مشخص کنید.','STUDENT_SCHOOL_TARGET_REQUIRED');
+            $result['targetSchoolId']=(int)$school;
+        }
+        return $result;
     }
     /** Snapshot under a locking read in apply(), nonlocking in preview(). */
     private static function snapshot(PDO $pdo,int $agency,array $b,bool $lock):array
@@ -118,12 +125,12 @@ final class SchoolServiceChangeCenter
             throw new AuthException(409,'دانش‌آموز به سرویس مبدأ تخصیص ندارد.','SERVICE_MEMBERSHIP_REQUIRED');
         if($b['type']==='resume'&&$open)
             throw new AuthException(409,'دوره قبلی هنوز باز است.','SERVICE_ALREADY_ACTIVE');
-        if(in_array($b['type'],['terminate','detach','suspend','schedule_end','transfer'],true)&&!$open)
+        if(in_array($b['type'],['terminate','detach','suspend','schedule_end','transfer','school_transfer'],true)&&!$open)
             throw new AuthException(409,'دوره خدمت فعال برای خاتمه وجود ندارد.','OPEN_SERVICE_PERIOD_REQUIRED');
-        if($open&&in_array($b['type'],['terminate','detach','suspend','transfer'],true)&&
+        if($open&&in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)&&
             $b['from']<$open[0]['effective_from'])
             throw new AuthException(422,'آخرین روز خدمت قبل از تاریخ شروع دوره است.','SERVICE_END_BEFORE_START');
-        if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)
+        if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)
             &&ServiceTemporaryDrivers::schemaReady($pdo)){
             $q=$pdo->prepare('SELECT id FROM service_student_temporary_drivers
                 WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to>?
@@ -146,7 +153,19 @@ final class SchoolServiceChangeCenter
             $q=$pdo->prepare('SELECT school_id FROM service_schools WHERE service_id=?');
             $q->execute([$b['targetServiceId']]);$schools=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
             $schools[]=(int)$target['school_id'];
-            if(!in_array((int)$student['school_id'],$schools,true))
+            if($b['type']==='school_transfer'){
+                if(!SchoolStudentTransferHistory::schemaReady($pdo))
+                    throw new AuthException(503,'میگریشن ۰۱۸۸ تاریخچه انتقال مدارس باید اجرا شود.','STUDENT_SCHOOL_HISTORY_SCHEMA_REQUIRED');
+                $newSchool=(int)$b['targetSchoolId'];
+                if($newSchool===(int)$student['school_id'])
+                    throw new AuthException(422,'مدرسه جدید باید با مدرسه فعلی متفاوت باشد.','STUDENT_SCHOOL_UNCHANGED');
+                $school=$pdo->prepare('SELECT id FROM schools WHERE id=? AND agency_id=? AND is_active=1'.($lock?' FOR UPDATE':''));
+                $school->execute([$newSchool,$agency]);
+                if(!$school->fetchColumn())
+                    throw new AuthException(404,'مدرسه مقصد در شرکت پیدا نشد.','STUDENT_SCHOOL_NOT_FOUND');
+                if(!in_array($newSchool,$schools,true))
+                    throw new AuthException(409,'سرویس مقصد مدرسه انتخاب‌شده را پوشش نمی‌دهد.','SCHOOL_MISMATCH');
+            }elseif(!in_array((int)$student['school_id'],$schools,true))
                 throw new AuthException(409,'مدرسه دانش‌آموز با مدارس سرویس مقصد تطابق ندارد.','SCHOOL_MISMATCH');
         }
         $temporary=null;
@@ -200,7 +219,7 @@ final class SchoolServiceChangeCenter
         $contractImpact=SchoolServiceContractImpact::estimate($snapshot['contractEvidence'],$monthlyParent,$b['from']);
         $calendarImpact=SchoolServiceCalendarPolicy::estimate($b,$snapshot['student'],
             $snapshot['calendarPolicy'],$snapshot['contractEvidence']);
-        $state=in_array($b['type'],['terminate','detach','transfer'],true)?'terminated':
+        $state=in_array($b['type'],['terminate','detach','transfer','school_transfer'],true)?'terminated':
             ($b['type']==='suspend'?'suspended':($b['type']==='schedule_end'?'pending':'active'));
         return [
             'serviceState'=>$state,'contractChanged'=>false,'invoiceChanged'=>false,
@@ -220,7 +239,9 @@ final class SchoolServiceChangeCenter
     public static function preview(int $user,int $agency,array $input):array
     {
         $pdo=self::authorize($user,$agency,false);
-        $b=self::input($input);$snapshot=self::snapshot($pdo,$agency,$b,false);
+        $b=self::input($input);
+        if($b['type']==='school_transfer')Authorization::requirePermission($user,'students.manage');
+        $snapshot=self::snapshot($pdo,$agency,$b,false);
         return ['type'=>$b['type'],'label'=>self::TYPES[$b['type']],
             'operation'=>$b,'impact'=>self::impact($b,$snapshot),
             'previewFingerprint'=>self::fingerprint($user,$agency,$b,$snapshot),
@@ -425,7 +446,9 @@ final class SchoolServiceChangeCenter
     public static function apply(int $user,int $agency,array $input):array
     {
         $pdo=self::authorize($user,$agency,true);
-        $b=self::input($input);$accepted=$input['previewFingerprint']??null;
+        $b=self::input($input);
+        if($b['type']==='school_transfer')Authorization::requirePermission($user,'students.manage');
+        $accepted=$input['previewFingerprint']??null;
         if(($input['confirmed']??false)!==true||!is_string($accepted)||!preg_match('/^[a-f0-9]{64}$/D',$accepted))
             throw new AuthException(422,'پیش‌نمایش و تأیید آگاهانه ضروری است.','SERVICE_CHANGE_CONFIRMATION_REQUIRED');
         if($b['requestKey']===null)
@@ -457,7 +480,7 @@ final class SchoolServiceChangeCenter
             SchoolServiceCalendarPolicy::createPending($pdo,$agency,$event,$b['studentId'],
                 $impact['calendarImpact']);
 
-            if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)){
+            if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
                 PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
                 if($b['type']==='detach'){
                     $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
@@ -469,12 +492,22 @@ final class SchoolServiceChangeCenter
                             WHERE ss.student_id=st.id AND sv.is_active=1)")
                         ->execute([$b['studentId'],$agency]);
                 }
-                if($b['type']==='transfer'){
+                if(in_array($b['type'],['transfer','school_transfer'],true)){
+                    if($b['type']==='school_transfer'){
+                        $pdo->prepare('UPDATE students SET school_id=? WHERE id=? AND agency_id=?')
+                            ->execute([$b['targetSchoolId'],$b['studentId'],$agency]);
+                    }
                     $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
                         ->execute([$b['serviceId'],$b['studentId']]);
                     $newStart=(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
                     OperationsService::assign($user,$agency,$b['targetServiceId'],$b['studentId'],null,null,
                         $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason']);
+                    if($b['type']==='school_transfer'){
+                        SchoolStudentTransferHistory::record($pdo,$agency,$b['studentId'],
+                            (int)$snapshot['student']['school_id'],(int)$b['targetSchoolId'],
+                            (int)$b['serviceId'],(int)$b['targetServiceId'],
+                            $b['from'],$newStart,$event,$user);
+                    }
                 }
             } elseif($b['type']==='temporary_driver'){
                 ServiceTemporaryDrivers::record($pdo,$agency,$b['serviceId'],$b['studentId'],
@@ -489,11 +522,11 @@ final class SchoolServiceChangeCenter
                 $query=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
                 $query->execute([$agency,$driverId]);$vehicleId=$query->fetchColumn()?:null;
             }
-            if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)){
+            if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
                 self::closeIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
                     (string)$snapshot['open']['effective_from'],$b['from'],$event,$user,
                     $impact['serviceState'],$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
-                if($b['type']==='transfer'){
+                if(in_array($b['type'],['transfer','school_transfer'],true)){
                     $start=(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
                     $targetDriver=(int)($snapshot['target']['driver_id']??0);
                     $targetVehicle=null;
