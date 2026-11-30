@@ -1249,9 +1249,11 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
  public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): void {
   OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd);
  }
+ /** Dated, previewed changes replace unsafe legacy DELETE. */
  public static function removeStudent(int $uid,int $aid,int $serviceId,int $studentId): void {
-  Authorization::requirePermission($uid,'services.manage');Authorization::requireAgencyAccess($uid,$aid);$pdo=Connection::get();
-  OperationsService::transaction(function(\PDO $pdo)use($aid,$serviceId,$studentId){PayrollAssignmentDates::close($pdo,$aid,$serviceId,$studentId);$q=$pdo->prepare('DELETE ss FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.service_id=:s AND ss.student_id=:st AND s.agency_id=:a');$q->execute(['s'=>$serviceId,'st'=>$studentId,'a'=>$aid]);if($q->rowCount()<1)throw new AuthException(404,'تخصیص سرویس پیدا نشد.','NOT_FOUND');$q=$pdo->prepare("UPDATE students SET service_status='waiting' WHERE id=:id AND agency_id=:a AND NOT EXISTS(SELECT 1 FROM service_students ss JOIN services sv ON sv.id=ss.service_id WHERE ss.student_id=:st AND sv.agency_id=:agency AND sv.is_active=1)");$q->execute(['id'=>$studentId,'a'=>$aid,'st'=>$studentId,'agency'=>$aid]);});self::activity($pdo,$aid,$uid,'remove_student','services',$serviceId);
+  Authorization::requirePermission($uid,'services.manage');
+  Authorization::requireAgencyAccess($uid,$aid);
+  throw new AuthException(409,'حذف بدون تاریخ واقعی و پیش‌نمایش مالی مجاز نیست؛ از مرکز مدیریت تغییرات سرویس استفاده کنید.','DATED_SERVICE_CHANGE_REQUIRED');
  }
  public static function serviceStudents(int $uid,int $aid,int $serviceId): array {
   Authorization::requirePermission($uid,'services.view');Authorization::requireAgencyAccess($uid,$aid);
@@ -1259,6 +1261,22 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   // reconciliation; do not silently assume nine months for unknown grades.
   $months=ServiceFinancialBasis::monthsSql('st.grade','sc.education_levels','sc.school_type');
   $pdo=Connection::get();
+  $hasHistory=PayrollAssignmentDates::schemaReady($pdo);
+  // Current links and historic dated membership must be distinguishable.
+  $membership=$hasHistory?'(SELECT current_ss.service_id,current_ss.student_id,
+     current_ss.pickup_address,current_ss.pickup_order,1 AS current_membership
+    FROM service_students current_ss
+    UNION
+    SELECT DISTINCT ad.service_id,ad.student_id,NULL AS pickup_address,
+     NULL AS pickup_order,0 AS current_membership
+    FROM service_assignment_effective_dates ad
+    WHERE ad.agency_id=:historyAgency AND NOT EXISTS
+      (SELECT 1 FROM service_students current_ss
+       WHERE current_ss.service_id=ad.service_id AND current_ss.student_id=ad.student_id))':
+    '(SELECT service_id,student_id,pickup_address,pickup_order,
+      1 AS current_membership FROM service_students)';
+  $latestStart=$hasHistory?'(SELECT MAX(ad.effective_from) FROM service_assignment_effective_dates ad
+    WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id)':'NULL';
   $startDate=PayrollAssignmentDates::schemaReady($pdo)?'(SELECT MAX(ad.effective_from) FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id AND ad.effective_to IS NULL)':'NULL';
   $endDate=PayrollAssignmentDates::schemaReady($pdo)?'(CASE WHEN EXISTS(SELECT 1 FROM service_assignment_effective_dates current_ad WHERE current_ad.agency_id=s.agency_id AND current_ad.service_id=s.id AND current_ad.student_id=st.id AND current_ad.effective_to IS NULL) THEN NULL ELSE (SELECT MAX(ad.effective_to) FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id AND ad.effective_to IS NOT NULL) END)':'NULL';
   $suspendedStatus=SchoolServiceChangeCenter::schemaReady($pdo)?' (CASE WHEN (SELECT sc.event_type FROM school_service_change_events sc
@@ -1268,17 +1286,32 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   $periodStatus=PayrollAssignmentDates::schemaReady($pdo)?'(CASE WHEN EXISTS(SELECT 1 FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id AND ad.effective_to IS NULL) THEN \'active\' WHEN EXISTS(SELECT 1 FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id) THEN '.$suspendedStatus.'
     ELSE \'pending_replacement\' END)':'\'pending_replacement\'';
   $q=$pdo->prepare("SELECT st.id,st.uuid,st.first_name,st.last_name,st.grade,st.national_code,st.is_active,
-   st.created_at AS student_created_at,s.created_at AS service_created_at,$startDate AS actual_service_start,$endDate AS actual_service_end,$periodStatus AS actual_service_status,
+   st.created_at AS student_created_at,s.created_at AS service_created_at,$startDate AS actual_service_start,$latestStart AS last_service_start,$endDate AS actual_service_end,$periodStatus AS actual_service_status,
    st.tariff_distance_km,st.tariff_vehicle_class,st.monthly_fee,st.driver_base_monthly,
    st.grade AS student_grade,sc.school_type AS school_type,
    $months AS annual_months,
-   ss.pickup_address,ss.pickup_order FROM service_students ss
+   ss.pickup_address,ss.pickup_order,ss.current_membership FROM $membership ss
    JOIN students st ON st.id=ss.student_id AND st.agency_id=:agency_student
    LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
    JOIN services s ON s.id=ss.service_id AND s.agency_id=st.agency_id
    WHERE ss.service_id=:s AND s.agency_id=:a
    ORDER BY ss.pickup_order,st.last_name,st.first_name");
-  $q->execute(['agency_student'=>$aid,'s'=>$serviceId,'a'=>$aid]);return $q->fetchAll();
+  $params=['agency_student'=>$aid,'s'=>$serviceId,'a'=>$aid];
+  if($hasHistory)$params['historyAgency']=$aid;
+  $q->execute($params);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+  if($hasHistory&&$rows){
+   $query=$pdo->prepare('SELECT student_id,effective_from,effective_to
+     FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=?
+     ORDER BY student_id,effective_from,id');
+   $query->execute([$aid,$serviceId]);$periods=[];
+   foreach($query->fetchAll(PDO::FETCH_ASSOC) as $period)
+    $periods[(int)$period['student_id']][]=[
+     'from'=>$period['effective_from'],'to'=>$period['effective_to'],
+     'status'=>$period['effective_to']===null?'active':'closed'];
+   foreach($rows as &$row)$row['service_periods']=$periods[(int)$row['id']]??[];
+   unset($row);
+  }
+  return $rows;
  }
  /**
   * Permanent erasure is only permitted for an inactive, unreferenced student.
