@@ -274,7 +274,7 @@ final class PayrollDiscrepancyWizard
         $requestedStudentIds=array_column($group['students']??[],'id');
         foreach($requestedStudentIds as $studentId){
             $q=$pdo->prepare("SELECT st.id,st.first_name,st.last_name,
-                st.driver_base_monthly,st.created_at,
+                st.driver_base_monthly,st.monthly_fee,st.fee_source,st.created_at,
                 {$assignmentColumn}
                 FROM service_students ss
                 JOIN students st ON st.id=ss.student_id AND st.agency_id=?
@@ -305,6 +305,25 @@ final class PayrollDiscrepancyWizard
                     $did=(int)$historicalDriver['id'];
                     $rates=PayrollHistoricalRates::history($pdo,$agencyId,(int)$serviceId,$did,$sid);
                     if($rates)$assignmentHistory['signedRates'][$sid][$did]=$rates;
+                }
+                // The new driver's signed handover row contains the outgoing
+                // driver's rate in old_monthly_irr, not in a row owned by him.
+                foreach($assignmentHistory['transitions'] as $transition){
+                    $oldId=(int)$transition['old_driver_id'];$newId=(int)$transition['new_driver_id'];
+                    $boundary=array_values(array_filter($assignmentHistory['signedRates'][$sid][$newId]??[],
+                        static fn(array $rate):bool=>$rate['effective_date']===$transition['new_first_service_date']));
+                    if(count($boundary)===1){
+                        $oldRate=filter_var($boundary[0]['old_monthly_irr'],FILTER_VALIDATE_INT,
+                            ['options'=>['min_range'=>0,'max_range'=>999999999999]]);
+                        if($oldRate!==false)$assignmentHistory['rateSuggestions'][$sid][$oldId]=[
+                            'monthlyIrr'=>$oldRate,'source'=>'signed_handover_old_rate',
+                            'reason'=>'نرخ قبلی مستند در سند تغییر راننده به تاریخ '.$transition['new_first_service_date']];
+                    }
+                    if(!isset($assignmentHistory['rateSuggestions'][$sid][$oldId])){
+                        $fallback=PayrollHistoricalAssignments::serviceFeeProposal($student['monthly_fee'],
+                            (string)$student['fee_source']);
+                        if($fallback!==null)$assignmentHistory['rateSuggestions'][$sid][$oldId]=$fallback;
+                    }
                 }
                 $recorded=filter_var($student['driver_base_monthly'],FILTER_VALIDATE_INT,
                     ['options'=>['min_range'=>0,'max_range'=>999999999999]]);

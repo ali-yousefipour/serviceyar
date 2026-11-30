@@ -66,6 +66,24 @@ final class PayrollHistoricalAssignments
         return filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>$max]]);
     }
 
+    /** Operator-confirmed fallback from this pupil's service fee, never
+     * the aggregate service cache (which is already net). Taxi payroll
+     * stores a driver share; agency/agreed payroll stores deductible gross.
+     * Preserve the engine's basis contract so 18.8% is withheld once only.
+     */
+    public static function serviceFeeProposal(mixed $raw,string $source):?array
+    {
+        $gross=self::integer($raw,999999999999);
+        if($gross===false||$gross===0||!in_array($source,['taxi','agency','agreed'],true))return null;
+        $settlement=PayrollEngine::finalize([1=>$gross])[1];
+        $net=$settlement['net_earned'];
+        return ['monthlyIrr'=>$source==='taxi'?$net:$gross,
+            'grossMonthlyIrr'=>$gross,'netMonthlyIrr'=>$net,
+            'deductionsMonthlyIrr'=>$settlement['total_deductions'],
+            'source'=>'service_fee_less_deductions',
+            'reason'=>'پیشنهاد از مبلغ ماهانه همین دانش‌آموز و کسورات ۱۸٫۸ درصد؛ تطبیق مبلغ با دوره راننده قبلی الزامی است.'];
+    }
+
     /**
      * A reviewed transition is stronger evidence than an operator's estimated
      * allocation. A driver cannot receive salary for a known no-service gap
