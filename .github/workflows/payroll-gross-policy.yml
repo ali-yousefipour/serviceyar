@@ -1,0 +1,38 @@
+name: Exact Payroll Gross Policy
+
+on:
+  push:
+    branches:
+      - feature/payroll-gross-policy-20261130
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exact-financial-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+      - name: PHP 8.4 exact arithmetic validation
+        run: |
+          php -v
+          php -l backend/src/Domain/Math/Fraction.php
+          php -l backend/src/Domain/Math/FractionOverflowGuard.php
+          php -l backend/src/Domain/GrossResolver.php
+          php -l backend/src/Domain/MoneyRoundingPolicy.php
+          php -l backend/src/Domain/PayrollEngine.php
+          php tests/payroll-gross-policy.php
+          php tests/payroll-authorized-basis.php
+          php tests/payroll-shadow-policy.php
+          node tests/payroll-snapshot-display-contract.cjs
+          php -l tools/payroll-shadow-compare.php
+          php -l backend/src/Domain/PayrollDocuments.php
+          node --check frontend/assets/operations.js
+          php -l backend/src/Reports/PayrollWorkbook.php

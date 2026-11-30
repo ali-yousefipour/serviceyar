@@ -10,6 +10,8 @@ require __DIR__.'/../backend/src/Auth/AuthException.php';
 require __DIR__.'/../backend/src/Domain/TaxiFareComponents.php';
 require __DIR__.'/../backend/src/Domain/TaxiOrganizationTariffs.php';
 require __DIR__.'/../backend/src/Domain/ServicePricing.php';
+foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','PayrollEngine'] as $dependency)
+    require_once __DIR__.'/../backend/src/Domain/'.$dependency.'.php';
 require __DIR__.'/../backend/src/Domain/DriverDeductionPolicy.php';
 
 use ServiceYar\Auth\AuthException;

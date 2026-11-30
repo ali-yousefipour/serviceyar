@@ -49,7 +49,7 @@ foreach(['draft','approved'] as $status){
         $styles=$zip->getFromName('xl/styles.xml');
         $xml=new DOMDocument();if(!$xml->loadXML($sheet,LIBXML_NONET))throw new RuntimeException('Bad payroll sheet XML');
         $xpath=new DOMXPath($xml);$xpath->registerNamespace('s',$xml->documentElement->namespaceURI);
-        foreach(['G5'=>'1200000','H5'=>'50000','I5'=>'20000','J5'=>'110000','K5'=>'110000','L5'=>'300000','M5'=>'900000','P5'=>'899000','G7'=>'3200000','P7'=>'2699000','R5'=>'1','S5'=>'2','T5'=>'1000000','U5'=>'6.25'] as $cell=>$value){
+        foreach(['G5'=>'1000000','H5'=>'20000','I5'=>'10000','J5'=>'40000','K5'=>'30000','L5'=>'100000','M5'=>'900000','P5'=>'899000','G7'=>'3000000','P7'=>'2699000','R5'=>'1','S5'=>'2','T5'=>'1000000','U5'=>'6.25'] as $cell=>$value){
             $actual=$xpath->evaluate("string(//s:c[@r='$cell']/s:v)");
             if(!is_numeric($actual)||(float)$actual!==(float)$value)throw new RuntimeException('Wrong stored amount: '.$cell.' '.$actual);
         }

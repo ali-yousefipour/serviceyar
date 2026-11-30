@@ -91,7 +91,7 @@ final class PayrollWorkbook
         $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
             .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
             .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'')
-            .' | کسورات شامل سهم‌های مستند نرخ‌نامه و کسورات واقعی حقوق است؛ گواهی صلاحیت و اختلاف گردکردن فقط در جمع کسورات لحاظ شده و در یادداشت آن تفکیک شده‌اند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
+            .' | کسورات فقط از مبالغ حقوق ثبت‌شده در سند خوانده می‌شوند؛ سهم‌های نرخ‌نامه اولیا، گواهی صلاحیت و اختلاف گردکردن تعرفه جزو کسورات حقوق نیستند و صرفاً برای اطلاع گزارش می‌شوند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
         $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
@@ -122,18 +122,14 @@ final class PayrollWorkbook
             foreach(['first_name','last_name','national_code','bank_account','iban'] as $field)
                 $row[]=$label((string)($line[$field]??''),$bg,self::BRAND_INK,false,28,11,in_array($field,['first_name','last_name'],true)?'right':'center');
             $tariff=$tariffRows[$i+1];
-            // Presentation bridge only: do not modify the saved salary or ledger.
+            // Financial worksheet columns must exactly match the saved
+            // document snapshot. Parent-tariff components are disclosure only.
             $display=$line;
             if(is_numeric($tariff[2])&&is_numeric($tariff[3])){
-                $share=(float)$tariff[2]-(float)$tariff[3];
-                $display['earned']=(float)$line['earned']+$share;
-                foreach(['supervision_deduction'=>4,'coordination_deduction'=>5,'overhead_deduction'=>6,'insurance_deduction'=>7] as $key=>$index)
-                    $display[$key]=(float)($line[$key]??0)+(float)$tariff[$index];
-                $display['total_deductions']=(float)$line['total_deductions']+$share;
-                $notes['K'.($i+5)]='بیمه نرخ‌نامه: '.(string)$tariff[7].' | کسورات واقعی بیمه حقوق: '.(string)($line['insurance_deduction']??0);
-                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه: '.$share.' | گواهی صلاحیت (در جمع لحاظ شده): '.(string)$tariff[8].' | اختلاف نرخ و گردکردن: '.(string)$tariff[9].' | کسورات واقعی حقوق: '.(string)$line['total_deductions'].'؛ سهم نرخ‌نامه دوباره از حقوق کسر نمی‌شود.';
+                $notes['K'.($i+5)]='بیمه سهم شهریه اولیا: '.(string)$tariff[7].' ریال | بیمه کسرشده از حقوق: '.(string)($line['insurance_deduction']??0).' ریال. این دو مبنا مستقل هستند.';
+                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه اولیا و گواهی صلاحیت فقط اطلاع‌رسانی هستند؛ گواهی صلاحیت: '.(string)$tariff[8].' | کسورات واقعی سند حقوق: '.(string)$line['total_deductions'].' ریال.';
             }else{
-                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه نامشخص؛ فقط کسورات واقعی ثبت‌شده حقوق نمایش داده شده است.';
+                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه نامشخص؛ ستون‌های مالی صرفاً از سند حقوق ثبت‌شده خوانده می‌شوند.';
             }
             foreach($fields as $j=>$field){
                 $value=(float)($display[$field]??0);
