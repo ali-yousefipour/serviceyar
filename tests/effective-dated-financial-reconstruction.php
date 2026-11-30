@@ -57,4 +57,20 @@ foreach([
     try{$f();}catch(AuthException $e){$invalid++;}
 }
 check($invalid===4,'Invalid documents must fail closed');
+// Inclusive assignment ends: only the signed driver handover may introduce a gap.
+T::assertHandoverMembership([
+ ['effective_from'=>'2026-11-01','effective_to'=>'2026-11-06'],
+ ['effective_from'=>'2026-11-10','effective_to'=>null]
+],$start,'2026-11-30','2026-11-06','2026-11-10');
+$membershipFailures=0;
+foreach([
+ [['effective_from'=>'2026-11-01','effective_to'=>'2026-11-05'],['effective_from'=>'2026-11-10','effective_to'=>null]],
+ [['effective_from'=>'2026-11-01','effective_to'=>'2026-11-06'],['effective_from'=>'2026-11-11','effective_to'=>null]],
+ [['effective_from'=>'2026-11-01','effective_to'=>'2026-11-25']],
+ [['effective_from'=>'2026-11-01','effective_to'=>'2026-11-10'],['effective_from'=>'2026-11-10','effective_to'=>null]]
+] as $periods){
+ try{T::assertHandoverMembership($periods,$start,'2026-11-30','2026-11-06','2026-11-10');}
+ catch(AuthException $e){$membershipFailures++;}
+}
+check($membershipFailures===4,'Early termination, unrelated gaps and overlap must fail closed');
 echo "Effective-dated five-student handover and payroll policy tests passed\n";
