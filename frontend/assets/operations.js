@@ -4884,7 +4884,7 @@ async function payrollDocument(id){
     const p=await write(url,{deductionCorrection:'preview'},'PUT');
     if(!p.changes.length){status.textContent='مغایرت قابل اصلاح در کسورات یافت نشد.';return;}
     const rows=p.changes.map(x=>[esc(x.driverName),number(x.before.salary),number(x.after.salary),number(x.after.salary-x.before.salary)]);
-    dialog('پیش‌نمایش اصلاح کسورات','<p>فقط ردیف‌های منطبق با الگوی کسورات قبلی (صفر یا کسر کامل) و بدون تغییر دستی اصلاح می‌شوند؛ هیچ سند قطعی تغییر نمی‌کند.</p><p>جمع قبلی: '+number(p.oldTotal)+' ریال · جمع اصلاحی: '+number(p.newTotal)+' ریال</p>'+simpleTable(['راننده','حقوق قبلی','حقوق اصلاحی','اختلاف'],rows)+'<div class="member-actions"><button type="button" id="confirmDeductionRepair" class="primary">تأیید و ثبت اصلاح</button><button type="button" id="cancelDeductionRepair">بازگشت</button></div>');
+    dialog('پیش‌نمایش اصلاح کسورات','<p>فقط ردیف‌های منطبق با مستندات کارکرد و مبنای مالی مصوب، بدون تغییر دستی حقوق یا پرداخت قبلی، اصلاح می‌شوند؛ هیچ سند قطعی تغییر نمی‌کند.</p><p>جمع قبلی: '+number(p.oldTotal)+' ریال · جمع اصلاحی: '+number(p.newTotal)+' ریال</p>'+simpleTable(['راننده','حقوق قبلی','حقوق اصلاحی','اختلاف'],rows)+'<div class="member-actions"><button type="button" id="confirmDeductionRepair" class="primary">تأیید و ثبت اصلاح</button><button type="button" id="cancelDeductionRepair">بازگشت</button></div>');
     $('cancelDeductionRepair').onclick=()=>payrollDocument(id);
     $('confirmDeductionRepair').onclick=async ev=>{
      const applyButton=ev.currentTarget;applyButton.disabled=true;

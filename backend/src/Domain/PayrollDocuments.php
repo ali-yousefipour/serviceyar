@@ -266,7 +266,7 @@ final class PayrollDocuments
         }
         $current=OperationsService::payroll($uid,$aid,[
             'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate','serviceDays'=>$days
-        ]);
+        ],$correctDeductions);
         $currentDrivers=[];
         foreach($current['items'] as $driver)$currentDrivers[(int)$driver['id']]=$driver;
         $lines=$p->prepare("SELECT l.driver_id,l.earned,l.paid,l.salary,l.supervision_deduction,
@@ -282,14 +282,18 @@ final class PayrollDocuments
             $calculated=$currentDrivers[$driverId]??null;
             if($calculated===null)
                 throw new AuthException(409,'راننده سند برآوردی دیگر در محاسبات معتبر نیست.','PAYROLL_ESTIMATE_STALE');
-            if(($line['policy_version']??null)!==null
+            $authorized=($calculated['gross_basis_type']??null)==='authorized_period_gross';
+            $basisCorrection=$correctDeductions&&$authorized&&($line['policy_version']??null)!==PayrollAuthorizedBasis::VERSION;
+            if($authorized&&!$basisCorrection&&abs((float)$line['salary']-(float)$calculated['net_earned'])>0.01)
+                throw new AuthException(409,'حقوق سند با مبنای مصوب مطابقت ندارد.','AUTHORIZED_PAYROLL_SALARY_MISMATCH');
+            if(!$basisCorrection&&($line['policy_version']??null)!==null
                 &&(string)$line['policy_version']!==(string)($calculated['deduction_origin']??''))
                 throw new AuthException(409,'نسخه سیاست محاسبه حقوق نسبت به پیش‌نویس تغییر کرده است.','PAYROLL_POLICY_VERSION_STALE');
             foreach(['earned','paid'] as $field){
-                if(abs((float)$line[$field]-(float)$calculated[$field])>0.01)
+                if(abs((float)$line[$field]-(float)($basisCorrection&&$field==='earned'?$calculated['reference_driver_share']:$calculated[$field]))>0.01)
                     throw new AuthException(409,'مبنای حقوق یا پرداخت سند پس از پیش‌نویس تغییر کرده است.','PAYROLL_ESTIMATE_STALE');
             }
-            $changed=false;
+            $changed=$basisCorrection;
             foreach($fields as $field)if($line[$field]===null||abs((float)$line[$field]-(float)$calculated[$field])>0.01)$changed=true;
             if($changed){
                 if(!$correctDeductions)throw new AuthException(409,'مبنای کسورات تغییر کرده است؛ پیش‌نویس را بازبینی و اصلاح کنید.','PAYROLL_ESTIMATE_STALE');
@@ -299,7 +303,7 @@ final class PayrollDocuments
                     $zero=$zero&&$line[$field]!==null&&abs((float)$line[$field])<=0.01;
                     $legacyFull=$legacyFull&&$line[$field]!==null&&abs((float)$line[$field]-(float)$full[$field])<=0.01;
                 }
-                if(!$zero&&!$legacyFull)throw new AuthException(409,'کسورات قبلی با الگوی معتبر صفر یا کسر کامل مطابقت ندارد؛ بررسی دستی لازم است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+                if(($basisCorrection&&!$zero)||(!$zero&&!$legacyFull))throw new AuthException(409,'کسورات قبلی با الگوی معتبر صفر یا کسر کامل مطابقت ندارد؛ بررسی دستی لازم است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
                 if(abs((float)$line['salary']-((float)$line['earned']-(float)$line['total_deductions']))>0.01)
                     throw new AuthException(409,'مبلغ حقوق این سند دستی تغییر کرده است؛ اصلاح گروهی مجاز نیست.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
                 $after=[
@@ -317,8 +321,32 @@ final class PayrollDocuments
                     'exempt_gross'=>$line['exempt_gross']===null?null:(int)$line['exempt_gross'],
                     'policy_version'=>$line['policy_version']];
                 foreach($fields as $field)$before[$field]=(int)$line[$field];
-                $corrections[]=['driverId'=>$driverId,'driverName'=>trim($calculated['first_name'].' '.$calculated['last_name']),
+                $change=['driverId'=>$driverId,'driverName'=>trim($calculated['first_name'].' '.$calculated['last_name']),
                     'earned'=>(int)$line['earned'],'before'=>$before,'after'=>$after];
+                if($basisCorrection){
+                    $report=$p->prepare('SELECT source_mode,details_json FROM payroll_report_detail_snapshots WHERE document_id=? AND driver_id=?');
+                    $report->execute([$id,$driverId]);$saved=$report->fetch(PDO::FETCH_ASSOC);
+                    if(!$saved||$saved['source_mode']!=='assignment_estimate')
+                        throw new AuthException(409,'ریز مستندات پیش‌نویس موجود نیست.','PAYROLL_ESTIMATE_SNAPSHOT_MISSING');
+                    $oldDetails=json_decode($saved['details_json'],true,512,JSON_THROW_ON_ERROR);
+                    $oldMembers=[];$newMembers=[];
+                    foreach($oldDetails as $service)foreach($service['members']??[] as $member){
+                        $key=$service['serviceId'].':'.$member['id'];
+                        if(isset($oldMembers[$key]))throw new AuthException(409,'ریز مستندات تکراری است.','PAYROLL_ESTIMATE_STALE');
+                        $oldMembers[$key]=[(int)$member['earnedGross'],(int)$member['activeDays'],(int)$member['serviceDays'],(int)$member['periodDiscount'],$member['feeSource']];
+                    }
+                    foreach($calculated['service_details'] as $service)foreach($service['members']??[] as $member){
+                        $key=$service['serviceId'].':'.$member['id'];
+                        $newMembers[$key]=[(int)$member['referenceEarnedGross'],(int)$member['activeDays'],(int)$member['serviceDays'],(int)$member['periodDiscount'],$member['feeSource']];
+                    }
+                    ksort($oldMembers);ksort($newMembers);
+                    if($oldMembers!==$newMembers)throw new AuthException(409,'ریز تخصیص سند با مبنای مصوب سازگار نیست.','PAYROLL_ESTIMATE_STALE');
+                    $change['basisCorrection']=true;
+                    $change['beforeDetails']=$oldDetails;
+                    $change['afterDetails']=$calculated['service_details'];
+                    $change['evidenceReference']=$calculated['gross_evidence_reference'];
+                }
+                $corrections[]=$change;
             }
             $currentServices=[];
             foreach($calculated['service_details']??[] as $service){
@@ -330,7 +358,8 @@ final class PayrollDocuments
                 if((string)$snapshot['fee_source']!==(string)$service['feeSource']||(int)$snapshot['student_count']!==(int)$service['studentCount'])
                     throw new AuthException(409,'منبع تعرفه یا تعداد دانش‌آموزان تغییر کرده است؛ بازبینی دستی لازم است.','PAYROLL_ESTIMATE_STALE');
                 foreach(['monthly_gross'=>'monthlyGross','service_days'=>'days','earned_gross'=>'earnedGross'] as $stored=>$now){
-                    if(abs((float)$snapshot[$stored]-(float)$service[$now])>0.01)
+                    $value=$basisCorrection&&$now==='earnedGross'?$service['referenceEarnedGross']:$service[$now];
+                    if(abs((float)$snapshot[$stored]-(float)$value)>0.01)
                         throw new AuthException(409,'نرخ یا روزهای خدمت با پیش‌نویس تأییدنشده مغایرت دارد.','PAYROLL_ESTIMATE_STALE');
                 }
             }
@@ -360,11 +389,18 @@ final class PayrollDocuments
         if(!$changes)return $result+['updated'=>0];
         self::requirePolicySnapshotSchema($p);
         $update=$p->prepare('UPDATE payroll_document_lines SET earned=?,salary=?,supervision_deduction=?,coordination_deduction=?,overhead_deduction=?,insurance_deduction=?,total_deductions=?,net_earned=?,deductible_gross=?,exempt_gross=?,policy_version=? WHERE document_id=? AND driver_id=?');
+        $updateService=$p->prepare('UPDATE payroll_service_day_snapshots SET earned_gross=? WHERE document_id=? AND driver_id=? AND service_id=?');
+        $updateReport=$p->prepare('UPDATE payroll_report_detail_snapshots SET details_json=? WHERE document_id=? AND driver_id=?');
         foreach($changes as $change){
             $a=$change['after'];
             $update->execute([$a['earned'],$a['salary'],$a['supervision_deduction'],$a['coordination_deduction'],
                 $a['overhead_deduction'],$a['insurance_deduction'],$a['total_deductions'],
                 $a['net_earned'],$a['deductible_gross'],$a['exempt_gross'],$a['policy_version'],$id,$change['driverId']]);
+            if(!empty($change['basisCorrection'])){
+                foreach($change['afterDetails'] as $service)
+                    $updateService->execute([$service['earnedGross'],$id,$change['driverId'],$service['serviceId']]);
+                $updateReport->execute([json_encode($change['afterDetails'],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$id,$change['driverId']]);
+            }
         }
         $p->prepare('UPDATE payroll_documents SET total_amount=(SELECT COALESCE(SUM(l.salary),0) FROM payroll_document_lines l WHERE l.document_id=?) WHERE id=? AND agency_id=? AND status=\'draft\'')->execute([$id,$id,$aid]);
         $p->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
