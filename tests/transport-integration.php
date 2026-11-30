@@ -1603,6 +1603,69 @@ try{
    'TEMPORARY_DRIVER_END_CONFLICT');
 
 
+
+ // Atomic split/merge: two student service memberships move together with
+ // original fiscal documents intact. Insufficient capacity rolls back ALL.
+ $batchStudents=[];
+ for($n=1;$n<=2;$n++){
+   $student=D::save($uid,$a,'students',[
+     'schoolId'=>$school['id'],'firstName'=>'انتقال','lastName'=>'گروهی '.$n,
+     'mobile'=>'0912000067'.$n,'monthlyFee'=>'1000000'
+   ]);
+   $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+     ->execute([$student['id'],$a]);
+   $batchStudents[]=(int)$student['id'];
+ }
+ $batchSource=D::save($uid,$a,'services',['title'=>'مبدأ انتقال گروهی',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>3,'status'=>'active']);
+ $batchSmall=D::save($uid,$a,'services',['title'=>'مقصد کم‌ظرفیت',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>1,'status'=>'active']);
+ $batchTarget=D::save($uid,$a,'services',['title'=>'مقصد انتقال گروهی',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>3,'status'=>'active']);
+ foreach($batchStudents as $studentId)
+   O::assign($uid,$a,(int)$batchSource['id'],$studentId,null,null,
+     '2026-11-01','شروع مستند انتقال گروهی');
+ $batchInput=['serviceId'=>(int)$batchSource['id'],
+   'targetServiceId'=>(int)$batchSmall['id'],'studentIds'=>$batchStudents,
+   'lastServiceDate'=>'2026-11-22','reason'=>'صورتجلسه انتقال گروهی سرویس مدارس'];
+ $badPreview=\ServiceYar\Domain\SchoolServiceBatchTransfer::preview($uid,$a,$batchInput);
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceBatchTransfer::apply($uid,$a,
+   $batchInput+['requestKey'=>str_repeat('e',64),'members'=>$badPreview['members'],'confirmed'=>true]),
+   'CAPACITY_EXCEEDED');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+ $q->execute([$batchSource['id']]);
+ check((int)$q->fetchColumn()===2,'Failed batch is completely rolled back, not partially transferred');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+ $q->execute([$batchSmall['id']]);
+ check((int)$q->fetchColumn()===0,'Failed batch does not assign even the first student');
+ $goodInput=array_replace($batchInput,['targetServiceId'=>(int)$batchTarget['id']]);
+ $goodPreview=\ServiceYar\Domain\SchoolServiceBatchTransfer::preview($uid,$a,$goodInput);
+ check($goodPreview['memberCount']===2&&count($goodPreview['members'])===2,
+   'Every selected student gets an individual fresh impact preview');
+ $result=\ServiceYar\Domain\SchoolServiceBatchTransfer::apply($uid,$a,
+   $goodInput+['requestKey'=>str_repeat('f',64),'members'=>$goodPreview['members'],'confirmed'=>true]);
+ check($result['moved']===2&&!$result['alreadyApplied'],'Two students transfer transactionally');
+ $again=\ServiceYar\Domain\SchoolServiceBatchTransfer::apply($uid,$a,
+   $goodInput+['requestKey'=>str_repeat('f',64),'members'=>$goodPreview['members'],'confirmed'=>true]);
+ check($again['alreadyApplied']&&$again['moved']===2,'Batch replay is idempotent after previous membership removal');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+ $q->execute([$batchSource['id']]);
+ check((int)$q->fetchColumn()===0,'Batch source no longer has current transferred members');
+ $q->execute([$batchTarget['id']]);
+ check((int)$q->fetchColumn()===2,'Batch destination has exactly the selected members');
+ $historical=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+   WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from');
+ foreach($batchStudents as $studentId){
+   $historical->execute([$a,$batchSource['id'],$studentId]);
+   $old=$historical->fetch(PDO::FETCH_ASSOC);
+   check($old['effective_from']==='2026-11-01'&&$old['effective_to']==='2026-11-22',
+      'Original student service period remains intact after batch transfer');
+   $historical->execute([$a,$batchTarget['id'],$studentId]);
+   $new=$historical->fetch(PDO::FETCH_ASSOC);
+   check($new['effective_from']==='2026-11-23'&&$new['effective_to']===null,
+      'Destination has explicit first actual service day without overlap');
+ }
+
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
