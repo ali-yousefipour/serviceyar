@@ -8,6 +8,17 @@ use ServiceYar\Database\Connection;
 
 final class PayrollDocuments
 {
+    private static function requirePolicySnapshotSchema(PDO $p):void
+    {
+        try{
+            $p->query('SELECT net_earned,deductible_gross,exempt_gross,policy_version FROM payroll_document_lines LIMIT 0');
+        }catch(\PDOException $e){
+            if((int)($e->errorInfo[1]??0)===1054)
+                throw new AuthException(503,'ابتدا میگریشن ۰۱۸۲ ذخیره مبنای محاسبه حقوق را اجرا کنید.','PAYROLL_POLICY_SNAPSHOT_SCHEMA_REQUIRED');
+            throw $e;
+        }
+    }
+
     private static function reportSchemaReady(PDO $p):bool
     {
         try{$p->query('SELECT document_id FROM payroll_report_detail_snapshots LIMIT 0');return true;}
@@ -118,7 +129,9 @@ final class PayrollDocuments
             $hasSnapshot=$line['total_deductions']!==null;
             if($hasSnapshot){
                 foreach($snapshotFields as $field)$deductions[$field]=(float)$line[$field];
-                $deductions['net_earned']=(float)$line['earned']-(float)$line['total_deductions'];
+                $deductions['net_earned']=$line['net_earned']!==null
+                    ?(float)$line['net_earned']
+                    :(float)$line['earned']-(float)$line['total_deductions'];
                 $deductions['deduction_origin']='stored_document_snapshot';
                 $deductions['deduction_rate']=(float)$line['earned']>0?100*(float)$line['total_deductions']/(float)$line['earned']:0.0;
             }
@@ -193,11 +206,12 @@ final class PayrollDocuments
             $mode=$body['calculationMode']??'recorded';
             if(!in_array($mode,['recorded','assignment_estimate'],true))throw new AuthException(422,'روش محاسبه نامعتبر است.','VALIDATION_ERROR');
             if($mode==='assignment_estimate' && ($body['confirmEstimate']??false)!==true)throw new AuthException(422,'پیش از ثبت سند برآوردی باید محدودیت تاریخچه تخصیص و کارکرد را تأیید کنید.','ESTIMATE_CONFIRMATION_REQUIRED');
+            self::requirePolicySnapshotSchema($p);
             $payroll=OperationsService::payroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>$mode,'serviceDays'=>$body['serviceDays']??[]],true);$actual=[];foreach($payroll['items'] as $row)$actual[(int)$row['id']]=$row;
             $chosen=[];$total=0;$estimatedRows=0;
             foreach($lines as $line){if(!is_array($line))throw new AuthException(422,'ردیف حقوق نامعتبر است.','VALIDATION_ERROR');$id=(int)($line['driverId']??0);$amount=$line['amount']??null;if(!isset($actual[$id])||isset($chosen[$id]))throw new AuthException(422,'راننده تکراری یا خارج از شرکت است.','CROSS_SCOPE_REFERENCE');if(!empty($actual[$id]['recorded_basis_review_required']))throw new AuthException(409,'مبنای کارکرد قدیمی راننده نامشخص است؛ ابتدا ناخالص یا سهم نهایی بودن مبلغ را تعیین کنید.','DRIVER_WORK_BASIS_REQUIRED');$salary=self::salaryRials($amount);$chosen[$id]=['row'=>$actual[$id],'salary'=>$salary];if(!empty($actual[$id]['estimate_requires_confirmation']))$estimatedRows++;$total+=$salary;}
             $no=($estimatedRows>0?'EST-':'PAY-').str_replace('-','',$from).'-'.bin2hex(random_bytes(3));$p->prepare('INSERT INTO payroll_documents(agency_id,document_no,date_from,date_to,total_amount,created_by) VALUES(:a,:n,:f,:t,:v,:u)')->execute(['a'=>$aid,'n'=>$no,'f'=>$from,'t'=>$to,'v'=>$total,'u'=>$uid]);$doc=(int)$p->lastInsertId();
-            $q=$p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary,supervision_deduction,coordination_deduction,overhead_deduction,insurance_deduction,total_deductions) VALUES(:doc,:driver,:earned,:agreed,:paid,:salary,:supervision,:coordination,:overhead,:insurance,:total)');foreach($chosen as $driver=>$item){$r=$item['row'];$q->execute(['doc'=>$doc,'driver'=>$driver,'earned'=>$r['earned'],'agreed'=>$r['agreed'],'paid'=>$r['paid'],'salary'=>$item['salary'],'supervision'=>$r['supervision_deduction'],'coordination'=>$r['coordination_deduction'],'overhead'=>$r['overhead_deduction'],'insurance'=>$r['insurance_deduction'],'total'=>$r['total_deductions']]);}
+            $q=$p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary,supervision_deduction,coordination_deduction,overhead_deduction,insurance_deduction,total_deductions,net_earned,deductible_gross,exempt_gross,policy_version) VALUES(:doc,:driver,:earned,:agreed,:paid,:salary,:supervision,:coordination,:overhead,:insurance,:total,:net,:deductible,:exempt,:version)');foreach($chosen as $driver=>$item){$r=$item['row'];$q->execute(['doc'=>$doc,'driver'=>$driver,'earned'=>$r['earned'],'agreed'=>$r['agreed'],'paid'=>$r['paid'],'salary'=>$item['salary'],'supervision'=>$r['supervision_deduction'],'coordination'=>$r['coordination_deduction'],'overhead'=>$r['overhead_deduction'],'insurance'=>$r['insurance_deduction'],'total'=>$r['total_deductions'],'net'=>$r['net_earned'],'deductible'=>$r['deductible_gross'],'exempt'=>$r['exempt_gross'],'version'=>$r['deduction_origin']??'source_aware_driver_settlement']);}
             // Persist the exact monthly service/day inputs as a financial snapshot.
             // Reassigning students or editing rates later must not rewrite this history.
             if($mode==='assignment_estimate'){
