@@ -494,7 +494,7 @@ try{
  rejected(fn()=>PayrollDocuments::create($uid,$a,['from'=>$date,'to'=>$date,'lines'=>[['driverId'=>$driver['id'],'amount'=>700.5]]]),'INVALID_PAYROLL_SALARY');
  $doc=PayrollDocuments::create($uid,$a,['from'=>$date,'to'=>$date,'lines'=>[['driverId'=>$driver['id'],'amount'=>700]]]);check(PayrollDocuments::get($uid,$a,$doc['id'])['status']==='draft','Payroll snapshot is a draft, not a payment');
  $policyLine=PayrollDocuments::get($uid,$a,$doc['id'])['lines'][0];
- check((string)($policyLine['policy_version']??'')==='source_aware_driver_settlement'
+ check((string)($policyLine['policy_version']??'')==='source_aware_rational_v3'
    && $policyLine['net_earned']!==null
    && $policyLine['deductible_gross']!==null
    && $policyLine['exempt_gross']!==null

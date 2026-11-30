@@ -104,4 +104,15 @@ foreach([['monthly'=>100,'days'=>32,'period'=>31],['monthly'=>100,'days'=>1,'per
     catch(InvalidArgumentException $e){continue;}
     throw new RuntimeException('Invalid driver gross component accepted');
 }
+$rates=['supervision'=>3000,'coordination'=>1000,'overhead'=>7000,'insurance'=>7800];
+$posted=E::settlePosted(67681932,67681932,$rates);
+eq($posted['total_deductions'],12724203);
+eq($posted['net_earned'],54957729);
+$mixed=E::settlePosted(3000,1000,$rates);
+eq($mixed['net_earned'],2812);
+eq($mixed['exempt_gross'],2000);
+eq(E::settlePosted(100,0,$rates)['net_earned'],100);
+eq(E::settlePosted(3,3,$rates)['total_deductions'],1);
+$custom=E::settlePosted(10000,10000,['supervision'=>1234,'coordination'=>0,'overhead'=>0,'insurance'=>0]);
+eq($custom['total_deductions'],123);
 echo "Exact rational payroll tests passed\n";

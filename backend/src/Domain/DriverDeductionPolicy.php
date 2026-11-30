@@ -74,12 +74,24 @@ final class DriverDeductionPolicy
     {
         if(!is_finite($gross)||!is_finite($deductible)||$gross<0||$deductible<0||$deductible>$gross)
             throw new AuthException(422,'مبنای کسورات با مبلغ حقوق سازگار نیست.','INVALID_DRIVER_BASE');
-        $parts=self::calculate($deductible,$rates);
-        $parts['net_earned']=max(0,round($gross)-$parts['total_deductions']);
+        // Whole-rial operational payroll uses the exact engine. Historical
+        // fractional-rial records retain the existing decimal compatibility path.
+        $exact=$gross<=9007199254740991 && floor($gross)===$gross && floor($deductible)===$deductible;
+        if($exact){
+            $milli=[];
+            foreach(self::DEFAULTS as $key=>$default)$milli[$key]=(int)round((float)$rates[$key]*1000);
+            $parts=PayrollEngine::settlePosted((int)$gross,(int)$deductible,$milli);
+            foreach(self::DEFAULTS as $key=>$default)$parts[$key.'_rate']=(float)$rates[$key];
+            $parts['independent_of_parent_fare_shares']=true;
+            $parts['coordination_beneficiary_allocation']='not_performed';
+        }else{
+            $parts=self::calculate($deductible,$rates);
+            $parts['net_earned']=max(0,round($gross)-$parts['total_deductions']);
+        }
         $parts['deductible_gross']=$deductible;
         $parts['exempt_gross']=$gross-$deductible;
         $parts['deduction_rate']=$gross>0?100*$parts['total_deductions']/$gross:0.0;
-        $parts['deduction_origin']='source_aware_driver_settlement';
+        $parts['deduction_origin']=$exact?'source_aware_rational_v3':'source_aware_driver_settlement';
         return $parts;
     }
 

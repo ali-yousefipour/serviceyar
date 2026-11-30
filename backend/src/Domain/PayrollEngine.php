@@ -23,6 +23,31 @@ final class PayrollEngine
         return $parts+['gross'=>$gross,'total_deductions'=>$total,'net_earned'=>$gross->sub($total)];
     }
 
+    /**
+     * Exact settlement of posted whole-rial amounts with explicit provenance.
+     * A previously netted driver share is payable, not a second withholding base.
+     * Rates are integer milli-percent, so agency overrides remain supported.
+     */
+    public static function settlePosted(int $gross,int $deductible,array $rates):array
+    {
+        if($gross<0||$deductible<0||$deductible>$gross)
+            throw new \\InvalidArgumentException('Invalid posted payroll basis');
+        $parts=[];$total=new Fraction(0);$sum=0;
+        foreach(self::RATES as $key=>$default){
+            $rate=$rates[$key]??null;
+            if(!is_int($rate)||$rate<0||$rate>100000)
+                throw new \\InvalidArgumentException('Invalid milli-percent rate');
+            $sum+=$rate;
+            $parts[$key.'_deduction']=(new Fraction($deductible))->mul(new Fraction($rate,100000));
+            $total=$total->add($parts[$key.'_deduction']);
+        }
+        if($sum>100000)throw new \\InvalidArgumentException('Invalid total rate');
+        $allocated=MoneyRoundingPolicy::allocateRemainder($parts,$total);
+        $deductions=array_sum($allocated);
+        return $allocated+['total_deductions'=>$deductions,'net_earned'=>$gross-$deductions,
+            'deductible_gross'=>$deductible,'exempt_gross'=>$gross-$deductible];
+    }
+
     /** Each supplied rate is the original monthly driver basis, not parent tuition. */
     public static function calculateFromComponents(array $components):array
     {
