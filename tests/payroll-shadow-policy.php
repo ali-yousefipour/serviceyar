@@ -87,6 +87,22 @@ if($verified['summary']['drivers']!==129
    ||$verified['summary']['unexplained']!==0
    ||$verified['can_promote']!==false)
     throw new RuntimeException('Real 129-row Excel arithmetic must reconcile while promotion remains blocked');
+$uncheckedWithPositiveGross=0;
+foreach($evidence['items'] as $row){
+    if($row['gross']>0&&$row['legacy_deductions']===0){
+        $uncheckedWithPositiveGross++;
+        if($row['expected_deductions']<=0)
+            throw new RuntimeException('Positive earnings were left exempt in 18.8 percent comparison');
+    }
+}
+if($uncheckedWithPositiveGross<1)
+    throw new RuntimeException('Audit fixture lost the zero-deduction salary anomaly');
+// Row 21 was entirely exempt in both original exports, despite 205625000 IRR
+// being displayed as gross. Its proposed 18.8% withholding is 38657500.
+if($evidence['items'][20]['gross']!==205625000
+   ||$evidence['items'][20]['legacy_deductions']!==0
+   ||$evidence['items'][20]['expected_deductions']!==38657500)
+    throw new RuntimeException('Known zero-deduction export regression');
 $legacyTotal=array_sum(array_column($evidence['items'],'legacy_deductions'));
 if($legacyTotal!==2211964045)
     throw new RuntimeException('Legacy 129-row deduction evidence was modified');
