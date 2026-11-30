@@ -1393,6 +1393,8 @@ try{
    'schoolId'=>$school['id'],'firstName'=>'سناریو','lastName'=>'تاریخی',
    'mobile'=>'09120000661','monthlyFee'=>'1000000'
  ]);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+   ->execute([$changeStudent['id'],$a]);
  $changeService=D::save($uid,$a,'services',[
    'title'=>'کنترل تغییرات سرویس','schoolId'=>$school['id'],
    'driverId'=>$driver['id'],'capacity'=>3,'status'=>'active'
