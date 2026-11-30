@@ -1502,6 +1502,13 @@ try{
    WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NOT NULL');
  $q->execute([$a,$changeService['id'],$changeStudent['id']]);
  check((int)$q->fetchColumn()===2,'Former service history survives detachment');
+ $detachedHistory=D::serviceStudents($uid,$a,(int)$changeService['id']);
+ check(count($detachedHistory)===1 &&
+   (int)$detachedHistory[0]['current_membership']===0 &&
+   $detachedHistory[0]['actual_service_end']==='2026-11-28' &&
+   $detachedHistory[0]['actual_service_start']===null &&
+   count($detachedHistory[0]['service_periods'])===2,
+   'Detached student has past periods and no active period or current membership');
  check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===4,
    'Detachment is separately auditable');
 
@@ -1705,6 +1712,12 @@ try{
  $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
  $q->execute([$batchSource['id']]);
  check((int)$q->fetchColumn()===0,'Batch source no longer has current transferred members');
+ $pastMembers=D::serviceStudents($uid,$a,(int)$batchSource['id']);
+ check(count($pastMembers)===2 &&
+   array_sum(array_map(static fn($v)=>(int)$v['current_membership'],$pastMembers))===0 &&
+   count($pastMembers[0]['service_periods'])===1 &&
+   $pastMembers[0]['actual_service_status']==='terminated',
+   'Transferred students remain visible as historical members without occupying seats');
  $q->execute([$batchTarget['id']]);
  check((int)$q->fetchColumn()===2,'Batch destination has exactly the selected members');
  $historical=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
@@ -1735,7 +1748,15 @@ try{
    'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>2,'status'=>'active']);
  $restoreSid=(int)$restoreService['id'];
  O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','شروع واقعی خدمت آزمایشی');
- D::removeStudent($uid,$a,$restoreSid,$restoreId);
+ // Unsafe undated removal must never select today's date silently.
+ rejected(fn()=>D::removeStudent($uid,$a,$restoreSid,$restoreId),'DATED_SERVICE_CHANGE_REQUIRED');
+ // Simulate an old pre-change-center unlink only in this test fixture.
+ $historicalLastDay=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+ $p->prepare('UPDATE service_assignment_effective_dates SET effective_to=?
+   WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL')
+   ->execute([$historicalLastDay,$a,$restoreSid,$restoreId]);
+ $p->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
+   ->execute([$restoreSid,$restoreId]);
  $periodQuery=$p->prepare('SELECT id,effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?');
  $periodQuery->execute([$a,$restoreSid,$restoreId]);$closed=$periodQuery->fetch(PDO::FETCH_ASSOC);
  check($closed && $closed['effective_to']!==null,'Legacy removal closes the historical period');
