@@ -203,6 +203,10 @@ try{
     $p->prepare('INSERT INTO drivers(uuid,agency_id,first_name,last_name,status,is_active)
         VALUES(?,?,?,?,?,1)')->execute([Uuid::v4(),$agency,'Dated','Replacement','active']);
     $replacement=(int)$p->lastInsertId();
+    $replacementVehicle=\ServiceYar\Domain\DomainService::save($user,$agency,'vehicles',[
+        'plate'=>'CI-HANDOVER-'.substr(Uuid::v4(),0,8),'capacity'=>5,'tariffVehicleClass'=>1]);
+    $p->prepare('UPDATE drivers SET vehicle_id=? WHERE id=? AND agency_id=?')
+        ->execute([$replacementVehicle['id'],$replacement,$agency]);
     $p->prepare('INSERT INTO driver_changes(agency_id,service_id,old_driver_id,new_driver_id,status,reason)
         VALUES(?,?,?,?,?,?)')->execute([$agency,$service['id'],$driver,$replacement,'pending','CI operator request']);
     $transfer=(int)$p->lastInsertId();
