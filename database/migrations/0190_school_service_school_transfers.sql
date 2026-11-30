@@ -1,0 +1,26 @@
+-- Student school transfer: historical provenance, no deletion of contracts or payments.
+CREATE TABLE IF NOT EXISTS school_service_school_transfers (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  agency_id BIGINT UNSIGNED NOT NULL,
+  student_id BIGINT UNSIGNED NOT NULL,
+  source_service_id BIGINT UNSIGNED NOT NULL,
+  target_service_id BIGINT UNSIGNED NOT NULL,
+  old_school_id BIGINT UNSIGNED NOT NULL,
+  new_school_id BIGINT UNSIGNED NOT NULL,
+  last_old_service_date DATE NOT NULL,
+  first_new_service_date DATE NOT NULL,
+  event_id BIGINT UNSIGNED NOT NULL,
+  recorded_by BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_school_transfer_event(event_id),
+  KEY idx_school_transfer_student(agency_id,student_id,first_new_service_date),
+  CONSTRAINT fk_school_transfer_agency FOREIGN KEY (agency_id) REFERENCES agencies(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_school_transfer_student FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_school_transfer_source FOREIGN KEY (source_service_id) REFERENCES services(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_school_transfer_target FOREIGN KEY (target_service_id) REFERENCES services(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_school_transfer_old_school FOREIGN KEY (old_school_id) REFERENCES schools(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_school_transfer_new_school FOREIGN KEY (new_school_id) REFERENCES schools(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_school_transfer_event FOREIGN KEY (event_id) REFERENCES school_service_change_events(id) ON DELETE RESTRICT,
+  CONSTRAINT ck_school_transfer_order CHECK(first_new_service_date > last_old_service_date),
+  CONSTRAINT ck_school_transfer_distinct CHECK(old_school_id <> new_school_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
