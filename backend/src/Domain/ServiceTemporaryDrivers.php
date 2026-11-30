@@ -111,6 +111,64 @@ final class ServiceTemporaryDrivers
             VALUES(?,?,?,?,?, ?,NULL,'active',?,?)")
             ->execute([$agency,$service,$student,$s['originalDriverId'],$s['originalVehicleId'],$return,$event,$user]);
     }
+    /** Convert the recorded service/driver history into one exact monthly timeline. */
+    public static function segments(string $from,string $to,array $periods,array $substitutes,
+        int $originalDriver,int $originalMonthly):array
+    {
+        if(!OperationsService::validDate($from)||!OperationsService::validDate($to)||$from>$to||
+            !$periods||$originalDriver<=0||$originalMonthly<0)
+            throw new AuthException(409,'شروع و پایان خدمت مستند یا مبنای حقوق راننده ناقص است.','TEMPORARY_DRIVER_TIMELINE_INCOMPLETE');
+        foreach($substitutes as $s)
+            if((int)$s['original_driver_id']!==$originalDriver||
+               (int)$s['temporary_driver_id']===$originalDriver)
+                throw new AuthException(409,'راننده اولیه با درخواست موقت تطبیق ندارد.','TEMPORARY_DRIVER_OWNER_CHANGED');
+        $rows=[];$end=new \DateTimeImmutable($to);
+        $flush=static function(?array $current)use(&$rows):void{
+            if($current!==null)$rows[]=$current;
+        };
+        $current=null;
+        for($day=new \DateTimeImmutable($from);$day<=$end;$day=$day->modify('+1 day')){
+            $date=$day->format('Y-m-d');$covered=0;
+            foreach($periods as $period)
+                if($period['effective_from']<=$date &&
+                   ($period['effective_to']===null||$period['effective_to']>=$date))$covered++;
+            if($covered>1)
+                throw new AuthException(409,'دوره‌های واقعی خدمت دانش‌آموز هم‌پوشانی دارند.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES');
+            $driver=$covered?$originalDriver:0;
+            $rate=$covered?$originalMonthly:0;
+            $matches=0;
+            foreach($substitutes as $s){
+                if($s['effective_from']<=$date&&$s['effective_to']>=$date){
+                    $matches++;
+                    if(!$covered)throw new AuthException(409,'راننده موقت خارج از دوره خدمت دانش‌آموز ثبت شده است.','TEMPORARY_DRIVER_OUTSIDE_SERVICE');
+                    $driver=(int)$s['temporary_driver_id'];
+                    $rate=(int)$s['temporary_monthly_irr'];
+                }
+            }
+            if($matches>1)
+                throw new AuthException(409,'دو راننده موقت در یک روز ثبت شده‌اند.','TEMPORARY_DRIVER_PERIOD_OVERLAP');
+            if($current!==null&&($current['driverId']!==$driver||$current['monthlyIrr']!==$rate)){
+                $flush($current);$current=null;
+            }
+            if($current===null)$current=['from'=>$date,'to'=>$date,'driverId'=>$driver,'monthlyIrr'=>$rate];
+            else $current['to']=$date;
+        }
+        $flush($current);
+        return $rows;
+    }
+
+    public static function activePeriods(PDO $pdo,int $agency,string $from,string $to):array
+    {
+        if(!PayrollAssignmentDates::schemaReady($pdo))return [];
+        $q=$pdo->prepare('SELECT service_id,student_id,effective_from,effective_to
+            FROM service_assignment_effective_dates WHERE agency_id=? AND effective_from<=?
+                AND (effective_to IS NULL OR effective_to>=?) ORDER BY service_id,student_id,effective_from');
+        $q->execute([$agency,$to,$from]);$result=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)
+            $result[(int)$row['service_id'].':'.(int)$row['student_id']][]=$row;
+        return $result;
+    }
+
     /** Fetch all overlap and original identifiers with a single indexed query. */
     public static function load(PDO $pdo,int $agency,string $from,string $to):array
     {
