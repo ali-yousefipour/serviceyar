@@ -830,6 +830,24 @@ final class OperationsService
                 $driverChangesByService[(int)$conflict['serviceId']]??[]);
         unset($conflict);
         if($startPreview!==null)return ['items'=>$rows,'conflicts'=>$conflicts,'previewMatched'=>$previewMatched];
+        // Parallel policy verification is strictly observational. Production
+        // settlement, invoices, drafts, and approval rules remain unchanged
+        // until the independently sourced 129-driver fixture passes the gate.
+        if($estimateRequested && !$conflicts && getenv('PAYROLL_ENGINE_SHADOW')==='true'){
+            try{
+                $shadow=PayrollShadowMode::probeOperational($rows);
+                $summary=$shadow['summary'];
+                error_log('[ServiceYar][payroll_shadow] '.json_encode([
+                    'agency'=>$aid,'from'=>$from,'to'=>$to,
+                    'observed'=>$summary['drivers'],'skipped'=>$summary['skipped'],
+                    'unexplained'=>$summary['unexplained'],
+                    'intentional_policy_changes'=>$summary['intentional_policy_changes'],
+                    'can_promote'=>false
+                ],JSON_THROW_ON_ERROR));
+            }catch(\Throwable $error){
+                error_log('[ServiceYar][payroll_shadow] diagnostic failure: '.get_class($error));
+            }
+        }
         if($conflicts){
             // Normalize every failure into a stable UI/API validation contract.
             foreach($conflicts as &$conflict){
