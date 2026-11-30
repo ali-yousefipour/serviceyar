@@ -35,6 +35,23 @@ foreach([['driver_id'=>1],['driver_id'=>0,'gross'=>0]] as $invalid){
     catch(InvalidArgumentException $exception){continue;}
     throw new RuntimeException('Incomplete shadow evidence was accepted');
 }
+$fractional=PayrollEngine::finalize([
+    11=>new \ServiceYar\Domain\Math\Fraction(100,3),
+    12=>new \ServiceYar\Domain\Math\Fraction(100,3),
+    13=>new \ServiceYar\Domain\Math\Fraction(100,3)
+]);
+$fractionalRecords=[];
+foreach($fractional as $id=>$values){
+    $fractionalRecords[]=[
+        'driver_id'=>$id,'source'=>'agency','gross'=>$values['gross_earned'],
+        'expected_deductions'=>$values['total_deductions'],'expected_net'=>$values['net_earned'],
+        'components'=>[['monthly'=>100,'days'=>1,'period'=>3]]
+    ];
+}
+$fractionReport=PayrollShadowMode::compare($fractionalRecords);
+if($fractionReport['summary']['gross']!==100||$fractionReport['summary']['unexplained']!==0)
+    throw new RuntimeException('Fractional gross was rounded before final batch allocation');
+
 $observations=[];
 foreach($rows as $record){
     $observations[]=[
