@@ -81,6 +81,8 @@ final class SchoolServiceChangeCenter
             throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
         if($type==='temporary_driver'&&$to>$today)
             throw new AuthException(422,'ثبت کارکرد جایگزین موقت فقط برای بازه انجام‌شده مجاز است.','TEMPORARY_DRIVER_FUTURE_END');
+        if(in_array($type,['absence','school_closure','direction_cancel'],true)&&$to>$today)
+            throw new AuthException(422,'غیبت و تعطیلی آینده باید ابتدا زمان‌بندی و پس از وقوع تأیید شوند.','FUTURE_CALENDAR_EVENT_NOT_OCCURRED');
         if($type==='schedule_end'&&$from<=$today)
             throw new AuthException(422,'پایان زمان‌بندی‌شده باید بعد از امروز باشد.','SCHEDULED_END_NOT_FUTURE');
         $key=$input['requestKey']??null;
@@ -111,7 +113,8 @@ final class SchoolServiceChangeCenter
         $q->execute([$agency,$b['serviceId'],$b['studentId']]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
         $open=array_values(array_filter($periods,static fn($r)=>$r['effective_to']===null));
         if(count($open)>1)throw new AuthException(409,'برای دانش‌آموز چند دوره باز وجود دارد.','OVERLAPPING_SERVICE_PERIODS');
-        if(!in_array($b['serviceId'],array_map('intval',$assignments),true))
+        $calendarType=in_array($b['type'],['absence','school_closure','direction_cancel'],true);
+        if(!in_array($b['serviceId'],array_map('intval',$assignments),true)&&!$calendarType)
             throw new AuthException(409,'دانش‌آموز به سرویس مبدأ تخصیص ندارد.','SERVICE_MEMBERSHIP_REQUIRED');
         if($b['type']==='resume'&&$open)
             throw new AuthException(409,'دوره قبلی هنوز باز است.','SERVICE_ALREADY_ACTIVE');
@@ -150,24 +153,60 @@ final class SchoolServiceChangeCenter
         if($b['type']==='temporary_driver')
             $temporary=ServiceTemporaryDrivers::assertEligible($pdo,$agency,$b['serviceId'],
                 $b['studentId'],$b['temporaryDriverId'],$b['from'],$b['to']);
+        $calendarPolicy=['configured'=>false,'parentCreditBps'=>0,
+            'driverReductionBps'=>0,'eventType'=>$b['type'],'cause'=>$b['cause'],
+            'direction'=>$b['direction']??'both','policyId'=>null];
+        if(in_array($b['type'],['absence','school_closure','direction_cancel'],true)){
+            $served=false;
+            foreach($periods as $period){
+                if($period['effective_from']<=$b['from']&&
+                   ($period['effective_to']===null||$period['effective_to']>=$b['to'])){
+                    $served=true;break;
+                }
+            }
+            if(!$served)
+                throw new AuthException(409,'تمام روزهای تعطیلی یا غیبت باید داخل یک دوره خدمت مستند باشند.','CALENDAR_EVENT_OUTSIDE_SERVICE');
+            $calendarPolicy=SchoolServiceCalendarPolicy::configured($pdo,$agency,
+                $b['type'],$b['cause'],$b['direction']);
+            // Avoid billing the same day twice under several calendar causes.
+            // Outbound and inbound may co-exist, but identical directions or
+            // an overlapping full-service event are conflicting corrections.
+            $q=$pdo->prepare("SELECT id,event_type,payload_json FROM school_service_change_events
+                WHERE agency_id=? AND service_id=? AND student_id=? AND status='applied'
+                  AND event_type IN ('absence','school_closure','direction_cancel')
+                  AND effective_from<=? AND effective_to>=?".($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId'],$b['to'],$b['from']]);
+            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $existingEvent){
+                if($b['type']!=='direction_cancel'||$existingEvent['event_type']!=='direction_cancel')
+                    throw new AuthException(409,'در این بازه غیبت، تعطیلی یا عدم ارائه خدمت دیگری ثبت شده است.','SERVICE_CALENDAR_EVENT_OVERLAP');
+                $former=json_decode((string)$existingEvent['payload_json'],true,512,JSON_THROW_ON_ERROR);
+                if(($former['direction']??null)===$b['direction'])
+                    throw new AuthException(409,'مسیر رفت یا برگشت در این روز قبلاً لغو شده است.','SERVICE_CALENDAR_EVENT_OVERLAP');
+            }
+
+        }
         $contractEvidence=['status'=>'not_applicable','canEstimate'=>false,'contract'=>null];
-        if(in_array($b['type'],['terminate','detach','schedule_end'],true))
+        if(in_array($b['type'],['terminate','detach','schedule_end'],true)||
+           ($calendarPolicy['parentCreditBps']>0||$calendarPolicy['driverReductionBps']>0))
             $contractEvidence=SchoolServiceContractImpact::fetch($pdo,$agency,$b['studentId'],$b['from']);
         return ['service'=>$service,'student'=>$student,'assignments'=>$assignments,
-            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary,'contractEvidence'=>$contractEvidence];
+            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary,
+            'contractEvidence'=>$contractEvidence,'calendarPolicy'=>$calendarPolicy];
     }
     private static function impact(array $b,array $snapshot):array
     {
         $monthlyParent=(int)$snapshot['student']['monthly_fee'];
         $monthlyDriver=(int)$snapshot['student']['driver_base_monthly'];
         $contractImpact=SchoolServiceContractImpact::estimate($snapshot['contractEvidence'],$monthlyParent,$b['from']);
+        $calendarImpact=SchoolServiceCalendarPolicy::estimate($b,$snapshot['student'],
+            $snapshot['calendarPolicy'],$snapshot['contractEvidence']);
         $state=in_array($b['type'],['terminate','detach','transfer'],true)?'terminated':
             ($b['type']==='suspend'?'suspended':($b['type']==='schedule_end'?'pending':'active'));
         return [
             'serviceState'=>$state,'contractChanged'=>false,'invoiceChanged'=>false,
             'settledPayrollChanged'=>false,'requiresFinancialReconciliation'=>true,
             'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
-            'estimatedRefundIrr'=>null,'contractImpact'=>$contractImpact,
+            'estimatedRefundIrr'=>null,'contractImpact'=>$contractImpact,'calendarImpact'=>$calendarImpact,
             'illustrativeUnservedValueIrr'=>$contractImpact['illustrativeUnservedValueIrr'],
             'refundPolicy'=>'manual_review_required',
             'explanation'=>$b['type']==='temporary_driver'?'راننده اصلی در این بازه برای دانش‌آموز انتخابی حقوق نمی‌گیرد و از روز بعد به صورت مستند بازمی‌گردد؛ قرارداد و فاکتور تغییری نمی‌کنند. حقوق مستند بازه موقت جداگانه برآورد می‌شود.':'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.'
@@ -415,6 +454,9 @@ final class SchoolServiceChangeCenter
                 json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
                 $b['requestKey'],$user,$status==='applied'?$today:null]);
             $event=(int)$pdo->lastInsertId();
+            SchoolServiceCalendarPolicy::createPending($pdo,$agency,$event,$b['studentId'],
+                $impact['calendarImpact']);
+
             if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)){
                 PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
                 if($b['type']==='detach'){
