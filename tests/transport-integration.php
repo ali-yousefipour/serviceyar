@@ -1424,7 +1424,7 @@ try{
  check($duplicate['alreadyApplied']===true&&$duplicate['id']===$accepted['id'],
    'Replay with same key cannot duplicate a service change');
  $members=D::serviceStudents($uid,$a,(int)$changeService['id']);
- check($members[0]['actual_service_status']==='terminated' &&
+ check($members[0]['actual_service_status']==='suspended' &&
    $members[0]['actual_service_end']==='2026-11-24',
    'Closed service displays dated end rather than an invented active period');
  $resume=$changeBase+['type'=>'resume','from'=>'2026-11-26'];
