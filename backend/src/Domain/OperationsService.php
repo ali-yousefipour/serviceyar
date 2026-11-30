@@ -653,7 +653,10 @@ final class OperationsService
                 hash_equals(PayrollHistoricalAssignments::sourceHash($currentDriver,$actualStart,$changes),(string)$evidence['source_hash'])){
                 $allowed=array_values(array_filter(PayrollHistoricalAssignments::allowedDriverIds($currentDriver,$changes),
                     static fn($id)=>isset($knownDrivers[$id])));
-                try{$segments=PayrollHistoricalAssignments::normalize($from,$to,$actualStart,$allowed,$evidence['segments'],$currentDriver);}
+                try{
+                    $timeline=ServiceDriverTransitions::history($p,$aid,$serviceId);
+                    $segments=PayrollHistoricalAssignments::normalize($from,$to,$actualStart,$allowed,$evidence['segments'],$currentDriver,$timeline);
+                }
                 catch(AuthException $e){if($e->status!==422)throw $e;}
             }
             if($segments!==null){
