@@ -22,18 +22,45 @@ final class Fraction
         $g = FractionOverflowGuard::gcd($this->den, $o->den);
         $a = intdiv($this->den, $g);
         $b = intdiv($o->den, $g);
-        $n = FractionOverflowGuard::add(FractionOverflowGuard::mul($this->num, $b),
-            FractionOverflowGuard::mul($o->num, $a));
-        $h = FractionOverflowGuard::gcd($n, $g);
-        return new self(intdiv($n, $h), FractionOverflowGuard::mul($a, intdiv($o->den, $h)));
+        try {
+            $n = FractionOverflowGuard::add(FractionOverflowGuard::mul($this->num, $b),
+                FractionOverflowGuard::mul($o->num, $a));
+            $h = FractionOverflowGuard::gcd($n, $g);
+            return new self(intdiv($n, $h), FractionOverflowGuard::mul($a, intdiv($o->den, $h)));
+        }catch(\OverflowException $overflow){
+            // Intermediate cross-products can exceed signed 64-bit even when
+            // their sum cancels or reduces to a representable exact rational.
+            $left=FractionOverflowGuard::mulChunked($this->num,$b);
+            $right=FractionOverflowGuard::mulChunked($o->num,$a);
+            $numerator=FractionOverflowGuard::addChunked($left,$right);
+            if($numerator['sign']===0)return new self(0,1);
+            $remainder=FractionOverflowGuard::divideChunked($numerator,$g)['remainder'];
+            $h=FractionOverflowGuard::gcd($remainder,$g);
+            $divided=FractionOverflowGuard::divideChunked($numerator,$h);
+            if($divided['remainder']!==0)throw new \LogicException('Invalid exact fraction reduction');
+            $num=FractionOverflowGuard::chunkedToInt($divided['quotient']);
+            $den=FractionOverflowGuard::chunkedToInt(
+                FractionOverflowGuard::mulChunked($a,intdiv($o->den,$h)));
+            return new self($num,$den);
+        }
     }
     public function sub(self $o): self { return $this->add(new self(-$o->num, $o->den)); }
     public function mul(self $o): self
     {
         $g = FractionOverflowGuard::gcd($this->num, $o->den);
         $h = FractionOverflowGuard::gcd($o->num, $this->den);
-        return new self(FractionOverflowGuard::mul(intdiv($this->num,$g),intdiv($o->num,$h)),
-            FractionOverflowGuard::mul(intdiv($this->den,$h),intdiv($o->den,$g)));
+        $na=intdiv($this->num,$g);$nb=intdiv($o->num,$h);
+        $da=intdiv($this->den,$h);$db=intdiv($o->den,$g);
+        try{
+            return new self(FractionOverflowGuard::mul($na,$nb),FractionOverflowGuard::mul($da,$db));
+        }catch(\OverflowException $overflow){
+            // Cross-cancellation already made this irreducible. If the final
+            // chunks cannot fit signed int, reject rather than return a float.
+            return new self(
+                FractionOverflowGuard::chunkedToInt(FractionOverflowGuard::mulChunked($na,$nb)),
+                FractionOverflowGuard::chunkedToInt(FractionOverflowGuard::mulChunked($da,$db))
+            );
+        }
     }
     public function div(self $o): self
     {
