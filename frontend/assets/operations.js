@@ -4741,13 +4741,14 @@ async function balePaymentsPage(token){
 
 
 async function serviceChangesPage(token){
- const [services,students,schools,types]=await Promise.all([
+ const [services,students,schools,types,drivers]=await Promise.all([
   lookup('services',true),lookup('students',true),lookup('schools',true),
-  api(scoped('/api/v1/operations/service-changes/types'))
+  api(scoped('/api/v1/operations/service-changes/types')),lookup('drivers',true)
  ]);
  if(token!==pageToken)return;
  const servicesList=Array.isArray(services)?services:services.items||[];
  const studentsList=Array.isArray(students)?students:students.items||[];
+ const driversList=Array.isArray(drivers)?drivers:drivers.items||[];
  const schoolsList=Array.isArray(schools)?schools:schools.items||[];
  const schoolNames=new Map(schoolsList.map(r=>[String(r.id),r.name||'']));
  const labels={
@@ -4773,6 +4774,8 @@ async function serviceChangesPage(token){
  '<label>تا تاریخ (برای وقفه‌ها الزامی)<input name="to" type="date"></label>'+
  '<label>علت رخداد<select name="cause">'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join('')+'</select></label>'+
  picker('targetServiceId','سرویس مقصد','جست‌وجوی نام یا کد سرویس مقصد',false,'syServiceTransferTarget')+
+ '<label id="syServiceTemporaryDriver" hidden>راننده جایگزین موقت<select name="temporaryDriverId"><option value="">انتخاب راننده</option>'+driversList.map(r=>'<option value="'+Number(r.id)+'">'+esc([r.first_name,r.last_name].filter(Boolean).join(' '))+'</option>').join('')+'</select></label>'+
+ '<label id="syServiceTemporaryRate" hidden>حقوق ناخالص ماهانه مستند راننده موقت (ریال)<input name="temporaryMonthlyIrr" type="number" min="1" max="1000000000000" step="1"></label>'+
  '<label id="syServiceDirection" hidden>مسیر<select name="direction"><option value="">انتخاب کنید</option><option value="outbound">رفت</option><option value="inbound">برگشت</option></select></label>'+
  '<label>علت و مستند<textarea name="reason" minlength="5" maxlength="500" required></textarea></label>'+
  '<div class="member-actions"><button type="submit" class="primary">بررسی و پیش‌نمایش آثار</button><button type="button" id="schoolServiceChangeHistory">تاریخچه سرویس</button><button type="button" id="schoolServiceChangeProcessDue">اعمال پایان‌های سررسیده</button></div></form>'+
@@ -4832,7 +4835,11 @@ async function serviceChangesPage(token){
   const type=form.elements.type.value;
   $('syServiceTransferTarget').hidden=type!=='transfer';form.elements.targetServiceId.required=type==='transfer';
   $('syServiceDirection').hidden=type!=='direction_cancel';form.elements.direction.required=type==='direction_cancel';
-  form.elements.to.required=['absence','school_closure','direction_cancel'].includes(type);
+  $('syServiceTemporaryDriver').hidden=type!=='temporary_driver';
+  $('syServiceTemporaryRate').hidden=type!=='temporary_driver';
+  form.elements.temporaryDriverId.required=type==='temporary_driver';
+  form.elements.temporaryMonthlyIrr.required=type==='temporary_driver';
+  form.elements.to.required=['absence','school_closure','direction_cancel','temporary_driver'].includes(type);
   if(type==='schedule_end')form.elements.to.value='';
   preview.replaceChildren();
  };
@@ -4911,6 +4918,10 @@ async function serviceChangesPage(token){
   const raw=Object.fromEntries(new FormData(form));
   delete raw.schoolFilter;
   const body={...raw,serviceId:Number(raw.serviceId),studentId:Number(raw.studentId)};
+  if(raw.temporaryDriverId)body.temporaryDriverId=Number(raw.temporaryDriverId);
+  else delete body.temporaryDriverId;
+  if(raw.temporaryMonthlyIrr)body.temporaryMonthlyIrr=Number(raw.temporaryMonthlyIrr);
+  else delete body.temporaryMonthlyIrr;
   if(raw.targetServiceId)body.targetServiceId=Number(raw.targetServiceId);
   else delete body.targetServiceId;
   if(!raw.to)delete body.to;
