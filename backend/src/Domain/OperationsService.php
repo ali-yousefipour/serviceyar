@@ -1078,7 +1078,7 @@ final class OperationsService
                     }else{
                         $closed->execute([$aid,$serviceId,$studentId]);
                         $lastClosed=$closed->fetchColumn();
-                        if($lastClosed!==false && $lastClosed!==$previousEnd)
+                        if($lastClosed!==false && $lastClosed!==null && $lastClosed!==$previousEnd)
                             throw new AuthException(409,'آخرین روز خدمت قبلی با تاریخ خاتمه مستند تطابق ندارد.','DRIVER_CHANGE_END_MISMATCH');
                     }
                     PayrollAssignmentDates::record($p,$uid,$aid,$serviceId,(int)$studentId,$effectiveStart,
