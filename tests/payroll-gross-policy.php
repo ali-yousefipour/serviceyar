@@ -50,7 +50,7 @@ $resolved=\ServiceYar\Domain\GrossResolver::resolve([
 ]);
 eq((string)$resolved['components'][0]['gross'],'11280322/5');
 eq((string)$resolved['components'][1]['gross'],'0/1');
-eq((string)$resolved['gross'],(string)((new F(67681932,30))->add((new F(200,31))->sub(new F(1,31))));
+eq((string)$resolved['gross'],(string)((new F(67681932,30))->add((new F(200,31))->sub(new F(1,31)))));
 foreach(range(1,10) as $index){
     eq((string)\ServiceYar\Domain\GrossResolver::resolve([['monthly'=>0,'days'=>30,'period'=>30]])['gross'],'0/1');
 }
