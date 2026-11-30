@@ -602,6 +602,15 @@ try {
  if(preg_match('#^/api/v1/users/(\d+)/(password)$#',$path,$m)&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>UserService::changePassword($s['id'],$aid,(int)$m[1],Request::json())]);}
  if($method==='POST'&&$path==='/api/v1/operations/financial-preview'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>FinancialRules::preview($s['id'],$aid,Request::json())]);}
  if($method==='GET'&&$path==='/api/v1/reports/school-workbook.xlsx')ExportService::schoolWorkbook($s['id'],$aid,(string)($_GET['period']??'Mehr'));
+ if($method==='GET'&&$path==='/api/v1/operations/service-changes/calendar-policy'){
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceCalendarPolicy::read(
+   (int)$s['id'],$aid,$_GET)]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/calendar-policy'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceCalendarPolicy::save(
+   (int)$s['id'],$aid,Request::json())]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/service-changes/types'){
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::types()]);
  }
