@@ -115,7 +115,7 @@ final class PayrollHistoricalAssignments
             $driver=self::integer($r['driverId']??null,PHP_INT_MAX);
             $rate=self::integer($r['monthlyIrr']??null,999999999999);
             if(!self::date($lo)||!self::date($hi)||$lo<$from||$hi>$to||$lo>$hi||$driver===false||$rate===false||
-                ($driver===0&&$rate!==0)||($driver>0&&(!in_array($driver,$allowed,true)||($actualStart&&$driver===$currentDriver&&$lo<$actualStart)))
+                ($driver===0&&$rate!==0)||($driver>0&&(!in_array($driver,$allowed,true)||($actualStart&&$driver===$currentDriver&&$lo<$actualStart))))
                 throw new AuthException(422,'تاریخ، راننده یا نرخ مستند یکی از بازه‌ها نامعتبر است.','INVALID_HISTORICAL_ASSIGNMENT');
             $rows[]=['from'=>$lo,'to'=>$hi,'driverId'=>$driver,'monthlyIrr'=>$rate];
         }
