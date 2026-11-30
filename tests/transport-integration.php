@@ -1456,6 +1456,31 @@ try{
    'FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
  check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===3,
    'Tenant-scoped audit history includes suspension, resume and scheduled end');
+
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,
+   $suspend+['reason'=>'Conflicting duplicate key','requestKey'=>str_repeat('a',64),
+    'confirmed'=>true,'previewFingerprint'=>$first['previewFingerprint']]),
+   'SERVICE_CHANGE_IDEMPOTENCY_CONFLICT');
+ $premature=\ServiceYar\Domain\SchoolServiceChangeCenter::processDue($uid,$a);
+ check($premature['applied']===0&&$premature['checked']===0,
+   'Future scheduled end must not close a current service');
+ $detach=$changeBase+['type'=>'detach','from'=>'2026-11-28'];
+ $detachPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$detach);
+ $detached=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$detach+[
+   'requestKey'=>str_repeat('d',64),'confirmed'=>true,
+   'previewFingerprint'=>$detachPreview['previewFingerprint']
+ ]);
+ check($detached['status']==='applied','Dated detachment applies');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=? AND student_id=?');
+ $q->execute([$changeService['id'],$changeStudent['id']]);
+ check((int)$q->fetchColumn()===0,'Detachment removes only the current membership');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_assignment_effective_dates
+   WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NOT NULL');
+ $q->execute([$a,$changeService['id'],$changeStudent['id']]);
+ check((int)$q->fetchColumn()===2,'Former service history survives detachment');
+ check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===4,
+   'Detachment is separately auditable');
+
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
