@@ -150,20 +150,25 @@ final class SchoolServiceChangeCenter
         if($b['type']==='temporary_driver')
             $temporary=ServiceTemporaryDrivers::assertEligible($pdo,$agency,$b['serviceId'],
                 $b['studentId'],$b['temporaryDriverId'],$b['from'],$b['to']);
+        $contractEvidence=['status'=>'not_applicable','canEstimate'=>false,'contract'=>null];
+        if(in_array($b['type'],['terminate','detach','schedule_end'],true))
+            $contractEvidence=SchoolServiceContractImpact::fetch($pdo,$agency,$b['studentId'],$b['from']);
         return ['service'=>$service,'student'=>$student,'assignments'=>$assignments,
-            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary];
+            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary,'contractEvidence'=>$contractEvidence];
     }
     private static function impact(array $b,array $snapshot):array
     {
         $monthlyParent=(int)$snapshot['student']['monthly_fee'];
         $monthlyDriver=(int)$snapshot['student']['driver_base_monthly'];
+        $contractImpact=SchoolServiceContractImpact::estimate($snapshot['contractEvidence'],$monthlyParent,$b['from']);
         $state=in_array($b['type'],['terminate','detach','transfer'],true)?'terminated':
             ($b['type']==='suspend'?'suspended':($b['type']==='schedule_end'?'pending':'active'));
         return [
             'serviceState'=>$state,'contractChanged'=>false,'invoiceChanged'=>false,
             'settledPayrollChanged'=>false,'requiresFinancialReconciliation'=>true,
             'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
-            'estimatedRefundIrr'=>null,
+            'estimatedRefundIrr'=>null,'contractImpact'=>$contractImpact,
+            'illustrativeUnservedValueIrr'=>$contractImpact['illustrativeUnservedValueIrr'],
             'refundPolicy'=>'manual_review_required',
             'explanation'=>$b['type']==='temporary_driver'?'راننده اصلی در این بازه برای دانش‌آموز انتخابی حقوق نمی‌گیرد و از روز بعد به صورت مستند بازمی‌گردد؛ قرارداد و فاکتور تغییری نمی‌کنند. حقوق مستند بازه موقت جداگانه برآورد می‌شود.':'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.'
         ];

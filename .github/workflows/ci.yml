@@ -29,6 +29,7 @@ jobs:
           php tests/installments.php
           php tests/monthly-statement-period.php
           php tests/monthly-statement-driver-allocation.php
+          php tests/school-service-contract-impact.php
           php tests/temporary-driver-segments.php
           php tests/monthly-statement-template-capacity.php
           php tests/statement-reference-only.php
