@@ -234,6 +234,18 @@ try{
     ];
     $verified=\ServiceYar\Domain\PayrollHistoricalAssignments::normalize(
         $from,$to,'2026-11-28',[$driver,$replacement],$gapSegments,$replacement,$history);
+    $signedRates=[['id'=>1,'rate_driver_id'=>$replacement,'effective_date'=>'2026-11-28',
+        'old_monthly_irr'=>1000000,'new_monthly_irr'=>2000000]];
+    $automatic=\ServiceYar\Domain\PayrollHistoricalAssignments::fromDatedRates(
+        $from,$to,$replacement,[['id'=>$transfer,'old_driver_id'=>$driver,'new_driver_id'=>$replacement]],
+        $history,$periods,$signedRates);
+    requireInvariant($automatic!==null&&count($automatic)===3&&
+        $automatic[0]['driverId']===$driver&&$automatic[0]['monthlyIrr']===1000000&&
+        $automatic[1]['driverId']===0&&$automatic[2]['driverId']===$replacement&&
+        $automatic[2]['monthlyIrr']===2000000,'Automatic dated handover must preserve old rate, gap and new rate');
+    $amounts=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts($automatic,30,[]);
+    requireInvariant($amounts[$driver]['amount']===100000&&$amounts[$replacement]['amount']===1600000,
+        'Automatic driver allocation must prorate each driver exactly once');
     // Explicit salary on a documented no-service day must be rejected.
     try{
         \ServiceYar\Domain\PayrollHistoricalAssignments::normalize(

@@ -725,6 +725,20 @@ final class OperationsService
                 }
                 catch(AuthException $e){if($e->status!==422)throw $e;}
             }
+            // Automatically allocate only handovers with both dated membership and
+            // signed, continuous rate evidence. Legacy undated changes still require review.
+            if($segments===null&&$estimateRequested&&$changes&&!$evidence&&!$substitutes&&$hasActualServiceDates){
+                $timeline=$transitionHistoryCache[$serviceId]??=ServiceDriverTransitions::history($p,$aid,$serviceId);
+                $allRates=$rateHistory[$studentId.':'.$serviceId]??[];
+                if($timeline&&count($timeline)===count($changes)&&$allRates){
+                    $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+                        WHERE agency_id=? AND service_id=? AND student_id=? AND effective_from<=?
+                        AND (effective_to IS NULL OR effective_to>=?) ORDER BY effective_from');
+                    $q->execute([$aid,$serviceId,$studentId,$to,$from]);
+                    $segments=PayrollHistoricalAssignments::fromDatedRates($from,$to,$currentDriver,$changes,$timeline,
+                        $q->fetchAll(PDO::FETCH_ASSOC),$allRates);
+                }
+            }
             if($segments!==null){
                 $discounts=[];
                 foreach($segments as $segment){
@@ -1219,6 +1233,8 @@ final class OperationsService
                     $title=mb_substr(substr($title,0,-strlen($suffix)).' - '.trim((string)$identity['new_name']),0,200);
                 $p->prepare('UPDATE services SET driver_id=?,title=?,capacity=? WHERE id=? AND agency_id=?')
                     ->execute([$row['new_driver_id'],$title,$capacity,$serviceId,$aid]);
+                VehicleClassChangeWorkflow::applyDriverHandover($p,$uid,$aid,$serviceId,
+                    (int)$row['old_driver_id'],(int)$row['new_driver_id'],$effectiveStart,$id);
                 }
             }
             $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP
