@@ -151,7 +151,8 @@ final class VehicleClassChangeWorkflow
             if($service['fee_source']==='taxi'&&$service['status']==='active')throw new AuthException(409,'کلاس تعرفه خودرو معتبر نیست.','VEHICLE_TARIFF_CLASS_REQUIRED');
             return ['changeId'=>null,'affectedStudents'=>0];
         }
-        if((int)$old['tariff_vehicle_class']===$class)return ['changeId'=>null,'affectedStudents'=>0];
+        // Even an unchanged class needs a signed handover rate boundary.
+        $sameClass=(int)$old['tariff_vehicle_class']===$class;
         Authorization::requirePermission($uid,'finance.manage');
         self::assertSchema($pdo);
         $vehicleId=(int)$new['id'];$linked=[$service];$capacityWarnings=[];
@@ -160,6 +161,10 @@ final class VehicleClassChangeWorkflow
             'updateDriverPay'=>true,'driverPayEffectiveDate'=>$date,
             'source'=>'driver_handover','driverChangeId'=>$driverChangeId,'serviceId'=>$serviceId];
         $oldRates=self::collectRates($pdo,$aid,$linked,$class,$choices);
+        if($sameClass){
+            $choices['preserveHandoverRates']=true;
+            $choices['updateContract']=false;
+        }
         return self::recordFinancialChange($pdo,$uid,$aid,$vehicleId,$driverId,$old,$new,$class,$choices,$oldRates,$linked,$capacityWarnings);
     }
 
@@ -280,6 +285,13 @@ final class VehicleClassChangeWorkflow
             }
         }
         unset($rate);
+        if(!empty($choices['preserveHandoverRates'])){
+            foreach($oldRates as &$rate){
+                $rate['newParent']=$rate['oldParent'];
+                $rate['newDriver']=$rate['oldDriver'];
+            }
+            unset($rate);
+        }
         $period=$pdo->prepare("INSERT INTO vehicle_class_rate_periods
             (agency_id,change_id,subject_type,subject_id,service_id,effective_date,old_class,new_class,
              old_monthly_irr,new_monthly_irr,fee_source,calculation_snapshot)
