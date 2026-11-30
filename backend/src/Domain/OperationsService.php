@@ -548,8 +548,8 @@ final class OperationsService
             // An explicitly ended service must never earn an undated full-month
             // estimate. A replacement needs its own documented day allocation.
             $lastServiceEnd=$member['last_service_end']??null;
-            if($estimateRequested && $lastServiceEnd!==null && $lastServiceEnd<$to &&
-                ($actualStart===null || $actualStart==='')){
+            if($estimateRequested && !$changes && $lastServiceEnd!==null && $lastServiceEnd<$to &&
+                ($actualStart===null || $actualStart==='' || $lastServiceEnd>=$from)){
                 $conflicts[]=[
                     'studentId'=>$studentId,
                     'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
