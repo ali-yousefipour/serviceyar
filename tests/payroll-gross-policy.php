@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','PayrollEngine'] as $class)
+foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','GrossResolver','PayrollEngine'] as $class)
     require_once __DIR__.'/../backend/src/Domain/'.$class.'.php';
 use ServiceYar\Domain\Math\Fraction as F;
 use ServiceYar\Domain\PayrollEngine as E;
@@ -41,4 +41,23 @@ eq((string)$components['gross'],'889/93');
 $batch=E::finalize(array_fill(0,45,new F(100,31)));
 eq(array_sum(array_column($batch,'total_deductions')),R::roundFinal(new F(846,31)));
 foreach($batch as $row)eq(array_sum(array_intersect_key($row,array_flip(['supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction']))),$row['total_deductions']);
+
+// The resolver keeps unrounded per-member earnings, including fractional days.
+$resolved=\ServiceYar\Domain\GrossResolver::resolve([
+    ['monthly'=>67681932,'days'=>1,'period'=>30],
+    ['monthly'=>84882769,'days'=>0,'period'=>30],
+    ['monthly'=>100,'days'=>2,'period'=>31,'discount'=>new F(1,31)]
+]);
+eq((string)$resolved['components'][0]['gross'],'11280322/5');
+eq((string)$resolved['components'][1]['gross'],'0/1');
+eq((string)$resolved['gross'],(string)((new F(67681932,30))->add((new F(200,31))->sub(new F(1,31))));
+foreach(range(1,10) as $index){
+    eq((string)\ServiceYar\Domain\GrossResolver::resolve([['monthly'=>0,'days'=>30,'period'=>30]])['gross'],'0/1');
+}
+eq((string)\ServiceYar\Domain\GrossResolver::resolve([['monthly'=>153437333,'days'=>31,'period'=>31]])['gross'],'153437333/1');
+foreach([['monthly'=>100,'days'=>32,'period'=>31],['monthly'=>100,'days'=>1,'period'=>30,'discount'=>new F(101)]] as $invalid){
+    try{\ServiceYar\Domain\GrossResolver::resolve([$invalid]);}
+    catch(InvalidArgumentException $e){continue;}
+    throw new RuntimeException('Invalid driver gross component accepted');
+}
 echo "Exact rational payroll tests passed\n";
