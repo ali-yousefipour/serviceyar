@@ -4765,7 +4765,7 @@ async function serviceChangesPage(token){
  '<label id="syServiceTransferTarget" hidden>سرویس مقصد<select name="targetServiceId">'+option(servicesList,r=>r.title||r.code||String(r.id))+'</select></label>'+
  '<label id="syServiceDirection" hidden>مسیر<select name="direction"><option value="">انتخاب کنید</option><option value="outbound">رفت</option><option value="inbound">برگشت</option></select></label>'+
  '<label>علت و مستند<textarea name="reason" minlength="5" maxlength="500" required></textarea></label>'+
- '<div class="member-actions"><button type="submit" class="primary">بررسی و پیش‌نمایش آثار</button><button type="button" id="schoolServiceChangeHistory">تاریخچه سرویس</button></div></form>'+
+ '<div class="member-actions"><button type="submit" class="primary">بررسی و پیش‌نمایش آثار</button><button type="button" id="schoolServiceChangeHistory">تاریخچه سرویس</button><button type="button" id="schoolServiceChangeProcessDue">اعمال پایان‌های سررسیده</button></div></form>'+
  '<section id="syServiceChangePreview" aria-live="polite"></section><section id="syServiceChangeEvents"></section></section>';
  const form=$('schoolServiceChangeForm');
  const preview=$('syServiceChangePreview');
@@ -4781,6 +4781,14 @@ async function serviceChangesPage(token){
  form.querySelectorAll('input,select,textarea').forEach(el=>{
   el.addEventListener('change',()=>preview.replaceChildren());
  });
+ $('schoolServiceChangeProcessDue').onclick=async()=>{
+  if(!confirm('پایان‌های زمان‌بندی‌شده‌ای که تاریخ آن‌ها رسیده است، پس از کنترل وضعیت جاری اعمال شوند؟'))return;
+  try{
+   const result=await write('/api/v1/operations/service-changes/process-due',{});
+   notify(number(result.applied)+' پایان سررسیده ثبت شد.'+(result.conflictIds.length?' موارد دارای تداخل: '+result.conflictIds.map(number).join('، '):''));
+   if(form.elements.serviceId.value)await $('schoolServiceChangeHistory').onclick();
+  }catch(error){notify(error.message,true);}
+ };
  $('schoolServiceChangeHistory').onclick=async()=>{
   if(!form.elements.serviceId.value){notify('ابتدا سرویس را انتخاب کنید.',true);return;}
   try{
