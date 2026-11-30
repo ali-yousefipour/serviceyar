@@ -126,7 +126,8 @@ final class PayrollWorkbook
             // document snapshot. Parent-tariff components are disclosure only.
             $display=$line;
             if(is_numeric($tariff[2])&&is_numeric($tariff[3])){
-                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه اولیا فقط اطلاع‌رسانی هستند؛ کسورات واقعی سند حقوق: '.(string)$line['total_deductions'].' ریال.';
+                $notes['K'.($i+5)]='بیمه سهم شهریه اولیا: '.(string)$tariff[7].' ریال | بیمه کسرشده از حقوق: '.(string)($line['insurance_deduction']??0).' ریال. این دو مبنا مستقل هستند.';
+                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه اولیا و گواهی صلاحیت فقط اطلاع‌رسانی هستند؛ گواهی صلاحیت: '.(string)$tariff[8].' | کسورات واقعی سند حقوق: '.(string)$line['total_deductions'].' ریال.';
             }else{
                 $notes['L'.($i+5)]='سهم‌های نرخ‌نامه نامشخص؛ ستون‌های مالی صرفاً از سند حقوق ثبت‌شده خوانده می‌شوند.';
             }
