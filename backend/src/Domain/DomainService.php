@@ -1246,8 +1246,8 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
  }
 
  private static function activity(\PDO $pdo,int $aid,int $uid,string $action,string $entity,int $entityId): void { try{$q=$pdo->prepare('INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id) VALUES(:a,:u,:x,:t,:i)');$q->execute(['a'=>$aid,'u'=>$uid,'x'=>$action,'t'=>$entity,'i'=>$entityId]);}catch(\Throwable $e){error_log($e->getMessage());} }
- public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null): void {
-  OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order,$effectiveFrom,$startReason);
+ public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): void {
+  OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd);
  }
  public static function removeStudent(int $uid,int $aid,int $serviceId,int $studentId): void {
   Authorization::requirePermission($uid,'services.manage');Authorization::requireAgencyAccess($uid,$aid);$pdo=Connection::get();

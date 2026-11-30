@@ -46,12 +46,14 @@ final class PayrollAssignmentDates
         $q->execute([$agency,$service,$student]);
         $old=$q->fetch(PDO::FETCH_ASSOC);
         // Do not insert a new backdated period that overlaps a closed one.
-        $conflict=$pdo->prepare('SELECT id FROM service_assignment_effective_dates
+        $conflict=$pdo->prepare('SELECT id,effective_from,effective_to FROM service_assignment_effective_dates
             WHERE agency_id=? AND service_id=? AND student_id=? AND id<>?
              AND (effective_to IS NULL OR effective_to>=?) LIMIT 1');
         $conflict->execute([$agency,$service,$student,$old['id']??0,$date]);
-        if($conflict->fetchColumn())
-            throw new AuthException(409,'تاریخ جدید با دوره پیشین خدمت تداخل دارد.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES');
+        if($period=$conflict->fetch(PDO::FETCH_ASSOC))
+            throw new AuthException(409,'تاریخ جدید با دوره پیشین خدمت تداخل دارد.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES',
+                ['period'=>['id'=>(int)$period['id'],'from'=>$period['effective_from'],'to'=>$period['effective_to']],
+                 'restoreCandidate'=>!$old && $period['effective_from']===$date && $period['effective_to']!==null]);
         // A student must never earn driver entitlement from two distinct
         // services on the same calendar day. Including closed historic rows
         // prevents a backdated transfer from silently double-paying drivers.
@@ -112,6 +114,52 @@ final class PayrollAssignmentDates
         $q=$pdo->prepare('INSERT INTO service_assignment_date_audit (agency_id,service_id,student_id,changed_by,old_effective_from,new_effective_from,reason) VALUES (?,?,?,?,?,?,?)');
         $q->execute([$agency,$service,$student,$user,$active['effective_from'],$active['effective_from'],'پایان خدمت در '.$lastDay.'؛ '.$reason]);
         OperationsService::audit($user,$agency,'service_actual_end','services',$service);
+    }
+
+    /** Undo an erroneous legacy detachment, keeping the original period and audit. */
+    public static function restoreDetached(PDO $pdo,int $user,int $agency,int $service,int $student,
+        string $date,string $reason,int $periodId,string $expectedEnd): void
+    {
+        if(!$pdo->inTransaction())throw new \LogicException('Restoration requires a transaction');
+        Authorization::requireAgencyAccess($user,$agency);
+        Authorization::requirePermission($user,'services.manage');
+        Authorization::requirePermission($user,'finance.manage');
+        if(!self::schemaReady($pdo))throw new AuthException(503,'ساختار تاریخ خدمت نصب نشده است.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
+        $reason=trim($reason);
+        if(!OperationsService::validDate($date)||!OperationsService::validDate($expectedEnd)||mb_strlen($reason)<5||mb_strlen($reason)>350)
+            throw new AuthException(422,'علت مستند بازیابی (۵ تا ۳۵۰ نویسه) و تاریخ معتبر ضروری است.','RESTORE_EVIDENCE_REQUIRED');
+        $q=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? AND is_active=1 FOR UPDATE');
+        $q->execute([$agency,$student]);
+        if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','NOT_FOUND');
+        $q=$pdo->prepare('SELECT id,effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? AND id=? FOR UPDATE');
+        $q->execute([$agency,$service,$student,$periodId]);$period=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$period||$period['effective_from']!==$date||$period['effective_to']!==$expectedEnd)
+            throw new AuthException(409,'دوره قبلی تغییر کرده است؛ دوباره بررسی کنید.','STALE_RESTORE_PERIOD');
+        $q=$pdo->prepare('SELECT id FROM service_assignment_effective_dates WHERE agency_id=? AND student_id=? AND id<>? AND (effective_to IS NULL OR effective_to>=?) LIMIT 1 FOR UPDATE');
+        $q->execute([$agency,$student,$periodId,$date]);
+        if($q->fetchColumn())throw new AuthException(409,'بازیابی با دوره دیگری تداخل دارد.','RESTORE_HISTORICAL_OVERLAP');
+        // Explicitly documented lifecycle changes must not be silently reversed.
+        if(SchoolServiceChangeCenter::schemaReady($pdo)){
+            $q=$pdo->prepare('SELECT id FROM school_service_change_events WHERE agency_id=? AND student_id=? AND service_id=? AND effective_from>=? LIMIT 1 FOR UPDATE');
+            $q->execute([$agency,$student,$service,$date]);
+            if($q->fetchColumn())throw new AuthException(409,'برای این دوره رخداد مستند تغییر خدمت وجود دارد؛ اصلاح تخصصی سوابق لازم است.','RESTORE_DOCUMENTED_CHANGE');
+            $q=$pdo->prepare('SELECT id FROM school_service_identity_periods WHERE agency_id=? AND student_id=? AND service_id=? AND (effective_to IS NULL OR effective_to>=?) LIMIT 1 FOR UPDATE');
+            $q->execute([$agency,$student,$service,$date]);
+            if($q->fetchColumn())throw new AuthException(409,'دوره دارای تاریخچه هویت راننده است؛ اصلاح تخصصی لازم است.','RESTORE_DOCUMENTED_IDENTITY');
+        }
+        $q=$pdo->prepare("SELECT id FROM driver_changes WHERE agency_id=? AND service_id=? AND status='approved' AND reviewed_at>=? LIMIT 1 FOR UPDATE");
+        $q->execute([$agency,$service,$date]);
+        if($q->fetchColumn())throw new AuthException(409,'سرویس دارای تغییر راننده مستند است؛ بازیابی مستقیم مجاز نیست.','RESTORE_DRIVER_CHANGE');
+        $q=$pdo->prepare('SELECT ss.student_id FROM service_students ss JOIN services sv ON sv.id=ss.service_id WHERE ss.student_id=? AND sv.agency_id=? LIMIT 1 FOR UPDATE');
+        $q->execute([$student,$agency]);
+        if($q->fetchColumn())throw new AuthException(409,'دانش‌آموز هنوز تخصیص دیگری دارد.','ALREADY_ASSIGNED');
+        $q=$pdo->prepare('UPDATE service_assignment_effective_dates SET effective_to=NULL,updated_at=NOW() WHERE id=? AND agency_id=? AND effective_to=?');
+        $q->execute([$periodId,$agency,$expectedEnd]);
+        if($q->rowCount()!==1)throw new AuthException(409,'دوره قبلی تغییر کرده است.','STALE_RESTORE_PERIOD');
+        $audit='بازیابی تخصیص حذف‌شده؛ دوره '.$periodId.'؛ پایان قبلی '.$expectedEnd.'؛ '.$reason;
+        $pdo->prepare('INSERT INTO service_assignment_date_audit (agency_id,service_id,student_id,changed_by,old_effective_from,new_effective_from,reason) VALUES (?,?,?,?,?,?,?)')
+            ->execute([$agency,$service,$student,$user,$date,$date,$audit]);
+        OperationsService::audit($user,$agency,'restore_detached_assignment','service_students',$student);
     }
 
     /** Ends the currently open service period, without deleting historical dates. */

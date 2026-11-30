@@ -3183,7 +3183,20 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    try{
     await write('/api/v1/services/'+id+'/students',body);lookupCache={};
     if(form.isConnected){notify('دانش‌آموز به سرویس اضافه شد.');await serviceMembers(id,back,backLabel);}
-   }catch(err){if(form.isConnected){notify(err.message,true);}}
+   }catch(err){
+    if(form.isConnected){
+     const period=err.details?.period;
+     if(err.code==='OVERLAPPING_SERVICE_ASSIGNMENT_DATES'&&period){
+      const description='دوره قبلی: '+dateText(period.from)+' تا '+(period.to?dateText(period.to):'باز');
+      if(err.details.restoreCandidate&&period.to&&can('payroll','manage')&&confirm(description+'\nآیا حذف قبلی اشتباه بوده و خدمت بدون وقفه ادامه داشته است؟\nتأیید: بازیابی همان دوره؛ انصراف: حفظ تاریخچه. اسناد قطعی تغییر نمی‌کنند.')){
+       try{
+        await write('/api/v1/services/'+id+'/students',{...body,restorePeriodId:Number(period.id),restoreExpectedEnd:period.to,restoreConfirmed:true});
+        lookupCache={};if(form.isConnected){notify('تخصیص قبلی بازیابی شد؛ مغایرت مالی دوره را بررسی کنید.');await serviceMembers(id,back,backLabel);}
+       }catch(restoreError){notify(restoreError.message,true);}
+      }else notify(description+'؛ برای دوره مستقل، تاریخ شروع واقعی بعد از پایان قبلی را وارد کنید.',true);
+     }else notify(err.message,true);
+    }
+   }
    finally{saving=false;if(form.isConnected)sync();}
   };
  }catch(err){if(token===pageToken)notify(err.message,true);}
