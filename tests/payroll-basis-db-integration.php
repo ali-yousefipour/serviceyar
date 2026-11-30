@@ -197,6 +197,33 @@ try{
     $p->exec('ROLLBACK TO SAVEPOINT actual_service_end_fixture');
     $p->exec('RELEASE SAVEPOINT actual_service_end_fixture');
 
+    // Reviewed transfer: preserve the old driver's last working day and
+    // create a distinct, documented start for the replacement driver.
+    $p->exec('SAVEPOINT dated_driver_change_fixture');
+    $p->prepare('INSERT INTO drivers(uuid,agency_id,first_name,last_name,status,is_active)
+        VALUES(?,?,?,?,?,1)')->execute([Uuid::v4(),$agency,'Dated','Replacement','active']);
+    $replacement=(int)$p->lastInsertId();
+    $p->prepare('INSERT INTO driver_changes(agency_id,service_id,old_driver_id,new_driver_id,status,reason)
+        VALUES(?,?,?,?,?,?)')->execute([$agency,$service['id'],$driver,$replacement,'pending','CI operator request']);
+    $transfer=(int)$p->lastInsertId();
+    \ServiceYar\Domain\PayrollAssignmentDates::record($p,$user,$agency,(int)$service['id'],$student,
+        '2026-10-01','Documented old driver start');
+    $decision=OperationsService::changeDriver($user,$agency,$transfer,'approved','2026-11-25','Documented replacement');
+    requireInvariant($decision['status']==='approved'&&$decision['actualServiceStart']==='2026-11-25',
+        'Driver transfer must retain documentary effective date');
+    $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+        WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from');
+    $q->execute([$agency,$service['id'],$student]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
+    requireInvariant(count($periods)===2 &&
+        $periods[0]['effective_to']==='2026-11-24'&&
+        $periods[1]['effective_from']==='2026-11-25'&&$periods[1]['effective_to']===null,
+        'Driver replacement must split the two service periods without overlapping days');
+    $q=$p->prepare('SELECT driver_id FROM services WHERE id=? AND agency_id=?');
+    $q->execute([$service['id'],$agency]);
+    requireInvariant((int)$q->fetchColumn()===$replacement,'Replacement driver was not activated');
+    $p->exec('ROLLBACK TO SAVEPOINT dated_driver_change_fixture');
+    $p->exec('RELEASE SAVEPOINT dated_driver_change_fixture');
+
     $p->prepare('UPDATE drivers SET is_active=0 WHERE id=? AND agency_id=?')->execute([$driver,$agency]);
     expectPayrollConflict($user,$agency,$filter,'INVALID_DRIVER_ASSIGNMENT',$student);
     $p->prepare('UPDATE drivers SET is_active=1 WHERE id=? AND agency_id=?')->execute([$driver,$agency]);
