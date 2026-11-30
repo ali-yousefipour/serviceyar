@@ -992,7 +992,9 @@ try {
  if($method==='POST'&&$path==='/api/v1/operations/messages'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>OperationsService::queueMessages($s['id'],$aid,Request::json())],201);}
  if($method==='POST'&&$path==='/api/v1/operations/import/preview'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>StudentImport::preview($s['id'],$aid,$_FILES['file']??[])]);}
  if($method==='POST'&&$path==='/api/v1/operations/import'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>StudentImport::commit($s['id'],$aid,Request::json())],201);}
- if($method==='POST'&&preg_match('#^/api/v1/operations/driver-changes/(\d+)/review$#',$path,$m)){$auth->requireCsrf($s);$b=Request::json();Response::json(['ok'=>true,'data'=>OperationsService::changeDriver($s['id'],$aid,(int)$m[1],(string)($b['status']??''),isset($b['effectiveStart'])&&is_string($b['effectiveStart'])?$b['effectiveStart']:null,isset($b['reason'])&&is_string($b['reason'])?$b['reason']:null,isset($b['previousEnd'])&&is_string($b['previousEnd'])?$b['previousEnd']:null)]);}
+ if($method==='POST'&&preg_match('#^/api/v1/operations/driver-changes/(\d+)/review$#',$path,$m)){$auth->requireCsrf($s);$b=Request::json();Response::json(['ok'=>true,'data'=>OperationsService::changeDriver($s['id'],$aid,(int)$m[1],(string)($b['status']??''),isset($b['effectiveStart'])&&is_string($b['effectiveStart'])?$b['effectiveStart']:null,isset($b['reason'])&&is_string($b['reason'])?$b['reason']:null,isset($b['previousEnd'])&&is_string($b['previousEnd'])?$b['previousEnd']:null,
+   isset($b['selectedStudentIds'])&&is_array($b['selectedStudentIds'])?$b['selectedStudentIds']:null,
+   isset($b['targetServiceId'])?filter_var($b['targetServiceId'],FILTER_VALIDATE_INT)?:null:null)]);}
  if($method==='GET'&&preg_match('#^/api/v1/students/(\d+)/account$#',$path,$m))
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\StudentServiceBilling::account($s['id'],$aid,(int)$m[1])]);
  if($method==='GET'&&preg_match('#^/api/v1/drivers/(\d+)/account$#',$path,$m))
