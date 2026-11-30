@@ -185,6 +185,7 @@ final class OperationsService
             $p->prepare('INSERT INTO service_students(service_id,student_id,pickup_address,pickup_order) VALUES(:s,:st,:p,:o) ON DUPLICATE KEY UPDATE pickup_address=VALUES(pickup_address),pickup_order=VALUES(pickup_order)')->execute(['s'=>$serviceId,'st'=>$studentId,'p'=>$address,'o'=>$order]);
             if($effectiveFrom!==null && $restorePeriodId===null){
                 PayrollAssignmentDates::record($p,$uid,$aid,$serviceId,$studentId,$effectiveFrom,(string)$startReason);
+                ServiceIdentityLedger::recordAssignment($p,$uid,$aid,$serviceId,$studentId,$effectiveFrom);
             }
             if($restorePeriodId!==null){
                 // Restoration is not a new tariff decision or invoice issuance.
