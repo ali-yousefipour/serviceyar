@@ -44,12 +44,21 @@ final class FinancialReconstructionService
         $id=filter_var($request['changeRequestId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         $version=filter_var($request['version']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
         $historicalClass=$request['historicalVehicleClass']??null;
-        if($historicalClass!==null && !in_array((string)$historicalClass,['1','2','3'],true))
-            throw new AuthException(422,'کلاس تاریخی باید یکی از ۱، ۲ یا ۳ باشد.','INVALID_HISTORICAL_CLASS');
+        $newClass=$request['newVehicleClass']??null;
+        foreach([$historicalClass,$newClass] as $choice){
+            if($choice!==null&&!in_array((string)$choice,['1','2','3'],true))
+                throw new AuthException(422,'کلاس تاریخی باید یکی از ۱، ۲ یا ۳ باشد.','INVALID_HISTORICAL_CLASS');
+        }
+        $evidence=trim((string)($request['historicalEvidence']??''));
+        if(($historicalClass!==null||$newClass!==null)
+            &&(mb_strlen($evidence)<10||mb_strlen($evidence)>500))
+            throw new AuthException(422,'برای تأیید کلاس تاریخی، مرجع مستند ۱۰ تا ۵۰۰ نویسه لازم است.','HISTORICAL_CLASS_EVIDENCE_REQUIRED');
         if($id===false||$version===false)
             throw new AuthException(422,'شناسه درخواست تغییر یا نسخه معتبر نیست.','INVALID_RECONSTRUCTION_SCOPE');
         return ['changeRequestId'=>(int)$id,'version'=>(int)$version,
-            'historicalVehicleClass'=>$historicalClass===null?null:(int)$historicalClass];
+            'historicalVehicleClass'=>$historicalClass===null?null:(int)$historicalClass,
+            'newVehicleClass'=>$newClass===null?null:(int)$newClass,
+            'historicalEvidence'=>$evidence];
     }
 
     /** Evidence is intentionally read from dated sources, not from services.driver_id. */
@@ -89,26 +98,26 @@ final class FinancialReconstructionService
         return ['change'=>$source,'service'=>$service,'classEvidence'=>$classEvidence[0]??null];
     }
 
-    private static function historicalClass(array $context,?int $confirmed):array
+    private static function historicalClass(array $context,?int $confirmedOld,?int $confirmedNew):array
     {
         $document=$context['classEvidence'];
         $old=$document?($document['old_vehicle_class']===null?0:(int)$document['old_vehicle_class']):0;
         $new=$document?(int)$document['new_vehicle_class']:0;
         $source=$document?'signed_vehicle_class_change':'unresolved';
-        // Current vehicle links are not acceptable evidence of past class.
-        if(!in_array($old,[1,2,3],true)&&$confirmed!==null){
-            $old=$confirmed;$source='single_approved_historical_class';
+        // Never reinterpret the *current* vehicle link as proof of a historical
+        // class. If there was no class-change document, confirm both sides once.
+        if(!in_array($old,[1,2,3],true)&&$confirmedOld!==null){
+            $old=$confirmedOld;$source='one_time_historical_class_evidence';
         }
-        if(!in_array($old,[1,2,3],true)||!in_array($new,[1,2,3],true)){
-            if(!$document && $confirmed!==null){
-                // Same-class handovers have no vehicle-class change document.
-                // A new class still requires its own historical confirmation.
-                $newClass=(int)$context['service']['current_new_class'];
-                if(in_array($newClass,[1,2,3],true)){$new=$newClass;$source='approved_historical_class_current_new_vehicle';}
-            }
+        if(!in_array($new,[1,2,3],true)&&$confirmedNew!==null){
+            $new=$confirmedNew;$source='one_time_historical_class_evidence';
         }
+        if($document && (
+            ($confirmedOld!==null&&$confirmedOld!==$old)||
+            ($confirmedNew!==null&&$confirmedNew!==$new)))
+            throw new AuthException(409,'کلاس تأییدشده با تاریخچه امضاشده خودرو مطابقت ندارد.','HISTORICAL_CLASS_EVIDENCE_CONFLICT');
         if(!in_array($old,[1,2,3],true)||!in_array($new,[1,2,3],true))
-            throw new AuthException(409,'کلاس تاریخی معتبر راننده قبلی/جدید یافت نشد؛ کلاس قبلی را یک‌بار با مدرک تأیید و سوابق خودروی جدید را بررسی کنید.','HISTORICAL_CLASS_CONFIRMATION_REQUIRED');
+            throw new AuthException(409,'کلاس تاریخی معتبر راننده قبلی/جدید یافت نشد؛ هر دو کلاس را با سند یک بار تأیید کنید.','HISTORICAL_CLASS_CONFIRMATION_REQUIRED');
         return ['old'=>$old,'new'=>$new,'source'=>$source];
     }
 
@@ -134,7 +143,7 @@ final class FinancialReconstructionService
         EffectiveDatedFinancialTimeline::date($oldEnd);
         EffectiveDatedFinancialTimeline::date($newStart);
         if($oldEnd >= $newStart)throw new AuthException(409,'تاریخ‌های خدمت هم‌پوشانی دارند.','OVERLAPPING_DRIVER_HANDOVER');
-        $class=self::historicalClass($context,$scope['historicalVehicleClass']);
+        $class=self::historicalClass($context,$scope['historicalVehicleClass'],$scope['newVehicleClass']);
         // Only students with documentary service-day membership are considered.
         $q=$pdo->prepare("SELECT DISTINCT st.*,sc.school_type,sc.education_levels
             FROM service_assignment_effective_dates ad
@@ -201,7 +210,9 @@ final class FinancialReconstructionService
             $lineRows=[];
             foreach($segments as $segment){
                 $driver=(int)$segment['driverId'];
-                $parent=$driver===(int)$change['old_driver_id']?$oldParent:($driver===0?0:$newParent);
+                // Contractual parent tuition remains subject to its own refund policy
+                // during a no-driver gap; only driver entitlement must be zero.
+                $parent=$driver===(int)$change['old_driver_id']?$oldParent:($driver===0?$oldParent:$newParent);
                 $driverRate=$driver===(int)$change['old_driver_id']?$oldDriver:($driver===0?0:$newDriver);
                 $gross=$driver===0?0:ContractBilling::quote($year,$segment['from'],
                     EffectiveDatedFinancialTimeline::date((new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')),
