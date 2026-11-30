@@ -1191,8 +1191,34 @@ final class OperationsService
                         'شروع خدمت راننده جایگزین؛ '.trim((string)$reason));
                 }
                 ServiceDriverTransitions::record($p,$uid,$aid,$row,$previousEnd,$effectiveStart,trim((string)$reason));
-                $p->prepare('UPDATE services SET driver_id=:d WHERE id=:s AND agency_id=:a')
-                    ->execute(['d'=>$row['new_driver_id'],'s'=>$serviceId,'a'=>$aid]);
+                // The driver relation is the authoritative current vehicle link.
+                // Keep generated service titles and physical capacity in sync.
+                $q=$p->prepare("SELECT sv.title,sv.status,sv.capacity,sv.fee_source,
+                    CONCAT_WS(' ',od.first_name,od.last_name) AS old_name,
+                    CONCAT_WS(' ',nd.first_name,nd.last_name) AS new_name,
+                    nd.status AS driver_status,nd.is_active AS driver_active,
+                    v.id AS vehicle_id,v.capacity AS vehicle_capacity,v.tariff_vehicle_class AS vehicle_class
+                    FROM services sv
+                    JOIN drivers od ON od.id=? AND od.agency_id=sv.agency_id
+                    JOIN drivers nd ON nd.id=? AND nd.agency_id=sv.agency_id
+                    LEFT JOIN vehicles v ON v.id=nd.vehicle_id AND v.agency_id=sv.agency_id AND v.is_active=1
+                    WHERE sv.id=? AND sv.agency_id=? FOR UPDATE");
+                $q->execute([$row['old_driver_id'],$row['new_driver_id'],$serviceId,$aid]);
+                $identity=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$identity)throw new AuthException(409,'اطلاعات راننده جایگزین معتبر نیست.','INVALID_DRIVER');
+                $capacity=(int)$identity['capacity'];
+                if($identity['status']==='active' && ((int)$identity['driver_active']!==1 || $identity['driver_status']!=='active' || !$identity['vehicle_id']))
+                    throw new AuthException(422,'راننده جایگزین باید فعال و دارای خودروی فعال باشد.','REPLACEMENT_VEHICLE_REQUIRED');
+                if($identity['vehicle_id']){
+                    $capacity=(int)$identity['vehicle_capacity'];
+                    if($capacity<count($studentIds))throw new AuthException(409,'ظرفیت خودروی راننده جدید برای دانش‌آموزان سرویس کافی نیست.','CAPACITY_EXCEEDED');
+                }
+                $title=(string)$identity['title'];
+                $suffix=' - '.trim((string)$identity['old_name']);
+                if($suffix!==' - '&&str_ends_with($title,$suffix))
+                    $title=mb_substr(substr($title,0,-strlen($suffix)).' - '.trim((string)$identity['new_name']),0,200);
+                $p->prepare('UPDATE services SET driver_id=?,title=?,capacity=? WHERE id=? AND agency_id=?')
+                    ->execute([$row['new_driver_id'],$title,$capacity,$serviceId,$aid]);
                 }
             }
             $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP
