@@ -147,12 +147,12 @@ final class OperationsService
         return ['items'=>$rows,'total'=>(int)($rows[0]['total']??0)];
     }
 
-    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null): void
+    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): void
     {
         self::scope($uid,$aid,'services.manage');
         if($order!==null&&$order<1)throw new AuthException(422,'ترتیب توقف نامعتبر است.','VALIDATION_ERROR');
         $canSetTariff=Authorization::isSuperAdmin($uid)||in_array('students.manage',Authorization::permissions($uid),true);
-        self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason){
+        self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd){
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
             // A fully ended service cannot quietly accept new students while
@@ -177,9 +177,21 @@ final class OperationsService
             $q=$p->prepare('SELECT ss.service_id FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.student_id=:id AND s.agency_id=:a AND s.is_active=1');$q->execute(['id'=>$studentId,'a'=>$aid]);$assigned=$q->fetchAll(PDO::FETCH_COLUMN);
             foreach($assigned as $id)if((int)$id!==$serviceId)throw new AuthException(409,'دانش‌آموز سرویس فعال دیگری دارد. ابتدا تخصیص قبلی را حذف کنید.','ALREADY_ASSIGNED');
             if(!$assigned){$q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=:s');$q->execute(['s'=>$serviceId]);if((int)$q->fetchColumn()>=(int)$service['capacity'])throw new AuthException(409,'ظرفیت سرویس تکمیل است.','CAPACITY_EXCEEDED');}
+            if($restorePeriodId!==null){
+                if($assigned || $service['status']!=='active' || $effectiveFrom===null || $restoreExpectedEnd===null)
+                    throw new AuthException(409,'بازیابی فقط برای عضویت حذف‌شده در سرویس فعال مجاز است.','RESTORE_ASSIGNMENT_NOT_ELIGIBLE');
+                PayrollAssignmentDates::restoreDetached($p,$uid,$aid,$serviceId,$studentId,$effectiveFrom,(string)$startReason,$restorePeriodId,$restoreExpectedEnd);
+            }
             $p->prepare('INSERT INTO service_students(service_id,student_id,pickup_address,pickup_order) VALUES(:s,:st,:p,:o) ON DUPLICATE KEY UPDATE pickup_address=VALUES(pickup_address),pickup_order=VALUES(pickup_order)')->execute(['s'=>$serviceId,'st'=>$studentId,'p'=>$address,'o'=>$order]);
-            if($effectiveFrom!==null){
+            if($effectiveFrom!==null && $restorePeriodId===null){
                 PayrollAssignmentDates::record($p,$uid,$aid,$serviceId,$studentId,$effectiveFrom,(string)$startReason);
+            }
+            if($restorePeriodId!==null){
+                // Restoration is not a new tariff decision or invoice issuance.
+                $p->prepare("UPDATE students SET service_status='assigned' WHERE id=? AND agency_id=?")->execute([$studentId,$aid]);
+                $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
+                $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
+                return;
             }
             // A new assignment establishes the authoritative vehicle class.
             // Official tariff is default; explicitly agreed/agency student fees
