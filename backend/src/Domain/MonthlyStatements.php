@@ -434,37 +434,15 @@ final class MonthlyStatements
             // Group repeated segments of the same driver within one student
             // and distribute each official amount exactly once. Remainder
             // stays on the last row; summed reference totals are unchanged.
-            $driverDays=[];
-            foreach($item['contractual_members'] as $member){
-                $driver=(int)($member['driver_id']??0);
-                if($driver<=0)continue;
-                $driverDays[$driver]=($driverDays[$driver]??0)+max(0,(int)$member['activeDays']);
-            }
-            $totalDriverDays=array_sum($driverDays);
-            if(!$totalDriverDays){
-                // Even an entirely zero-service month is accounted for in
-                // the parent totals, never invented as driver remuneration.
+            $allocation=MonthlyStatementDriverAllocation::split($ref,$item['contractual_members']);
+            if(!$allocation){
                 foreach($referenceKeys as $field)$referenceTotals[$field]+=(float)$ref[$field];
                 $schools[(string)$item['school_name']]=true;
                 continue;
             }
-            $driverIds=array_keys($driverDays);
-            $remaining=$ref;
-            foreach($driverIds as $i=>$id){
-                $last=$i===count($driverIds)-1;
-                $driverRef=$ref;
-                foreach($referenceKeys as $field){
-                    $value=(float)$ref[$field];
-                    $share=$last?(float)$remaining[$field]:
-                        round($value*$driverDays[$id]/$totalDriverDays,6);
-                    $driverRef[$field]=$share;
-                    $remaining[$field]=(float)$remaining[$field]-$share;
-                    $referenceTotals[$field]+=$share;
-                }
-                $dayShare=$last?(float)$remaining['service_days']:
-                    round($days*$driverDays[$id]/$totalDriverDays,6);
-                $driverRef['service_days']=$dayShare;
-                $remaining['service_days']=(float)$remaining['service_days']-$dayShare;
+            foreach($allocation as $id=>$alloc){
+                $driverRef=$alloc['reference'];
+                foreach($referenceKeys as $field)$referenceTotals[$field]+=(float)$driverRef[$field];
                 $driver=$central[$id]??null;
                 if(!$driver)continue;
                 $row=$item;
@@ -474,8 +452,8 @@ final class MonthlyStatements
                 $row['gross']=array_sum(array_map(
                     static fn($m)=>(int)($m['driver_id']??0)===$id?(int)$m['earnedGross']:0,
                     $item['contractual_members']));
-                $row['actual_service_days']=$driverDays[$id];
-                $row['statement_split_driver_count']=count($driverIds);
+                $row['actual_service_days']=$alloc['activeDays'];
+                $row['statement_split_driver_count']=count($allocation);
                 $statementRows[]=$row;
                 if(!isset($referenceDrivers[$id]))$referenceDrivers[$id]=[
                     'driver_id'=>$id,'driver_name'=>$driver['driver_name'],
