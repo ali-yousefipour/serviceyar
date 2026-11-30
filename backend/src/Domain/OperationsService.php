@@ -516,11 +516,12 @@ final class OperationsService
         // historical month across a driver change without a signed day split.
         $driverChangesByService=[];
         if($estimateRequested){
+            $wholeChangesOnly=PartialDriverChanges::wholeServicePredicate($p,'dc');
             $changed=$p->prepare("SELECT dc.id,dc.service_id,dc.reviewed_at,dc.old_driver_id,dc.new_driver_id
                 FROM driver_changes dc
                 JOIN services sv ON sv.id=dc.service_id AND sv.agency_id=dc.agency_id
                 WHERE dc.agency_id=? AND dc.status='approved'
-                  AND dc.reviewed_at>=?
+                  AND dc.reviewed_at>=? $wholeChangesOnly
                 ORDER BY dc.service_id,dc.reviewed_at,dc.id");
             $changed->execute([$aid,$from]);
             foreach($changed->fetchAll(\PDO::FETCH_ASSOC) as $change){
