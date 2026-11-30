@@ -1747,6 +1747,66 @@ try{
  check(count(D::serviceStudents($uid,$a,$restoreSid))===1,'Restoration recreates current membership');
  check(D::get($uid,$a,'students',$restoreId)['service_status']==='assigned','Restoration updates student status');
  rejected(fn()=>O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','بازیابی حذف اشتباهی آزمایشی',(int)$closed['id'],$closed['effective_to']),'RESTORE_ASSIGNMENT_NOT_ELIGIBLE');
+
+ // Changing school in mid-year is not a silent contract cancellation:
+ // old and new service histories, school ownership and posted financial
+ // documents remain distinct and traceable.
+ $newSchool=D::save($uid,$a,'schools',['name'=>'مدرسه مقصد انتقال تاریخ‌دار','schoolType'=>'متوسطه']);
+ $schoolStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'انتقال','lastName'=>'مدرسه','mobile'=>'09120000691','monthlyFee'=>'1000000']);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+   ->execute([$schoolStudent['id'],$a]);
+ $schoolSource=D::save($uid,$a,'services',['title'=>'سرویس مدرسه قبل',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>3,'status'=>'active']);
+ $schoolTarget=D::save($uid,$a,'services',['title'=>'سرویس مدرسه بعد',
+   'schoolId'=>$newSchool['id'],'driverId'=>$driver['id'],'capacity'=>3,'status'=>'active']);
+ O::assign($uid,$a,(int)$schoolSource['id'],(int)$schoolStudent['id'],null,null,
+   '2026-11-01','خدمت مستند دانش‌آموز در مدرسه قبلی');
+ $changeSchool=[
+   'type'=>'school_transfer','serviceId'=>(int)$schoolSource['id'],
+   'studentId'=>(int)$schoolStudent['id'],'targetServiceId'=>(int)$schoolTarget['id'],
+   'newSchoolId'=>(int)$newSchool['id'],'from'=>'2026-11-18',
+   'cause'=>'parent_request','reason'=>'تغییر مدرسه با نامه رسمی و تاریخ مؤثر'
+ ];
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+   array_replace($changeSchool,['newSchoolId'=>(int)$otherSchool['id']])),
+   'SCHOOL_MISMATCH');
+ $schoolPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$changeSchool);
+ check($schoolPreview['impact']['invoiceChanged']===false&&
+   $schoolPreview['impact']['requiresFinancialReconciliation']===true,
+   'School change never rewrites contract or invoice before financial approval');
+ $schoolApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$changeSchool+[
+   'requestKey'=>str_repeat('9',64),'confirmed'=>true,
+   'previewFingerprint'=>$schoolPreview['previewFingerprint']
+ ]);
+ check($schoolApplied['status']==='applied','School transfer is applied transactionally');
+ $q=$p->prepare('SELECT school_id FROM students WHERE agency_id=? AND id=?');
+ $q->execute([$a,$schoolStudent['id']]);
+ check((int)$q->fetchColumn()===(int)$newSchool['id'],
+   'Student current school switches after effective service transfer');
+ $q=$p->prepare('SELECT old_school_id,new_school_id,last_old_service_date,first_new_service_date
+  FROM school_service_school_transfers WHERE agency_id=? AND student_id=?');
+ $q->execute([$a,$schoolStudent['id']]);$schoolAudit=$q->fetch(PDO::FETCH_ASSOC);
+ check((int)$schoolAudit['old_school_id']===(int)$school['id']&&
+   (int)$schoolAudit['new_school_id']===(int)$newSchool['id']&&
+   $schoolAudit['last_old_service_date']==='2026-11-18'&&
+   $schoolAudit['first_new_service_date']==='2026-11-19',
+   'Old/new school and exact last/first service dates stay auditable');
+ $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+    WHERE agency_id=? AND service_id=? AND student_id=?');
+ $q->execute([$a,$schoolSource['id'],$schoolStudent['id']]);$oldSchoolDates=$q->fetch(PDO::FETCH_ASSOC);
+ check($oldSchoolDates['effective_from']==='2026-11-01'&&
+   $oldSchoolDates['effective_to']==='2026-11-18','Former school service periods remain immutable');
+ $q->execute([$a,$schoolTarget['id'],$schoolStudent['id']]);$newSchoolDates=$q->fetch(PDO::FETCH_ASSOC);
+ check($newSchoolDates['effective_from']==='2026-11-19'&&
+   $newSchoolDates['effective_to']===null,'New school starts without any double-paid day');
+ $schoolRepeat=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$changeSchool+[
+   'requestKey'=>str_repeat('9',64),'confirmed'=>true,
+   'previewFingerprint'=>$schoolPreview['previewFingerprint']
+ ]);
+ check($schoolRepeat['alreadyApplied']===true&&
+   $schoolRepeat['id']===$schoolApplied['id'],'School transfer is idempotent on replay');
+
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
