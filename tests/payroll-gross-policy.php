@@ -45,6 +45,24 @@ foreach($rows as $id=>$row){
     eq($parts,$row['total_deductions']);eq($row['net_earned']+$parts,$gross[$id]);
 }
 eq(array_sum(array_column($rows,'total_deductions')),R::roundFinal((new F(array_sum($gross)))->mul(new F(188,1000))));
+// Synthetic load test ONLY: this is not the 129-driver audited shadow
+// fixture, and must never be used as evidence to promote payroll policy.
+$synthetic=[1=>67681932,2=>84882769,3=>75285324,4=>153437333,5=>74412693];
+foreach(range(6,15) as $id)$synthetic[$id]=0;
+$remaining=13390714045-array_sum($synthetic);
+$activeCount=129-count($synthetic);
+$unit=intdiv($remaining,$activeCount);$extra=$remaining%$activeCount;
+for($i=0;$i<$activeCount;$i++)$synthetic[$i+16]=$unit+($i<$extra?1:0);
+$stress=E::finalize($synthetic);
+eq(count($stress),129);
+eq(array_sum(array_column($stress,'gross_earned')),13390714045);
+eq(array_sum(array_column($stress,'total_deductions')),2517454240);
+eq(array_sum(array_column($stress,'net_earned')),10873259805);
+foreach($stress as $id=>$row){
+    eq($row['gross_earned'],$row['net_earned']+$row['total_deductions']);
+    eq($row['total_deductions'],$row['supervision_deduction']+
+        $row['coordination_deduction']+$row['overhead_deduction']+$row['insurance_deduction']);
+}
 $whole=E::finalize([1=>13390714045])[1];
 eq($whole['total_deductions'],2517454240);eq($whole['net_earned'],10873259805);
 $control=E::finalize([1=>67681932])[1];
