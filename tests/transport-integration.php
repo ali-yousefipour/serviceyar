@@ -1388,6 +1388,8 @@ try{
 
  // Service change center: strict preview, idempotency, historical dates and
  // safe suspension/resumption without editing immutable contract documents.
+ $ownFixtureTransaction=!$p->inTransaction();
+ if($ownFixtureTransaction)$p->beginTransaction();
  check($p->inTransaction(),'Change scenario operates inside disposable CI transaction');
  $changeStudent=D::save($uid,$a,'students',[
    'schoolId'=>$school['id'],'firstName'=>'سناریو','lastName'=>'تاریخی',
@@ -1455,6 +1457,7 @@ try{
  check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===3,
    'Tenant-scoped audit history includes suspension, resume and scheduled end');
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
+ if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
 }finally{if($p->inTransaction())$p->rollBack();}
 
