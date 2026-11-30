@@ -1633,6 +1633,31 @@ try{
  $q->execute([$a,$policyApplied['id']]);
  check((int)$q->fetchColumn()===0,'No amendment is posted without original contract evidence');
 
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+    array_replace($policyEvent,['type'=>'absence','cause'=>'student_absence','from'=>'2026-11-17','to'=>'2026-11-18'])),
+    'SERVICE_CALENDAR_EVENT_OVERLAP');
+ $closeTemp=['type'=>'detach','serviceId'=>(int)$tempService['id'],
+    'studentId'=>(int)$tempMember['id'],'from'=>'2026-11-22',
+    'cause'=>'parent_request','reason'=>'حذف تخصیص پس از ثبت روزهای خدمت'];
+ $closePreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$closeTemp);
+ \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$closeTemp+[
+    'requestKey'=>str_repeat('2',64),'confirmed'=>true,
+    'previewFingerprint'=>$closePreview['previewFingerprint']
+ ]);
+ $retro=['type'=>'absence','serviceId'=>(int)$tempService['id'],
+    'studentId'=>(int)$tempMember['id'],'from'=>'2026-11-18','to'=>'2026-11-19',
+    'cause'=>'student_absence','reason'=>'غیبت ثبت‌شده پس از خاتمه سرویس'];
+ $retroPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$retro);
+ check($retroPreview['impact']['calendarImpact']['status']==='no_financial_change',
+    'Historical absence without a configured policy is audit-only');
+ $retroApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$retro+[
+    'requestKey'=>str_repeat('3',64),'confirmed'=>true,
+    'previewFingerprint'=>$retroPreview['previewFingerprint']
+ ]);
+ check($retroApplied['status']==='applied',
+    'A closed historical student service period still accepts documented absence');
+
+
  // Atomic split/merge: two student service memberships move together with
  // original fiscal documents intact. Insufficient capacity rolls back ALL.
  $batchStudents=[];
