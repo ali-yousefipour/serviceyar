@@ -75,3 +75,23 @@ CREATE TABLE IF NOT EXISTS school_service_agreed_payroll_supplemental_docs (
  CONSTRAINT fk_service_agreed_payroll_supplement_original FOREIGN KEY(original_document_id)
    REFERENCES payroll_documents(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Driver contract additions are documentary; the original signed contract
+-- retains its price and version. Multiple matching contracts are rejected
+-- by the application before an addendum can be issued.
+CREATE TABLE IF NOT EXISTS school_service_agreed_driver_contract_addenda (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ agency_id BIGINT UNSIGNED NOT NULL,
+ change_id BIGINT UNSIGNED NOT NULL,
+ contract_id BIGINT UNSIGNED NOT NULL,
+ effective_from DATE NOT NULL,
+ original_contract_snapshot LONGTEXT NOT NULL,
+ issued_by BIGINT UNSIGNED NOT NULL,
+ issued_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE KEY uq_service_agreed_contract_addendum(change_id,contract_id),
+ CONSTRAINT fk_service_agreed_driver_addendum_change FOREIGN KEY(change_id)
+   REFERENCES school_service_agreed_driver_rate_changes(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_service_agreed_driver_addendum_original FOREIGN KEY(contract_id)
+   REFERENCES contracts(id) ON DELETE RESTRICT,
+ CONSTRAINT ck_service_agreed_driver_contract_snapshot CHECK(JSON_VALID(original_contract_snapshot))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
