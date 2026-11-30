@@ -725,6 +725,20 @@ final class OperationsService
                 }
                 catch(AuthException $e){if($e->status!==422)throw $e;}
             }
+            // Automatically allocate only handovers with both dated membership and
+            // signed, continuous rate evidence. Legacy undated changes still require review.
+            if($segments===null&&$estimateRequested&&$changes&&!$evidence&&!$substitutes&&$hasActualServiceDates){
+                $timeline=$transitionHistoryCache[$serviceId]??=ServiceDriverTransitions::history($p,$aid,$serviceId);
+                $allRates=$rateHistory[$studentId.':'.$serviceId]??[];
+                if($timeline&&count($timeline)===count($changes)&&$allRates){
+                    $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+                        WHERE agency_id=? AND service_id=? AND student_id=? AND effective_from<=?
+                        AND (effective_to IS NULL OR effective_to>=?) ORDER BY effective_from');
+                    $q->execute([$aid,$serviceId,$studentId,$to,$from]);
+                    $segments=PayrollHistoricalAssignments::fromDatedRates($from,$to,$currentDriver,$changes,$timeline,
+                        $q->fetchAll(PDO::FETCH_ASSOC),$allRates);
+                }
+            }
             if($segments!==null){
                 $discounts=[];
                 foreach($segments as $segment){
