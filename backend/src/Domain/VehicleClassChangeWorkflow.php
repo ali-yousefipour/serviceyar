@@ -135,7 +135,6 @@ final class VehicleClassChangeWorkflow
         if(!$pdo->inTransaction())throw new \LogicException('Driver handover must be transactional');
         Authorization::requireAgencyAccess($uid,$aid);
         Authorization::requirePermission($uid,'services.manage');
-        Authorization::requirePermission($uid,'finance.manage');
         $q=$pdo->prepare('SELECT sv.id,sv.fee_source,sv.status FROM services sv WHERE sv.id=? AND sv.agency_id=? AND sv.driver_id=? FOR UPDATE');
         $q->execute([$serviceId,$aid,$driverId]);$service=$q->fetch(PDO::FETCH_ASSOC);
         if(!$service)throw new AuthException(409,'سرویس راننده جایگزین یافت نشد.','STALE_DRIVER');
@@ -153,6 +152,7 @@ final class VehicleClassChangeWorkflow
             return ['changeId'=>null,'affectedStudents'=>0];
         }
         if((int)$old['tariff_vehicle_class']===$class)return ['changeId'=>null,'affectedStudents'=>0];
+        Authorization::requirePermission($uid,'finance.manage');
         self::assertSchema($pdo);
         $vehicleId=(int)$new['id'];$linked=[$service];$capacityWarnings=[];
         $choices=['updateContract'=>true,'contractEffectiveDate'=>$date,
