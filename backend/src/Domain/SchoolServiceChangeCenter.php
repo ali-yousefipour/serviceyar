@@ -174,9 +174,13 @@ final class SchoolServiceChangeCenter
         return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$b,$accepted):array{
             $lock=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
             $lock->execute([$agency]);$lock->fetchColumn();
-            $existing=$pdo->prepare('SELECT id,status FROM school_service_change_events WHERE agency_id=? AND request_key=?');
+            $existing=$pdo->prepare('SELECT id,status,payload_json FROM school_service_change_events WHERE agency_id=? AND request_key=?');
             $existing->execute([$agency,$b['requestKey']]);$prior=$existing->fetch(PDO::FETCH_ASSOC);
-            if($prior)return ['id'=>(int)$prior['id'],'status'=>$prior['status'],'alreadyApplied'=>true];
+            if($prior){
+                if(json_decode((string)$prior['payload_json'],true,512,JSON_THROW_ON_ERROR)!==$b)
+                    throw new AuthException(409,'شناسه درخواست قبلاً برای تغییر متفاوتی استفاده شده است.','SERVICE_CHANGE_IDEMPOTENCY_CONFLICT');
+                return ['id'=>(int)$prior['id'],'status'=>$prior['status'],'alreadyApplied'=>true];
+            }
             $snapshot=self::snapshot($pdo,$agency,$b,true);
             if(!hash_equals(self::fingerprint($user,$agency,$b,$snapshot),$accepted))
                 throw new AuthException(409,'وضعیت سرویس پس از پیش‌نمایش تغییر کرده است. دوباره بررسی کنید.','STALE_SERVICE_CHANGE_PREVIEW');
