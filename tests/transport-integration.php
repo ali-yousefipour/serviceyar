@@ -1509,6 +1509,15 @@ try{
    'previewFingerprint'=>$detachPreview['previewFingerprint']
  ]);
  check($detached['status']==='applied','Dated detachment applies');
+ $cases=\ServiceYar\Domain\SchoolServiceFinancialCases::list($uid,$a,(int)$changeStudent['id']);
+ check(count($cases)===2 &&
+   array_sum(array_map(static fn($v)=>count($v['items']),$cases))===10,
+   'Suspension and dated detachment each create complete five-component financial audit packages');
+ check((int)$cases[0]['event_id']===(int)$detached['id'] &&
+   $cases[0]['status']==='pending_review' &&
+   $cases[0]['evidence']['original']['refundIrr']===null &&
+   count($cases[0]['documents'])===0,
+   'Financial preview does not guess a cash refund or modify signed documents');
  $idq->execute([$a,$changeService['id'],$changeStudent['id']]);
  $identity=$idq->fetchAll(PDO::FETCH_ASSOC);
  check(count($identity)===2&&$identity[1]['effective_to']==='2026-11-28'
@@ -1550,14 +1559,36 @@ try{
    array_replace($proposalBody,['amountIrr'=>-400000])),'SERVICE_FINANCE_PROPOSAL_CONFLICT');
  $review=\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$proposal['id'],'approved');
  check($review['accountEffect']===true,'Approved credit is a signed parent-balance amendment');
+ $cases=\ServiceYar\Domain\SchoolServiceFinancialCases::list($uid,$a,(int)$changeStudent['id']);
+ check(count($cases[0]['documents'])===2 &&
+   array_sum(array_map(static fn($v)=>(int)$v['signed_amount_irr'],$cases[0]['documents']))===-600000,
+   'Approved credit creates linked accounting evidence, while ledger posts one signed adjustment only');
+ $invoiceCase=array_column($cases[0]['items'],'status','item_kind');
+ check($invoiceCase['student_debt']==='approved_adjustment'&&
+   $invoiceCase['student_credit_or_refund']==='approved_adjustment',
+   'Debt and credit annexes refer to the same approved ledger change');
+ $other=\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,[
+   'changeEventId'=>$detached['id'],'kind'=>'refund_due',
+   'amountIrr'=>-150000,'evidence'=>'توافق کتبی دیگری که نباید اعتبار دوم ایجاد کند']);
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,
+   $other['id'],'approved'),'SERVICE_PARENT_ADJUSTMENT_ALREADY_APPROVED');
+ \ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$other['id'],'rejected');
+ $closedCase=\ServiceYar\Domain\SchoolServiceFinancialCases::review($uid,$a,
+   (int)$cases[0]['id'],'صورت‌جلسه بررسی نهایی قرارداد، فاکتور، بدهی و حقوق');
+ check($closedCase['status']==='reviewed',
+   'Finance review closes only after all proposed adjustments are decided');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,
+   ['changeEventId'=>$detached['id'],'kind'=>'payroll_correction',
+    'amountIrr'=>1,'evidence'=>'درخواست پس از بسته‌شدن پرونده مالی']),
+   'SERVICE_CASE_ALREADY_REVIEWED');
  $accountApproved=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
  check(abs($accountApproved['totals']['net']-($accountBefore['totals']['net']-300000))<0.01,
    'Approved credit reduces parent payable without modifying issued invoice');
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$proposal['id'],'approved'),
    'SERVICE_FINANCE_ALREADY_REVIEWED');
  $list=\ServiceYar\Domain\SchoolServiceChangeCenter::adjustmentHistory($uid,$a,(int)$changeStudent['id']);
- check(count($list)===1&&$list[0]['status']==='approved',
-   'Audit history includes approved amendment and its effective event');
+ check(count($list)===2&&count(array_filter($list,static fn($r)=>$r['status']==='approved'))===1,
+   'Audit history includes approved and rejected amendments with event evidence');
  $studentCount=$p->prepare('SELECT '.\ServiceYar\Domain\StudentBalance::invoicesSql().' AS charged FROM students WHERE agency_id=? AND id=?');
  $studentCount->execute([$a,$changeStudent['id']]);
  check((float)$studentCount->fetchColumn()===-300000.0,
