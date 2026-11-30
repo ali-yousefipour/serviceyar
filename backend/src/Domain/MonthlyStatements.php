@@ -124,7 +124,7 @@ final class MonthlyStatements
               ))':'service_students';
         // Historic rows must survive later service/student deactivation.
         // Date values come from the validated Jalali month range above.
-        $serviceVisibility=$hasHistory?"(sv.status='active' OR EXISTS(
+        $serviceVisibility=$hasHistory?"((sv.is_active=1 AND sv.status='active') OR EXISTS(
              SELECT 1 FROM service_assignment_effective_dates ad3
              WHERE ad3.agency_id=sv.agency_id AND ad3.service_id=sv.id AND ad3.student_id=st.id
                AND ad3.effective_from<='$to'
