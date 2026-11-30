@@ -122,18 +122,13 @@ final class PayrollWorkbook
             foreach(['first_name','last_name','national_code','bank_account','iban'] as $field)
                 $row[]=$label((string)($line[$field]??''),$bg,self::BRAND_INK,false,28,11,in_array($field,['first_name','last_name'],true)?'right':'center');
             $tariff=$tariffRows[$i+1];
-            // Presentation bridge only: do not modify the saved salary or ledger.
+            // Financial worksheet columns must exactly match the saved
+            // document snapshot. Parent-tariff components are disclosure only.
             $display=$line;
             if(is_numeric($tariff[2])&&is_numeric($tariff[3])){
-                $share=(float)$tariff[2]-(float)$tariff[3];
-                $display['earned']=(float)$line['earned']+$share;
-                foreach(['supervision_deduction'=>4,'coordination_deduction'=>5,'overhead_deduction'=>6,'insurance_deduction'=>7] as $key=>$index)
-                    $display[$key]=(float)($line[$key]??0)+(float)$tariff[$index];
-                $display['total_deductions']=(float)$line['total_deductions']+$share;
-                $notes['K'.($i+5)]='بیمه نرخ‌نامه: '.(string)$tariff[7].' | کسورات واقعی بیمه حقوق: '.(string)($line['insurance_deduction']??0);
-                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه: '.$share.' | گواهی صلاحیت (در جمع لحاظ شده): '.(string)$tariff[8].' | اختلاف نرخ و گردکردن: '.(string)$tariff[9].' | کسورات واقعی حقوق: '.(string)$line['total_deductions'].'؛ سهم نرخ‌نامه دوباره از حقوق کسر نمی‌شود.';
+                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه اولیا فقط اطلاع‌رسانی هستند؛ کسورات واقعی سند حقوق: '.(string)$line['total_deductions'].' ریال.';
             }else{
-                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه نامشخص؛ فقط کسورات واقعی ثبت‌شده حقوق نمایش داده شده است.';
+                $notes['L'.($i+5)]='سهم‌های نرخ‌نامه نامشخص؛ ستون‌های مالی صرفاً از سند حقوق ثبت‌شده خوانده می‌شوند.';
             }
             foreach($fields as $j=>$field){
                 $value=(float)($display[$field]??0);
