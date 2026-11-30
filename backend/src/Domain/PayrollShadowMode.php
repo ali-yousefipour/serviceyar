@@ -11,6 +11,64 @@ use ServiceYar\Domain\Math\Fraction;
  */
 final class PayrollShadowMode
 {
+    /** Read-only operational probe: totals alone are NOT a 129-driver fixture. */
+    public static function probeOperational(array $items): array
+    {
+        $records=[];$skipped=0;
+        foreach($items as $row){
+            if(empty($row['estimate_requires_confirmation'])
+                ||!is_array($row['service_details']??null)||!$row['service_details']){
+                $skipped++;continue;
+            }
+            $components=[];$sources=[];$sum=0;$valid=true;
+            foreach($row['service_details'] as $service){
+                if((int)($service['days']??-1)!==30
+                    ||!in_array($service['feeSource']??null,['taxi','agency','agreed'],true)){
+                    $valid=false;break;
+                }
+                $monthly=self::integerRials($service['monthlyGross']??null);
+                if($monthly===null){$valid=false;break;}
+                $components[]=['monthly'=>$monthly,'days'=>30,'period'=>30];
+                $sources[]=$service['feeSource'];
+                $sum+=$monthly;
+            }
+            $gross=self::integerRials($row['gross_earned']??null);
+            $net=self::integerRials($row['net_earned']??null);
+            $deductions=self::integerRials($row['total_deductions']??null);
+            $id=(int)($row['id']??0);
+            if(!$valid||!$components||$id<1||$gross===null||$gross!==$sum
+                ||$net===null||$deductions===null||$net+$deductions!==$gross){
+                $skipped++;continue;
+            }
+            $records[]=[
+                'driver_id'=>$id,'gross'=>$gross,
+                'expected_net'=>$net,'expected_deductions'=>$deductions,
+                'source'=>count(array_unique($sources))===1?$sources[0]:'agency',
+                'components'=>$components
+            ];
+        }
+        $report=self::compare($records);
+        $report['summary']['skipped']=$skipped;
+        $report['can_promote']=false;
+        $report['provenance']='operational_aggregates_not_verified_source_fixture';
+        return $report;
+    }
+
+    /** Strict, bounded integer conversion at a legacy read boundary only. */
+    private static function integerRials(mixed $value): ?int
+    {
+        if(is_int($value))return $value>=0?$value:null;
+        if(!is_string($value)&&!is_float($value))return null;
+        $text=(string)$value;
+        if(!preg_match('/^([0-9]+)(?:\\.0+)?$/D',$text,$match))return null;
+        $digits=ltrim($match[1],'0');
+        if($digits==='')return 0;
+        if(strlen($digits)>strlen((string)PHP_INT_MAX)
+            ||(strlen($digits)===strlen((string)PHP_INT_MAX)
+                &&strcmp($digits,(string)PHP_INT_MAX)>0))return null;
+        return (int)$digits;
+    }
+
     public static function compare(array $records): array
     {
         $exact=[];$reference=[];$failures=[];
