@@ -1118,6 +1118,15 @@ final class OperationsService
                 $q=$p->prepare('SELECT student_id FROM service_students WHERE service_id=? ORDER BY student_id FOR UPDATE');
                 $q->execute([$serviceId]);$studentIds=$q->fetchAll(PDO::FETCH_COLUMN);
                 if(!$studentIds)throw new AuthException(409,'سرویس دانش‌آموزی ندارد.','EMPTY_SERVICE');
+                if(ServiceTemporaryDrivers::schemaReady($p)){
+                    $q=$p->prepare('SELECT id FROM service_student_temporary_drivers
+                       WHERE agency_id=? AND service_id=? AND effective_to>=?
+                       LIMIT 1 FOR UPDATE');
+                    $q->execute([$aid,$serviceId,$previousEnd]);
+                    if($q->fetchColumn())
+                        throw new AuthException(409,'تغییر دائم راننده با دوره جایگزینی موقت دانش‌آموز تداخل دارد؛ تاریخ‌های خدمت و جانشینی را مغایرت‌گیری کنید.','TEMPORARY_DRIVER_HANDOVER_CONFLICT');
+                }
+
                 $check=$p->prepare('SELECT effective_from FROM service_assignment_effective_dates
                     WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
                 $closed=$p->prepare('SELECT MAX(effective_to) FROM service_assignment_effective_dates
