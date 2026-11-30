@@ -5201,6 +5201,137 @@ async function serviceChangesPage(token){
    };
   }catch(error){notify(error.message,true);}finally{if(button.isConnected)button.disabled=false;}
  };
+ const agreedRateForm=$('syAgreedDriverRateForm');
+ const agreedRateFieldset=$('syAgreedRateMembers');
+ const agreedRatePreview=$('syAgreedRatePreview');
+ const agreedRateHistory=$('syAgreedRateHistory');
+ agreedRateForm.elements.serviceId.addEventListener('change',()=>{
+  agreedRateFieldset.innerHTML='<legend>نرخ ناخالص جدید برای دانش‌آموزان منتخب (ریال)</legend><p>برای سرویس جدید، فهرست را دوباره بارگذاری کنید.</p>';
+  agreedRatePreview.replaceChildren();
+ });
+ $('syAgreedRateLoadMembers').onclick=async()=>{
+  const sid=Number(agreedRateForm.elements.serviceId.value);
+  if(!sid){notify('سرویس را انتخاب کنید.',true);return;}
+  try{
+   const members=await api(scoped('/api/v1/services/'+sid+'/students'));
+   if(token!==pageToken||!agreedRateFieldset.isConnected)return;
+   const current=members.filter(r=>Number(r.current_membership)!==0 &&
+     r.actual_service_status==='active'&&r.actual_service_start);
+   agreedRateFieldset.innerHTML='<legend>نرخ توافقی جدید راننده برای دانش‌آموزان فعال (ریال)</legend>'+
+     (current.map(r=>'<label class="sy-agreed-driver-rate-row">'+
+      '<input type="checkbox" data-agreed-student="'+Number(r.id)+'">'+
+      '<span>'+esc(person(r))+' · نرخ فعلی: '+number(r.driver_base_monthly)+'</span>'+
+      '<input type="number" min="1" max="1000000000000" step="1" data-agreed-rate="'+Number(r.id)+
+       '" value="'+(Number.isSafeInteger(Number(r.driver_base_monthly))?Number(r.driver_base_monthly):'')+
+       '" aria-label="نرخ ناخالص ماهانه جدید '+esc(person(r))+'"></label>').join('')||
+      '<p>دانش‌آموز دارای دوره خدمت فعال پیدا نشد.</p>');
+  }catch(error){notify(error.message,true);}
+ };
+ const collectAgreedRateItems=()=>{
+  const rates=[];
+  for(const checkbox of agreedRateFieldset.querySelectorAll('[data-agreed-student]:checked')){
+   const id=Number(checkbox.dataset.agreedStudent);
+   const editor=agreedRateFieldset.querySelector('[data-agreed-rate="'+id+'"]');
+   const value=Number(editor?.value);
+   if(!Number.isSafeInteger(value)||value<1||value>1e12)
+    throw new Error('مبلغ ناخالص ماهانه جدید برای دانش‌آموز '+number(id)+' معتبر نیست.');
+   rates.push({studentId:id,newMonthlyIrr:value});
+  }
+  if(!rates.length)throw new Error('حداقل یک دانش‌آموز و نرخ توافقی جدید او را انتخاب کنید.');
+  return rates;
+ };
+ const showAgreedRateHistory=async()=>{
+  try{
+   const serviceId=Number(agreedRateForm.elements.serviceId.value)||0;
+   const [history,corrections]=await Promise.all([
+    api(scoped('/api/v1/operations/service-changes/agreed-driver-rates?serviceId='+serviceId)),
+    api(scoped('/api/v1/operations/service-changes/agreed-driver-rates/corrections?serviceId='+serviceId))
+   ]);
+   if(token!==pageToken||!agreedRateHistory.isConnected)return;
+   agreedRateHistory.innerHTML='<h4>تاریخچه نرخ توافقی</h4><div class="table-wrap"><table>'+
+     '<thead><tr><th>سرویس</th><th>راننده</th><th>تاریخ مؤثر</th><th>تعداد دانش‌آموزان</th><th>مستند</th></tr></thead><tbody>'+
+    (history.map(r=>'<tr><td>'+number(r.service_id)+'</td><td>'+number(r.driver_id)+'</td>'+
+      '<td>'+dateText(r.effective_from)+'</td><td>'+number(r.studentChanges?.length||0)+'</td><td>'+
+      esc(r.evidence)+'</td></tr>').join('')||'<tr><td colspan="5">توافق جدیدی ثبت نشده است.</td></tr>')+
+    '</tbody></table></div><h4>اصلاحیه حقوق اسناد قطعی</h4>'+
+    '<p>مبلغ برآوردی فقط برای بررسی است. مبلغ تأییدشده سند تکمیلی جداگانه‌ای صادر می‌کند و سند اولیه تغییر نمی‌کند.</p>'+
+    '<div class="table-wrap"><table><thead><tr><th>سند حقوق</th><th>دانش‌آموز</th><th>برآورد ریال</th><th>مبلغ مصوب</th><th>وضعیت</th><th>اقدام</th></tr></thead><tbody>'+
+    (corrections.map(r=>'<tr><td>'+number(r.payroll_document_id)+'</td><td>'+
+      number(r.student_id)+'</td><td>'+number(r.estimated_delta_irr)+'</td><td>'+
+      (r.approved_delta_irr===null?'—':number(r.approved_delta_irr))+'</td><td>'+
+      esc(({pending_review:'در انتظار بررسی',approved:'تأییدشده',rejected:'ردشده'})[r.status]||r.status)+'</td><td>'+
+      (r.status==='pending_review'?'<button type="button" data-agreed-payroll-review="'+Number(r.id)+'">رسیدگی مالی</button>':'—')+
+      '</td></tr>').join('')||'<tr><td colspan="6">اصلاحیه قطعی در انتظار بررسی وجود ندارد.</td></tr>')+
+    '</tbody></table></div>';
+   for(const button of agreedRateHistory.querySelectorAll('[data-agreed-payroll-review]')){
+    button.onclick=async()=>{
+     const id=Number(button.dataset.agreedPayrollReview);
+     const row=corrections.find(c=>Number(c.id)===id);
+     if(!row)return;
+     const decision=confirm('اصلاحیه حقوق سند '+number(row.payroll_document_id)+' را تأیید می‌کنید؟ «انصراف» به معنای رد است.');
+     const reason=prompt('صورتجلسه و مستند تصمیم درباره اصلاحیه حقوق را بنویسید:');
+     if(!reason||reason.trim().length<10){notify('برای بررسی حقوق، علت مستند حداقل ۱۰ نویسه است.',true);return;}
+     const body={decision:decision?'approved':'rejected',reason:reason.trim()};
+     if(decision){
+      const amount=prompt('مبلغ قطعی اصلاحیه ریال (می‌تواند با برآورد متفاوت باشد):',String(row.estimated_delta_irr));
+      if(amount===null)return;
+      const parsed=Number(amount);
+      if(!Number.isSafeInteger(parsed)||Math.abs(parsed)>1e12){notify('مبلغ ریالی اصلاحیه نامعتبر است.',true);return;}
+      body.approvedDeltaIrr=parsed;
+     }
+     button.disabled=true;
+     try{
+      await write('/api/v1/operations/service-changes/agreed-driver-rates/corrections/'+id+'/review',body);
+      await showAgreedRateHistory();notify('تصمیم مستند اصلاحیه حقوق ثبت شد.');
+     }catch(error){button.disabled=false;notify(error.message,true);}
+    };
+   }
+  }catch(error){notify(error.message,true);}
+ };
+ $('syAgreedRateHistoryButton').onclick=showAgreedRateHistory;
+ agreedRateForm.onsubmit=async event=>{
+  event.preventDefault();if(!agreedRateForm.reportValidity())return;
+  let rates;
+  try{rates=collectAgreedRateItems();}catch(error){notify(error.message,true);return;}
+  const body={
+   serviceId:Number(agreedRateForm.elements.serviceId.value),
+   effectiveFrom:agreedRateForm.elements.effectiveFrom.value,
+   reason:agreedRateForm.elements.reason.value.trim(),rates
+  };
+  const button=agreedRateForm.querySelector('button[type=submit]');button.disabled=true;
+  try{
+   const impact=await write('/api/v1/operations/service-changes/agreed-driver-rates/preview',body);
+   if(token!==pageToken||!agreedRatePreview.isConnected)return;
+   agreedRatePreview.innerHTML='<h4>پیش‌نمایش تاریخ‌دار حقوق توافقی</h4><p>'+
+     'راننده: '+number(impact.driverId)+' · شروع نرخ جدید: '+dateText(impact.effectiveFrom)+
+     ' · تغییر جمع ناخالص ماهانه: '+number(impact.totalMonthlyDriverGrossDeltaIrr)+
+     ' ریال · بدهی والدین تغییر نمی‌کند.</p>'+
+     '<div class="table-wrap"><table><thead><tr><th>دانش‌آموز</th><th>نرخ قبلی ریال</th><th>نرخ جدید ریال</th><th>اختلاف ریال</th></tr></thead><tbody>'+
+     (impact.studentChanges||[]).map(r=>'<tr><td>'+number(r.studentId)+'</td>'+
+       '<td>'+number(r.oldMonthlyIrr)+'</td><td>'+number(r.newMonthlyIrr)+'</td>'+
+       '<td>'+number(r.monthlyGrossDeltaIrr)+'</td></tr>').join('')+'</tbody></table></div>'+
+     '<p>الحاقیه قرارداد راننده: '+(impact.driverContractId?number(impact.driverContractId):'سند قرارداد یافت نشد؛ پیگیری مستقل لازم است')+
+     ' · اصلاحیه‌های سند قطعی جهت بررسی: '+number((impact.settledDocumentCorrections||[]).length)+
+     ' · اسناد قبلی بدون تغییر باقی می‌مانند.</p>'+
+     '<label><input id="syAgreedRateConsent" type="checkbox"> مبنای ناخالص مستقل راننده، تاریخ و آثار مالی را تأیید کردم.</label>'+
+     '<button type="button" id="syAgreedRateCommit" class="primary" disabled>تأیید و ثبت نرخ توافقی</button>';
+   const consent=$('syAgreedRateConsent'),commit=$('syAgreedRateCommit');
+   const randomBytes=new Uint8Array(32);crypto.getRandomValues(randomBytes);
+   const requestKey=[...randomBytes].map(v=>v.toString(16).padStart(2,'0')).join('');
+   consent.onchange=()=>{commit.disabled=!consent.checked;};
+   commit.onclick=async()=>{
+    if(!consent.checked)return;
+    commit.disabled=true;
+    try{
+     const saved=await write('/api/v1/operations/service-changes/agreed-driver-rates/apply',
+       {...body,requestKey,previewFingerprint:impact.previewFingerprint,confirmed:true});
+     lookupCache={};notify('نرخ جدید '+number(saved.affectedStudents)+' دانش‌آموز ثبت شد.');
+     agreedRatePreview.innerHTML='<p role="status">نرخ تاریخ‌دار ثبت شد؛ اسناد قبلی بدون تغییر باقی ماندند.</p>';
+     await showAgreedRateHistory();
+    }catch(error){commit.disabled=false;notify(error.message,true);}
+   };
+  }catch(error){notify(error.message,true);}finally{if(button.isConnected)button.disabled=false;}
+ };
  const financialForm=$('syServiceFinanceForm');
  const financialEntries=$('syServiceFinanceEntries');
  const financeKinds={student_credit:'اعتبار',debt_correction:'اصلاح بدهی',
