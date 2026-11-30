@@ -498,6 +498,19 @@ final class OperationsService
                 $rateHistory[(int)$period['subject_id'].':'.(int)$period['service_id']][]=$period;
             }
         }
+        // Effective-dated agreed-driver remuneration uses the same historical
+        // blending and signed-discount pipeline as vehicle tariff periods.
+        // Never overlay these records on immutable recorded work or payroll.
+        if(SchoolServiceAgreedDriverRates::schemaReady($p)){
+            foreach(SchoolServiceAgreedDriverRates::rateHistory($p,$aid) as $period)
+                $rateHistory[(int)$period['subject_id'].':'.(int)$period['service_id']][]=$period;
+        }
+        foreach($rateHistory as &$chronology){
+            usort($chronology,static fn(array $a,array $b)=>
+                strcmp((string)$a['effective_date'],(string)$b['effective_date'])
+                ?:((int)$a['id']<=>(int)$b['id']));
+        }
+        unset($chronology);
         // Signed individual discounts affect estimates only; recorded work and
         // approved payroll remain immutable. Driver and parent bases are separate.
         $discountHistory=[];
