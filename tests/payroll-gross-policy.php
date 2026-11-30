@@ -8,6 +8,19 @@ use ServiceYar\Domain\MoneyRoundingPolicy as R;
 function eq($actual,$expected):void {
     if($actual!==$expected)throw new RuntimeException(var_export([$actual,$expected],true));
 }
+// 128-bit limb fallback must preserve exact results without any float.
+$guard=\ServiceYar\Domain\Math\FractionOverflowGuard::class;
+eq($guard::chunkedToInt($guard::mulChunked(13390714045,39)),522237847755);
+eq((string)(new F(PHP_INT_MAX,2))->add(new F(PHP_INT_MAX,2)),(string)PHP_INT_MAX.'/1');
+$cancelled=$guard::addChunked($guard::mulChunked(PHP_INT_MAX,2),
+    $guard::mulChunked(-PHP_INT_MAX,2));
+eq($guard::chunkedToInt($cancelled),0);
+$halved=$guard::divideChunked($guard::mulChunked(PHP_INT_MAX,2),2);
+eq($halved['remainder'],0);
+eq($guard::chunkedToInt($halved['quotient']),PHP_INT_MAX);
+try{$guard::chunkedToInt($guard::mulChunked(PHP_INT_MAX,PHP_INT_MAX));}
+catch(OverflowException $exception){$tooWide=true;}
+if(empty($tooWide))throw new RuntimeException('Unrepresentable 128-bit fraction did not fail closed');
 eq((string)(new F(13390714045))->mul(new F(39,500)),'104447569551/100');
 eq((string)(new F(67681932))->div(new F(30)),'11280322/5');
 eq((string)(new F(1))->div(new F(31)),'1/31');
