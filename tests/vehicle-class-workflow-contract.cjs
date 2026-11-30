@@ -34,7 +34,9 @@ assert.ok(!flow.includes('UPDATE contracts SET'),'Issued contracts must never be
 assert.ok(balance.includes('vehicle_class_debt_adjustments'),'Debt adjustments not in balances');
 assert.ok(payroll.includes('VehicleClassEffectiveDates::blendedRate'),'Payroll missing date split');
 assert.ok(payroll.includes('parentRateHistory'),'Parent-side annual reconciliation must not borrow driver consent history');
-assert.ok(payroll.includes("AND sv.is_active=1 AND (sv.status='active' $historicServices)")&&payroll.includes('service_assignment_effective_dates sad'),'Only documented historical days of inactive services may contribute to a statement');
+assert.ok(payroll.includes("sv.is_active=1 AND sv.status='active'") &&
+  payroll.includes('service_assignment_effective_dates ad3') &&
+  payroll.includes('ad.effective_from<=:histto'),'Only dated historical service days or valid current undated assignments may contribute to a statement');
 assert.ok(payroll.includes('$from,$to,$parentPeriods'),'Reference parent class must follow debt-approved history');
 assert.ok(payroll.includes('old_class,p.new_class'),'Historical statement weighting needs original class from ledger');
 
