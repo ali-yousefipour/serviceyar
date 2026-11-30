@@ -35,4 +35,25 @@ foreach([['driver_id'=>1],['driver_id'=>0,'gross'=>0]] as $invalid){
     catch(InvalidArgumentException $exception){continue;}
     throw new RuntimeException('Incomplete shadow evidence was accepted');
 }
+$observations=[];
+foreach($rows as $record){
+    $observations[]=[
+        'id'=>$record['driver_id'],
+        'estimate_requires_confirmation'=>true,
+        'gross_earned'=>$record['gross'],
+        'net_earned'=>$record['expected_net'],
+        'total_deductions'=>$record['expected_deductions'],
+        'service_details'=>[['feeSource'=>$record['source'],
+            'monthlyGross'=>$record['gross'],'days'=>30]]
+    ];
+}
+$operational=PayrollShadowMode::probeOperational($observations);
+if($operational['can_promote']!==false
+    ||$operational['provenance']!=='operational_aggregates_not_verified_source_fixture'
+    ||$operational['summary']['drivers']!==count($observations))
+    throw new RuntimeException('Operational-only observations were incorrectly promoted');
+$observations[0]['service_details'][0]['days']=15;
+$skip=PayrollShadowMode::probeOperational($observations);
+if($skip['summary']['skipped']!==1)
+    throw new RuntimeException('Ambiguous partial-day aggregates must not enter exact shadow comparison');
 echo "Read-only payroll shadow mode classifications: OK\n";
