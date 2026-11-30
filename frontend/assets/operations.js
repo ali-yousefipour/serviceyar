@@ -5102,13 +5102,45 @@ async function serviceChangesPage(token){
  const loadFinance=async()=>{
   if(!form.elements.studentId.value){notify('دانش‌آموز را انتخاب کنید.',true);return;}
   const student=Number(form.elements.studentId.value);
-  const items=await api(scoped('/api/v1/operations/service-changes/adjustments?studentId='+student));
+  const [items,cases]=await Promise.all([
+   api(scoped('/api/v1/operations/service-changes/adjustments?studentId='+student)),
+   api(scoped('/api/v1/operations/service-changes/financial-cases?studentId='+student))
+  ]);
   if(token!==pageToken||!financialEntries.isConnected)return;
-  financialEntries.innerHTML='<h4>سوابق اصلاحیه‌های دانش‌آموز</h4>'+
+  const caseCards=cases.map(review=>{
+   const original=review.evidence?.original||{};
+   const link='قرارداد '+(review.contract_id?number(review.contract_id):'نامشخص')+
+     ' · فاکتور '+(review.invoice_id?number(review.invoice_id):'نامشخص');
+   const verified=original.rateAndDocumentVerified===true;
+   const sourceText='ارزش برآوردی: '+(original.illustrativeUnservedIrr===null?'بدون شواهد کافی':number(original.illustrativeUnservedIrr)+' ریال')+
+     ' · اسناد تکمیلی صادرشده: '+number(review.documents?.length||0);
+   return '<article class="sy-service-finance-review"><h4>پرونده مالی تغییر '+number(review.event_id)+
+      ' · '+(review.status==='reviewed'?'رسیدگی‌شده':'در انتظار بررسی')+'</h4><p>'+
+      esc(link)+'</p><p>'+esc(sourceText)+'</p><p>'+
+      esc(verified?'شواهد نرخ قرارداد بررسی شده‌اند':'نیازمند بررسی مستقل مدارک قرارداد و پرداخت')+
+      '</p>'+((review.status==='pending_review')?
+      '<button type="button" data-finance-case-review="'+number(review.id)+'">ثبت تکمیل بررسی مالی</button>':'')+
+      '</article>';
+  }).join('')||'<p>برای این دانش‌آموز پرونده اصلاحیه خدمات ثبت نشده است.</p>';
+  financialEntries.innerHTML='<h4>زنجیره قرارداد، فاکتور، بدهی و حقوق</h4>'+caseCards+
+   '<h4>سوابق اصلاحیه‌های دانش‌آموز</h4>'+
    '<div class="table-wrap"><table><thead><tr><th>شماره</th><th>رخداد</th><th>نوع</th><th>مبلغ ریال</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>'+
    (items.map(a=>'<tr><td>'+number(a.id)+'</td><td>'+number(a.change_event_id)+'</td><td>'+esc(financeKinds[a.adjustment_kind]||a.adjustment_kind)+'</td><td>'+number(a.amount_irr)+'</td><td>'+esc(({pending:'در انتظار بررسی',approved:'تأییدشده',rejected:'ردشده'})[a.status]||a.status)+'</td><td>'+
     (a.status==='pending'?'<button type="button" data-finance-approve="'+Number(a.id)+'">تأیید مالی</button> <button type="button" data-finance-reject="'+Number(a.id)+'">رد اصلاحیه</button>':'—')+'</td></tr>').join('')||
     '<tr><td colspan="6">اصلاحیه مالی ثبت نشده است.</td></tr>')+'</tbody></table></div>';
+  for(const button of financialEntries.querySelectorAll('[data-finance-case-review]')){
+   button.onclick=async()=>{
+    const caseId=Number(button.dataset.financeCaseReview);
+    const reason=prompt('مستند تأیید رسیدگی به اصلاحیه‌های مالی و بررسی اسناد قبلی را وارد کنید:');
+    if(!reason||reason.trim().length<10){notify('مستند حداقل ۱۰ نویسه لازم است.',true);return;}
+    if(!confirm('رسیدگی مالی به این رخداد کامل شد؟ فقط با تأیید آگاهانه پرونده بسته می‌شود.'))return;
+    button.disabled=true;
+    try{
+     await write('/api/v1/operations/service-changes/financial-cases/'+caseId+'/review',{reason:reason.trim()});
+     await loadFinance();notify('پرونده اصلاحیه مالی با مستند بسته شد.');
+    }catch(error){button.disabled=false;notify(error.message,true);}
+   };
+  }
   for(const button of financialEntries.querySelectorAll('[data-finance-approve],[data-finance-reject]')){
    button.onclick=async()=>{
     const approve=button.hasAttribute('data-finance-approve');
@@ -5166,6 +5198,14 @@ async function serviceChangesPage(token){
      ['اعتبار پیشنهادی والدین',impact.calendarImpact?.parentCreditIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.parentCreditIrr||0)+' ریال'],
      ['کاهش پیشنهادی حقوق راننده',impact.calendarImpact?.driverReductionIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.driverReductionIrr||0)+' ریال'],
 
+     ['زنجیره اصلاحیه مالی',impact.financialReview?.required?
+       'پرونده مستقل قرارداد، فاکتور، بدهی و حقوق بعد از ثبت ساخته می‌شود':'برای این تغییر لازم نیست'],
+     ['سند قرارداد مرجع',impact.financialReview?.original?.contractId?
+       number(impact.financialReview.original.contractId):'سند قطعی معتبر پیدا نشد'],
+     ['فاکتور مرجع',impact.financialReview?.original?.invoiceId?
+       number(impact.financialReview.original.invoiceId):'سند قطعی معتبر پیدا نشد'],
+     ['حقوق/صورت‌وضعیت‌های قطعی مرتبط',number((impact.financialReview?.original?.settledPayrollDocuments||[]).length+
+       (impact.financialReview?.original?.finalStatementDocuments||[]).length)],
      ['وضعیت شواهد قرارداد',({verified_monthly_rate:'قرارداد و فاکتور همخوان',rate_or_document_mismatch:'اختلاف سند یا تعرفه؛ نیازمند حسابرسی',no_verified_contract:'قرارداد معتبر یافت نشد',multiple_contracts:'قراردادهای هم‌پوشان',not_applicable:'بدون اثر مستقیم بر مدت قرارداد'})[impact.contractImpact?.status]||impact.contractImpact?.status||'ثبت نشده'],
      ['ارزش صرفاً برآوردی روزهای خدمت ارائه‌نشده',impact.illustrativeUnservedValueIrr===null?'قابل برآورد معتبر نیست':number(impact.illustrativeUnservedValueIrr)+' ریال'],
      ['تعداد روزهای باقیمانده در سند',impact.contractImpact?.unservedDays===null?'نامشخص':number(impact.contractImpact?.unservedDays)],
