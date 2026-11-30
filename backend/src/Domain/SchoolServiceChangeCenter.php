@@ -81,6 +81,8 @@ final class SchoolServiceChangeCenter
             throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
         if($type==='temporary_driver'&&$to>$today)
             throw new AuthException(422,'ثبت کارکرد جایگزین موقت فقط برای بازه انجام‌شده مجاز است.','TEMPORARY_DRIVER_FUTURE_END');
+        if(in_array($type,['absence','school_closure','direction_cancel'],true)&&$to>$today)
+            throw new AuthException(422,'غیبت و تعطیلی آینده باید ابتدا زمان‌بندی و پس از وقوع تأیید شوند.','FUTURE_CALENDAR_EVENT_NOT_OCCURRED');
         if($type==='schedule_end'&&$from<=$today)
             throw new AuthException(422,'پایان زمان‌بندی‌شده باید بعد از امروز باشد.','SCHEDULED_END_NOT_FUTURE');
         $key=$input['requestKey']??null;
@@ -150,24 +152,37 @@ final class SchoolServiceChangeCenter
         if($b['type']==='temporary_driver')
             $temporary=ServiceTemporaryDrivers::assertEligible($pdo,$agency,$b['serviceId'],
                 $b['studentId'],$b['temporaryDriverId'],$b['from'],$b['to']);
+        $calendarPolicy=['configured'=>false,'parentCreditBps'=>0,
+            'driverReductionBps'=>0,'eventType'=>$b['type'],'cause'=>$b['cause'],
+            'direction'=>$b['direction']??'both','policyId'=>null];
+        if(in_array($b['type'],['absence','school_closure','direction_cancel'],true)){
+            if(!$open||$b['from']<(string)$open[0]['effective_from'])
+                throw new AuthException(409,'بازه تعطیلی یا غیبت باید در دوره خدمت فعال و مستند دانش‌آموز باشد.','CALENDAR_EVENT_OUTSIDE_SERVICE');
+            $calendarPolicy=SchoolServiceCalendarPolicy::configured($pdo,$agency,
+                $b['type'],$b['cause'],$b['direction']);
+        }
         $contractEvidence=['status'=>'not_applicable','canEstimate'=>false,'contract'=>null];
-        if(in_array($b['type'],['terminate','detach','schedule_end'],true))
+        if(in_array($b['type'],['terminate','detach','schedule_end'],true)||
+           ($calendarPolicy['parentCreditBps']>0||$calendarPolicy['driverReductionBps']>0))
             $contractEvidence=SchoolServiceContractImpact::fetch($pdo,$agency,$b['studentId'],$b['from']);
         return ['service'=>$service,'student'=>$student,'assignments'=>$assignments,
-            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary,'contractEvidence'=>$contractEvidence];
+            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary,
+            'contractEvidence'=>$contractEvidence,'calendarPolicy'=>$calendarPolicy];
     }
     private static function impact(array $b,array $snapshot):array
     {
         $monthlyParent=(int)$snapshot['student']['monthly_fee'];
         $monthlyDriver=(int)$snapshot['student']['driver_base_monthly'];
         $contractImpact=SchoolServiceContractImpact::estimate($snapshot['contractEvidence'],$monthlyParent,$b['from']);
+        $calendarImpact=SchoolServiceCalendarPolicy::estimate($b,$snapshot['student'],
+            $snapshot['calendarPolicy'],$snapshot['contractEvidence']);
         $state=in_array($b['type'],['terminate','detach','transfer'],true)?'terminated':
             ($b['type']==='suspend'?'suspended':($b['type']==='schedule_end'?'pending':'active'));
         return [
             'serviceState'=>$state,'contractChanged'=>false,'invoiceChanged'=>false,
             'settledPayrollChanged'=>false,'requiresFinancialReconciliation'=>true,
             'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
-            'estimatedRefundIrr'=>null,'contractImpact'=>$contractImpact,
+            'estimatedRefundIrr'=>null,'contractImpact'=>$contractImpact,'calendarImpact'=>$calendarImpact,
             'illustrativeUnservedValueIrr'=>$contractImpact['illustrativeUnservedValueIrr'],
             'refundPolicy'=>'manual_review_required',
             'explanation'=>$b['type']==='temporary_driver'?'راننده اصلی در این بازه برای دانش‌آموز انتخابی حقوق نمی‌گیرد و از روز بعد به صورت مستند بازمی‌گردد؛ قرارداد و فاکتور تغییری نمی‌کنند. حقوق مستند بازه موقت جداگانه برآورد می‌شود.':'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.'
@@ -415,6 +430,9 @@ final class SchoolServiceChangeCenter
                 json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
                 $b['requestKey'],$user,$status==='applied'?$today:null]);
             $event=(int)$pdo->lastInsertId();
+            SchoolServiceCalendarPolicy::createPending($pdo,$agency,$event,$b['studentId'],
+                $impact['calendarImpact']);
+
             if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)){
                 PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
                 if($b['type']==='detach'){
