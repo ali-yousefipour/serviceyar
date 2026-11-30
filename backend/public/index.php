@@ -609,6 +609,10 @@ try {
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::history(
    (int)$s['id'],$aid,(int)($_GET['serviceId']??0))]);
  }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/process-due'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::processDue((int)$s['id'],$aid)]);
+ }
  if($method==='POST'&&$path==='/api/v1/operations/service-changes/preview'){
   $auth->requireCsrf($s);
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview((int)$s['id'],$aid,Request::json())]);
