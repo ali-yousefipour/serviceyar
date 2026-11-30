@@ -67,7 +67,8 @@ foreach($rows as $record){
 $operational=PayrollShadowMode::probeOperational($observations);
 if($operational['can_promote']!==false
     ||$operational['provenance']!=='operational_aggregates_not_verified_source_fixture'
-    ||$operational['summary']['drivers']!==count($observations))
+    ||$operational['summary']['drivers']!==count($observations)-1
+    ||$operational['summary']['skipped']!==1)
     throw new RuntimeException('Operational-only observations were incorrectly promoted');
 $observations[0]['service_details'][0]['days']=15;
 $skip=PayrollShadowMode::probeOperational($observations);
