@@ -511,7 +511,7 @@ final class SchoolServiceChangeCenter
                         ->execute([$b['serviceId'],$b['studentId']]);
                     $newStart=$b['targetStart']??(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
                     OperationsService::assign($user,$agency,$b['targetServiceId'],$b['studentId'],null,null,
-                        $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason']);
+                        $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason'],null,null,true);
                     if($b['type']==='school_transfer'){
                         $pdo->prepare('INSERT INTO school_service_school_transfers
                            (agency_id,student_id,source_service_id,target_service_id,
