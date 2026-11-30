@@ -228,6 +228,36 @@ try{
     requireInvariant($savedReport['source']==='snapshot'&&count($savedReport['services'])===1
         &&(int)$savedReport['services'][0]['members'][0]['id']===$student,
         'Saved report must capture the exact member identity and service totals');
+    // Approved period basis: actual API, draft preview/apply, snapshots and approval.
+    $p->exec('SAVEPOINT authorized_basis_fixture');
+    $member=$savedReport['services'][0]['members'][0];
+    $approvedMembers=[[
+        'serviceId'=>(int)$savedReport['services'][0]['serviceId'],'studentId'=>(int)$member['id'],
+        'referenceEarned'=>(int)$member['earnedGross'],'activeDays'=>(int)$member['activeDays'],
+        'serviceDays'=>(int)$member['serviceDays'],'periodDiscount'=>(int)$member['periodDiscount'],
+        'feeSource'=>$member['feeSource'],'gross'=>1200000
+    ]];
+    $p->prepare('INSERT INTO payroll_authorized_gross(agency_id,period_from,period_to,driver_id,reference_share,members_json,evidence_reference) VALUES(?,?,?,?,?,?,?)')
+        ->execute([$agency,$from,$to,$driver,1000000,json_encode($approvedMembers,JSON_THROW_ON_ERROR),'CI approved gross']);
+    $p->prepare('UPDATE payroll_document_lines SET salary=earned,supervision_deduction=0,coordination_deduction=0,overhead_deduction=0,insurance_deduction=0,total_deductions=0 WHERE document_id=? AND driver_id=?')
+        ->execute([$docId,$driver]);
+    $p->prepare('UPDATE payroll_documents SET total_amount=1000000 WHERE id=?')->execute([$docId]);
+    $live=OperationsService::payroll($user,$agency,$filter,true);
+    $authorizedRow=array_column($live['items'],null,'id')[$driver];
+    requireInvariant((int)$authorizedRow['earned']===1200000&&(int)$authorizedRow['net_earned']===974400,'Authorized API gross');
+    requireInvariant($authorizedRow['deduction_origin']===\ServiceYar\Domain\PayrollAuthorizedBasis::VERSION,'Versioned basis');
+    $repair=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['deductionCorrection'=>'preview']);
+    requireInvariant(count($repair['changes'])===1&&$repair['newTotal']===974400,'Authorized draft preview');
+    $applied=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['deductionCorrection'=>'apply','confirmed'=>true,'version'=>$repair['version']]);
+    requireInvariant($applied['updated']===1,'Authorized draft apply');
+    $repaired=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true);
+    requireInvariant((int)$repaired['lines'][0]['earned']===1200000&&(int)$repaired['lines'][0]['total_deductions']===225600&&(int)$repaired['lines'][0]['salary']===974400,'Authorized document snapshot');
+    requireInvariant((int)$repaired['report_details'][$driver]['services'][0]['earnedGross']===1200000,'Authorized report snapshot');
+    try{\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['lines'=>[['driverId'=>$driver,'amount'=>1]]]);throw new RuntimeException('Manual salary override accepted');}
+    catch(AuthException $e){requireInvariant($e->codeName==='AUTHORIZED_PAYROLL_SALARY_MISMATCH','Manual authorized salary change rejected');}
+    $approved=\ServiceYar\Domain\PayrollDocuments::approve($user,$agency,$docId,['confirmEstimate'=>true]);
+    requireInvariant($approved['status']==='approved','Authorized corrected draft approves');
+    $p->exec('ROLLBACK TO SAVEPOINT authorized_basis_fixture');$p->exec('RELEASE SAVEPOINT authorized_basis_fixture');
     $p->exec('SAVEPOINT report_snapshot_fixture');
     $p->prepare("UPDATE students SET first_name='Changed later',tariff_distance_km=99 WHERE agency_id=? AND id=?")->execute([$agency,$student]);
     $afterReport=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true)['report_details'][$driver];
