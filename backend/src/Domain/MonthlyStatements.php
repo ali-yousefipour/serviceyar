@@ -222,7 +222,11 @@ final class MonthlyStatements
                     throw new AuthException(409,'بازه واقعی خدمت دانش‌آموز در دو سرویس هم‌پوشانی دارد.','DUPLICATE_STUDENT_ASSIGNMENT');
             }
             $seenStudents[$row['student_id']]=(int)$row['service_id'];
-            if(empty($row['driver_id'])){
+            // The currently assigned driver is not the historical payroll
+            // source. Historical segments are validated below by their own
+            // driver identities; a missing current pointer must not block
+            // a fully documented former-driver statement.
+            if(empty($row['driver_id'])&&!$hasHistory){
                 $missingDriver[]=[
                     'student_id'=>(int)$row['student_id'],
                     'student_name'=>$row['student_name'],
