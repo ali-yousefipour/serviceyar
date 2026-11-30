@@ -18,6 +18,19 @@ eq($guard::chunkedToInt($cancelled),0);
 $halved=$guard::divideChunked($guard::mulChunked(PHP_INT_MAX,2),2);
 eq($halved['remainder'],0);
 eq($guard::chunkedToInt($halved['quotient']),PHP_INT_MAX);
+$maxSquared=$guard::mulChunked(PHP_INT_MAX,PHP_INT_MAX);
+$maxRecovered=$guard::divideChunked($maxSquared,PHP_INT_MAX);
+eq($maxRecovered['remainder'],0);
+eq($guard::chunkedToInt($maxRecovered['quotient']),PHP_INT_MAX);
+foreach(range(1,250) as $seed){
+    $a=($seed*15791)%1000000;$b=($seed*8191)%1000000;
+    $wide=$guard::mulChunked($a,$b);
+    eq($guard::chunkedToInt($wide),$a*$b);
+    $divisor=$seed%97+1;
+    $division=$guard::divideChunked($wide,$divisor);
+    eq($guard::chunkedToInt($division['quotient']),intdiv($a*$b,$divisor));
+    eq($division['remainder'],($a*$b)%$divisor);
+}
 try{$guard::chunkedToInt($guard::mulChunked(PHP_INT_MAX,PHP_INT_MAX));}
 catch(OverflowException $exception){$tooWide=true;}
 if(empty($tooWide))throw new RuntimeException('Unrepresentable 128-bit fraction did not fail closed');
