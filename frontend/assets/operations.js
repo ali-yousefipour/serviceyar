@@ -4766,7 +4766,17 @@ async function serviceChangesPage(token){
  '<label id="syServiceDirection" hidden>مسیر<select name="direction"><option value="">انتخاب کنید</option><option value="outbound">رفت</option><option value="inbound">برگشت</option></select></label>'+
  '<label>علت و مستند<textarea name="reason" minlength="5" maxlength="500" required></textarea></label>'+
  '<div class="member-actions"><button type="submit" class="primary">بررسی و پیش‌نمایش آثار</button><button type="button" id="schoolServiceChangeHistory">تاریخچه سرویس</button><button type="button" id="schoolServiceChangeProcessDue">اعمال پایان‌های سررسیده</button></div></form>'+
- '<section id="syServiceChangePreview" aria-live="polite"></section><section id="syServiceChangeEvents"></section></section>';
+ '<section id="syServiceChangePreview" aria-live="polite"></section><section id="syServiceChangeEvents"></section>'+
+ '<section class="panel" id="syServiceFinancePanel"><h3>اصلاحیه مالی مستند</h3>'+
+ '<p>اعتبار، اصلاح بدهی و تعهد استرداد، وجه نقد نیستند. سند قرارداد و فاکتور اولیه محفوظ می‌ماند. ثبت پیشنهاد و تأیید آن دو مرحله جداگانه است.</p>'+
+ '<form id="syServiceFinanceForm" class="form-grid">'+
+ '<label>رخداد اعمال‌شده<select name="changeEventId" required><option value="">ابتدا تاریخچه سرویس را نمایش دهید</option></select></label>'+
+ '<label>نوع اصلاحیه<select name="kind" required><option value="student_credit">اعتبار دانش‌آموز (کاهش بدهی)</option><option value="debt_correction">اصلاح بدهی (مثبت یا منفی)</option><option value="refund_due">تعهد استرداد (بدون پرداخت وجه)</option><option value="payroll_correction">اصلاحیه پیشنهادی حقوق (بدون تأثیر بر بدهی والدین)</option></select></label>'+
+ '<label>مبلغ ریال (برای اعتبار و استرداد منفی)<input name="amountIrr" type="number" step="1" min="-1000000000000" max="1000000000000" required></label>'+
+ '<label>علت و مستند مالی<textarea name="evidence" minlength="10" maxlength="500" required></textarea></label>'+
+ '<button type="submit" class="primary">ثبت پیشنهاد اصلاحیه مالی</button>'+
+ '<button type="button" id="syServiceFinanceRefresh">نمایش اصلاحیه‌های دانش‌آموز</button></form>'+
+ '<div id="syServiceFinanceEntries" aria-live="polite"></div></section></section>';
  const form=$('schoolServiceChangeForm');
  const preview=$('syServiceChangePreview');
  const sync=()=>{
@@ -4794,11 +4804,58 @@ async function serviceChangesPage(token){
   try{
    const events=await api(scoped('/api/v1/operations/service-changes/history?serviceId='+encodeURIComponent(form.elements.serviceId.value)));
    if(token!==pageToken)return;
+   const eligible=events.filter(e=>e.status==='applied'&&Number(e.student_id)===Number(form.elements.studentId.value));
+   const eventSelect=$('syServiceFinanceForm').elements.changeEventId;
+   eventSelect.replaceChildren(new Option('رخداد اعمال‌شده را انتخاب کنید',''),
+       ...eligible.map(e=>new Option((types[e.event_type]||e.event_type)+' · '+dateText(e.effective_from)+' · #'+e.id,String(e.id))));
    $('syServiceChangeEvents').innerHTML='<h3>تاریخچه مستند تغییرات</h3>'+
     simpleTable(['شماره','نوع','دانش‌آموز','تاریخ مؤثر','وضعیت','علت'],
       events.map(e=>[e.id,types[e.event_type]||e.event_type,e.student_id,dateText(e.effective_from),
        e.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده',e.reason]));
   }catch(error){notify(error.message,true);}
+ };
+ const financialForm=$('syServiceFinanceForm');
+ const financialEntries=$('syServiceFinanceEntries');
+ const financeKinds={student_credit:'اعتبار',debt_correction:'اصلاح بدهی',
+    refund_due:'تعهد استرداد بدون پرداخت',payroll_correction:'اصلاح پیشنهادی حقوق'};
+ const loadFinance=async()=>{
+  if(!form.elements.studentId.value){notify('دانش‌آموز را انتخاب کنید.',true);return;}
+  const student=Number(form.elements.studentId.value);
+  const items=await api(scoped('/api/v1/operations/service-changes/adjustments?studentId='+student));
+  if(token!==pageToken||!financialEntries.isConnected)return;
+  financialEntries.innerHTML='<h4>سوابق اصلاحیه‌های دانش‌آموز</h4>'+
+   '<div class="table-wrap"><table><thead><tr><th>شماره</th><th>رخداد</th><th>نوع</th><th>مبلغ ریال</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>'+
+   (items.map(a=>'<tr><td>'+number(a.id)+'</td><td>'+number(a.change_event_id)+'</td><td>'+esc(financeKinds[a.adjustment_kind]||a.adjustment_kind)+'</td><td>'+number(a.amount_irr)+'</td><td>'+esc(({pending:'در انتظار بررسی',approved:'تأییدشده',rejected:'ردشده'})[a.status]||a.status)+'</td><td>'+
+    (a.status==='pending'?'<button type="button" data-finance-approve="'+Number(a.id)+'">تأیید مالی</button> <button type="button" data-finance-reject="'+Number(a.id)+'">رد اصلاحیه</button>':'—')+'</td></tr>').join('')||
+    '<tr><td colspan="6">اصلاحیه مالی ثبت نشده است.</td></tr>')+'</tbody></table></div>';
+  for(const button of financialEntries.querySelectorAll('[data-finance-approve],[data-finance-reject]')){
+   button.onclick=async()=>{
+    const approve=button.hasAttribute('data-finance-approve');
+    const id=Number(approve?button.dataset.financeApprove:button.dataset.financeReject);
+    const item=items.find(a=>Number(a.id)===id);
+    if(!item||!confirm((approve?'اصلاحیه مالی شماره ':'رد اصلاحیه شماره ')+number(id)+'، مبلغ '+number(item.amount_irr)+' ریال؟ اسناد قبلی بدون تغییر باقی می‌مانند.'))return;
+    button.disabled=true;
+    try{
+     await write('/api/v1/operations/service-changes/adjustments/'+id+'/'+(approve?'approve':'reject'),{});
+     await loadFinance();notify('تصمیم مالی ثبت شد.');
+    }catch(err){button.disabled=false;notify(err.message,true);}
+   };
+  }
+ };
+ $('syServiceFinanceRefresh').onclick=()=>loadFinance().catch(e=>notify(e.message,true));
+ financialForm.onsubmit=async event=>{
+  event.preventDefault();if(!financialForm.reportValidity())return;
+  const raw=Object.fromEntries(new FormData(financialForm));
+  const amount=Number(raw.amountIrr);
+  if(!Number.isSafeInteger(amount)||amount===0){notify('مبلغ صحیح ریالی و غیرصفر وارد کنید.',true);return;}
+  if(['student_credit','refund_due'].includes(raw.kind)&&amount>=0){notify('مبلغ اعتبار یا استرداد باید منفی باشد.',true);return;}
+  const button=financialForm.querySelector('button[type=submit]');button.disabled=true;
+  try{
+   const created=await write('/api/v1/operations/service-changes/adjustments/propose',{
+      changeEventId:Number(raw.changeEventId),kind:raw.kind,amountIrr:amount,evidence:raw.evidence});
+   notify('پیشنهاد اصلاحیه شماره '+number(created.id)+' با وضعیت در انتظار تأیید ثبت شد.');
+   await loadFinance();
+  }catch(err){notify(err.message,true);}finally{if(button.isConnected)button.disabled=false;}
  };
  form.onsubmit=async event=>{
   event.preventDefault();if(!form.reportValidity())return;

@@ -89,8 +89,27 @@ final class StudentServiceBilling {
    }
    unset($invoice);
   }
+  $serviceChanges=[];
+  if(SchoolServiceChangeCenter::schemaReady($pdo)){
+   $q=$pdo->prepare("SELECT adj.id,adj.change_event_id,adj.adjustment_kind,adj.amount_irr,
+      adj.evidence,adj.status,ev.effective_from
+      FROM school_service_change_adjustments adj
+      JOIN school_service_change_events ev ON ev.id=adj.change_event_id
+        AND ev.agency_id=adj.agency_id
+      WHERE adj.agency_id=? AND adj.student_id=?
+      ORDER BY adj.id DESC");
+   $q->execute([$agencyId,$studentId]);
+   $serviceChanges=$q->fetchAll(PDO::FETCH_ASSOC);
+   foreach($serviceChanges as $adjustment){
+    if($adjustment['status']==='approved'
+       &&$adjustment['adjustment_kind']!=='payroll_correction'
+       &&(string)$adjustment['effective_from']<=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d')){
+      $total+=(int)$adjustment['amount_irr'];
+    }
+   }
+  }
   StudentBalance::allocate($invoices,$received);
-  return ['invoices'=>$invoices,'payments'=>$payments,'vehicleClassAdjustments'=>$adjustments,'studentDiscounts'=>$studentDiscounts,'totals'=>StudentBalance::totals($total,$received)];
+  return ['invoices'=>$invoices,'payments'=>$payments,'vehicleClassAdjustments'=>$adjustments,'studentDiscounts'=>$studentDiscounts,'serviceChangeAdjustments'=>$serviceChanges,'totals'=>StudentBalance::totals($total,$received)];
  }
 
  public static function driverAccount(int $uid,int $agencyId,int $driverId): array {

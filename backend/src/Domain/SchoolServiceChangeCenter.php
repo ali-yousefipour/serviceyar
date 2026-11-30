@@ -68,7 +68,7 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(422,'سرویس مقصد معتبر و متفاوت از مبدأ انتخاب کنید.','SERVICE_TRANSFER_DESTINATION_REQUIRED');
         }
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
-        if(in_array($type,['terminate','detach','suspend','transfer'],true)&&$from>$today)
+        if(in_array($type,['terminate','detach','suspend','transfer','resume'],true)&&$from>$today)
             throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
         if($type==='schedule_end'&&$from<=$today)
             throw new AuthException(422,'پایان زمان‌بندی‌شده باید بعد از امروز باشد.','SCHEDULED_END_NOT_FUTURE');
@@ -164,6 +164,47 @@ final class SchoolServiceChangeCenter
             WHERE agency_id=? AND service_id=? ORDER BY id DESC LIMIT 200');
         $q->execute([$agency,$service]);return $q->fetchAll(PDO::FETCH_ASSOC);
     }
+    /** Snapshot actual identity on first change; subsequent changes close its open period. */
+    private static function closeIdentity(PDO $pdo,int $agency,int $service,int $student,
+        string $actualStart,string $end,int $event,int $user,string $state,
+        ?int $currentDriver,?int $currentVehicle):void
+    {
+        $q=$pdo->prepare('SELECT id,effective_from FROM school_service_identity_periods
+            WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL
+            ORDER BY id DESC FOR UPDATE');
+        $q->execute([$agency,$service,$student]);$open=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($open)>1)throw new AuthException(409,'چند دوره هویت باز یافت شد؛ اصلاح سوابق لازم است.','OVERLAPPING_SERVICE_IDENTITY_PERIODS');
+        if($open){
+            if($end<(string)$open[0]['effective_from'])
+                throw new AuthException(409,'تاریخ خاتمه قبل از شروع دوره هویت فعال است.','IDENTITY_END_BEFORE_START');
+            $pdo->prepare('UPDATE school_service_identity_periods SET effective_to=?,service_state=?,
+                change_event_id=? WHERE id=? AND agency_id=? AND effective_to IS NULL')
+                ->execute([$end,$state,$event,(int)$open[0]['id'],$agency]);
+            return;
+        }
+        // Older members have no identity snapshots. Use their documented
+        // actual start, never approximate from creation/review timestamps.
+        $pdo->prepare('INSERT INTO school_service_identity_periods
+          (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,
+           service_state,change_event_id,recorded_by) VALUES(?,?,?,?,?,?,?,?,?,?)')
+          ->execute([$agency,$service,$student,$currentDriver,$currentVehicle,$actualStart,
+              $end,$state,$event,$user]);
+    }
+
+    private static function startIdentity(PDO $pdo,int $agency,int $service,int $student,
+        string $start,int $event,int $user,?int $driver,?int $vehicle):void
+    {
+        $q=$pdo->prepare('SELECT id FROM school_service_identity_periods
+          WHERE agency_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
+        $q->execute([$agency,$student]);
+        if($q->fetchColumn())
+            throw new AuthException(409,'برای دانش‌آموز دوره هویت باز دیگری وجود دارد.','ACTIVE_SERVICE_IDENTITY_CONFLICT');
+        $pdo->prepare('INSERT INTO school_service_identity_periods
+          (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,
+           service_state,change_event_id,recorded_by) VALUES(?,?,?,?,?, ?,NULL,\'active\',?,?)')
+          ->execute([$agency,$service,$student,$driver,$vehicle,$start,$event,$user]);
+    }
+
     /** Execute due, previously reviewed end dates; never close in advance. */
     public static function processDue(int $user,int $agency):array
     {
@@ -201,10 +242,114 @@ final class SchoolServiceChangeCenter
                 $pdo->prepare("UPDATE school_service_change_events SET status='applied',applied_at=NOW()
                     WHERE id=? AND agency_id=? AND status='pending'")
                     ->execute([(int)$event['id'],$agency]);
+                $current=$pdo->prepare('SELECT sv.driver_id,d.vehicle_id FROM services sv
+                    LEFT JOIN drivers d ON d.id=sv.driver_id AND d.agency_id=sv.agency_id
+                    WHERE sv.id=? AND sv.agency_id=?');
+                $current->execute([$service,$agency]);$identity=$current->fetch(PDO::FETCH_ASSOC);
+                self::closeIdentity($pdo,$agency,$service,$student,(string)$open['effective_from'],
+                    $end,(int)$event['id'],$user,'terminated',
+                    empty($identity['driver_id'])?null:(int)$identity['driver_id'],
+                    empty($identity['vehicle_id'])?null:(int)$identity['vehicle_id']);
                 OperationsService::audit($user,$agency,'school_service_scheduled_end','services',$service);
                 $applied++;
             }
             return ['applied'=>$applied,'conflictIds'=>$conflicts,'checked'=>count($due)];
+        });
+    }
+
+
+    /**
+     * A signed parent-account correction is not a cash refund. Two deliberate
+     * writes are required: proposal, then final financial approval.
+     * The issued invoice/contract and historic payment always remain intact.
+     */
+    public static function proposeAdjustment(int $user,int $agency,array $body):array
+    {
+        $pdo=self::authorize($user,$agency,true);
+        $eventId=filter_var($body['changeEventId']??null,FILTER_VALIDATE_INT);
+        $kind=$body['kind']??null;
+        $amount=$body['amountIrr']??null;
+        $reason=$body['evidence']??null;
+        if(!$eventId||!in_array($kind,['debt_correction','student_credit','payroll_correction','refund_due'],true)
+            ||!is_int($amount)||$amount===0||abs($amount)>1000000000000
+            ||!is_string($reason)||mb_strlen(trim($reason))<10||mb_strlen(trim($reason))>500)
+            throw new AuthException(422,'شناسه رخداد، مبلغ صحیح ریالی و مستند حداقل ۱۰ نویسه‌ای لازم است.','SERVICE_FINANCE_PROPOSAL_INVALID');
+        if(in_array($kind,['student_credit','refund_due'],true)&&$amount>=0)
+            throw new AuthException(422,'اعتبار و تعهد استرداد، اصلاحیه منفی بدهی هستند.','SERVICE_FINANCE_CREDIT_SIGN');
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$eventId,$kind,$amount,$reason):array{
+            $agencyLock=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+            $agencyLock->execute([$agency]);$agencyLock->fetchColumn();
+            $q=$pdo->prepare('SELECT id,student_id,effective_from,status,event_type FROM school_service_change_events
+                WHERE agency_id=? AND id=? FOR UPDATE');
+            $q->execute([$agency,$eventId]);$event=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$event)throw new AuthException(404,'رخداد تغییر سرویس پیدا نشد.','NOT_FOUND');
+            if($event['status']!=='applied')
+                throw new AuthException(409,'برای رخداد اعمال‌نشده اصلاحیه مالی صادر نمی‌شود.','SERVICE_CHANGE_NOT_APPLIED');
+            if($event['student_id']===null)
+                throw new AuthException(409,'رخداد باید به دانش‌آموز مشخص متصل باشد.','SERVICE_FINANCE_STUDENT_REQUIRED');
+            $q=$pdo->prepare('INSERT INTO school_service_change_adjustments
+                (agency_id,change_event_id,student_id,adjustment_kind,amount_irr,evidence,status)
+                VALUES (?,?,?,?,?,? ,\'pending\')');
+            try{
+                $q->execute([$agency,$eventId,(int)$event['student_id'],$kind,$amount,trim($reason)]);
+            }catch(\PDOException $e){
+                if((int)($e->errorInfo[1]??0)!==1062)throw $e;
+                $old=$pdo->prepare('SELECT id,amount_irr,evidence,status FROM school_service_change_adjustments
+                    WHERE change_event_id=? AND student_id=? AND adjustment_kind=? FOR UPDATE');
+                $old->execute([$eventId,(int)$event['student_id'],$kind]);
+                $existing=$old->fetch(PDO::FETCH_ASSOC);
+                if(!$existing||(int)$existing['amount_irr']!==$amount||
+                    (string)$existing['evidence']!==trim($reason))
+                    throw new AuthException(409,'برای این رخداد اصلاحیه متفاوتی از قبل ثبت شده است.','SERVICE_FINANCE_PROPOSAL_CONFLICT');
+                return ['id'=>(int)$existing['id'],'status'=>$existing['status'],'alreadyProposed'=>true];
+            }
+            $id=(int)$pdo->lastInsertId();
+            OperationsService::audit($user,$agency,'school_service_financial_proposal','school_service_change_adjustments',$id);
+            return ['id'=>$id,'status'=>'pending','alreadyProposed'=>false];
+        });
+    }
+
+    public static function adjustmentHistory(int $user,int $agency,int $student):array
+    {
+        $pdo=self::authorize($user,$agency,false);
+        Authorization::requirePermission($user,'finance.view');
+        $q=$pdo->prepare('SELECT adj.id,adj.change_event_id,adj.student_id,adj.adjustment_kind,
+            adj.amount_irr,adj.status,adj.evidence,adj.created_at,adj.approved_at,adj.approved_by,
+            event.effective_from,event.event_type
+            FROM school_service_change_adjustments adj
+            JOIN school_service_change_events event ON event.id=adj.change_event_id
+                 AND event.agency_id=adj.agency_id
+            WHERE adj.agency_id=? AND adj.student_id=? ORDER BY adj.id DESC LIMIT 200');
+        $q->execute([$agency,$student]);return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function decideAdjustment(int $user,int $agency,int $adjustmentId,string $decision):array
+    {
+        $pdo=self::authorize($user,$agency,true);
+        if(!in_array($decision,['approved','rejected'],true))
+            throw new AuthException(422,'تصمیم مالی معتبر نیست.','SERVICE_FINANCE_DECISION_INVALID');
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$adjustmentId,$decision):array{
+            $lock=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+            $lock->execute([$agency]);$lock->fetchColumn();
+            $q=$pdo->prepare('SELECT adj.*,event.status AS event_status,event.effective_from
+                FROM school_service_change_adjustments adj
+                JOIN school_service_change_events event ON event.id=adj.change_event_id
+                   AND event.agency_id=adj.agency_id
+                WHERE adj.id=? AND adj.agency_id=? FOR UPDATE');
+            $q->execute([$adjustmentId,$agency]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$row)throw new AuthException(404,'اصلاحیه مالی یافت نشد.','NOT_FOUND');
+            if($row['status']!=='pending')
+                throw new AuthException(409,'اصلاحیه مالی قبلاً بررسی شده است.','SERVICE_FINANCE_ALREADY_REVIEWED');
+            if($row['event_status']!=='applied')
+                throw new AuthException(409,'رخداد اصلی هنوز اعمال نشده است.','SERVICE_CHANGE_NOT_APPLIED');
+            $pdo->prepare('UPDATE school_service_change_adjustments SET status=?,approved_at=NOW(),approved_by=?
+                WHERE id=? AND agency_id=? AND status=\'pending\'')
+                ->execute([$decision,$user,$adjustmentId,$agency]);
+            OperationsService::audit($user,$agency,'school_service_financial_'.$decision,
+                'school_service_change_adjustments',$adjustmentId);
+            return ['id'=>$adjustmentId,'status'=>$decision,
+                'studentId'=>(int)$row['student_id'],'amountIrr'=>(int)$row['amount_irr'],
+                'accountEffect'=>$decision==='approved'&&$row['adjustment_kind']!=='payroll_correction'];
         });
     }
 
@@ -268,14 +413,25 @@ final class SchoolServiceChangeCenter
                 $query=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
                 $query->execute([$agency,$driverId]);$vehicleId=$query->fetchColumn()?:null;
             }
-            $state=$impact['serviceState'];
-            if($b['type']==='resume')$state='active';
-            if(in_array($b['type'],['terminate','detach','suspend','transfer','resume'],true)){
-                $identity=$pdo->prepare('INSERT INTO school_service_identity_periods
-                  (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,service_state,change_event_id,recorded_by)
-                  VALUES(?,?,?,?,?,?,?,?,?,?)');
-                $identity->execute([$agency,$b['serviceId'],$b['studentId'],$driverId?:null,$vehicleId,
-                    $b['from'],$b['type']==='resume'?null:$b['from'],$state,$event,$user]);
+            if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)){
+                self::closeIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
+                    (string)$snapshot['open']['effective_from'],$b['from'],$event,$user,
+                    $impact['serviceState'],$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
+                if($b['type']==='transfer'){
+                    $start=(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
+                    $targetDriver=(int)($snapshot['target']['driver_id']??0);
+                    $targetVehicle=null;
+                    if($targetDriver){
+                        $q=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
+                        $q->execute([$agency,$targetDriver]);$targetVehicle=$q->fetchColumn()?:null;
+                    }
+                    self::startIdentity($pdo,$agency,(int)$b['targetServiceId'],$b['studentId'],
+                        $start,$event,$user,$targetDriver?:null,
+                        $targetVehicle===null?null:(int)$targetVehicle);
+                }
+            } elseif($b['type']==='resume'){
+                self::startIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
+                    $b['from'],$event,$user,$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
             }
             OperationsService::audit($user,$agency,'school_service_change_'.$b['type'],'services',$b['serviceId']);
             return ['id'=>$event,'status'=>$status,'alreadyApplied'=>false,'impact'=>$impact];

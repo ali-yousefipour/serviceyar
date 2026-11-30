@@ -1419,6 +1419,15 @@ try{
    'previewFingerprint'=>$first['previewFingerprint']
  ]);
  check($accepted['status']==='applied','Suspension saves dated service change');
+ $idq=$p->prepare('SELECT effective_from,effective_to,service_state FROM school_service_identity_periods
+   WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY id');
+ $idq->execute([$a,$changeService['id'],$changeStudent['id']]);
+ $identity=$idq->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identity)===1&&$identity[0]['effective_from']==='2026-11-01'
+   &&$identity[0]['effective_to']==='2026-11-24'
+   &&$identity[0]['service_state']==='suspended',
+   'Initial identity history uses documented period start, not last served day');
+
  $duplicate=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$suspend+[
    'requestKey'=>str_repeat('a',64),'confirmed'=>true,
    'previewFingerprint'=>$first['previewFingerprint']
@@ -1436,6 +1445,15 @@ try{
    'previewFingerprint'=>$resumePreview['previewFingerprint']
  ]);
  check($resumed['status']==='applied','Resume creates new dated service period');
+ $idq->execute([$a,$changeService['id'],$changeStudent['id']]);
+ $identity=$idq->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identity)===2&&$identity[1]['effective_from']==='2026-11-26'
+   &&$identity[1]['effective_to']===null&&$identity[1]['service_state']==='active',
+   'Resumed actual driver/vehicle identity has a new open, non-overlapping period');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+   $changeBase+['type'=>'resume','from'=>'2027-01-05']),
+   'FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
+
  $members=D::serviceStudents($uid,$a,(int)$changeService['id']);
  check($members[0]['actual_service_status']==='active' &&
    $members[0]['actual_service_end']===null &&
@@ -1471,6 +1489,12 @@ try{
    'previewFingerprint'=>$detachPreview['previewFingerprint']
  ]);
  check($detached['status']==='applied','Dated detachment applies');
+ $idq->execute([$a,$changeService['id'],$changeStudent['id']]);
+ $identity=$idq->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identity)===2&&$identity[1]['effective_to']==='2026-11-28'
+   &&$identity[1]['service_state']==='terminated',
+   'Dated detachment closes existing identity instead of inventing one-day assignment');
+
  $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=? AND student_id=?');
  $q->execute([$changeService['id'],$changeStudent['id']]);
  check((int)$q->fetchColumn()===0,'Detachment removes only the current membership');
@@ -1480,6 +1504,37 @@ try{
  check((int)$q->fetchColumn()===2,'Former service history survives detachment');
  check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===4,
    'Detachment is separately auditable');
+
+ // A financial correction is a signed, separately approved debt event.
+ $accountBefore=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
+ $proposalBody=[
+   'changeEventId'=>$detached['id'],'kind'=>'student_credit',
+   'amountIrr'=>-300000,'evidence'=>'توافق کتبی استرداد جزئی پایان خدمت'
+ ];
+ $proposal=\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,$proposalBody);
+ check($proposal['status']==='pending','Parent correction awaits financial approval');
+ $accountPending=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
+ check(abs($accountBefore['totals']['net']-$accountPending['totals']['net'])<0.01,
+   'Unapproved financial proposal cannot silently alter parent debt');
+ $again=\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,$proposalBody);
+ check($again['alreadyProposed']===true&&$again['id']===$proposal['id'],
+   'A duplicate financial proposal cannot create a second credit');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,
+   array_replace($proposalBody,['amountIrr'=>-400000])),'SERVICE_FINANCE_PROPOSAL_CONFLICT');
+ $review=\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$proposal['id'],'approved');
+ check($review['accountEffect']===true,'Approved credit is a signed parent-balance amendment');
+ $accountApproved=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
+ check(abs($accountApproved['totals']['net']-($accountBefore['totals']['net']-300000))<0.01,
+   'Approved credit reduces parent payable without modifying issued invoice');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$proposal['id'],'approved'),
+   'SERVICE_FINANCE_ALREADY_REVIEWED');
+ $list=\ServiceYar\Domain\SchoolServiceChangeCenter::adjustmentHistory($uid,$a,(int)$changeStudent['id']);
+ check(count($list)===1&&$list[0]['status']==='approved',
+   'Audit history includes approved amendment and its effective event');
+ $studentCount=$p->prepare('SELECT '.\ServiceYar\Domain\StudentBalance::invoicesSql().' AS charged FROM students WHERE agency_id=? AND id=?');
+ $studentCount->execute([$a,$changeStudent['id']]);
+ check((float)$studentCount->fetchColumn()===-300000.0,
+   'Central student list includes approved signed adjustment once');
 
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
