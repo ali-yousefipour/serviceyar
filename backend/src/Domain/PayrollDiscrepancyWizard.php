@@ -294,6 +294,26 @@ final class PayrollDiscrepancyWizard
         };
         $assignmentHistory=$reasonCode==='HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED'
             ?PayrollHistoricalAssignments::history($pdo,$agencyId,(int)$serviceId,(int)$driverId,$from):null;
+        // Current official tariff is a proposal, not proof of historic rates.
+        // Never use the parent's tuition or a different driver's current vehicle as historical evidence.
+        if($assignmentHistory!==null){
+            $assignmentHistory['rateSuggestions']=[];
+            foreach($students as $student){
+                $sid=(int)$student['id'];
+                try{
+                    $quote=PayrollDriverBasisCorrection::quote($pdo,$agencyId,(int)$serviceId,$sid);
+                    $amount=$quote['suggestedMonthlyIrr'];
+                    if($amount!==null){
+                        $assignmentHistory['rateSuggestions'][$sid][(int)$driverId]=[
+                            'monthlyIrr'=>$amount,'source'=>'current_tariff',
+                            'reason'=>'پیشنهاد نرخ‌نامه فعلی برای کلاس خودروی راننده جاری؛ تأیید مطابقت با دوره خدمت الزامی است.'
+                        ];
+                    }
+                }catch(AuthException $e){
+                    $assignmentHistory['rateSuggestionErrors'][$sid]=$e->getMessage();
+                }
+            }
+        }
         $basisQuotes=[];
         if(in_array($reasonCode,['VEHICLE_RATE_MISSING','DRIVER_BASE_MONTHLY_REQUIRED'],true)){
             foreach($students as $student){
