@@ -1,0 +1,2082 @@
+{
+  "metadata": {
+    "source_files": [
+      "فایل قدیم.xlsx",
+      "فایل جدید.xlsx",
+      "محاسبه درست در ستون اخر.xlsx"
+    ],
+    "period": "1405-08",
+    "identity_type": "spreadsheet_row_number_only",
+    "agency": "آرتا نوین یزدان خراسان",
+    "independently_verified_identity": false,
+    "fee_source_verified": false,
+    "rounding": "largest_remainder_188_of_1000",
+    "important": "Preview financial audit only; do NOT promote policy without original driver IDs and source attribution."
+  },
+  "items": [
+    {
+      "driver_id": 1,
+      "source": "unverified_excel_row",
+      "gross": 67681932,
+      "expected_deductions": 12724203,
+      "expected_net": 54957729,
+      "legacy_deductions": 11431932,
+      "legacy_net": 56250000,
+      "components": [
+        {
+          "monthly": 67681932,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 2,
+      "source": "unverified_excel_row",
+      "gross": 84882769,
+      "expected_deductions": 15957961,
+      "expected_net": 68924808,
+      "legacy_deductions": 14257769,
+      "legacy_net": 70625000,
+      "components": [
+        {
+          "monthly": 84882769,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 3,
+      "source": "unverified_excel_row",
+      "gross": 75285324,
+      "expected_deductions": 14153641,
+      "expected_net": 61131683,
+      "legacy_deductions": 12785324,
+      "legacy_net": 62500000,
+      "components": [
+        {
+          "monthly": 75285324,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 4,
+      "source": "unverified_excel_row",
+      "gross": 153437333,
+      "expected_deductions": 28846219,
+      "expected_net": 124591114,
+      "legacy_deductions": 25937333,
+      "legacy_net": 127500000,
+      "components": [
+        {
+          "monthly": 153437333,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 5,
+      "source": "unverified_excel_row",
+      "gross": 74412693,
+      "expected_deductions": 13989586,
+      "expected_net": 60423107,
+      "legacy_deductions": 12537693,
+      "legacy_net": 61875000,
+      "components": [
+        {
+          "monthly": 74412693,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 6,
+      "source": "unverified_excel_row",
+      "gross": 75285324,
+      "expected_deductions": 14153641,
+      "expected_net": 61131683,
+      "legacy_deductions": 12785324,
+      "legacy_net": 62500000,
+      "components": [
+        {
+          "monthly": 75285324,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 7,
+      "source": "unverified_excel_row",
+      "gross": 142717719,
+      "expected_deductions": 26830931,
+      "expected_net": 115886788,
+      "legacy_deductions": 23967719,
+      "legacy_net": 118750000,
+      "components": [
+        {
+          "monthly": 142717719,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 8,
+      "source": "unverified_excel_row",
+      "gross": 100837420,
+      "expected_deductions": 18957435,
+      "expected_net": 81879985,
+      "legacy_deductions": 17087420,
+      "legacy_net": 83750000,
+      "components": [
+        {
+          "monthly": 100837420,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 9,
+      "source": "unverified_excel_row",
+      "gross": 116044208,
+      "expected_deductions": 21816311,
+      "expected_net": 94227897,
+      "legacy_deductions": 19794208,
+      "legacy_net": 96250000,
+      "components": [
+        {
+          "monthly": 116044208,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 10,
+      "source": "unverified_excel_row",
+      "gross": 127012607,
+      "expected_deductions": 23878370,
+      "expected_net": 103134237,
+      "legacy_deductions": 21387607,
+      "legacy_net": 105625000,
+      "components": [
+        {
+          "monthly": 127012607,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 11,
+      "source": "unverified_excel_row",
+      "gross": 149199696,
+      "expected_deductions": 28049543,
+      "expected_net": 121150153,
+      "legacy_deductions": 25449696,
+      "legacy_net": 123750000,
+      "components": [
+        {
+          "monthly": 149199696,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 12,
+      "source": "unverified_excel_row",
+      "gross": 67058838,
+      "expected_deductions": 12607061,
+      "expected_net": 54451777,
+      "legacy_deductions": 11433838,
+      "legacy_net": 55625000,
+      "components": [
+        {
+          "monthly": 67058838,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 13,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 14,
+      "source": "unverified_excel_row",
+      "gross": 108191276,
+      "expected_deductions": 20339960,
+      "expected_net": 87851316,
+      "legacy_deductions": 18191276,
+      "legacy_net": 90000000,
+      "components": [
+        {
+          "monthly": 108191276,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 15,
+      "source": "unverified_excel_row",
+      "gross": 75285324,
+      "expected_deductions": 14153641,
+      "expected_net": 61131683,
+      "legacy_deductions": 12785324,
+      "legacy_net": 62500000,
+      "components": [
+        {
+          "monthly": 75285324,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 16,
+      "source": "unverified_excel_row",
+      "gross": 169391982,
+      "expected_deductions": 31845693,
+      "expected_net": 137546289,
+      "legacy_deductions": 28766982,
+      "legacy_net": 140625000,
+      "components": [
+        {
+          "monthly": 169391982,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 17,
+      "source": "unverified_excel_row",
+      "gross": 211397050,
+      "expected_deductions": 39742645,
+      "expected_net": 171654405,
+      "legacy_deductions": 35772050,
+      "legacy_net": 175625000,
+      "components": [
+        {
+          "monthly": 211397050,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 18,
+      "source": "unverified_excel_row",
+      "gross": 82763951,
+      "expected_deductions": 15559623,
+      "expected_net": 67204328,
+      "legacy_deductions": 14013951,
+      "legacy_net": 68750000,
+      "components": [
+        {
+          "monthly": 82763951,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 19,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 20,
+      "source": "unverified_excel_row",
+      "gross": 89494713,
+      "expected_deductions": 16825006,
+      "expected_net": 72669707,
+      "legacy_deductions": 15119713,
+      "legacy_net": 74375000,
+      "components": [
+        {
+          "monthly": 89494713,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 21,
+      "source": "unverified_excel_row",
+      "gross": 205625000,
+      "expected_deductions": 38657500,
+      "expected_net": 166967500,
+      "legacy_deductions": 0,
+      "legacy_net": 205625000,
+      "components": [
+        {
+          "monthly": 205625000,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 22,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 23,
+      "source": "unverified_excel_row",
+      "gross": 139601500,
+      "expected_deductions": 26245082,
+      "expected_net": 113356418,
+      "legacy_deductions": 23351500,
+      "legacy_net": 116250000,
+      "components": [
+        {
+          "monthly": 139601500,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 24,
+      "source": "unverified_excel_row",
+      "gross": 66310976,
+      "expected_deductions": 12466463,
+      "expected_net": 53844513,
+      "legacy_deductions": 11310976,
+      "legacy_net": 55000000,
+      "components": [
+        {
+          "monthly": 66310976,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 25,
+      "source": "unverified_excel_row",
+      "gross": 40000000,
+      "expected_deductions": 7520000,
+      "expected_net": 32480000,
+      "legacy_deductions": 0,
+      "legacy_net": 40000000,
+      "components": [
+        {
+          "monthly": 40000000,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 26,
+      "source": "unverified_excel_row",
+      "gross": 236326051,
+      "expected_deductions": 44429298,
+      "expected_net": 191896753,
+      "legacy_deductions": 40076051,
+      "legacy_net": 196250000,
+      "components": [
+        {
+          "monthly": 236326051,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 27,
+      "source": "unverified_excel_row",
+      "gross": 74537463,
+      "expected_deductions": 14013043,
+      "expected_net": 60524420,
+      "legacy_deductions": 12662463,
+      "legacy_net": 61875000,
+      "components": [
+        {
+          "monthly": 74537463,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 28,
+      "source": "unverified_excel_row",
+      "gross": 118038255,
+      "expected_deductions": 22191192,
+      "expected_net": 95847063,
+      "legacy_deductions": 19913255,
+      "legacy_net": 98125000,
+      "components": [
+        {
+          "monthly": 118038255,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 29,
+      "source": "unverified_excel_row",
+      "gross": 78276776,
+      "expected_deductions": 14716034,
+      "expected_net": 63560742,
+      "legacy_deductions": 13276776,
+      "legacy_net": 65000000,
+      "components": [
+        {
+          "monthly": 78276776,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 30,
+      "source": "unverified_excel_row",
+      "gross": 126264744,
+      "expected_deductions": 23737772,
+      "expected_net": 102526972,
+      "legacy_deductions": 21264744,
+      "legacy_net": 105000000,
+      "components": [
+        {
+          "monthly": 126264744,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 31,
+      "source": "unverified_excel_row",
+      "gross": 139352713,
+      "expected_deductions": 26198310,
+      "expected_net": 113154403,
+      "legacy_deductions": 23727713,
+      "legacy_net": 115625000,
+      "components": [
+        {
+          "monthly": 139352713,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 32,
+      "source": "unverified_excel_row",
+      "gross": 66310976,
+      "expected_deductions": 12466463,
+      "expected_net": 53844513,
+      "legacy_deductions": 11310976,
+      "legacy_net": 55000000,
+      "components": [
+        {
+          "monthly": 66310976,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 33,
+      "source": "unverified_excel_row",
+      "gross": 154060425,
+      "expected_deductions": 28963360,
+      "expected_net": 125097065,
+      "legacy_deductions": 25935425,
+      "legacy_net": 128125000,
+      "components": [
+        {
+          "monthly": 154060425,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 34,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 35,
+      "source": "unverified_excel_row",
+      "gross": 143590350,
+      "expected_deductions": 26994986,
+      "expected_net": 116595364,
+      "legacy_deductions": 24215350,
+      "legacy_net": 119375000,
+      "components": [
+        {
+          "monthly": 143590350,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 36,
+      "source": "unverified_excel_row",
+      "gross": 56463993,
+      "expected_deductions": 10615231,
+      "expected_net": 45848762,
+      "legacy_deductions": 9588993,
+      "legacy_net": 46875000,
+      "components": [
+        {
+          "monthly": 56463993,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 37,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 38,
+      "source": "unverified_excel_row",
+      "gross": 111307495,
+      "expected_deductions": 20925809,
+      "expected_net": 90381686,
+      "legacy_deductions": 18807495,
+      "legacy_net": 92500000,
+      "components": [
+        {
+          "monthly": 111307495,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 39,
+      "source": "unverified_excel_row",
+      "gross": 198558621,
+      "expected_deductions": 37329021,
+      "expected_net": 161229600,
+      "legacy_deductions": 33558621,
+      "legacy_net": 165000000,
+      "components": [
+        {
+          "monthly": 198558621,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 40,
+      "source": "unverified_excel_row",
+      "gross": 135239094,
+      "expected_deductions": 25424950,
+      "expected_net": 109814144,
+      "legacy_deductions": 22739094,
+      "legacy_net": 112500000,
+      "components": [
+        {
+          "monthly": 135239094,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 41,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 42,
+      "source": "unverified_excel_row",
+      "gross": 49733232,
+      "expected_deductions": 9349848,
+      "expected_net": 40383384,
+      "legacy_deductions": 8483232,
+      "legacy_net": 41250000,
+      "components": [
+        {
+          "monthly": 49733232,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 43,
+      "source": "unverified_excel_row",
+      "gross": 252779027,
+      "expected_deductions": 47522457,
+      "expected_net": 205256570,
+      "legacy_deductions": 42779027,
+      "legacy_net": 210000000,
+      "components": [
+        {
+          "monthly": 252779027,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 44,
+      "source": "unverified_excel_row",
+      "gross": 108191276,
+      "expected_deductions": 20339960,
+      "expected_net": 87851316,
+      "legacy_deductions": 18191276,
+      "legacy_net": 90000000,
+      "components": [
+        {
+          "monthly": 108191276,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 45,
+      "source": "unverified_excel_row",
+      "gross": 74537463,
+      "expected_deductions": 14013043,
+      "expected_net": 60524420,
+      "legacy_deductions": 12662463,
+      "legacy_net": 61875000,
+      "components": [
+        {
+          "monthly": 74537463,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 46,
+      "source": "unverified_excel_row",
+      "gross": 293039584,
+      "expected_deductions": 55091442,
+      "expected_net": 237948142,
+      "legacy_deductions": 49914584,
+      "legacy_net": 243125000,
+      "components": [
+        {
+          "monthly": 293039584,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 47,
+      "source": "unverified_excel_row",
+      "gross": 105324595,
+      "expected_deductions": 19801024,
+      "expected_net": 85523571,
+      "legacy_deductions": 17824595,
+      "legacy_net": 87500000,
+      "components": [
+        {
+          "monthly": 105324595,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 48,
+      "source": "unverified_excel_row",
+      "gross": 158797139,
+      "expected_deductions": 29853862,
+      "expected_net": 128943277,
+      "legacy_deductions": 26922139,
+      "legacy_net": 131875000,
+      "components": [
+        {
+          "monthly": 158797139,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 49,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 50,
+      "source": "unverified_excel_row",
+      "gross": 94729750,
+      "expected_deductions": 17809193,
+      "expected_net": 76920557,
+      "legacy_deductions": 15979750,
+      "legacy_net": 78750000,
+      "components": [
+        {
+          "monthly": 94729750,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 51,
+      "source": "unverified_excel_row",
+      "gross": 160292864,
+      "expected_deductions": 30135058,
+      "expected_net": 130157806,
+      "legacy_deductions": 27167864,
+      "legacy_net": 133125000,
+      "components": [
+        {
+          "monthly": 160292864,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 52,
+      "source": "unverified_excel_row",
+      "gross": 94729751,
+      "expected_deductions": 17809193,
+      "expected_net": 76920558,
+      "legacy_deductions": 15979751,
+      "legacy_net": 78750000,
+      "components": [
+        {
+          "monthly": 94729751,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 53,
+      "source": "unverified_excel_row",
+      "gross": 147579200,
+      "expected_deductions": 27744890,
+      "expected_net": 119834310,
+      "legacy_deductions": 25079200,
+      "legacy_net": 122500000,
+      "components": [
+        {
+          "monthly": 147579200,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 54,
+      "source": "unverified_excel_row",
+      "gross": 120281843,
+      "expected_deductions": 22612986,
+      "expected_net": 97668857,
+      "legacy_deductions": 20281843,
+      "legacy_net": 100000000,
+      "components": [
+        {
+          "monthly": 120281843,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 55,
+      "source": "unverified_excel_row",
+      "gross": 87126357,
+      "expected_deductions": 16379755,
+      "expected_net": 70746602,
+      "legacy_deductions": 14626357,
+      "legacy_net": 72500000,
+      "components": [
+        {
+          "monthly": 87126357,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 56,
+      "source": "unverified_excel_row",
+      "gross": 70798151,
+      "expected_deductions": 13310052,
+      "expected_net": 57488099,
+      "legacy_deductions": 12048151,
+      "legacy_net": 58750000,
+      "components": [
+        {
+          "monthly": 70798151,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 57,
+      "source": "unverified_excel_row",
+      "gross": 101460512,
+      "expected_deductions": 19074576,
+      "expected_net": 82385936,
+      "legacy_deductions": 17085512,
+      "legacy_net": 84375000,
+      "components": [
+        {
+          "monthly": 101460512,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 58,
+      "source": "unverified_excel_row",
+      "gross": 139352713,
+      "expected_deductions": 26198310,
+      "expected_net": 113154403,
+      "legacy_deductions": 23727713,
+      "legacy_net": 115625000,
+      "components": [
+        {
+          "monthly": 139352713,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 59,
+      "source": "unverified_excel_row",
+      "gross": 90242576,
+      "expected_deductions": 16965604,
+      "expected_net": 73276972,
+      "legacy_deductions": 15242576,
+      "legacy_net": 75000000,
+      "components": [
+        {
+          "monthly": 90242576,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 60,
+      "source": "unverified_excel_row",
+      "gross": 129256193,
+      "expected_deductions": 24300164,
+      "expected_net": 104956029,
+      "legacy_deductions": 21756193,
+      "legacy_net": 107500000,
+      "components": [
+        {
+          "monthly": 129256193,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 61,
+      "source": "unverified_excel_row",
+      "gross": 137109126,
+      "expected_deductions": 25776516,
+      "expected_net": 111332610,
+      "legacy_deductions": 23359126,
+      "legacy_net": 113750000,
+      "components": [
+        {
+          "monthly": 137109126,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 62,
+      "source": "unverified_excel_row",
+      "gross": 81268224,
+      "expected_deductions": 15278426,
+      "expected_net": 65989798,
+      "legacy_deductions": 13768224,
+      "legacy_net": 67500000,
+      "components": [
+        {
+          "monthly": 81268224,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 63,
+      "source": "unverified_excel_row",
+      "gross": 98469063,
+      "expected_deductions": 18512184,
+      "expected_net": 79956879,
+      "legacy_deductions": 16594063,
+      "legacy_net": 81875000,
+      "components": [
+        {
+          "monthly": 98469063,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 64,
+      "source": "unverified_excel_row",
+      "gross": 73041737,
+      "expected_deductions": 13731847,
+      "expected_net": 59309890,
+      "legacy_deductions": 12416737,
+      "legacy_net": 60625000,
+      "components": [
+        {
+          "monthly": 73041737,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 65,
+      "source": "unverified_excel_row",
+      "gross": 192824507,
+      "expected_deductions": 36251007,
+      "expected_net": 156573500,
+      "legacy_deductions": 32199507,
+      "legacy_net": 160625000,
+      "components": [
+        {
+          "monthly": 192824507,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 66,
+      "source": "unverified_excel_row",
+      "gross": 160168094,
+      "expected_deductions": 30111602,
+      "expected_net": 130056492,
+      "legacy_deductions": 27043094,
+      "legacy_net": 133125000,
+      "components": [
+        {
+          "monthly": 160168094,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 67,
+      "source": "unverified_excel_row",
+      "gross": 126264744,
+      "expected_deductions": 23737772,
+      "expected_net": 102526972,
+      "legacy_deductions": 21264744,
+      "legacy_net": 105000000,
+      "components": [
+        {
+          "monthly": 126264744,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 68,
+      "source": "unverified_excel_row",
+      "gross": 87251125,
+      "expected_deductions": 16403211,
+      "expected_net": 70847914,
+      "legacy_deductions": 14751125,
+      "legacy_net": 72500000,
+      "components": [
+        {
+          "monthly": 87251125,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 69,
+      "source": "unverified_excel_row",
+      "gross": 90990438,
+      "expected_deductions": 17106202,
+      "expected_net": 73884236,
+      "legacy_deductions": 15365438,
+      "legacy_net": 75625000,
+      "components": [
+        {
+          "monthly": 90990438,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 70,
+      "source": "unverified_excel_row",
+      "gross": 240438920,
+      "expected_deductions": 45202517,
+      "expected_net": 195236403,
+      "legacy_deductions": 40438920,
+      "legacy_net": 200000000,
+      "components": [
+        {
+          "monthly": 240438920,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 71,
+      "source": "unverified_excel_row",
+      "gross": 143839889,
+      "expected_deductions": 27041899,
+      "expected_net": 116797990,
+      "legacy_deductions": 24464889,
+      "legacy_net": 119375000,
+      "components": [
+        {
+          "monthly": 143839889,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 72,
+      "source": "unverified_excel_row",
+      "gross": 82888720,
+      "expected_deductions": 15583079,
+      "expected_net": 67305641,
+      "legacy_deductions": 14138720,
+      "legacy_net": 68750000,
+      "components": [
+        {
+          "monthly": 82888720,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 73,
+      "source": "unverified_excel_row",
+      "gross": 91863068,
+      "expected_deductions": 17270257,
+      "expected_net": 74592811,
+      "legacy_deductions": 15613068,
+      "legacy_net": 76250000,
+      "components": [
+        {
+          "monthly": 91863068,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 74,
+      "source": "unverified_excel_row",
+      "gross": 72500000,
+      "expected_deductions": 13630000,
+      "expected_net": 58870000,
+      "legacy_deductions": 0,
+      "legacy_net": 72500000,
+      "components": [
+        {
+          "monthly": 72500000,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 75,
+      "source": "unverified_excel_row",
+      "gross": 90117807,
+      "expected_deductions": 16942148,
+      "expected_net": 73175659,
+      "legacy_deductions": 15117807,
+      "legacy_net": 75000000,
+      "components": [
+        {
+          "monthly": 90117807,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 76,
+      "source": "unverified_excel_row",
+      "gross": 89494713,
+      "expected_deductions": 16825006,
+      "expected_net": 72669707,
+      "legacy_deductions": 15119713,
+      "legacy_net": 74375000,
+      "components": [
+        {
+          "monthly": 89494713,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 77,
+      "source": "unverified_excel_row",
+      "gross": 45121288,
+      "expected_deductions": 8482802,
+      "expected_net": 36638486,
+      "legacy_deductions": 7621288,
+      "legacy_net": 37500000,
+      "components": [
+        {
+          "monthly": 45121288,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 78,
+      "source": "unverified_excel_row",
+      "gross": 147204893,
+      "expected_deductions": 27674520,
+      "expected_net": 119530373,
+      "legacy_deductions": 24704893,
+      "legacy_net": 122500000,
+      "components": [
+        {
+          "monthly": 147204893,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 79,
+      "source": "unverified_excel_row",
+      "gross": 108316045,
+      "expected_deductions": 20363416,
+      "expected_net": 87952629,
+      "legacy_deductions": 18316045,
+      "legacy_net": 90000000,
+      "components": [
+        {
+          "monthly": 108316045,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 80,
+      "source": "unverified_excel_row",
+      "gross": 65438343,
+      "expected_deductions": 12302408,
+      "expected_net": 53135935,
+      "legacy_deductions": 11063343,
+      "legacy_net": 54375000,
+      "components": [
+        {
+          "monthly": 65438343,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 81,
+      "source": "unverified_excel_row",
+      "gross": 82016088,
+      "expected_deductions": 15419024,
+      "expected_net": 66597064,
+      "legacy_deductions": 13891088,
+      "legacy_net": 68125000,
+      "components": [
+        {
+          "monthly": 82016088,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 82,
+      "source": "unverified_excel_row",
+      "gross": 97845969,
+      "expected_deductions": 18395042,
+      "expected_net": 79450927,
+      "legacy_deductions": 16595969,
+      "legacy_net": 81250000,
+      "components": [
+        {
+          "monthly": 97845969,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 83,
+      "source": "unverified_excel_row",
+      "gross": 132621952,
+      "expected_deductions": 24932927,
+      "expected_net": 107689025,
+      "legacy_deductions": 22621952,
+      "legacy_net": 110000000,
+      "components": [
+        {
+          "monthly": 132621952,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 84,
+      "source": "unverified_excel_row",
+      "gross": 98593831,
+      "expected_deductions": 18535640,
+      "expected_net": 80058191,
+      "legacy_deductions": 16718831,
+      "legacy_net": 81875000,
+      "components": [
+        {
+          "monthly": 98593831,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 85,
+      "source": "unverified_excel_row",
+      "gross": 88746851,
+      "expected_deductions": 16684408,
+      "expected_net": 72062443,
+      "legacy_deductions": 14996851,
+      "legacy_net": 73750000,
+      "components": [
+        {
+          "monthly": 88746851,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 86,
+      "source": "unverified_excel_row",
+      "gross": 123398064,
+      "expected_deductions": 23198836,
+      "expected_net": 100199228,
+      "legacy_deductions": 20898064,
+      "legacy_net": 102500000,
+      "components": [
+        {
+          "monthly": 123398064,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 87,
+      "source": "unverified_excel_row",
+      "gross": 78027238,
+      "expected_deductions": 14669121,
+      "expected_net": 63358117,
+      "legacy_deductions": 13027238,
+      "legacy_net": 65000000,
+      "components": [
+        {
+          "monthly": 78027238,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 88,
+      "source": "unverified_excel_row",
+      "gross": 63194757,
+      "expected_deductions": 11880614,
+      "expected_net": 51314143,
+      "legacy_deductions": 10694757,
+      "legacy_net": 52500000,
+      "components": [
+        {
+          "monthly": 63194757,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 89,
+      "source": "unverified_excel_row",
+      "gross": 100089556,
+      "expected_deductions": 18816836,
+      "expected_net": 81272720,
+      "legacy_deductions": 16964556,
+      "legacy_net": 83125000,
+      "components": [
+        {
+          "monthly": 100089556,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 90,
+      "source": "unverified_excel_row",
+      "gross": 163284314,
+      "expected_deductions": 30697451,
+      "expected_net": 132586863,
+      "legacy_deductions": 27659314,
+      "legacy_net": 135625000,
+      "components": [
+        {
+          "monthly": 163284314,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 91,
+      "source": "unverified_excel_row",
+      "gross": 33903350,
+      "expected_deductions": 6373830,
+      "expected_net": 27529520,
+      "legacy_deductions": 5778350,
+      "legacy_net": 28125000,
+      "components": [
+        {
+          "monthly": 33903350,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 92,
+      "source": "unverified_excel_row",
+      "gross": 112678450,
+      "expected_deductions": 21183549,
+      "expected_net": 91494901,
+      "legacy_deductions": 18928450,
+      "legacy_net": 93750000,
+      "components": [
+        {
+          "monthly": 112678450,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 93,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 94,
+      "source": "unverified_excel_row",
+      "gross": 102333144,
+      "expected_deductions": 19238631,
+      "expected_net": 83094513,
+      "legacy_deductions": 17333144,
+      "legacy_net": 85000000,
+      "components": [
+        {
+          "monthly": 102333144,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 95,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 96,
+      "source": "unverified_excel_row",
+      "gross": 70798150,
+      "expected_deductions": 13310052,
+      "expected_net": 57488098,
+      "legacy_deductions": 12048150,
+      "legacy_net": 58750000,
+      "components": [
+        {
+          "monthly": 70798150,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 97,
+      "source": "unverified_excel_row",
+      "gross": 67681932,
+      "expected_deductions": 12724203,
+      "expected_net": 54957729,
+      "legacy_deductions": 11431932,
+      "legacy_net": 56250000,
+      "components": [
+        {
+          "monthly": 67681932,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 98,
+      "source": "unverified_excel_row",
+      "gross": 93234025,
+      "expected_deductions": 17527997,
+      "expected_net": 75706028,
+      "legacy_deductions": 15734025,
+      "legacy_net": 77500000,
+      "components": [
+        {
+          "monthly": 93234025,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 99,
+      "source": "unverified_excel_row",
+      "gross": 127012606,
+      "expected_deductions": 23878370,
+      "expected_net": 103134236,
+      "legacy_deductions": 21387606,
+      "legacy_net": 105625000,
+      "components": [
+        {
+          "monthly": 127012606,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 100,
+      "source": "unverified_excel_row",
+      "gross": 73041737,
+      "expected_deductions": 13731847,
+      "expected_net": 59309890,
+      "legacy_deductions": 12416737,
+      "legacy_net": 60625000,
+      "components": [
+        {
+          "monthly": 73041737,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 101,
+      "source": "unverified_excel_row",
+      "gross": 179114196,
+      "expected_deductions": 33673469,
+      "expected_net": 145440727,
+      "legacy_deductions": 30364196,
+      "legacy_net": 148750000,
+      "components": [
+        {
+          "monthly": 179114196,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 102,
+      "source": "unverified_excel_row",
+      "gross": 60328076,
+      "expected_deductions": 11341678,
+      "expected_net": 48986398,
+      "legacy_deductions": 10328076,
+      "legacy_net": 50000000,
+      "components": [
+        {
+          "monthly": 60328076,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 103,
+      "source": "unverified_excel_row",
+      "gross": 49733232,
+      "expected_deductions": 9349848,
+      "expected_net": 40383384,
+      "legacy_deductions": 8483232,
+      "legacy_net": 41250000,
+      "components": [
+        {
+          "monthly": 49733232,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 104,
+      "source": "unverified_excel_row",
+      "gross": 249039713,
+      "expected_deductions": 46819466,
+      "expected_net": 202220247,
+      "legacy_deductions": 42164713,
+      "legacy_net": 206875000,
+      "components": [
+        {
+          "monthly": 249039713,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 105,
+      "source": "unverified_excel_row",
+      "gross": 63194756,
+      "expected_deductions": 11880614,
+      "expected_net": 51314142,
+      "legacy_deductions": 10694756,
+      "legacy_net": 52500000,
+      "components": [
+        {
+          "monthly": 63194756,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 106,
+      "source": "unverified_excel_row",
+      "gross": 73041737,
+      "expected_deductions": 13731847,
+      "expected_net": 59309890,
+      "legacy_deductions": 12416737,
+      "legacy_net": 60625000,
+      "components": [
+        {
+          "monthly": 73041737,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 107,
+      "source": "unverified_excel_row",
+      "gross": 75410095,
+      "expected_deductions": 14177098,
+      "expected_net": 61232997,
+      "legacy_deductions": 12910095,
+      "legacy_net": 62500000,
+      "components": [
+        {
+          "monthly": 75410095,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 108,
+      "source": "unverified_excel_row",
+      "gross": 66310976,
+      "expected_deductions": 12466463,
+      "expected_net": 53844513,
+      "legacy_deductions": 11310976,
+      "legacy_net": 55000000,
+      "components": [
+        {
+          "monthly": 66310976,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 109,
+      "source": "unverified_excel_row",
+      "gross": 81143457,
+      "expected_deductions": 15254970,
+      "expected_net": 65888487,
+      "legacy_deductions": 13643457,
+      "legacy_net": 67500000,
+      "components": [
+        {
+          "monthly": 81143457,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 110,
+      "source": "unverified_excel_row",
+      "gross": 79772501,
+      "expected_deductions": 14997230,
+      "expected_net": 64775271,
+      "legacy_deductions": 13522501,
+      "legacy_net": 66250000,
+      "components": [
+        {
+          "monthly": 79772501,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 111,
+      "source": "unverified_excel_row",
+      "gross": 129131426,
+      "expected_deductions": 24276708,
+      "expected_net": 104854718,
+      "legacy_deductions": 21631426,
+      "legacy_net": 107500000,
+      "components": [
+        {
+          "monthly": 129131426,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 112,
+      "source": "unverified_excel_row",
+      "gross": 90865669,
+      "expected_deductions": 17082746,
+      "expected_net": 73782923,
+      "legacy_deductions": 15240669,
+      "legacy_net": 75625000,
+      "components": [
+        {
+          "monthly": 90865669,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 113,
+      "source": "unverified_excel_row",
+      "gross": 76656281,
+      "expected_deductions": 14411381,
+      "expected_net": 62244900,
+      "legacy_deductions": 12906281,
+      "legacy_net": 63750000,
+      "components": [
+        {
+          "monthly": 76656281,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 114,
+      "source": "unverified_excel_row",
+      "gross": 149074927,
+      "expected_deductions": 28026086,
+      "expected_net": 121048841,
+      "legacy_deductions": 25324927,
+      "legacy_net": 123750000,
+      "components": [
+        {
+          "monthly": 149074927,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 115,
+      "source": "unverified_excel_row",
+      "gross": 165777440,
+      "expected_deductions": 31166159,
+      "expected_net": 134611281,
+      "legacy_deductions": 28277440,
+      "legacy_net": 137500000,
+      "components": [
+        {
+          "monthly": 165777440,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 116,
+      "source": "unverified_excel_row",
+      "gross": 16577744,
+      "expected_deductions": 3116616,
+      "expected_net": 13461128,
+      "legacy_deductions": 2827744,
+      "legacy_net": 13750000,
+      "components": [
+        {
+          "monthly": 16577744,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 117,
+      "source": "unverified_excel_row",
+      "gross": 139975807,
+      "expected_deductions": 26315452,
+      "expected_net": 113660355,
+      "legacy_deductions": 23725807,
+      "legacy_net": 116250000,
+      "components": [
+        {
+          "monthly": 139975807,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 118,
+      "source": "unverified_excel_row",
+      "gross": 49733232,
+      "expected_deductions": 9349848,
+      "expected_net": 40383384,
+      "legacy_deductions": 8483232,
+      "legacy_net": 41250000,
+      "components": [
+        {
+          "monthly": 49733232,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 119,
+      "source": "unverified_excel_row",
+      "gross": 143340813,
+      "expected_deductions": 26948073,
+      "expected_net": 116392740,
+      "legacy_deductions": 23965813,
+      "legacy_net": 119375000,
+      "components": [
+        {
+          "monthly": 143340813,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 120,
+      "source": "unverified_excel_row",
+      "gross": 195816706,
+      "expected_deductions": 36813541,
+      "expected_net": 159003165,
+      "legacy_deductions": 33316706,
+      "legacy_net": 162500000,
+      "components": [
+        {
+          "monthly": 195816706,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 121,
+      "source": "unverified_excel_row",
+      "gross": 79772499,
+      "expected_deductions": 14997230,
+      "expected_net": 64775269,
+      "legacy_deductions": 13522499,
+      "legacy_net": 66250000,
+      "components": [
+        {
+          "monthly": 79772499,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 122,
+      "source": "unverified_excel_row",
+      "gross": 170762938,
+      "expected_deductions": 32103432,
+      "expected_net": 138659506,
+      "legacy_deductions": 28887938,
+      "legacy_net": 141875000,
+      "components": [
+        {
+          "monthly": 170762938,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 123,
+      "source": "unverified_excel_row",
+      "gross": 84259676,
+      "expected_deductions": 15840819,
+      "expected_net": 68418857,
+      "legacy_deductions": 14259676,
+      "legacy_net": 70000000,
+      "components": [
+        {
+          "monthly": 84259676,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 124,
+      "source": "unverified_excel_row",
+      "gross": 100837420,
+      "expected_deductions": 18957435,
+      "expected_net": 81879985,
+      "legacy_deductions": 17087420,
+      "legacy_net": 83750000,
+      "components": [
+        {
+          "monthly": 100837420,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 125,
+      "source": "unverified_excel_row",
+      "gross": 288552409,
+      "expected_deductions": 54247853,
+      "expected_net": 234304556,
+      "legacy_deductions": 49177409,
+      "legacy_net": 239375000,
+      "components": [
+        {
+          "monthly": 288552409,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 126,
+      "source": "unverified_excel_row",
+      "gross": 0,
+      "expected_deductions": 0,
+      "expected_net": 0,
+      "legacy_deductions": 0,
+      "legacy_net": 0,
+      "components": [
+        {
+          "monthly": 0,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 127,
+      "source": "unverified_excel_row",
+      "gross": 90990437,
+      "expected_deductions": 17106202,
+      "expected_net": 73884235,
+      "legacy_deductions": 15365437,
+      "legacy_net": 75625000,
+      "components": [
+        {
+          "monthly": 90990437,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 128,
+      "source": "unverified_excel_row",
+      "gross": 75160557,
+      "expected_deductions": 14130185,
+      "expected_net": 61030372,
+      "legacy_deductions": 12660557,
+      "legacy_net": 62500000,
+      "components": [
+        {
+          "monthly": 75160557,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    },
+    {
+      "driver_id": 129,
+      "source": "unverified_excel_row",
+      "gross": 94729750,
+      "expected_deductions": 17809193,
+      "expected_net": 76920557,
+      "legacy_deductions": 15979750,
+      "legacy_net": 78750000,
+      "components": [
+        {
+          "monthly": 94729750,
+          "days": 30,
+          "period": 30
+        }
+      ]
+    }
+  ]
+}
