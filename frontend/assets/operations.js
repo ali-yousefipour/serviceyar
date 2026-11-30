@@ -4607,13 +4607,14 @@ async function balePaymentsPage(token){
 
 let payrollServiceDays={};
 function payrollDisplayAmounts(r){
+ // Payroll columns are ledger values only. Parent-side taxi tariff shares
+ // belong in the separate disclosure, never in gross or payroll deductions.
  const a=r.tariff_disclosure?.status==='verified'?r.tariff_disclosure.amounts:null;
- const share=a?Number(a.parent)-Number(a.driver):0;
- return {gross:Number(r.earned||0)+share,total:Number(r.total_deductions||0)+share,
- supervision:Number(r.supervision_deduction||0)+Number(a?.supervision||0),
- coordination:Number(r.coordination_deduction||0)+Number(a?.coordination||0),
- overhead:Number(r.overhead_deduction||0)+Number(a?.overhead||0),
- insurance:Number(r.insurance_deduction||0)+Number(a?.insurance||0),a};
+ return {gross:Number(r.earned||0),total:Number(r.total_deductions||0),
+ supervision:Number(r.supervision_deduction||0),
+ coordination:Number(r.coordination_deduction||0),
+ overhead:Number(r.overhead_deduction||0),
+ insurance:Number(r.insurance_deduction||0),a};
 }
 async function renderPayroll(data,token){
  const result=$('operationResult');
