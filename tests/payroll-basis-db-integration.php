@@ -176,6 +176,27 @@ try{
     $row=array_values(array_filter($good['items'],static fn($r)=>(int)$r['id']===$driver))[0]??null;
     requireInvariant($row!==null&&(int)$row['gross_earned']>=1000000,'Valid driver remuneration not calculated');
 
+    // A documented early service end is distinct from the contract end,
+    // preserves all completed days and must not earn the remaining month.
+    $p->exec('SAVEPOINT actual_service_end_fixture');
+    $baselineGross=(int)$row['gross_earned'];
+    $p->prepare('DELETE FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?')
+      ->execute([$agency,$service['id'],$student]);
+    $p->prepare('INSERT INTO service_assignment_effective_dates
+      (agency_id,service_id,student_id,effective_from,effective_to,recorded_by,reason)
+      VALUES(?,?,?,?,?,?,?)')->execute([$agency,$service['id'],$student,'2026-11-22','2026-12-01',$user,'CI documented early end']);
+    $ended=OperationsService::payroll($user,$agency,$filter);
+    $endedRow=array_column($ended['items'],null,'id')[$driver]??null;
+    $endedGross=(int)($endedRow['gross_earned']??-1);
+    requireInvariant($endedGross===$baselineGross-1000000+333333,
+      'Documented ten service days must replace full-month entitlement, once');
+    $members=\ServiceYar\Domain\DomainService::serviceStudents($user,$agency,(int)$service['id']);
+    $member=array_values(array_filter($members,static fn($r)=>(int)$r['id']===$student))[0]??null;
+    requireInvariant(($member['actual_service_end']??null)==='2026-12-01',
+      'Actual end date must be visible separately from any contract end');
+    $p->exec('ROLLBACK TO SAVEPOINT actual_service_end_fixture');
+    $p->exec('RELEASE SAVEPOINT actual_service_end_fixture');
+
     $p->prepare('UPDATE drivers SET is_active=0 WHERE id=? AND agency_id=?')->execute([$driver,$agency]);
     expectPayrollConflict($user,$agency,$filter,'INVALID_DRIVER_ASSIGNMENT',$student);
     $p->prepare('UPDATE drivers SET is_active=1 WHERE id=? AND agency_id=?')->execute([$driver,$agency]);
