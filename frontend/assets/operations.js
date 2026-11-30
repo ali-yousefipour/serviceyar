@@ -5019,6 +5019,10 @@ async function serviceChangesPage(token){
     [['عملیات',result.label],['شروع',dateText(body.from)],['خاتمه',body.to?dateText(body.to):'—'],
      ['مبنای ماهانه بدهی دانش‌آموز',number(impact.parentMonthlyBasisIrr)+' ریال'],
      ['مبنای ماهانه راننده',number(impact.driverMonthlyBasisIrr)+' ریال'],
+     ['وضعیت شواهد قرارداد',({verified_monthly_rate:'قرارداد و فاکتور همخوان',rate_or_document_mismatch:'اختلاف سند یا تعرفه؛ نیازمند حسابرسی',no_verified_contract:'قرارداد معتبر یافت نشد',multiple_contracts:'قراردادهای هم‌پوشان',not_applicable:'بدون اثر مستقیم بر مدت قرارداد'})[impact.contractImpact?.status]||impact.contractImpact?.status||'ثبت نشده'],
+     ['ارزش صرفاً برآوردی روزهای خدمت ارائه‌نشده',impact.illustrativeUnservedValueIrr===null?'قابل برآورد معتبر نیست':number(impact.illustrativeUnservedValueIrr)+' ریال'],
+     ['تعداد روزهای باقیمانده در سند',impact.contractImpact?.unservedDays===null?'نامشخص':number(impact.contractImpact?.unservedDays)],
+
      ['وضعیت بعد از تغییر',impact.serviceState],
      ['اصلاح قرارداد و فاکتور','نیازمند تأیید مالی مستقل'],
      ['استرداد یا اعتبار','مبلغ قطعی تعیین نشده است']].map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+
