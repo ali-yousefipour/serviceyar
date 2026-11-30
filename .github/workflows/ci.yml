@@ -1,7 +1,7 @@
 name: ServiceYar CI
 on:
   push:
-    branches: [main, feature/student-discounts-20261126]
+    branches: [main, feature/student-discounts-20261126, feature/payroll-gross-policy-20261130]
   pull_request:
     branches: [main]
 jobs:
@@ -55,6 +55,8 @@ jobs:
           node tests/portal-driver-admin-edit-contract.cjs
           node tests/api-route-guard-contract.cjs
           node tests/tenant-identifier-contract.cjs
+          php tests/payroll-gross-policy.php
+          php tests/payroll-shadow-policy.php
           node tests/payroll-reconciliation-contract.cjs
           node tests/payroll-conflict-bale-regression.cjs
           node tests/taxi-tariff-footnotes-contract.cjs
