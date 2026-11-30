@@ -21,6 +21,14 @@ final class PayrollShadowMode
                 $skipped++;continue;
             }
             $components=[];$sources=[];$sum=0;$valid=true;
+            // Taxi service shares are reported net of a parent-side tariff
+            // bridge in legacy data. Treating that driver_share as contractual
+            // GROSS would deduct 18.8% a second time. A signed source gross
+            // is mandatory before computing a salary shadow for these rows.
+            if(array_filter($row['service_details'],
+                static fn($service)=>($service['feeSource']??null)==='taxi')){
+                $skipped++;continue;
+            }
             foreach($row['service_details'] as $service){
                 if((int)($service['days']??-1)!==30
                     ||!in_array($service['feeSource']??null,['taxi','agency','agreed'],true)){
