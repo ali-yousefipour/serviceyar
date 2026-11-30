@@ -244,6 +244,64 @@ final class PayrollDocuments
      * driver, rate, day count, deduction and prior payment still matches its
      * immutable draft snapshot. A changed basis requires a new draft.
      */
+    /** Explicit document-bound approval uses the original historical work.
+     * Live payments must still reconcile; ordinary estimates remain unchanged. */
+    private static function historicalAuthorizedRows(PDO $p,int $aid,int $id,string $from,string $to):?array
+    {
+        $approved=PayrollAuthorizedBasis::load($p,$aid,$from,$to);
+        $refs=['document'.$id.':historical_excel_gross:operator_approved','document'.$id.':incomplete_tariff:operator_approved_driver_share_fallback'];
+        $bound=array_filter($approved,static fn($a)=>in_array($a['evidence_reference'],$refs,true));
+        if(!$bound)return null;
+        $reject=static function():never{
+            throw new AuthException(409,'مستندات تاریخی مصوب سند ناقص یا تغییریافته است.','AUTHORIZED_PAYROLL_BASIS_STALE');
+        };
+        if(count($bound)!==count($approved))$reject();
+        $q=$p->prepare("SELECT l.driver_id,l.earned,l.paid,l.policy_version,d.first_name,d.last_name,r.source_mode,r.details_json,
+          (SELECT COALESCE(SUM(dp.amount),0) FROM driver_payments dp
+            WHERE dp.driver_id=d.id AND dp.agency_id=d.agency_id AND dp.payment_date BETWEEN ? AND ?)
+          +(SELECT COALESCE(SUM(CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END),0)
+            FROM ledger_entries le WHERE le.party_type='driver' AND le.party_id=d.id
+              AND le.agency_id=d.agency_id AND le.is_active=1 AND le.entry_date BETWEEN ? AND ?) AS live_paid
+          FROM payroll_document_lines l
+          JOIN payroll_documents pd ON pd.id=l.document_id AND pd.agency_id=?
+          JOIN drivers d ON d.id=l.driver_id AND d.agency_id=pd.agency_id
+          LEFT JOIN payroll_report_detail_snapshots r ON r.document_id=l.document_id AND r.driver_id=l.driver_id
+          WHERE l.document_id=? ORDER BY l.driver_id");
+        $q->execute([$from,$to,$from,$to,$aid,$id]);
+        $rows=[];$corrected=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $line){
+            $driver=(int)$line['driver_id'];
+            if(!isset($bound[$driver])||$line['source_mode']!=='assignment_estimate'||$line['details_json']===null)$reject();
+            if(abs((float)$line['paid']-(float)$line['live_paid'])>0.01)
+                throw new AuthException(409,'پرداخت ثبت‌شده پس از ایجاد سند تغییر کرده است؛ پیش از اصلاح آن را تطبیق دهید.','PAYROLL_ESTIMATE_STALE');
+            $services=json_decode($line['details_json'],true,512,JSON_THROW_ON_ERROR);
+            if(!is_array($services)||!array_is_list($services))$reject();
+            $isCorrected=$line['policy_version']===PayrollAuthorizedBasis::VERSION;
+            if($isCorrected){
+                $corrected[$driver]=$services;
+                foreach($services as &$service){
+                    if(!isset($service['referenceEarnedGross'],$service['referenceMonthlyGross'],$service['members']))$reject();
+                    $service['earnedGross']=$service['referenceEarnedGross'];
+                    $service['monthlyGross']=$service['referenceMonthlyGross'];
+                    foreach($service['members'] as &$member){
+                        if(!isset($member['referenceEarnedGross']))$reject();
+                        $member['earnedGross']=$member['referenceEarnedGross'];
+                    }unset($member);
+                }unset($service);
+            }
+            $rows[]=['id'=>$driver,'first_name'=>$line['first_name'],'last_name'=>$line['last_name'],
+                'earned'=>$isCorrected?$bound[$driver]['reference_share']:$line['earned'],
+                'paid'=>(float)$line['live_paid'],'estimate_requires_confirmation'=>true,'service_details'=>$services];
+        }
+        if(count($rows)!==count($bound))$reject();
+        $result=PayrollAuthorizedBasis::apply($rows,$bound);
+        foreach($result as $row){
+            $driver=(int)$row['id'];
+            if(isset($corrected[$driver])&&$row['service_details']!=$corrected[$driver])$reject();
+        }
+        return $result;
+    }
+
     private static function verifyEstimatedDraft(PDO $p,int $uid,int $aid,int $id,string $from,string $to,bool $correctDeductions=false): array
     {
         $snap=$p->prepare("SELECT s.driver_id,s.service_id,s.monthly_gross,s.service_days,s.earned_gross,s.fee_source,s.student_count
@@ -264,11 +322,16 @@ final class PayrollDocuments
             $days[$service]=(int)$item['service_days'];
             $storedServices[$driver.':'.$service]=$item;
         }
-        $current=OperationsService::payroll($uid,$aid,[
-            'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate','serviceDays'=>$days
-        ],$correctDeductions);
+        $historical=self::historicalAuthorizedRows($p,$aid,$id,$from,$to);
         $currentDrivers=[];
-        foreach($current['items'] as $driver)$currentDrivers[(int)$driver['id']]=$driver;
+        if($historical!==null){
+            foreach($historical as $driver)$currentDrivers[(int)$driver['id']]=$driver;
+        }else{
+            $current=OperationsService::payroll($uid,$aid,[
+                'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate','serviceDays'=>$days
+            ],$correctDeductions);
+            foreach($current['items'] as $driver)$currentDrivers[(int)$driver['id']]=$driver;
+        }
         $lines=$p->prepare("SELECT l.driver_id,l.earned,l.paid,l.salary,l.supervision_deduction,
             l.coordination_deduction,l.overhead_deduction,l.insurance_deduction,l.total_deductions,
             l.net_earned,l.deductible_gross,l.exempt_gross,l.policy_version
