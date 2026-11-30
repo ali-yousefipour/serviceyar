@@ -1219,6 +1219,8 @@ final class OperationsService
                     $title=mb_substr(substr($title,0,-strlen($suffix)).' - '.trim((string)$identity['new_name']),0,200);
                 $p->prepare('UPDATE services SET driver_id=?,title=?,capacity=? WHERE id=? AND agency_id=?')
                     ->execute([$row['new_driver_id'],$title,$capacity,$serviceId,$aid]);
+                VehicleClassChangeWorkflow::applyDriverHandover($p,$uid,$aid,$serviceId,
+                    (int)$row['old_driver_id'],(int)$row['new_driver_id'],$effectiveStart,$id);
                 }
             }
             $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP
