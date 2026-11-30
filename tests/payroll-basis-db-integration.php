@@ -208,7 +208,7 @@ try{
     $transfer=(int)$p->lastInsertId();
     \ServiceYar\Domain\PayrollAssignmentDates::record($p,$user,$agency,(int)$service['id'],$student,
         '2026-10-01','Documented old driver start');
-    $decision=OperationsService::changeDriver($user,$agency,$transfer,'approved','2026-11-25','Documented replacement');
+    $decision=OperationsService::changeDriver($user,$agency,$transfer,'approved','2026-11-25','Documented replacement','2026-11-24');
     requireInvariant($decision['status']==='approved'&&$decision['actualServiceStart']==='2026-11-25',
         'Driver transfer must retain documentary effective date');
     $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
