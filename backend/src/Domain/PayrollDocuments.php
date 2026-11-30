@@ -129,7 +129,7 @@ final class PayrollDocuments
             $hasSnapshot=$line['total_deductions']!==null;
             if($hasSnapshot){
                 foreach($snapshotFields as $field)$deductions[$field]=(float)$line[$field];
-                $deductions['net_earned']=$line['net_earned']!==null
+                $deductions['net_earned']=($line['net_earned']??null)!==null
                     ?(float)$line['net_earned']
                     :(float)$line['earned']-(float)$line['total_deductions'];
                 $deductions['deduction_origin']='stored_document_snapshot';
