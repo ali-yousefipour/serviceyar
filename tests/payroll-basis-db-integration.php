@@ -246,10 +246,18 @@ try{
     $authorizedRow=array_column($live['items'],null,'id')[$driver];
     requireInvariant((int)$authorizedRow['earned']===1200000&&(int)$authorizedRow['net_earned']===974400,'Authorized API gross');
     requireInvariant($authorizedRow['deduction_origin']===\ServiceYar\Domain\PayrollAuthorizedBasis::VERSION,'Versioned basis');
+    // Bind explicitly to the original document, then alter live assignment data.
+    $p->prepare('UPDATE payroll_authorized_gross SET evidence_reference=? WHERE agency_id=? AND period_from=? AND period_to=? AND driver_id=?')
+        ->execute(['document'.$docId.':historical_excel_gross:operator_approved',$agency,$from,$to,$driver]);
+    $p->prepare('UPDATE students SET driver_base_monthly=? WHERE id=? AND agency_id=?')
+        ->execute([2000000,$student,$agency]);
     $repair=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['deductionCorrection'=>'preview']);
     requireInvariant(count($repair['changes'])===1&&$repair['newTotal']===974400,'Authorized draft preview');
     $applied=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['deductionCorrection'=>'apply','confirmed'=>true,'version'=>$repair['version']]);
     requireInvariant($applied['updated']===1,'Authorized draft apply');
+    $again=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['deductionCorrection'=>'preview']);
+    requireInvariant(count($again['changes'])===0&&$again['newTotal']===974400,'Historical repair is idempotent');
+
     $repaired=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true);
     requireInvariant((int)$repaired['lines'][0]['earned']===1200000&&(int)$repaired['lines'][0]['total_deductions']===225600&&(int)$repaired['lines'][0]['salary']===974400,'Authorized document snapshot');
     requireInvariant((int)$repaired['report_details'][$driver]['services'][0]['earnedGross']===1200000,'Authorized report snapshot');
