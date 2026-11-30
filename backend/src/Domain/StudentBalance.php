@@ -25,6 +25,12 @@ final class StudentBalance {
      WHERE adj.agency_id=students.agency_id AND adj.student_id=students.id
        AND adj.status='approved' AND adj.adjustment_kind<>'payroll_correction'
        AND ev.status='applied' AND ev.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
+  if(FinancialReconstructionService::schemaReady(\ServiceYar\Database\Connection::get()))
+   $base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0)
+     FROM financial_reconstruction_student_debt_adjustments adj
+     JOIN financial_reconstruction_runs r ON r.id=adj.run_id AND r.agency_id=adj.agency_id
+     WHERE adj.agency_id=students.agency_id AND adj.student_id=students.id
+       AND r.status='applied' AND adj.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
   return $base;
  }
  public static function receiptsSql(): string {
@@ -84,6 +90,20 @@ final class StudentBalance {
    if($delta!==0.0){
     $groups['unallocated']??=['invoiced'=>0.0,'received'=>0.0];
     $groups['unallocated']['invoiced']+=$delta;
+   }
+  }
+  if(FinancialReconstructionService::schemaReady($pdo)){
+   $q=$pdo->prepare("SELECT adj.academic_year,SUM(adj.amount_irr) amount
+     FROM financial_reconstruction_student_debt_adjustments adj
+     JOIN financial_reconstruction_runs r ON r.id=adj.run_id AND r.agency_id=adj.agency_id
+     WHERE adj.agency_id=? AND adj.student_id=? AND r.status='applied'
+       AND adj.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)
+     GROUP BY adj.academic_year");
+   $q->execute([$agency,$student]);
+   foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+    $year=ContractBilling::year((string)$row['academic_year']);
+    $groups[$year]??=['invoiced'=>0.0,'received'=>0.0];
+    $groups[$year]['invoiced']+=(float)$row['amount'];
    }
   }
   ksort($groups);
