@@ -1260,8 +1260,9 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   $months=ServiceFinancialBasis::monthsSql('st.grade','sc.education_levels','sc.school_type');
   $pdo=Connection::get();
   $startDate=PayrollAssignmentDates::schemaReady($pdo)?'(SELECT MAX(ad.effective_from) FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id AND ad.effective_to IS NULL)':'NULL';
+  $endDate=PayrollAssignmentDates::schemaReady($pdo)?'(SELECT MAX(ad.effective_to) FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id AND ad.effective_to IS NOT NULL)':'NULL';
   $q=$pdo->prepare("SELECT st.id,st.uuid,st.first_name,st.last_name,st.grade,st.national_code,st.is_active,
-   st.created_at AS student_created_at,s.created_at AS service_created_at,$startDate AS actual_service_start,
+   st.created_at AS student_created_at,s.created_at AS service_created_at,$startDate AS actual_service_start,$endDate AS actual_service_end,
    st.tariff_distance_km,st.tariff_vehicle_class,st.monthly_fee,st.driver_base_monthly,
    st.grade AS student_grade,sc.school_type AS school_type,
    $months AS annual_months,

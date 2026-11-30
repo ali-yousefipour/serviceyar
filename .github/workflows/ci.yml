@@ -97,6 +97,7 @@ jobs:
           php backend/tests/payroll_data_health_test.php
           node tests/payroll-data-health-contract.cjs
           node tests/payroll-discrepancy-wizard-contract.cjs
+          node tests/service-actual-end-contract.cjs
           node tests/financial-dependency-edit-contract.cjs
           node tests/service-member-driver-net-contract.cjs
           node tests/student-invoice-finance-consistency.cjs

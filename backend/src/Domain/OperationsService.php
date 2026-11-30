@@ -155,6 +155,21 @@ final class OperationsService
         self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason){
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
+            // A fully ended service cannot quietly accept new students while
+            // keeping its former driver's historical entitlement.
+            if(PayrollAssignmentDates::schemaReady($p)){
+                $ended=$p->prepare('SELECT COUNT(DISTINCT ss.student_id) AS members,
+                    COUNT(DISTINCT IF(ad.effective_to IS NULL,ad.student_id,NULL)) AS open_members,
+                    COUNT(DISTINCT IF(ad.effective_to IS NOT NULL,ad.student_id,NULL)) AS ended_members
+                    FROM service_students ss
+                    LEFT JOIN service_assignment_effective_dates ad
+                      ON ad.service_id=ss.service_id AND ad.student_id=ss.student_id AND ad.agency_id=?
+                    WHERE ss.service_id=?');
+                $ended->execute([$aid,$serviceId]);$state=$ended->fetch(PDO::FETCH_ASSOC);
+                if((int)$state['members']>0 && (int)$state['open_members']===0 &&
+                   (int)$state['ended_members']===(int)$state['members'])
+                    throw new AuthException(409,'خدمت این سرویس خاتمه یافته است؛ ابتدا جایگزینی راننده را با تاریخ واقعی تأیید کنید.','SERVICE_ACTUALLY_ENDED');
+            }
             $q=$p->prepare('SELECT * FROM students WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$studentId,'a'=>$aid]);$student=$q->fetch();
             if(!$student)throw new AuthException(404,'دانش‌آموز پیدا نشد.','NOT_FOUND');
             $q=$p->prepare('SELECT school_id FROM service_schools WHERE service_id=:s');$q->execute(['s'=>$serviceId]);$allowed=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));if($service['school_id'])$allowed[]=(int)$service['school_id'];
@@ -511,9 +526,18 @@ final class OperationsService
         }
         $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
         $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start,
+            (SELECT MAX(oldad.effective_to) FROM service_assignment_effective_dates oldad
+                WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
+                  AND oldad.effective_to IS NOT NULL) AS last_service_end,
+            (SELECT MAX(oldad.effective_from) FROM service_assignment_effective_dates oldad
+                WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
+                  AND oldad.effective_to IS NOT NULL) AS closed_service_start,
+            (SELECT COUNT(*) FROM service_assignment_effective_dates oldad
+                WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
+                  AND oldad.effective_to IS NOT NULL) AS closed_service_count,
             EXISTS(SELECT 1 FROM service_assignment_effective_dates oldad
                 WHERE oldad.agency_id=sv.agency_id AND oldad.student_id=st.id
-                  AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,0 AS has_closed_assignment';
+                  AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,NULL AS last_service_end,NULL AS closed_service_start,0 AS closed_service_count,0 AS has_closed_assignment';
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
@@ -542,6 +566,33 @@ final class OperationsService
             if($actualStart!==null && $actualStart!=='' && !self::validDate((string)$actualStart))
                 throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
             $changes=$driverChangesByService[$serviceId]??[];
+            // One documented closed period can be priced exactly through its
+            // last served day. Ambiguous multiple periods still require review.
+            $lastServiceEnd=$member['last_service_end']??null;
+            $closedCount=(int)($member['closed_service_count']??0);
+            $actualEnd=null;
+            if($estimateRequested && !$changes && ($actualStart===null||$actualStart==='') && $closedCount===1){
+                $actualStart=(string)$member['closed_service_start'];
+                $actualEnd=(string)$lastServiceEnd;
+            }
+            if($estimateRequested && !$changes && $lastServiceEnd!==null &&
+                ($closedCount>1 || ($member['actual_service_start']??null)!==null && $lastServiceEnd>=$from && $actualStart<=$to)){
+                $conflicts[]=[
+                    'studentId'=>$studentId,
+                    'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+                    'driverId'=>(int)($member['driver_id']??0),
+                    'driverName'=>trim((string)$member['driver_first_name'].' '.(string)$member['driver_last_name']),
+                    'serviceId'=>$serviceId,'serviceName'=>(string)$member['title'],
+                    'vehicleName'=>trim((string)$member['vehicle_model'].' '.(string)$member['vehicle_plate']),
+                    'vehicleClass'=>$member['vehicle_class']===null?null:(int)$member['vehicle_class'],
+                    'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',
+                    'reason'=>'خدمت این دانش‌آموز در تاریخ مستند خاتمه یافته است؛ برآورد حقوق کل ماه مجاز نیست.',
+                    'severity'=>'blocking','effectiveDate'=>$lastServiceEnd,
+                    'recordedBasis'=>$member['driver_base_monthly'],
+                    'suggestedAction'=>'کارکرد واقعی تا تاریخ پایان و روزهای بدون خدمت یا جایگزینی راننده را مستند کنید.'
+                ];
+                continue;
+            }
             if($estimateRequested && $actualStart!==null && $actualStart!=='' && $actualStart>$to &&
                 empty($member['has_closed_assignment']) && !$changes && !isset($multiplyAssigned[$studentId]))continue;
             $vehicleIssue=PayrollDataHealth::vehicleIssue($member);
@@ -702,22 +753,23 @@ final class OperationsService
             $base=$currentBasisValid?(int)round((float)$member['driver_base_monthly']):0;
             $activeDays=$periodDays;
             $effectiveRateStart=$actualStart!==null&&$actualStart!==''?max($from,(string)$actualStart):$from;
-            $monthly=$estimateRequested && $history && $effectiveRateStart<=$to
-                ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$to,$base,$history)
+            $effectiveRateEnd=$actualEnd===null?$to:min($to,$actualEnd);
+            $monthly=$estimateRequested && $history && $effectiveRateStart<=$effectiveRateEnd
+                ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$effectiveRateEnd,$base,$history)
                 :$base;
             // A proven actual start replaces the record creation timestamp.
             // For part-month service, apportion the original monthly basis once.
             if($estimateRequested && $actualStart!==null && $actualStart!==''){
-                if((string)$actualStart>$to)continue;
+                if((string)$actualStart>$effectiveRateEnd || $effectiveRateEnd<$from)continue;
                 $activeFrom=max($from,(string)$actualStart);
-                $activeDays=(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($to))->days+1;
+                $activeDays=(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($effectiveRateEnd))->days+1;
                 $monthly=intdiv($monthly*$activeDays+intdiv($periodDays,2),$periodDays);
             }
             $individualDiscount=0;
             if($estimateRequested){
                 foreach($discountHistory[$studentId.':'.$serviceId.':'.(int)$member['driver_id']]??[] as $discount){
                     $lo=max($from,(string)$discount['effective_from'],(string)($actualStart?:$from));
-                    $hi=min($to,(new \DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
+                    $hi=min($effectiveRateEnd,(new \DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
                     if($lo>$hi)continue;
                     $individualDiscount+=StudentDiscountMath::driverPeriodDiscount($lo,$hi,$periodDays,$base,$history,(int)$discount['rate_milli_percent']);
                 }
@@ -973,14 +1025,55 @@ final class OperationsService
         return ['queued'=>count($ids),'delivery'=>'pending_provider'];
     }
 
-    public static function changeDriver(int $uid,int $aid,int $id,string $status): array
+    public static function changeDriver(int $uid,int $aid,int $id,string $status,?string $effectiveStart=null,?string $reason=null): array
     {
-        self::scope($uid,$aid,'services.manage');if(!in_array($status,['approved','rejected'],true))throw new AuthException(422,'وضعیت نامعتبر است.','VALIDATION_ERROR');
-        return self::transaction(function(PDO $p)use($uid,$aid,$id,$status){
-            $q=$p->prepare('SELECT * FROM driver_changes WHERE id=:id AND agency_id=:a FOR UPDATE');$q->execute(['id'=>$id,'a'=>$aid]);$row=$q->fetch();
-            if(!$row)throw new AuthException(404,'درخواست پیدا نشد.','NOT_FOUND');if($row['status']!=='pending')throw new AuthException(409,'این درخواست قبلاً بررسی شده است.','ALREADY_REVIEWED');
-            if($status==='approved'){DomainService::party($p,$aid,'driver',(int)$row['new_driver_id']);$q=$p->prepare('SELECT driver_id FROM services WHERE id=:id AND agency_id=:a FOR UPDATE');$q->execute(['id'=>$row['service_id'],'a'=>$aid]);$driver=$q->fetchColumn();if($driver===false)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');if((int)$driver!==(int)$row['old_driver_id'])throw new AuthException(409,'راننده سرویس تغییر کرده است؛ درخواست جدید ثبت کنید.','STALE_DRIVER');$p->prepare('UPDATE services SET driver_id=:d WHERE id=:s AND agency_id=:a')->execute(['d'=>$row['new_driver_id'],'s'=>$row['service_id'],'a'=>$aid]);}
-            $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP WHERE id=:id AND agency_id=:a')->execute(['s'=>$status,'u'=>$uid,'id'=>$id,'a'=>$aid]);self::audit($uid,$aid,'driver_change_'.$status,'driver_changes',$id);return ['status'=>$status];
+        self::scope($uid,$aid,'services.manage');
+        if(!in_array($status,['approved','rejected'],true))
+            throw new AuthException(422,'وضعیت نامعتبر است.','VALIDATION_ERROR');
+        if($status==='approved'){
+            if($effectiveStart===null||!self::validDate($effectiveStart)||trim((string)$reason)===''||mb_strlen(trim((string)$reason))>350)
+                throw new AuthException(422,'برای تأیید، تاریخ واقعی شروع راننده جدید و مستند تغییر الزامی است.','DRIVER_CHANGE_EFFECTIVE_DATE_REQUIRED');
+        }
+        return self::transaction(function(PDO $p)use($uid,$aid,$id,$status,$effectiveStart,$reason){
+            $q=$p->prepare('SELECT * FROM driver_changes WHERE id=:id AND agency_id=:a FOR UPDATE');
+            $q->execute(['id'=>$id,'a'=>$aid]);$row=$q->fetch();
+            if(!$row)throw new AuthException(404,'درخواست پیدا نشد.','NOT_FOUND');
+            if($row['status']!=='pending')throw new AuthException(409,'این درخواست قبلاً بررسی شده است.','ALREADY_REVIEWED');
+            if($status==='approved'){
+                DomainService::party($p,$aid,'driver',(int)$row['new_driver_id']);
+                $q=$p->prepare('SELECT driver_id FROM services WHERE id=:id AND agency_id=:a FOR UPDATE');
+                $q->execute(['id'=>$row['service_id'],'a'=>$aid]);$driver=$q->fetchColumn();
+                if($driver===false)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
+                if((int)$driver!==(int)$row['old_driver_id'])
+                    throw new AuthException(409,'راننده سرویس تغییر کرده است؛ درخواست جدید ثبت کنید.','STALE_DRIVER');
+                $serviceId=(int)$row['service_id'];
+                if(!PayrollAssignmentDates::schemaReady($p))
+                    throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
+                $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+                if($effectiveStart>$today)
+                    throw new AuthException(422,'تاریخ شروع راننده جدید نمی‌تواند در آینده باشد؛ درخواست را در تاریخ شروع خدمت تأیید کنید.','FUTURE_DRIVER_CHANGE_DATE');
+                $previousDay=(new \DateTimeImmutable($effectiveStart))->modify('-1 day')->format('Y-m-d');
+                $q=$p->prepare('SELECT student_id FROM service_students WHERE service_id=? ORDER BY student_id FOR UPDATE');
+                $q->execute([$serviceId]);$studentIds=$q->fetchAll(PDO::FETCH_COLUMN);
+                $check=$p->prepare('SELECT effective_from FROM service_assignment_effective_dates
+                    WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
+                foreach($studentIds as $studentId){
+                    $check->execute([$aid,$serviceId,$studentId]);
+                    $openStart=$check->fetchColumn();
+                    if($openStart!==false){
+                        PayrollAssignmentDates::endAt($p,$uid,$aid,$serviceId,(int)$studentId,$previousDay,
+                            'تغییر راننده؛ '.trim((string)$reason));
+                    }
+                    PayrollAssignmentDates::record($p,$uid,$aid,$serviceId,(int)$studentId,$effectiveStart,
+                        'شروع خدمت راننده جایگزین؛ '.trim((string)$reason));
+                }
+                $p->prepare('UPDATE services SET driver_id=:d WHERE id=:s AND agency_id=:a')
+                    ->execute(['d'=>$row['new_driver_id'],'s'=>$serviceId,'a'=>$aid]);
+            }
+            $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP
+                WHERE id=:id AND agency_id=:a')->execute(['s'=>$status,'u'=>$uid,'id'=>$id,'a'=>$aid]);
+            self::audit($uid,$aid,'driver_change_'.$status,'driver_changes',$id);
+            return ['status'=>$status,'actualServiceStart'=>$status==='approved'?$effectiveStart:null];
         });
     }
 
