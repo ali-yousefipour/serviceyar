@@ -1596,6 +1596,12 @@ try{
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
    array_replace($tempBody,['from'=>'2026-11-12','to'=>'2026-11-13'])),
    'TEMPORARY_DRIVER_PERIOD_OVERLAP');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+   ['type'=>'suspend','serviceId'=>(int)$tempService['id'],
+    'studentId'=>(int)$tempMember['id'],'from'=>'2026-11-12',
+    'cause'=>'vehicle_failure','reason'=>'درخواست خاتمه پیش از پایان جانشینی ثبت‌شده']),
+   'TEMPORARY_DRIVER_END_CONFLICT');
+
 
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
