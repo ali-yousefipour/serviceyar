@@ -88,9 +88,10 @@ final class PayrollShadowMode
                 ||$row['expected_net']+$row['expected_deductions']!==$row['gross'])
                 throw new \InvalidArgumentException('Legacy gross, net and deductions do not reconcile');
             $gross=GrossResolver::resolve($row['components'])['gross'];
-            if(!isset($row['gross'])||!is_int($row['gross'])
-                ||$gross->compare(new Fraction($row['gross']))!==0)
-                throw new \InvalidArgumentException('Gross control total must reconcile exactly');
+            if(!isset($row['gross'])||!is_int($row['gross'])||$row['gross']<0)
+                throw new \InvalidArgumentException('Gross control must be a nonnegative integer');
+            // Exact pre-rounding gross may be fractional. Its individual
+            // posted value is verified AFTER largest-remainder batch allocation.
             $exact[$id]=$gross;
             $reference[$id]=$row;
         }
@@ -101,18 +102,20 @@ final class PayrollShadowMode
             $legacy=$reference[$id];
             $gross=$result['gross_earned'];$deductions=$result['total_deductions'];$net=$result['net_earned'];
             $difference=$deductions-$legacy['expected_deductions'];
+            $grossDifference=$gross-$legacy['gross'];
             // The old taxi exemption is intentionally different. All other
             // differences require documented reconciliation before rollout.
-            $type=$difference===0?'matched'
+            $type=$grossDifference!==0?'unexplained_gross'
+                :($difference===0?'matched'
                 :(($legacy['source']??null)==='taxi' && $legacy['expected_deductions']===0
                     && $legacy['expected_net']===$legacy['gross']
-                    ?'intentional_taxi_exemption_removal':'unexplained');
-            if($type==='unexplained')$summary['unexplained']++;
+                    ?'intentional_taxi_exemption_removal':'unexplained'));
+            if($type==='unexplained'||$type==='unexplained_gross')$summary['unexplained']++;
             if($type==='intentional_taxi_exemption_removal')$summary['intentional_policy_changes']++;
             $differences[]=['driver_id'=>$id,'gross'=>$gross,
                 'legacy_deductions'=>$legacy['expected_deductions'],'legacy_net'=>$legacy['expected_net'],
                 'new_deductions'=>$deductions,'new_net'=>$net,
-                'deduction_delta'=>$difference,'net_delta'=>$net-$legacy['expected_net'],
+                'gross_delta'=>$grossDifference,'deduction_delta'=>$difference,'net_delta'=>$net-$legacy['expected_net'],
                 'classification'=>$type,'policy_version'=>$result['policy_version']];
             $summary['gross']+=$gross;
             $summary['deductions']+=$deductions;
