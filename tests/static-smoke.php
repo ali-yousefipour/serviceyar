@@ -107,7 +107,8 @@ if($domain===false)throw new RuntimeException('Cannot read DomainService.');
 foreach(['requirePermission','requireAgencyAccess','validateRelations','activity'] as $guard){
     if(strpos($domain,$guard)===false)throw new RuntimeException("Domain security guard missing: $guard");
 }
-if(strpos($domain,"rowCount()<1")===false)throw new RuntimeException('Delete/assignment not-found guard missing.');
+if(strpos($domain,"DATED_SERVICE_CHANGE_REQUIRED")===false || strpos($domain,'SchoolServiceChangeCenter')===false)
+    throw new RuntimeException('Undated legacy deletion is not guarded or dated service changes are missing.');
 
 $bootstrap=file_get_contents($root.'/backend/src/bootstrap.php');
 if($bootstrap===false)throw new RuntimeException('Cannot read bootstrap.');
