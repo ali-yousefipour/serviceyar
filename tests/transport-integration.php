@@ -1664,6 +1664,12 @@ try{
    $new=$historical->fetch(PDO::FETCH_ASSOC);
    check($new['effective_from']==='2026-11-23'&&$new['effective_to']===null,
       'Destination has explicit first actual service day without overlap');
+
+   rejected(fn()=>\ServiceYar\Domain\PayrollAssignmentDates::record($p,$uid,$a,
+      (int)$batchTarget['id'],$studentId,'2026-11-20',
+      'تلاش برای ثبت تاریخ هم‌پوشان با سرویس قبلی'),
+      'CROSS_SERVICE_HISTORICAL_OVERLAP');
+
  }
 
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
