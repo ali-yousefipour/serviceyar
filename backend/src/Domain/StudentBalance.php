@@ -70,6 +70,22 @@ final class StudentBalance {
     $groups[$key]['invoiced']-=(float)$row['amount'];
    }
   }
+  // Contract-independent amendments have no guaranteed original invoice year.
+  // Keep them in an explicit unallocated bucket; never guess a school year.
+  if(SchoolServiceChangeCenter::schemaReady($pdo)){
+   $q=$pdo->prepare("SELECT COALESCE(SUM(adj.amount_irr),0)
+     FROM school_service_change_adjustments adj
+     JOIN school_service_change_events ev ON ev.id=adj.change_event_id
+        AND ev.agency_id=adj.agency_id
+     WHERE adj.agency_id=? AND adj.student_id=? AND adj.status='approved'
+       AND adj.adjustment_kind<>'payroll_correction' AND ev.status='applied'
+       AND ev.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)");
+   $q->execute([$agency,$student]);$delta=(float)$q->fetchColumn();
+   if($delta!==0.0){
+    $groups['unallocated']??=['invoiced'=>0.0,'received'=>0.0];
+    $groups['unallocated']['invoiced']+=$delta;
+   }
+  }
   ksort($groups);
   foreach($groups as $key=>$row)$groups[$key]=self::totals($row['invoiced'],$row['received']);
   return $groups;
