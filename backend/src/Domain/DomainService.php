@@ -1263,6 +1263,7 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   $endDate=PayrollAssignmentDates::schemaReady($pdo)?'(CASE WHEN EXISTS(SELECT 1 FROM service_assignment_effective_dates current_ad WHERE current_ad.agency_id=s.agency_id AND current_ad.service_id=s.id AND current_ad.student_id=st.id AND current_ad.effective_to IS NULL) THEN NULL ELSE (SELECT MAX(ad.effective_to) FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id AND ad.effective_to IS NOT NULL) END)':'NULL';
   $suspendedStatus=SchoolServiceChangeCenter::schemaReady($pdo)?' (CASE WHEN (SELECT sc.event_type FROM school_service_change_events sc
     WHERE sc.agency_id=s.agency_id AND sc.service_id=s.id AND sc.student_id=st.id
+      AND sc.status=\'applied\' AND sc.event_type IN (\'suspend\',\'terminate\',\'detach\',\'transfer\',\'resume\')
     ORDER BY sc.id DESC LIMIT 1)=\'suspend\' THEN \'suspended\' ELSE \'terminated\' END)':'\'terminated\'';
   $periodStatus=PayrollAssignmentDates::schemaReady($pdo)?'(CASE WHEN EXISTS(SELECT 1 FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id AND ad.effective_to IS NULL) THEN \'active\' WHEN EXISTS(SELECT 1 FROM service_assignment_effective_dates ad WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=st.id) THEN '.$suspendedStatus.'
     ELSE \'pending_replacement\' END)':'\'pending_replacement\'';
