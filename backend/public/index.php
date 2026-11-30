@@ -603,19 +603,19 @@ try {
  if($method==='POST'&&$path==='/api/v1/operations/financial-preview'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>FinancialRules::preview($s['id'],$aid,Request::json())]);}
  if($method==='GET'&&$path==='/api/v1/reports/school-workbook.xlsx')ExportService::schoolWorkbook($s['id'],$aid,(string)($_GET['period']??'Mehr'));
  if($method==='GET'&&$path==='/api/v1/operations/service-changes/types'){
-  Response::json(['ok'=>true,'data'=>\\ServiceYar\\Domain\\SchoolServiceChangeCenter::types()]);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::types()]);
  }
  if($method==='GET'&&$path==='/api/v1/operations/service-changes/history'){
-  Response::json(['ok'=>true,'data'=>\\ServiceYar\\Domain\\SchoolServiceChangeCenter::history(
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::history(
    (int)$s['id'],$aid,(int)($_GET['serviceId']??0))]);
  }
  if($method==='POST'&&$path==='/api/v1/operations/service-changes/preview'){
   $auth->requireCsrf($s);
-  Response::json(['ok'=>true,'data'=>\\ServiceYar\\Domain\\SchoolServiceChangeCenter::preview((int)$s['id'],$aid,Request::json())]);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview((int)$s['id'],$aid,Request::json())]);
  }
  if($method==='POST'&&$path==='/api/v1/operations/service-changes/apply'){
   $auth->requireCsrf($s);
-  Response::json(['ok'=>true,'data'=>\\ServiceYar\\Domain\\SchoolServiceChangeCenter::apply((int)$s['id'],$aid,Request::json())]);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::apply((int)$s['id'],$aid,Request::json())]);
  }
  if($method==='GET'&&$path==='/api/v1/operations/service-finance')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ServiceFinanceReport::report($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/reports/service-finance.xlsx')ExportService::serviceFinance($s['id'],$aid,$_GET);
