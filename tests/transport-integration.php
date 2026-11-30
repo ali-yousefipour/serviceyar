@@ -1770,7 +1770,11 @@ try{
  O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','شروع واقعی خدمت آزمایشی');
  // Unsafe undated removal must never select today's date silently.
  rejected(fn()=>D::removeStudent($uid,$a,$restoreSid,$restoreId),'DATED_SERVICE_CHANGE_REQUIRED');
- // Simulate an old pre-change-center unlink only in this test fixture.
+ // A true pre-0185 legacy unlink had no independent service identity.
+ // Emulate the historic legacy state only in this rolled-back fixture.
+ $p->prepare('DELETE FROM school_service_identity_periods
+   WHERE agency_id=? AND service_id=? AND student_id=?')
+   ->execute([$a,$restoreSid,$restoreId]);
  $historicalLastDay=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
  $p->prepare('UPDATE service_assignment_effective_dates SET effective_to=?
    WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL')
