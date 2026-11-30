@@ -64,6 +64,44 @@ final class PayrollAssignmentDates
         $q->execute([$agency,$service,$student,$user,$old['effective_from']??null,$date,$reason]);
         OperationsService::audit($user,$agency,'service_actual_start_change','service_students',$student);
     }
+    /**
+     * Record the final day actually served (inclusive), independently of any
+     * student's contract expiry. Retain the service and financial documents.
+     * A later driver replacement must have its own dated assignment evidence.
+     */
+    public static function endAt(PDO $pdo,int $user,int $agency,int $service,int $student,
+        string $lastDay,string $reason): void
+    {
+        if(!$pdo->inTransaction())throw new \LogicException('Service end date requires a transaction');
+        Authorization::requireAgencyAccess($user,$agency);
+        Authorization::requirePermission($user,'services.manage');
+        if(!self::schemaReady($pdo))
+            throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ مربوط به تاریخ واقعی خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
+        if(!OperationsService::validDate($lastDay))
+            throw new AuthException(422,'تاریخ واقعی پایان خدمت معتبر نیست.','INVALID_SERVICE_END_DATE');
+        $reason=trim($reason);
+        if($reason===''||mb_strlen($reason)>500)
+            throw new AuthException(422,'علت خاتمه خدمت الزامی است (حداکثر ۵۰۰ نویسه).','SERVICE_END_REASON_REQUIRED');
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+        if($lastDay<$today)Authorization::requirePermission($user,'finance.manage');
+        $q=$pdo->prepare('SELECT ad.id,ad.effective_from FROM service_assignment_effective_dates ad
+            JOIN service_students ss ON ss.service_id=ad.service_id AND ss.student_id=ad.student_id
+            JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=ad.agency_id
+            WHERE ad.agency_id=? AND ad.service_id=? AND ad.student_id=?
+              AND ad.effective_to IS NULL FOR UPDATE');
+        $q->execute([$agency,$service,$student]);
+        $active=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$active)throw new AuthException(409,'برای این دانش‌آموز دوره خدمت باز و دارای تاریخ شروع وجود ندارد.','OPEN_SERVICE_PERIOD_REQUIRED');
+        if($lastDay<(string)$active['effective_from'])
+            throw new AuthException(422,'تاریخ پایان نمی‌تواند پیش از شروع واقعی خدمت باشد.','SERVICE_END_BEFORE_START');
+        $q=$pdo->prepare('UPDATE service_assignment_effective_dates
+            SET effective_to=?,updated_at=NOW() WHERE id=? AND agency_id=? AND effective_to IS NULL');
+        $q->execute([$lastDay,$active['id'],$agency]);
+        $q=$pdo->prepare('INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id) VALUES(?,?,?,?,?)');
+        $q->execute([$agency,$user,'service_actual_end_'.hash('sha256',$lastDay.'|'.$reason),'service_students',$student]);
+        OperationsService::audit($user,$agency,'service_actual_end','services',$service);
+    }
+
     /** Ends the currently open service period, without deleting historical dates. */
     public static function close(PDO $pdo,int $agency,int $service,int $student): void
     {
