@@ -4741,28 +4741,38 @@ async function balePaymentsPage(token){
 
 
 async function serviceChangesPage(token){
- const [services,students,types]=await Promise.all([
-  lookup('services',true),lookup('students',true),
+ const [services,students,schools,types]=await Promise.all([
+  lookup('services',true),lookup('students',true),lookup('schools',true),
   api(scoped('/api/v1/operations/service-changes/types'))
  ]);
  if(token!==pageToken)return;
  const servicesList=Array.isArray(services)?services:services.items||[];
  const studentsList=Array.isArray(students)?students:students.items||[];
+ const schoolsList=Array.isArray(schools)?schools:schools.items||[];
+ const schoolNames=new Map(schoolsList.map(r=>[String(r.id),r.name||'']));
  const labels={
   driver_resignation:'انصراف راننده',student_absence:'غیبت دانش‌آموز',
   vehicle_failure:'خرابی خودرو',official_school_closure:'تعطیلی رسمی',
   emergency_closure:'تعطیلی اضطراری',parent_request:'درخواست والدین',other:'سایر'
  };
- const option=(rows,text)=>'<option value="">انتخاب کنید</option>'+rows.map(r=>'<option value="'+Number(r.id)+'">'+esc(text(r))+'</option>').join('');
+ const picker=(name,label,placeholder,required=false,wrapperId='')=>
+  '<div'+(wrapperId?' id="'+wrapperId+'" hidden':'')+' class="sy-service-change-picker">'+
+  '<label for="syChangeSearch_'+name+'">'+label+'</label>'+
+  '<input type="search" id="syChangeSearch_'+name+'" placeholder="'+placeholder+'" autocomplete="off" dir="rtl">'+
+  '<select id="syChangeSelect_'+name+'" name="'+name+'" aria-label="'+label+'" aria-describedby="syChangeCount_'+name+'" '+(required?'required':'')+'></select>'+
+  '<small id="syChangeCount_'+name+'" role="status" aria-live="polite"></small></div>';
+ const serviceLabel=r=>[r.title||r.code||String(r.id),r.code&&r.code!==r.title?r.code:'',schoolNames.get(String(r.school_id))].filter(Boolean).join(' · ');
+ const studentLabel=r=>[person(r),schoolNames.get(String(r.school_id)),r.national_code].filter(Boolean).join(' · ');
  $('content').innerHTML='<section class="panel sy-service-change-center"><header class="page-intro"><div><h2>مرکز مدیریت تغییرات سرویس</h2><p>پیش از اعمال تغییر، تاریخ‌ها و آثار حقوق و قرارداد بررسی می‌شوند. اسناد قطعی بازنویسی نمی‌شوند.</p></div></header>'+
  '<form id="schoolServiceChangeForm" class="form-grid" autocomplete="off">'+
- '<label>سرویس فعلی<select name="serviceId" required>'+option(servicesList,r=>r.title||r.code||String(r.id))+'</select></label>'+
- '<label>دانش‌آموز<select name="studentId" required>'+option(studentsList,r=>[r.first_name,r.last_name].filter(Boolean).join(' '))+'</select></label>'+
+ picker('schoolFilter','مدرسه (فیلتر اختیاری)','جست‌وجوی نام یا کد مدرسه')+
+ picker('serviceId','سرویس فعلی','جست‌وجوی نام یا کد سرویس',true)+
+ picker('studentId','دانش‌آموز','جست‌وجوی نام، نام خانوادگی یا کد ملی',true)+
  '<label>نوع تغییر<select name="type" required><option value="">انتخاب نوع تغییر</option>'+Object.entries(types).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join('')+'</select></label>'+
  '<label>از تاریخ<input name="from" type="date" required></label>'+
  '<label>تا تاریخ (برای وقفه‌ها الزامی)<input name="to" type="date"></label>'+
  '<label>علت رخداد<select name="cause">'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join('')+'</select></label>'+
- '<label id="syServiceTransferTarget" hidden>سرویس مقصد<select name="targetServiceId">'+option(servicesList,r=>r.title||r.code||String(r.id))+'</select></label>'+
+ picker('targetServiceId','سرویس مقصد','جست‌وجوی نام یا کد سرویس مقصد',false,'syServiceTransferTarget')+
  '<label id="syServiceDirection" hidden>مسیر<select name="direction"><option value="">انتخاب کنید</option><option value="outbound">رفت</option><option value="inbound">برگشت</option></select></label>'+
  '<label>علت و مستند<textarea name="reason" minlength="5" maxlength="500" required></textarea></label>'+
  '<div class="member-actions"><button type="submit" class="primary">بررسی و پیش‌نمایش آثار</button><button type="button" id="schoolServiceChangeHistory">تاریخچه سرویس</button><button type="button" id="schoolServiceChangeProcessDue">اعمال پایان‌های سررسیده</button></div></form>'+
@@ -4779,6 +4789,45 @@ async function serviceChangesPage(token){
  '<div id="syServiceFinanceEntries" aria-live="polite"></div></section></section>';
  const form=$('schoolServiceChangeForm');
  const preview=$('syServiceChangePreview');
+ const makePicker=(name,rows,label,searchText,eligible=()=>true,empty='انتخاب کنید')=>{
+  const search=$('syChangeSearch_'+name),select=form.elements[name],count=$('syChangeCount_'+name);
+  const items=rows.map(row=>({row,id:String(row.id),label:label(row),key:normalizeServiceSearch(searchText(row))}))
+   .sort((a,b)=>a.label.localeCompare(b.label,'fa'));
+  const render=()=>{
+   const selected=select.value,term=normalizeServiceSearch(search.value);
+   const allowed=items.filter(item=>eligible(item.row));
+   const matches=allowed.filter(item=>!term||item.key.includes(term));
+   const chosen=allowed.find(item=>item.id===selected);
+   select.replaceChildren(new Option(matches.length?empty:'نتیجه‌ای یافت نشد',''));
+   for(const item of matches)select.add(new Option(item.label,item.id));
+   if(chosen&&!matches.includes(chosen))select.add(new Option(chosen.label,chosen.id));
+   select.value=chosen?chosen.id:'';
+   count.textContent=number(matches.length)+' مورد'+(chosen&&!matches.includes(chosen)?' · انتخاب فعلی حفظ شده است':'');
+   if(selected!==select.value)select.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  search.addEventListener('input',render);
+  search.addEventListener('keydown',event=>{
+   if(event.key==='Enter'||event.key==='ArrowDown'){event.preventDefault();select.focus();}
+  });
+  return render;
+ };
+ const schoolFilter=form.elements.schoolFilter;
+ const renderSchool=makePicker('schoolFilter',schoolsList,r=>r.name||String(r.id),r=>[r.name,r.code].join(' '),()=>true,'همه مدارس');
+ const renderService=makePicker('serviceId',servicesList,serviceLabel,r=>[serviceLabel(r),r.code,r.id].join(' '));
+ const renderStudent=makePicker('studentId',studentsList,studentLabel,r=>[studentLabel(r),r.first_name,r.last_name,r.national_code].join(' '),
+  r=>!schoolFilter.value||String(r.school_id)===schoolFilter.value);
+ const renderTarget=makePicker('targetServiceId',servicesList,serviceLabel,r=>[serviceLabel(r),r.code,r.id].join(' '),
+  r=>String(r.id)!==form.elements.serviceId.value);
+ const clearSelectionDetails=()=>{
+  preview.replaceChildren();
+  $('syServiceChangeEvents').replaceChildren();
+  $('syServiceFinanceEntries').replaceChildren();
+  $('syServiceFinanceForm').elements.changeEventId.replaceChildren(new Option('ابتدا تاریخچه سرویس را نمایش دهید',''));
+ };
+ schoolFilter.addEventListener('change',()=>{renderStudent();});
+ form.elements.serviceId.addEventListener('change',()=>{renderTarget();clearSelectionDetails();});
+ form.elements.studentId.addEventListener('change',clearSelectionDetails);
+ renderSchool();renderService();renderStudent();renderTarget();
  const sync=()=>{
   const type=form.elements.type.value;
   $('syServiceTransferTarget').hidden=type!=='transfer';form.elements.targetServiceId.required=type==='transfer';
@@ -4860,6 +4909,7 @@ async function serviceChangesPage(token){
  form.onsubmit=async event=>{
   event.preventDefault();if(!form.reportValidity())return;
   const raw=Object.fromEntries(new FormData(form));
+  delete raw.schoolFilter;
   const body={...raw,serviceId:Number(raw.serviceId),studentId:Number(raw.studentId)};
   if(raw.targetServiceId)body.targetServiceId=Number(raw.targetServiceId);
   else delete body.targetServiceId;
