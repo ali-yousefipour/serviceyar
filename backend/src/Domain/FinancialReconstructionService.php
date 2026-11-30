@@ -30,7 +30,7 @@ final class FinancialReconstructionService
         Authorization::requireAgencyAccess($user,$agency);
         Authorization::requirePermission($user,'services.'.($write?'manage':'view'));
         Authorization::requirePermission($user,'finance.'.($write?'manage':'view'));
-        if(!filter_var($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION')?:'0',FILTER_VALIDATE_BOOLEAN))
+        if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION'] ?? (getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION') ?: '0')), FILTER_VALIDATE_BOOLEAN))
             throw new AuthException(503,'بازسازی مالی هنوز برای این سامانه فعال نشده است.','FINANCIAL_RECONSTRUCTION_DISABLED');
         $pdo=Connection::get();
         if(!self::schemaReady($pdo)||!ServiceDriverTransitions::schemaReady($pdo)||
