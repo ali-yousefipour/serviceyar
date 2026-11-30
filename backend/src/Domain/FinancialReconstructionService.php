@@ -167,18 +167,27 @@ final class FinancialReconstructionService
         $existing=$pdo->prepare("SELECT COALESCE(SUM(a.amount_irr),0)
             FROM vehicle_class_debt_adjustments a WHERE a.agency_id=? AND a.service_id=?
               AND a.student_id=? AND a.change_id=?");
+        // A later version posts only the difference from all earlier applied
+        // versions. Agency locking in approve/apply serializes these reads.
+        $prior=$pdo->prepare("SELECT COALESCE(SUM(a.amount_irr),0)
+            FROM financial_reconstruction_student_debt_adjustments a
+            JOIN financial_reconstruction_runs r ON r.id=a.run_id AND r.agency_id=a.agency_id
+            WHERE a.agency_id=? AND r.source_type='driver_change' AND r.source_id=?
+              AND r.status='applied' AND r.version<>? AND a.student_id=? AND a.academic_year=?");
         $rows=[];$adjustments=[];$summaries=[];$grossByDriver=[];$totalDelta=0;
         foreach($students as $student){
             $studentId=(int)$student['id'];
             $contracts->execute([$agency,$studentId]);
             $matches=$contracts->fetchAll(PDO::FETCH_ASSOC);
-            $year=ContractBilling::year((string)$student['academic_year']);
+            // The dated contract, not the student's current academic year,
+            // identifies the historical accounting period.
             $matches=array_values(array_filter($matches,static fn(array $r):bool=>
-                ContractBilling::year((string)$r['academic_year'])===$year));
+                (string)$r['start_date']<=$oldEnd && (string)$r['end_date']>=$newStart));
             if(count($matches)!==1)
                 throw new AuthException(409,'برای همه دانش‌آموزان باید دقیقاً یک قرارداد و فاکتور مستند در سال تحصیلی وجود داشته باشد.','HISTORICAL_CONTRACT_REQUIRED',
                     ['studentId'=>$studentId]);
             $contract=$matches[0];
+            $year=ContractBilling::year((string)$contract['academic_year']);
             $start=(string)$contract['start_date'];$end=(string)$contract['end_date'];
             if($start===''||$end===''||$end<$start)
                 throw new AuthException(409,'تاریخ‌های قرارداد معتبر نیستند.','INVALID_HISTORICAL_CONTRACT');
@@ -196,8 +205,14 @@ final class FinancialReconstructionService
             $oldStudent=$student;$oldStudent['tariff_vehicle_class']=$class['old'];
             $newStudent=$student;$newStudent['tariff_vehicle_class']=$class['new'];
             $mode=ServicePricing::source($service['fee_source']);
-            $oldQuote=ServicePricing::quote($pdo,$agency,$oldStudent,$mode);
-            $newQuote=ServicePricing::quote($pdo,$agency,$newStudent,$mode);
+            $completeSigned=isset($signed['student_debt']['old_monthly_irr'],$signed['student_debt']['new_monthly_irr'],
+                $signed['driver_pay']['old_monthly_irr'],$signed['driver_pay']['new_monthly_irr']);
+            // Current distance, fee source and school do not prove historical rates.
+            // Do not silently use today's tariff even after class confirmation.
+            if(!$completeSigned)
+                throw new AuthException(409,'نرخ تاریخی کامل و مستند والدین و راننده یافت نشد.','HISTORICAL_RATE_EVIDENCE_REQUIRED',
+                    ['studentId'=>$studentId]);
+            $oldQuote=$newQuote=[];
             $oldParent=(int)($signed['student_debt']['old_monthly_irr']??$oldQuote['monthlyFee']);
             $newParent=(int)($signed['student_debt']['new_monthly_irr']??$newQuote['monthlyFee']);
             $oldDriver=(int)($signed['driver_pay']['old_monthly_irr']??$oldQuote['driverBaseMonthly']);
@@ -226,12 +241,14 @@ final class FinancialReconstructionService
             }
             $existing->execute([$agency,$serviceId,$studentId,(int)($context['classEvidence']['id']??0)]);
             $alreadyPosted=(int)$existing->fetchColumn();
+            $prior->execute([$agency,$scope['changeRequestId'],$scope['version'],$studentId,$year]);
+            $previousReconstruction=(int)$prior->fetchColumn();
             $effectiveFrom=max($newStart,$start);
             $proposed=ContractBilling::quote($year,$effectiveFrom,$end,$newParent)['amount']
                 -ContractBilling::quote($year,$effectiveFrom,$end,$oldParent)['amount'];
             // An auto-posted class-change adjustment already affects the account.
             // Post only the residual, never the gross proposed difference again.
-            $delta=$proposed-$alreadyPosted;
+            $delta=$proposed-$alreadyPosted-$previousReconstruction;
             $totalDelta+=$delta;
             $rows=array_merge($rows,$lineRows);
             $adjustments[]=[
@@ -241,7 +258,7 @@ final class FinancialReconstructionService
                 'effectiveFrom'=>$effectiveFrom,'oldClass'=>$class['old'],'newClass'=>$class['new'],
                 'oldParentMonthlyIrr'=>$oldParent,'newParentMonthlyIrr'=>$newParent,
                 'oldDriverMonthlyIrr'=>$oldDriver,'newDriverMonthlyIrr'=>$newDriver,
-                'alreadyPostedIrr'=>$alreadyPosted,'proposedDeltaIrr'=>$proposed,'residualDeltaIrr'=>$delta];
+                'alreadyPostedIrr'=>$alreadyPosted,'previousReconstructionIrr'=>$previousReconstruction,'proposedDeltaIrr'=>$proposed,'residualDeltaIrr'=>$delta];
             $summaries[]=['studentId'=>$studentId,'daysWithoutDriver'=>EffectiveDatedFinancialTimeline::days(
                 EffectiveDatedFinancialTimeline::next($oldEnd),$newStart),'segments'=>$lineRows];
         }
@@ -275,6 +292,8 @@ final class FinancialReconstructionService
     public static function preview(int $user,int $agency,array $request):array
     {
         $scope=self::scope($request);$pdo=self::access($user,$agency,false);
+        Authorization::requirePermission($user,'services.manage');
+        Authorization::requirePermission($user,'finance.manage');
         $plan=self::build($pdo,$agency,$scope);
         $key=hash('sha256','driver_change|'.$agency.'|'.$scope['changeRequestId'].'|'.$scope['version']);
         $json=self::json($plan);
@@ -400,6 +419,7 @@ final class FinancialReconstructionService
     /** Applied daily evidence for the payroll engine. Never mutate posted payroll. */
     public static function payrollSegments(PDO $pdo,int $agency,int $service,int $student,string $from,string $to):?array
     {
+        if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION'] ?? (getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION') ?: '0')), FILTER_VALIDATE_BOOLEAN))return null;
         if(!self::schemaReady($pdo))return null;
         $q=$pdo->prepare("SELECT l.driver_id,l.driver_monthly_irr,l.effective_from,l.effective_to,
             r.applied_at,l.id
