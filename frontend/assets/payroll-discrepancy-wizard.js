@@ -33,6 +33,57 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const assignmentPayload=()=>({serviceId:Number(group().serviceId),driverId:Number(group().driverId),
       reasonCode:group().reasonCode,from:period.from,to:period.to,studentId:selectedStudent,
       startReason:startReason.trim(),segments:assignmentDraft});
+    function proposeAssignment(studentId){
+            let draft=[{from:period.from,to:period.to,driverId:'',monthlyIrr:''}];
+            let reason='';
+            const transitions=detail?.assignmentHistory?.transitions||[];
+            if(transitions.length===1){
+              const t=transitions[0];
+              const shift=(day,delta)=>new Date(Date.parse(day+'T12:00:00Z')+delta*86400000).toISOString().slice(0,10);
+              const oldEnd=t.old_last_service_date,newStart=t.new_first_service_date;
+              const proposed=[];
+              if(period.from<=oldEnd)proposed.push({from:period.from,to:oldEnd<period.to?oldEnd:period.to,
+                driverId:String(t.old_driver_id),monthlyIrr:''});
+              const gapFrom=shift(oldEnd,1),gapTo=shift(newStart,-1);
+              if(gapFrom<=gapTo && gapTo>=period.from && gapFrom<=period.to)
+                proposed.push({from:gapFrom>period.from?gapFrom:period.from,to:gapTo<period.to?gapTo:period.to,
+                  driverId:'0',monthlyIrr:'0'});
+              if(newStart<=period.to)proposed.push({from:newStart>period.from?newStart:period.from,to:period.to,
+                driverId:String(t.new_driver_id),monthlyIrr:''});
+              if(proposed.length&&proposed[0].from===period.from&&proposed[proposed.length-1].to===period.to)
+                draft=proposed;
+            }
+            const signed=detail?.assignmentHistory?.signedRates?.[studentId]||{};
+            // Only a signed rate already effective at the start of this segment
+            // can fill it; split the segment at subsequent signed boundaries.
+            draft=draft.flatMap(row=>{
+              if(Number(row.driverId)===0)return [row];
+              const rates=[...(signed[Number(row.driverId)]||[])].sort((a,b)=>a.effective_date.localeCompare(b.effective_date));
+              let prior=rates.filter(r=>r.effective_date<=row.from).at(-1);
+              if(!prior)return [row];
+              const result=[];let cursor=row.from;
+              for(const rate of rates.filter(r=>r.effective_date>row.from&&r.effective_date<=row.to)){
+                const end=new Date(Date.parse(rate.effective_date+'T12:00:00Z')-86400000).toISOString().slice(0,10);
+                result.push({...row,from:cursor,to:end,monthlyIrr:String(prior.new_monthly_irr)});
+                cursor=rate.effective_date;prior=rate;
+              }
+              result.push({...row,from:cursor,monthlyIrr:String(prior.new_monthly_irr)});
+              if(!reason)reason='بازیابی نرخ ثبت‌شده در تاریخچه مالی؛ تطبیق با مستندات خدمت و تأیید پیش‌نمایش.';
+              return result;
+            });
+            const suggestions=detail?.assignmentHistory?.rateSuggestions?.[studentId]||{};
+            let filled=false;
+            draft=draft.map(row=>{
+              const proposal=suggestions[Number(row.driverId)];
+              if(row.monthlyIrr===''&&proposal?.monthlyIrr!=null){
+                filled=true;return {...row,monthlyIrr:String(proposal.monthlyIrr)};
+              }
+              return row;
+            });
+            if(filled&&!reason)reason='پیشنهاد نرخ‌نامه فعلی حق سرویس راننده جاری؛ مطابقت کلاس خودرو و نرخ با دوره خدمت باید بررسی و تأیید شود.';
+
+      return {segments:draft,startReason:reason};
+    }
     let historicPlan=null,historicDraft=[];
     const historicRows=()=>detail?.historicalRates?.[selectedStudent]||[];
     const historicalPayload=()=>({serviceId:Number(group().serviceId),driverId:Number(group().driverId),
@@ -198,34 +249,22 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             '<label>علت و مستند تاریخ شروع خدمت<textarea id="syRemediationReason" rows="3" maxlength="500" required>'+safe(startReason)+'</textarea></label>';
         }else if(isHistoricAssignment()){
           if(!assignmentDraft.length){
-            assignmentDraft=[{from:period.from,to:period.to,driverId:'',monthlyIrr:''}];
-            const transitions=detail?.assignmentHistory?.transitions||[];
-            if(transitions.length===1){
-              const t=transitions[0];
-              const shift=(day,delta)=>new Date(Date.parse(day+'T12:00:00Z')+delta*86400000).toISOString().slice(0,10);
-              const oldEnd=t.old_last_service_date,newStart=t.new_first_service_date;
-              const proposed=[];
-              if(period.from<=oldEnd)proposed.push({from:period.from,to:oldEnd<period.to?oldEnd:period.to,
-                driverId:String(t.old_driver_id),monthlyIrr:''});
-              const gapFrom=shift(oldEnd,1),gapTo=shift(newStart,-1);
-              if(gapFrom<=gapTo && gapTo>=period.from && gapFrom<=period.to)
-                proposed.push({from:gapFrom>period.from?gapFrom:period.from,to:gapTo<period.to?gapTo:period.to,
-                  driverId:'0',monthlyIrr:'0'});
-              if(newStart<=period.to)proposed.push({from:newStart>period.from?newStart:period.from,to:period.to,
-                driverId:String(t.new_driver_id),monthlyIrr:''});
-              if(proposed.length&&proposed[0].from===period.from&&proposed[proposed.length-1].to===period.to)
-                assignmentDraft=proposed;
-            }
+            const proposed=proposeAssignment(selectedStudent);
+            assignmentDraft=proposed.segments;
+            if(!startReason)startReason=proposed.startReason;
           }
           const drivers=detail?.assignmentHistory?.drivers||[];
           body+='<label>دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
-            '<p>سوابق تغییر راننده و تاریخ‌های واقعیِ مستند: '+(detail?.assignmentHistory?.transitions||[]).map(t=>safe(displayDate(t.old_last_service_date))+' (پایان قبلی) ← '+safe(displayDate(t.new_first_service_date))+' (شروع جایگزین)').join('، ')+'</p><p>بازه‌های پیشنهادی فقط از تاریخ‌های مستند تشکیل شده‌اند؛ نرخ هر راننده را از قرارداد یا مدرک مالی مستقل وارد و پیش‌نمایش را تأیید کنید. روزهای بدون خدمت صفر ریال هستند.</p>'+
+            '<p>سوابق تغییر راننده و تاریخ‌های واقعیِ مستند: '+(detail?.assignmentHistory?.transitions||[]).map(t=>safe(displayDate(t.old_last_service_date))+' (پایان قبلی) ← '+safe(displayDate(t.new_first_service_date))+' (شروع جایگزین)').join('، ')+'</p><p>نرخ پیشنهادی راننده جاری از تعرفه مستقل حق سرویس همین دانش‌آموز محاسبه می‌شود؛ مطابقت آن با دوره خدمت را تأیید کنید. نرخ تاریخی نامستند عمداً خالی می‌ماند. روزهای بدون خدمت صفر ریال هستند.</p>'+
             assignmentDraft.map((s,i)=>'<fieldset><legend>بازه '+app.number(i+1)+'</legend><label>از<input type="date" data-assignment-from="'+i+'" value="'+safe(s.from)+'"></label>'+
               '<label>تا<input type="date" data-assignment-to="'+i+'" value="'+safe(s.to)+'"></label><label>راننده<select data-assignment-driver="'+i+'"><option value="">انتخاب کنید</option>'+
               '<option value="0" '+(String(s.driverId)==='0'?'selected':'')+'>عدم ارائه خدمت</option>'+drivers.map(d=>'<option value="'+Number(d.id)+'" '+(String(s.driverId)===String(d.id)?'selected':'')+'>'+safe([d.first_name,d.last_name].join(' '))+'</option>').join('')+'</select></label>'+
               '<label>نرخ ماهانه مستند (ریال؛ عدم خدمت = صفر)<input inputmode="numeric" data-assignment-rate="'+i+'" value="'+safe(s.monthlyIrr)+'"></label>'+
               '<button type="button" data-remove-assignment="'+i+'" '+(assignmentDraft.length===1?'disabled':'')+'>حذف بازه</button></fieldset>').join('')+
-            '<button type="button" id="syAddAssignment">افزودن بازه</button><label>مستند اصلاح<textarea id="syRemediationReason" maxlength="500" rows="3">'+safe(startReason)+'</textarea></label>';
+            '<button type="button" id="syAddAssignment">افزودن بازه</button><label>مستند اصلاح<textarea id="syRemediationReason" maxlength="500" rows="3">'+safe(startReason)+'</textarea></label>'+
+            (canQueue()&&options().length>1?'<fieldset><legend>اصلاح گروهی تخصیص تاریخی</legend><p>برای هر دانش‌آموز نرخ مستقل پیشنهاد می‌شود. موارد فاقد مستند کامل وارد صف نمی‌شوند. ثبت فقط پس از پیش‌نمایش کل صف انجام می‌شود.</p>'+
+              options().map(st=>'<label><input type="checkbox" data-handover-student="'+Number(st.id)+'" checked> '+safe([st.first_name,st.last_name].join(' '))+'</label>').join('')+
+              '<button type="button" id="syHandoverBatch">بررسی و افزودن انتخاب‌شده‌ها به صف</button></fieldset>':'');
         }else if(isHistoricRate()){
           body+='<label>دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
             historicRows().map(r=>{
@@ -342,8 +381,33 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       if(studentSelector)studentSelector.onchange=e=>{
         selectedStudent=Number(e.target.value);
         if(isHistoricRate()){historicDraft=[];historicPlan=null;render();}
-        if(isHistoricAssignment()){assignmentDraft=[];assignmentPlan=null;render();}
+        if(isHistoricAssignment()){assignmentDraft=[];assignmentPlan=null;startReason='';render();}
         if(canEditRate()){basisDraft='';basisPlan=null;render();}
+      };
+      const handoverBatch=document.getElementById('syHandoverBatch');
+      if(handoverBatch)handoverBatch.onclick=()=>{
+        if(busy||!current()||!canQueue())return;
+        try{
+          const selected=Array.from(document.querySelectorAll('[data-handover-student]:checked'),el=>Number(el.dataset.handoverStudent));
+          if(!selected.length)throw new Error('حداقل یک دانش‌آموز انتخاب کنید.');
+          const already=new Set(queue.map(q=>q.payload.studentId));
+          const candidates=[];const missing=[];
+          for(const id of selected){
+            const st=options().find(r=>Number(r.id)===id);
+            if(!st||already.has(id))continue;
+            const proposed=proposeAssignment(id);
+            if(!proposed.startReason||!proposed.segments.length||proposed.segments.some(x=>!validDate(x.from)||!validDate(x.to)||!/^\\d+$/.test(x.driverId)||!/^\\d{1,12}$/.test(x.monthlyIrr))){
+              missing.push([st.first_name,st.last_name].join(' '));continue;
+            }
+            candidates.push({payload:{serviceId:Number(group().serviceId),driverId:Number(group().driverId),
+              reasonCode:group().reasonCode,from:period.from,to:period.to,studentId:id,...proposed},
+              label:[st.first_name,st.last_name].join(' '),reason:group().reason||group().reasonCode});
+          }
+          if(!candidates.length)throw new Error('پیشنهاد کامل جدید وجود ندارد. موارد فاقد مستند: '+missing.join('، '));
+          if(queue.length+candidates.length>20)throw new Error('حداکثر ۲۰ اصلاح در یک صف مجاز است.');
+          queue.push(...candidates);queuePlan=null;renderQueue();
+          if(missing.length)error(new Error('این دانش‌آموزان به دلیل نبود نرخ مستند اضافه نشدند: '+missing.join('، ')));
+        }catch(e){error(e);}
       };
       const addAssignment=document.getElementById('syAddAssignment');
       if(addAssignment){
