@@ -164,6 +164,50 @@ final class SchoolServiceChangeCenter
             WHERE agency_id=? AND service_id=? ORDER BY id DESC LIMIT 200');
         $q->execute([$agency,$service]);return $q->fetchAll(PDO::FETCH_ASSOC);
     }
+    /** Execute due, previously reviewed end dates; never close in advance. */
+    public static function processDue(int $user,int $agency):array
+    {
+        $pdo=self::authorize($user,$agency,true);
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency):array{
+            $agencyLock=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+            $agencyLock->execute([$agency]);$agencyLock->fetchColumn();
+            $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+            $q=$pdo->prepare("SELECT * FROM school_service_change_events
+                WHERE agency_id=? AND event_type='schedule_end' AND status='pending'
+                  AND effective_from<=? ORDER BY effective_from,id LIMIT 100 FOR UPDATE");
+            $q->execute([$agency,$today]);$due=$q->fetchAll(PDO::FETCH_ASSOC);
+            $applied=0;$conflicts=[];
+            foreach($due as $event){
+                $service=(int)$event['service_id'];$student=(int)$event['student_id'];
+                $q=$pdo->prepare('SELECT ad.id,ad.effective_from FROM service_assignment_effective_dates ad
+                    JOIN service_students ss ON ss.service_id=ad.service_id AND ss.student_id=ad.student_id
+                    WHERE ad.agency_id=? AND ad.service_id=? AND ad.student_id=?
+                      AND ad.effective_to IS NULL FOR UPDATE');
+                $q->execute([$agency,$service,$student]);$open=$q->fetch(PDO::FETCH_ASSOC);
+                $end=(string)$event['effective_from'];
+                if(!$open || $open['effective_from']>$end){
+                    $conflicts[]=(int)$event['id'];continue;
+                }
+                $q=$pdo->prepare("SELECT id FROM school_service_change_events
+                    WHERE agency_id=? AND service_id=? AND student_id=? AND id>?
+                      AND event_type IN ('resume','transfer','detach','suspend','terminate')
+                      AND status='applied' LIMIT 1");
+                $q->execute([$agency,$service,$student,(int)$event['id']]);
+                if($q->fetchColumn()){
+                    $conflicts[]=(int)$event['id'];continue;
+                }
+                PayrollAssignmentDates::endAt($pdo,$user,$agency,$service,$student,$end,
+                    'پایان زمان‌بندی‌شده شماره '.$event['id'].'؛ '.$event['reason']);
+                $pdo->prepare("UPDATE school_service_change_events SET status='applied',applied_at=NOW()
+                    WHERE id=? AND agency_id=? AND status='pending'")
+                    ->execute([(int)$event['id'],$agency]);
+                OperationsService::audit($user,$agency,'school_service_scheduled_end','services',$service);
+                $applied++;
+            }
+            return ['applied'=>$applied,'conflictIds'=>$conflicts,'checked'=>count($due)];
+        });
+    }
+
     public static function apply(int $user,int $agency,array $input):array
     {
         $pdo=self::authorize($user,$agency,true);
