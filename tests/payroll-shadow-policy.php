@@ -61,7 +61,8 @@ foreach($rows as $record){
         'net_earned'=>$record['expected_net'],
         'total_deductions'=>$record['expected_deductions'],
         'service_details'=>[['feeSource'=>$record['source'],
-            'monthlyGross'=>$record['gross'],'days'=>30]]
+            'monthlyGross'=>$record['gross'],'earnedGross'=>$record['gross'],
+            'deductibleGross'=>$record['source']==='taxi'?0:$record['gross'],'days'=>30]]
     ];
 }
 $operational=PayrollShadowMode::probeOperational($observations);
@@ -74,6 +75,14 @@ $observations[0]['service_details'][0]['days']=15;
 $skip=PayrollShadowMode::probeOperational($observations);
 if($skip['summary']['skipped']!==1)
     throw new RuntimeException('Ambiguous partial-day aggregates must not enter exact shadow comparison');
+// An agency-labelled service may contain taxi students.
+$mixed=$observations[1];
+$mixed['service_details'][0]['deductibleGross']=0;
+if(PayrollShadowMode::probeOperational([$mixed])['summary']['skipped']!==1)
+    throw new RuntimeException('Mixed-source service was accepted as fully deductible');
+unset($mixed['service_details'][0]['deductibleGross']);
+if(PayrollShadowMode::probeOperational([$mixed])['summary']['skipped']!==1)
+    throw new RuntimeException('Missing deductible provenance was accepted');
 $evidencePath=__DIR__.'/fixtures/payroll-129-rows-anonymized.json';
 $evidence=json_decode(file_get_contents($evidencePath),true,512,JSON_THROW_ON_ERROR);
 if(($evidence['metadata']['independently_verified_identity']??null)!==false

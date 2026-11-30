@@ -25,8 +25,13 @@ final class PayrollShadowMode
             // bridge in legacy data. Treating that driver_share as contractual
             // GROSS would deduct 18.8% a second time. A signed source gross
             // is mandatory before computing a salary shadow for these rows.
-            if(array_filter($row['service_details'],
-                static fn($service)=>($service['feeSource']??null)==='taxi')){
+            if(array_filter($row['service_details'], static function($service):bool {
+                // A service-level source can conceal mixed student sources.
+                if(!is_array($service)||($service['feeSource']??null)==='taxi')return true;
+                $earned=self::integerRials($service['earnedGross']??null);
+                $deductible=self::integerRials($service['deductibleGross']??null);
+                return $earned===null||$deductible===null||$earned!==$deductible;
+            })){
                 $skipped++;continue;
             }
             foreach($row['service_details'] as $service){
