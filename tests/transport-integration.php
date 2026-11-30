@@ -1458,8 +1458,8 @@ try{
    'Tenant-scoped audit history includes suspension, resume and scheduled end');
 
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,
-   $suspend+['reason'=>'Conflicting duplicate key','requestKey'=>str_repeat('a',64),
-    'confirmed'=>true,'previewFingerprint'=>$first['previewFingerprint']]),
+   array_replace($suspend,['reason'=>'Conflicting duplicate key','requestKey'=>str_repeat('a',64),
+    'confirmed'=>true,'previewFingerprint'=>$first['previewFingerprint']])),
    'SERVICE_CHANGE_IDEMPOTENCY_CONFLICT');
  $premature=\ServiceYar\Domain\SchoolServiceChangeCenter::processDue($uid,$a);
  check($premature['applied']===0&&$premature['checked']===0,
