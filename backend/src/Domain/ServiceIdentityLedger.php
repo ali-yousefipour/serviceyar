@@ -69,8 +69,8 @@ final class ServiceIdentityLedger
             $oldPeriod->execute([$agency,$service,$studentId,$lastOld]);
             $oldStart=$oldPeriod->fetchColumn();
             $newPeriod->execute([$agency,$service,$studentId,$firstNew]);
-            if($oldStart===false || !$newPeriod->fetchColumn())
-                throw new AuthException(409,'دوره‌های واقعی خدمت راننده در تاریخ تغییر کامل نیستند.','SERVICE_IDENTITY_ASSIGNMENT_DATE_MISMATCH');
+            if(!$newPeriod->fetchColumn())
+                throw new AuthException(409,'دوره واقعی شروع راننده جدید ثبت نشده است.','SERVICE_IDENTITY_ASSIGNMENT_DATE_MISMATCH');
             $open->execute([$agency,$service,$studentId]);
             $identities=$open->fetchAll(PDO::FETCH_ASSOC);
             if(count($identities)>1)
@@ -82,7 +82,10 @@ final class ServiceIdentityLedger
                 $close->execute([$lastOld,(int)$identities[0]['id'],$agency]);
                 if($close->rowCount()!==1)
                     throw new AuthException(409,'هویت خدمت هم‌زمان تغییر کرده است.','SERVICE_IDENTITY_STALE_PERIOD');
-            }else{
+            }elseif($oldStart!==false){
+                // Older undocumented service days cannot be fabricated.
+                // For legacy rows without a dated old period, persist only
+                // the new confirmed driver's identity and transition audit.
                 $conflict->execute([$agency,$studentId,$lastOld,(string)$oldStart]);
                 if($conflict->fetchColumn())
                     throw new AuthException(409,'دوره قبلی راننده با هویت ثبت‌شده دیگری هم‌پوشانی دارد.','SERVICE_IDENTITY_HISTORICAL_OVERLAP');
