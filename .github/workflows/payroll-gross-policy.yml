@@ -30,5 +30,8 @@ jobs:
           php -l backend/src/Domain/PayrollEngine.php
           php tests/payroll-gross-policy.php
           php tests/payroll-shadow-policy.php
+          node tests/payroll-snapshot-display-contract.cjs
+          php -l tools/payroll-shadow-compare.php
+          php -l backend/src/Domain/PayrollDocuments.php
           node --check frontend/assets/operations.js
           php -l backend/src/Reports/PayrollWorkbook.php
