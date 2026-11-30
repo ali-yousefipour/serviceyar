@@ -23,6 +23,7 @@ final class SchoolServiceChangeCenter
         'absence'=>'غیبت دانش‌آموز',
         'school_closure'=>'تعطیلی مدرسه',
         'direction_cancel'=>'عدم ارائه مسیر رفت یا برگشت',
+        'temporary_driver'=>'راننده و خودروی جایگزین موقت',
         'transfer'=>'انتقال دانش‌آموز بین سرویس‌ها',
     ];
     private const CAUSES=['driver_resignation','student_absence','vehicle_failure',
@@ -61,6 +62,14 @@ final class SchoolServiceChangeCenter
             throw new AuthException(422,'برای وقفه موقت تاریخ پایان الزامی است.','SERVICE_CHANGE_END_REQUIRED');
         if($type==='direction_cancel'&&!in_array($input['direction']??null,['outbound','inbound'],true))
             throw new AuthException(422,'مسیر رفت یا برگشت باید انتخاب شود.','SERVICE_CHANGE_DIRECTION_REQUIRED');
+        $temporaryDriver=null;$temporaryMonthly=null;
+        if($type==='temporary_driver'){
+            $temporaryDriver=filter_var($input['temporaryDriverId']??null,FILTER_VALIDATE_INT);
+            $temporaryMonthly=$input['temporaryMonthlyIrr']??null;
+            if(!$temporaryDriver||!is_int($temporaryMonthly)||$temporaryMonthly<=0||
+               $temporaryMonthly>1000000000000||$to===null)
+                throw new AuthException(422,'راننده موقت، نرخ ناخالص ریالی مستقل و تاریخ بازگشت الزامی است.','TEMPORARY_DRIVER_INPUT_REQUIRED');
+        }
         $target=null;
         if($type==='transfer'){
             $target=filter_var($input['targetServiceId']??null,FILTER_VALIDATE_INT);
@@ -68,8 +77,10 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(422,'سرویس مقصد معتبر و متفاوت از مبدأ انتخاب کنید.','SERVICE_TRANSFER_DESTINATION_REQUIRED');
         }
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
-        if(in_array($type,['terminate','detach','suspend','transfer','resume'],true)&&$from>$today)
+        if(in_array($type,['terminate','detach','suspend','transfer','resume','temporary_driver'],true)&&$from>$today)
             throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
+        if($type==='temporary_driver'&&$to>$today)
+            throw new AuthException(422,'ثبت کارکرد جایگزین موقت فقط برای بازه انجام‌شده مجاز است.','TEMPORARY_DRIVER_FUTURE_END');
         if($type==='schedule_end'&&$from<=$today)
             throw new AuthException(422,'پایان زمان‌بندی‌شده باید بعد از امروز باشد.','SCHEDULED_END_NOT_FUTURE');
         $key=$input['requestKey']??null;
@@ -77,7 +88,8 @@ final class SchoolServiceChangeCenter
             throw new AuthException(422,'شناسه یکتای درخواست معتبر نیست.','INVALID_REQUEST_KEY');
         return ['type'=>$type,'serviceId'=>$service,'studentId'=>$student,'from'=>$from,'to'=>$to,
             'reason'=>trim($reason),'cause'=>$cause,'direction'=>$type==='direction_cancel'?$input['direction']:null,
-            'targetServiceId'=>$target,'requestKey'=>$key];
+            'targetServiceId'=>$target,'temporaryDriverId'=>$temporaryDriver,
+            'temporaryMonthlyIrr'=>$temporaryMonthly,'requestKey'=>$key];
     }
     /** Snapshot under a locking read in apply(), nonlocking in preview(). */
     private static function snapshot(PDO $pdo,int $agency,array $b,bool $lock):array
@@ -125,8 +137,12 @@ final class SchoolServiceChangeCenter
             if(!in_array((int)$student['school_id'],$schools,true))
                 throw new AuthException(409,'مدرسه دانش‌آموز با مدارس سرویس مقصد تطابق ندارد.','SCHOOL_MISMATCH');
         }
+        $temporary=null;
+        if($b['type']==='temporary_driver')
+            $temporary=ServiceTemporaryDrivers::assertEligible($pdo,$agency,$b['serviceId'],
+                $b['studentId'],$b['temporaryDriverId'],$b['from'],$b['to']);
         return ['service'=>$service,'student'=>$student,'assignments'=>$assignments,
-            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target];
+            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary];
     }
     private static function impact(array $b,array $snapshot):array
     {
@@ -140,7 +156,7 @@ final class SchoolServiceChangeCenter
             'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
             'estimatedRefundIrr'=>null,
             'refundPolicy'=>'manual_review_required',
-            'explanation'=>'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.'
+            'explanation'=>$b['type']==='temporary_driver'?'راننده اصلی در این بازه برای دانش‌آموز انتخابی حقوق نمی‌گیرد و از روز بعد به صورت مستند بازمی‌گردد؛ قرارداد و فاکتور تغییری نمی‌کنند. حقوق مستند بازه موقت جداگانه برآورد می‌شود.':'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.'
         ];
     }
     private static function fingerprint(int $user,int $agency,array $b,array $snapshot):string
@@ -404,6 +420,10 @@ final class SchoolServiceChangeCenter
                     OperationsService::assign($user,$agency,$b['targetServiceId'],$b['studentId'],null,null,
                         $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason']);
                 }
+            } elseif($b['type']==='temporary_driver'){
+                ServiceTemporaryDrivers::record($pdo,$agency,$b['serviceId'],$b['studentId'],
+                    $event,$user,$b['temporaryDriverId'],$b['temporaryMonthlyIrr'],
+                    $b['from'],$b['to']);
             } elseif($b['type']==='resume'){
                 PayrollAssignmentDates::record($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
             }
