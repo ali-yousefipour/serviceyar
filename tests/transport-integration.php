@@ -1419,6 +1419,15 @@ try{
    'previewFingerprint'=>$first['previewFingerprint']
  ]);
  check($accepted['status']==='applied','Suspension saves dated service change');
+ $idq=$p->prepare('SELECT effective_from,effective_to,service_state FROM school_service_identity_periods
+   WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY id');
+ $idq->execute([$a,$changeService['id'],$changeStudent['id']]);
+ $identity=$idq->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identity)===1&&$identity[0]['effective_from']==='2026-11-01'
+   &&$identity[0]['effective_to']==='2026-11-24'
+   &&$identity[0]['service_state']==='suspended',
+   'Initial identity history uses documented period start, not last served day');
+
  $duplicate=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$suspend+[
    'requestKey'=>str_repeat('a',64),'confirmed'=>true,
    'previewFingerprint'=>$first['previewFingerprint']
@@ -1436,6 +1445,15 @@ try{
    'previewFingerprint'=>$resumePreview['previewFingerprint']
  ]);
  check($resumed['status']==='applied','Resume creates new dated service period');
+ $idq->execute([$a,$changeService['id'],$changeStudent['id']]);
+ $identity=$idq->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identity)===2&&$identity[1]['effective_from']==='2026-11-26'
+   &&$identity[1]['effective_to']===null&&$identity[1]['service_state']==='active',
+   'Resumed actual driver/vehicle identity has a new open, non-overlapping period');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+   $changeBase+['type'=>'resume','from'=>'2027-01-05']),
+   'FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
+
  $members=D::serviceStudents($uid,$a,(int)$changeService['id']);
  check($members[0]['actual_service_status']==='active' &&
    $members[0]['actual_service_end']===null &&
@@ -1471,6 +1489,12 @@ try{
    'previewFingerprint'=>$detachPreview['previewFingerprint']
  ]);
  check($detached['status']==='applied','Dated detachment applies');
+ $idq->execute([$a,$changeService['id'],$changeStudent['id']]);
+ $identity=$idq->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identity)===2&&$identity[1]['effective_to']==='2026-11-28'
+   &&$identity[1]['service_state']==='terminated',
+   'Dated detachment closes existing identity instead of inventing one-day assignment');
+
  $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=? AND student_id=?');
  $q->execute([$changeService['id'],$changeStudent['id']]);
  check((int)$q->fetchColumn()===0,'Detachment removes only the current membership');
