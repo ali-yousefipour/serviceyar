@@ -1835,6 +1835,73 @@ try{
 
 
 
+
+ // Approving a driver-change request for selected students must leave other
+ // students and the original source driver untouched, with no phantom payroll
+ // change for the remaining members.
+ $partialStudents=[];
+ for($n=1;$n<=2;$n++){
+   $st=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+     'firstName'=>'گزینشی','lastName'=>'راننده '.$n,
+     'mobile'=>'0912000068'.$n,'monthlyFee'=>'1000000']);
+   $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed'
+       WHERE agency_id=? AND id=?")->execute([$a,$st['id']]);
+   $partialStudents[]=(int)$st['id'];
+ }
+ $partialSource=D::save($uid,$a,'services',['title'=>'سرویس مبدأ تغییر بخشی',
+   'schoolId'=>$school['id'],'driverId'=>$driverPrimary['id'],
+   'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+ $partialTarget=D::save($uid,$a,'services',['title'=>'سرویس مقصد تغییر بخشی',
+   'schoolId'=>$school['id'],'driverId'=>$driverSpare['id'],
+   'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+ foreach($partialStudents as $stId)
+   O::assign($uid,$a,(int)$partialSource['id'],$stId,null,null,
+     '2026-11-01','شروع مستند رانندگان مبدأ');
+ $request=D::save($uid,$a,'driver-changes',[
+    'serviceId'=>$partialSource['id'],'newDriverId'=>$driverSpare['id']]);
+ rejected(fn()=>O::changeDriver($uid,$a,(int)$request['id'],'approved',
+    '2026-11-14','درخواست تغییر راننده اعضای منتخب','2026-11-10',
+    $partialStudents,(int)$partialTarget['id']),'PARTIAL_DRIVER_ALL_MEMBERS');
+ $selected=O::changeDriver($uid,$a,(int)$request['id'],'approved',
+   '2026-11-14','نامه جابه‌جایی راننده برای دانش‌آموز منتخب','2026-11-10',
+   [$partialStudents[0]],(int)$partialTarget['id']);
+ check($selected['partialTransfer']===true&&$selected['selectedStudentCount']===1,
+   'Driver change approves a strict subset and records real first/last dates');
+ $q=$p->prepare('SELECT driver_id FROM services WHERE id=? AND agency_id=?');
+ $q->execute([$partialSource['id'],$a]);
+ check((int)$q->fetchColumn()===(int)$driverPrimary['id'],
+   'Source service keeps original driver for nonselected members');
+ $q->execute([$partialTarget['id'],$a]);
+ check((int)$q->fetchColumn()===(int)$driverSpare['id'],
+   'Selected member is moved into existing replacement-driver service');
+ $q=$p->prepare('SELECT student_id FROM service_students WHERE service_id=?');
+ $q->execute([$partialSource['id']]);
+ check(array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN))===[$partialStudents[1]],
+   'Unselected student remains assigned to source service');
+ $q->execute([$partialTarget['id']]);
+ check(array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN))===[$partialStudents[0]],
+   'Selected student is exclusively assigned to replacement service');
+ $q=$p->prepare('SELECT partial_transfer,target_service_id,status FROM driver_changes WHERE id=? AND agency_id=?');
+ $q->execute([$request['id'],$a]);$partialChange=$q->fetch(PDO::FETCH_ASSOC);
+ check((int)$partialChange['partial_transfer']===1&&
+   (int)$partialChange['target_service_id']===(int)$partialTarget['id']&&
+   $partialChange['status']==='approved','Change request distinguishes partial from service-wide driver change');
+ $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+   WHERE agency_id=? AND service_id=? AND student_id=?');
+ $q->execute([$a,$partialSource['id'],$partialStudents[0]]);$old=$q->fetch(PDO::FETCH_ASSOC);
+ check($old['effective_from']==='2026-11-01'&&$old['effective_to']==='2026-11-10',
+   'Partial old driver paid only up to actual last day');
+ $q->execute([$a,$partialTarget['id'],$partialStudents[0]]);$new=$q->fetch(PDO::FETCH_ASSOC);
+ check($new['effective_from']==='2026-11-14'&&$new['effective_to']===null,
+   'Partial replacement starts after explicit three-day gap without overlap');
+ $whole=\ServiceYar\Domain\PayrollHistoricalAssignments::history($p,$a,
+     (int)$partialSource['id'],(int)$driverPrimary['id'],'2026-11-01');
+ check($whole['changes']===[],'Subset handover cannot be mistaken for an entire service driver change');
+ $q=$p->prepare('SELECT service_change_event_id FROM driver_change_student_transfers
+   WHERE agency_id=? AND driver_change_id=? AND student_id=?');
+ $q->execute([$a,$request['id'],$partialStudents[0]]);
+ check((int)$q->fetchColumn()>0,'Individual student transfer has an auditable central change event');
+
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
