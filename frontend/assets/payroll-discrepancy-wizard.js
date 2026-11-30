@@ -216,6 +216,24 @@ window.ServiceYarPayrollRemediationWizard=(function(){
               if(proposed.length&&proposed[0].from===period.from&&proposed[proposed.length-1].to===period.to)
                 assignmentDraft=proposed;
             }
+            const signed=detail?.assignmentHistory?.signedRates?.[selectedStudent]||{};
+            // Only a signed rate already effective at the start of this segment
+            // can fill it; split the segment at subsequent signed boundaries.
+            assignmentDraft=assignmentDraft.flatMap(row=>{
+              if(Number(row.driverId)===0)return [row];
+              const rates=[...(signed[Number(row.driverId)]||[])].sort((a,b)=>a.effective_date.localeCompare(b.effective_date));
+              let prior=rates.filter(r=>r.effective_date<=row.from).at(-1);
+              if(!prior)return [row];
+              const result=[];let cursor=row.from;
+              for(const rate of rates.filter(r=>r.effective_date>row.from&&r.effective_date<=row.to)){
+                const end=new Date(Date.parse(rate.effective_date+'T12:00:00Z')-86400000).toISOString().slice(0,10);
+                result.push({...row,from:cursor,to:end,monthlyIrr:String(prior.new_monthly_irr)});
+                cursor=rate.effective_date;prior=rate;
+              }
+              result.push({...row,from:cursor,monthlyIrr:String(prior.new_monthly_irr)});
+              if(!startReason)startReason='بازیابی نرخ ثبت‌شده در تاریخچه مالی؛ تطبیق با مستندات خدمت و تأیید پیش‌نمایش.';
+              return result;
+            });
             const suggestions=detail?.assignmentHistory?.rateSuggestions?.[selectedStudent]||{};
             let filled=false;
             assignmentDraft=assignmentDraft.map(row=>{
