@@ -16,7 +16,7 @@ use ServiceYar\Database\Connection;
  */
 final class SchoolServiceFinancialCases
 {
-    private const REVIEW_TYPES=['terminate','detach','suspend','transfer','school_transfer'];
+    private const REVIEW_TYPES=['terminate','detach','suspend','transfer','school_transfer','schedule_end'];
     private const ITEMS=[
         'contract_appendix'=>'اصلاحیه قرارداد (بدون بازنویسی سند قطعی)',
         'invoice_correction'=>'اصلاحیه فاکتور (بدون تغییر فاکتور صادرشده)',
