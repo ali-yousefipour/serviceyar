@@ -123,17 +123,14 @@ final class MonthlyStatements
                  WHERE ad2.agency_id=:histagencyLegacy AND ad2.student_id=ss.student_id
               ))':'service_students';
         // Historic rows must survive later service/student deactivation.
-        $serviceVisibility=$hasHistory?'(sv.status=\'active\' OR EXISTS(
+        // Date values come from the validated Jalali month range above.
+        $serviceVisibility=$hasHistory?"(sv.status='active' OR EXISTS(
              SELECT 1 FROM service_assignment_effective_dates ad3
              WHERE ad3.agency_id=sv.agency_id AND ad3.service_id=sv.id AND ad3.student_id=st.id
-               AND ad3.effective_from<=\'$to\'
-               AND (ad3.effective_to IS NULL OR ad3.effective_to>=\'$from\')
-           ))':"sv.is_active=1 AND sv.status='active'";
+               AND ad3.effective_from<='$to'
+               AND (ad3.effective_to IS NULL OR ad3.effective_to>='$from')
+           ))":"sv.is_active=1 AND sv.status='active'";
         $studentVisibility=$hasHistory?'1=1':'st.is_active=1';
-        $historicServices=$hasHistory?" OR EXISTS(
-             SELECT 1 FROM service_assignment_effective_dates sad
-              WHERE sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id
-                AND sad.effective_from<='$to' AND sad.effective_to>='$from')":'';
         // A student moving schools must not retroactively relabel prior
         // service statement rows with the student's *current* school.
         // The optional 0190 migration is additive; keep legacy installs safe.
