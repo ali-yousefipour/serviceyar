@@ -8,7 +8,7 @@ function assertTmp(bool $condition,string $message):void{if(!$condition)throw ne
 $history=[['effective_from'=>'2026-11-01','effective_to'=>'2026-11-19'],['effective_from'=>'2026-11-23','effective_to'=>null]];
 $sub=[['effective_from'=>'2026-11-10','effective_to'=>'2026-11-14','original_driver_id'=>10,'temporary_driver_id'=>20,'temporary_monthly_irr'=>1200000]];
 $segments=ServiceTemporaryDrivers::segments('2026-11-01','2026-11-30',$history,$sub,10,1000000);
-assertTmp(count($segments)===6,'Expected driver change / no-service / return segments');
+assertTmp(count($segments)===5,'Expected driver change / no-service / return segments');
 assertTmp($segments[1]===['from'=>'2026-11-10','to'=>'2026-11-14','driverId'=>20,'monthlyIrr'=>1200000],'Temporary driver window');
 $amounts=PayrollHistoricalAssignments::amounts($segments,30,[]);
 assertTmp($amounts[10]['days']===22&&$amounts[10]['amount']===733333,'Original driver served days');
