@@ -1666,12 +1666,52 @@ async function loadResource(key){
    <label>آخرین روز واقعی خدمت راننده قبلی<input name="previousEnd" type="date" required></label>
    <label>اولین روز واقعی خدمت راننده جدید<input name="effectiveStart" type="date" required></label>
    <p id="driverChangeGapNote" role="status"></p>
+   <label><input type="checkbox" name="partialDriverChange"> تغییر راننده فقط برای تعدادی از دانش‌آموزان (با انتقال به سرویس جداگانه)</label>
+   <section id="partialDriverChangeFields" hidden><label>سرویس مقصد متعلق به راننده جایگزین<select name="targetServiceId"></select></label>
+   <fieldset id="partialDriverSelectedStudents"><legend>انتخاب دانش‌آموزان</legend><p>برای انتخاب اعضا گزینه تغییر بخشی را فعال کنید.</p></fieldset></section>
    <label>علت و مستند تغییر<textarea name="reason" maxlength="350" required placeholder="مثلاً نامه انصراف راننده قبلی و معرفی جایگزین"></textarea></label>
    <div class="member-actions"><button type="button" id="cancelDriverApproval">انصراف</button><button type="submit" class="primary">تأیید و ثبت بازه‌های خدمت</button></div>
   </form>`);
   $('cancelDriverApproval').onclick=closeDialog;
   const form=$('approveDriverChangeForm');
   const gapNote=$('driverChangeGapNote');
+  const partial=form.elements.partialDriverChange;
+  const partialFields=$('partialDriverChangeFields');
+  const targetSelect=form.elements.targetServiceId;
+  const membersField=$('partialDriverSelectedStudents');
+  let originalMembers=[],partialReady=false;
+  partial.onchange=async()=>{
+   partialFields.hidden=!partial.checked;
+   if(!partial.checked){targetSelect.required=false;return;}
+   targetSelect.required=true;
+   membersField.innerHTML='<legend>انتخاب دانش‌آموزان</legend><p>در حال بررسی اعضای سرویس…</p>';
+   targetSelect.innerHTML='<option value="">دریافت سرویس‌های راننده جایگزین…</option>';
+   partialReady=false;
+   const source=d.items.find(row=>Number(row.id)===id);
+   if(!source||!source.service_id||!source.new_driver_id){
+     notify('مشخصات راننده یا سرویس درخواست در فهرست معتبر نیست.',true);return;
+   }
+   try{
+    const [members,services]=await Promise.all([
+      api(scoped('/api/v1/services/'+Number(source.service_id)+'/students')),
+      lookup('services',true)
+    ]);
+    if(!form.isConnected||!partial.checked)return;
+    const serviceRows=Array.isArray(services)?services:services.items||[];
+    const targets=serviceRows.filter(service=>
+       Number(service.id)!==Number(source.service_id)&&
+       Number(service.driver_id)===Number(source.new_driver_id)&&
+       Number(service.is_active??1)===1);
+    originalMembers=Array.isArray(members)?members:members.items||[];
+    targetSelect.innerHTML='<option value="">سرویس مقصد را انتخاب کنید</option>'+
+      targets.map(s=>'<option value="'+Number(s.id)+'">'+esc(s.title||s.code||String(s.id))+'</option>').join('');
+    membersField.innerHTML='<legend>دانش‌آموزان انتخاب‌شده (حداقل یک نفر و نه تمام سرویس)</legend>'+
+      originalMembers.map(member=>'<label><input type="checkbox" name="selectedStudentId" value="'+Number(member.id)+'"> '+esc(person(member))+'</label>').join('');
+    partialReady=targets.length>0&&originalMembers.length>1;
+    if(!partialReady)notify('برای تغییر بخشی، حداقل دو دانش‌آموز در مبدأ و یک سرویس مقصد متعلق به راننده جدید لازم است.',true);
+   }catch(error){if(form.isConnected)notify(error.message,true);}
+  };
+
   const syncGap=()=>{
    const from=form.elements.previousEnd.value,to=form.elements.effectiveStart.value;
    if(!from||!to||from>=to){gapNote.textContent='آخرین روز قبلی باید قبل از شروع راننده جایگزین باشد.';return;}
@@ -1686,7 +1726,15 @@ async function loadResource(key){
    if(!confirm('تغییر راننده با تاریخ‌های مستقل و روزهای بدون خدمتِ احتمالی ثبت شود؟'))return;
    const submit=form.querySelector('[type=submit]');submit.disabled=true;
    try{
-    await write('/api/v1/operations/driver-changes/'+id+'/review',{status,effectiveStart,previousEnd,reason});
+    const payload={status,effectiveStart,previousEnd,reason};
+    if(partial.checked){
+     const studentIds=[...membersField.querySelectorAll('input[name=selectedStudentId]:checked')].map(e=>Number(e.value));
+     if(!partialReady||!targetSelect.value||studentIds.length<1||studentIds.length>=originalMembers.length)
+       throw new Error('سرویس مقصد و تعدادی کمتر از کل دانش‌آموزان را انتخاب کنید.');
+     payload.selectedStudentIds=studentIds;
+     payload.targetServiceId=Number(targetSelect.value);
+    }
+    await write('/api/v1/operations/driver-changes/'+id+'/review',payload);
     closeDialog();lookupCache={};await loadResource(key);
     notify('درخواست تأیید شد؛ بازه‌های خدمت ثبت شدند. حقوق دوره تغییر راننده را در ویزارد مغایرت‌گیری بازبینی کنید.');
    }catch(error){if(form.isConnected){submit.disabled=false;notify(error.message,true);}}

@@ -41,8 +41,9 @@ final class PayrollHistoricalAssignments
 
     public static function history(PDO $pdo,int $agency,int $service,int $current,string $from):array
     {
+        $wholeChangesOnly=PartialDriverChanges::wholeServicePredicate($pdo,'driver_changes');
         $q=$pdo->prepare("SELECT id,service_id,old_driver_id,new_driver_id,reviewed_at FROM driver_changes
-            WHERE agency_id=? AND service_id=? AND status='approved' AND reviewed_at>=?
+            WHERE agency_id=? AND service_id=? AND status='approved' AND reviewed_at>=? $wholeChangesOnly
             ORDER BY reviewed_at,id");
         $q->execute([$agency,$service,$from]);$changes=$q->fetchAll(PDO::FETCH_ASSOC);
         $ids=self::allowedDriverIds($current,$changes);$drivers=[];

@@ -77,6 +77,14 @@ final class SchoolServiceChangeCenter
             if(!$newSchool)
                 throw new AuthException(422,'مدرسه مقصد برای انتقال تحصیلی الزامی است.','NEW_SCHOOL_REQUIRED');
         }
+        $targetStart=null;
+        if($type==='transfer' && isset($input['targetStart'])){
+            $targetStart=$input['targetStart'];
+            if(!is_string($targetStart)||!OperationsService::validDate($targetStart)||
+               $targetStart<=(string)$from||
+               $targetStart>(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d'))
+                throw new AuthException(422,'اولین روز راننده جدید باید پس از آخرین روز راننده قبلی و حداکثر امروز باشد.','TRANSFER_TARGET_START_INVALID');
+        }
         $target=null;
         if(in_array($type,['transfer','school_transfer'],true)){
             $target=filter_var($input['targetServiceId']??null,FILTER_VALIDATE_INT);
@@ -97,7 +105,7 @@ final class SchoolServiceChangeCenter
             throw new AuthException(422,'شناسه یکتای درخواست معتبر نیست.','INVALID_REQUEST_KEY');
         return ['type'=>$type,'serviceId'=>$service,'studentId'=>$student,'from'=>$from,'to'=>$to,
             'reason'=>trim($reason),'cause'=>$cause,'direction'=>$type==='direction_cancel'?$input['direction']:null,
-            'targetServiceId'=>$target,'newSchoolId'=>$newSchool,'temporaryDriverId'=>$temporaryDriver,
+            'targetServiceId'=>$target,'targetStart'=>$targetStart,'newSchoolId'=>$newSchool,'temporaryDriverId'=>$temporaryDriver,
             'temporaryMonthlyIrr'=>$temporaryMonthly,'requestKey'=>$key];
     }
     /** Snapshot under a locking read in apply(), nonlocking in preview(). */
@@ -498,7 +506,7 @@ final class SchoolServiceChangeCenter
                     }
                     $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
                         ->execute([$b['serviceId'],$b['studentId']]);
-                    $newStart=(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
+                    $newStart=$b['targetStart']??(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
                     OperationsService::assign($user,$agency,$b['targetServiceId'],$b['studentId'],null,null,
                         $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason']);
                     if($b['type']==='school_transfer'){
@@ -528,7 +536,7 @@ final class SchoolServiceChangeCenter
                     (string)$snapshot['open']['effective_from'],$b['from'],$event,$user,
                     $impact['serviceState'],$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
                 if(in_array($b['type'],['transfer','school_transfer'],true)){
-                    $start=(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
+                    $start=$b['targetStart']??(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
                     $targetDriver=(int)($snapshot['target']['driver_id']??0);
                     $targetVehicle=null;
                     if($targetDriver){

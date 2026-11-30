@@ -516,11 +516,12 @@ final class OperationsService
         // historical month across a driver change without a signed day split.
         $driverChangesByService=[];
         if($estimateRequested){
+            $wholeChangesOnly=PartialDriverChanges::wholeServicePredicate($p,'dc');
             $changed=$p->prepare("SELECT dc.id,dc.service_id,dc.reviewed_at,dc.old_driver_id,dc.new_driver_id
                 FROM driver_changes dc
                 JOIN services sv ON sv.id=dc.service_id AND sv.agency_id=dc.agency_id
                 WHERE dc.agency_id=? AND dc.status='approved'
-                  AND dc.reviewed_at>=?
+                  AND dc.reviewed_at>=? $wholeChangesOnly
                 ORDER BY dc.service_id,dc.reviewed_at,dc.id");
             $changed->execute([$aid,$from]);
             foreach($changed->fetchAll(\PDO::FETCH_ASSOC) as $change){
@@ -1094,7 +1095,8 @@ final class OperationsService
     }
 
     public static function changeDriver(int $uid,int $aid,int $id,string $status,
-        ?string $effectiveStart=null,?string $reason=null,?string $previousEnd=null): array
+        ?string $effectiveStart=null,?string $reason=null,?string $previousEnd=null,
+        ?array $selectedStudentIds=null,?int $targetServiceId=null): array
     {
         self::scope($uid,$aid,'services.manage');
         if(!in_array($status,['approved','rejected'],true))
@@ -1106,7 +1108,10 @@ final class OperationsService
                 mb_strlen(trim((string)$reason))>350)
                 throw new AuthException(422,'تاریخ آخرین خدمت راننده قبلی، شروع راننده جدید و علت تغییر باید مستقل و معتبر باشند.','DRIVER_CHANGE_EFFECTIVE_DATE_REQUIRED');
         }
-        return self::transaction(function(PDO $p)use($uid,$aid,$id,$status,$effectiveStart,$reason,$previousEnd){
+        return self::transaction(function(PDO $p)use($uid,$aid,$id,$status,$effectiveStart,$reason,$previousEnd,$selectedStudentIds,$targetServiceId){
+            // Consistent company-first lock order across service change center.
+            $agencyLock=$p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+            $agencyLock->execute([$aid]);$agencyLock->fetchColumn();
             $q=$p->prepare('SELECT * FROM driver_changes WHERE id=:id AND agency_id=:a FOR UPDATE');
             $q->execute(['id'=>$id,'a'=>$aid]);$row=$q->fetch();
             if(!$row)throw new AuthException(404,'درخواست پیدا نشد.','NOT_FOUND');
@@ -1139,6 +1144,33 @@ final class OperationsService
                         throw new AuthException(409,'تغییر دائم راننده با دوره جایگزینی موقت دانش‌آموز تداخل دارد؛ تاریخ‌های خدمت و جانشینی را مغایرت‌گیری کنید.','TEMPORARY_DRIVER_HANDOVER_CONFLICT');
                 }
 
+                if($selectedStudentIds!==null){
+                    $selected=PartialDriverChanges::validate($p,$aid,$row,$selectedStudentIds,
+                        (int)($targetServiceId??0));
+                    foreach($selected as $studentId){
+                        $body=[
+                            'type'=>'transfer','serviceId'=>$serviceId,
+                            'targetServiceId'=>(int)$targetServiceId,
+                            'studentId'=>$studentId,'from'=>$previousEnd,
+                            'targetStart'=>$effectiveStart,
+                            'reason'=>'تغییر راننده برای دانش‌آموزان منتخب؛ '.trim((string)$reason),
+                            'cause'=>'driver_resignation'
+                        ];
+                        $preview=SchoolServiceChangeCenter::preview($uid,$aid,$body);
+                        $event=SchoolServiceChangeCenter::apply($uid,$aid,$body+[
+                            'requestKey'=>hash('sha256','partial_driver_change|'.$aid.'|'.$id.'|'.$studentId),
+                            'confirmed'=>true,'previewFingerprint'=>$preview['previewFingerprint']
+                        ]);
+                        $p->prepare('INSERT INTO driver_change_student_transfers
+                            (agency_id,driver_change_id,student_id,source_service_id,target_service_id,
+                             last_old_service_date,first_new_service_date,service_change_event_id)
+                             VALUES(?,?,?,?,?,?,?,?)')
+                            ->execute([$aid,$id,$studentId,$serviceId,$targetServiceId,
+                                $previousEnd,$effectiveStart,(int)$event['id']]);
+                    }
+                    $p->prepare('UPDATE driver_changes SET partial_transfer=1,target_service_id=?
+                        WHERE id=? AND agency_id=?')->execute([$targetServiceId,$id,$aid]);
+                }else{
                 $check=$p->prepare('SELECT effective_from FROM service_assignment_effective_dates
                     WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
                 $closed=$p->prepare('SELECT MAX(effective_to) FROM service_assignment_effective_dates
@@ -1161,12 +1193,16 @@ final class OperationsService
                 ServiceDriverTransitions::record($p,$uid,$aid,$row,$previousEnd,$effectiveStart,trim((string)$reason));
                 $p->prepare('UPDATE services SET driver_id=:d WHERE id=:s AND agency_id=:a')
                     ->execute(['d'=>$row['new_driver_id'],'s'=>$serviceId,'a'=>$aid]);
+                }
             }
             $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP
                 WHERE id=:id AND agency_id=:a')->execute(['s'=>$status,'u'=>$uid,'id'=>$id,'a'=>$aid]);
             self::audit($uid,$aid,'driver_change_'.$status,'driver_changes',$id);
             return ['status'=>$status,'actualServiceStart'=>$status==='approved'?$effectiveStart:null,
-                'previousServiceEnd'=>$status==='approved'?$previousEnd:null];
+                'previousServiceEnd'=>$status==='approved'?$previousEnd:null,
+                'partialTransfer'=>$status==='approved'&&$selectedStudentIds!==null,
+                'targetServiceId'=>$selectedStudentIds!==null?$targetServiceId:null,
+                'selectedStudentCount'=>$selectedStudentIds!==null?count($selectedStudentIds):0];
         });
     }
 
