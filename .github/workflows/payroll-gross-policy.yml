@@ -29,3 +29,6 @@ jobs:
           php -l backend/src/Domain/MoneyRoundingPolicy.php
           php -l backend/src/Domain/PayrollEngine.php
           php tests/payroll-gross-policy.php
+          php tests/payroll-shadow-policy.php
+          node --check frontend/assets/operations.js
+          php -l backend/src/Reports/PayrollWorkbook.php
