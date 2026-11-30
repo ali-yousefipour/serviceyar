@@ -1672,6 +1672,27 @@ try{
 
  }
 
+ // Regression: accidental legacy removal and restoration preserve one period.
+ $restoreStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'بازیابی','lastName'=>'آزمایشی','mobile'=>'09120000688','monthlyFee'=>'1000000']);
+ $restoreId=(int)$restoreStudent['id'];
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$restoreId,$a]);
+ $restoreService=D::save($uid,$a,'services',['title'=>'سرویس بازیابی آزمایشی',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>2,'status'=>'active']);
+ $restoreSid=(int)$restoreService['id'];
+ O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','شروع واقعی خدمت آزمایشی');
+ D::removeStudent($uid,$a,$restoreSid,$restoreId);
+ $periodQuery=$p->prepare('SELECT id,effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?');
+ $periodQuery->execute([$a,$restoreSid,$restoreId]);$closed=$periodQuery->fetch(PDO::FETCH_ASSOC);
+ check($closed && $closed['effective_to']!==null,'Legacy removal closes the historical period');
+ rejected(fn()=>O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','شروع واقعی خدمت آزمایشی'),'OVERLAPPING_SERVICE_ASSIGNMENT_DATES');
+ rejected(fn()=>O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','بازیابی حذف اشتباهی آزمایشی',(int)$closed['id'],'2026-09-24'),'STALE_RESTORE_PERIOD');
+ O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','بازیابی حذف اشتباهی آزمایشی',(int)$closed['id'],$closed['effective_to']);
+ $periodQuery->execute([$a,$restoreSid,$restoreId]);$restored=$periodQuery->fetchAll(PDO::FETCH_ASSOC);
+ check(count($restored)===1&&(int)$restored[0]['id']===(int)$closed['id']&&$restored[0]['effective_to']===null&&$restored[0]['effective_from']==='2026-09-23','Restoration reopens the original period exactly once');
+ check(count(D::serviceStudents($uid,$a,$restoreSid))===1,'Restoration recreates current membership');
+ check(D::get($uid,$a,'students',$restoreId)['service_status']==='assigned','Restoration updates student status');
+ rejected(fn()=>O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','بازیابی حذف اشتباهی آزمایشی',(int)$closed['id'],$closed['effective_to']),'RESTORE_ASSIGNMENT_NOT_ELIGIBLE');
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
