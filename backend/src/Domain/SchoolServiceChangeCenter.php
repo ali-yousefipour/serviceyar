@@ -120,6 +120,15 @@ final class SchoolServiceChangeCenter
         if($open&&in_array($b['type'],['terminate','detach','suspend','transfer'],true)&&
             $b['from']<$open[0]['effective_from'])
             throw new AuthException(422,'آخرین روز خدمت قبل از تاریخ شروع دوره است.','SERVICE_END_BEFORE_START');
+        if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)
+            &&ServiceTemporaryDrivers::schemaReady($pdo)){
+            $q=$pdo->prepare('SELECT id FROM service_student_temporary_drivers
+                WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to>?
+                LIMIT 1'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId'],$b['from']]);
+            if($q->fetchColumn())
+                throw new AuthException(409,'پایان خدمت با راننده موقت ثبت‌شده در روزهای بعد تداخل دارد؛ ابتدا بازه جایگزین را مغایرت‌گیری کنید.','TEMPORARY_DRIVER_END_CONFLICT');
+        }
         $target=null;
         if($b['targetServiceId']){
             $q=$pdo->prepare('SELECT id,school_id,driver_id,capacity,status,is_active FROM services
