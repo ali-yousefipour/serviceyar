@@ -229,7 +229,18 @@ try{
         ['from'=>'2026-11-28','to'=>'2026-12-21','driverId'=>$replacement,'monthlyIrr'=>1000000]
     ];
     $verified=\ServiceYar\Domain\PayrollHistoricalAssignments::normalize(
-        $from,$to,'2026-11-28',[$driver,$replacement],$gapSegments,$replacement);
+        $from,$to,'2026-11-28',[$driver,$replacement],$gapSegments,$replacement,$history);
+    // Explicit salary on a documented no-service day must be rejected.
+    try{
+        \ServiceYar\Domain\PayrollHistoricalAssignments::normalize(
+            $from,$to,'2026-11-28',[$driver,$replacement],
+            array_replace($gapSegments,[1=>['from'=>'2026-11-25','to'=>'2026-11-27','driverId'=>$driver,'monthlyIrr'=>1000000]]),
+            $replacement,$history);
+        throw new RuntimeException('Gap days attributed to former driver');
+    }catch(AuthException $e){
+        requireInvariant($e->codeName==='HISTORICAL_DRIVER_TIMELINE_MISMATCH',
+            'Documented zero-service gap should reject driver remuneration');
+    }
     $alloc=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts($verified,30,[]);
     requireInvariant((int)$alloc[$driver]['amount']===100000 &&
         (int)$alloc[$replacement]['amount']===800000 &&
