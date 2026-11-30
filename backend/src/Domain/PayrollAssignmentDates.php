@@ -97,8 +97,8 @@ final class PayrollAssignmentDates
         $q=$pdo->prepare('UPDATE service_assignment_effective_dates
             SET effective_to=?,updated_at=NOW() WHERE id=? AND agency_id=? AND effective_to IS NULL');
         $q->execute([$lastDay,$active['id'],$agency]);
-        $q=$pdo->prepare('INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id) VALUES(?,?,?,?,?)');
-        $q->execute([$agency,$user,'service_actual_end_'.hash('sha256',$lastDay.'|'.$reason),'service_students',$student]);
+        $q=$pdo->prepare('INSERT INTO service_assignment_date_audit (agency_id,service_id,student_id,changed_by,old_effective_from,new_effective_from,reason) VALUES (?,?,?,?,?,?,?)');
+        $q->execute([$agency,$service,$student,$user,$active['effective_from'],$active['effective_from'],'پایان خدمت در '.$lastDay.'؛ '.$reason]);
         OperationsService::audit($user,$agency,'service_actual_end','services',$service);
     }
 
