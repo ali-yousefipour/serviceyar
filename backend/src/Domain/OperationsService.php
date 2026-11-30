@@ -514,9 +514,15 @@ final class OperationsService
             (SELECT MAX(oldad.effective_to) FROM service_assignment_effective_dates oldad
                 WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
                   AND oldad.effective_to IS NOT NULL) AS last_service_end,
+            (SELECT MAX(oldad.effective_from) FROM service_assignment_effective_dates oldad
+                WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
+                  AND oldad.effective_to IS NOT NULL) AS closed_service_start,
+            (SELECT COUNT(*) FROM service_assignment_effective_dates oldad
+                WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
+                  AND oldad.effective_to IS NOT NULL) AS closed_service_count,
             EXISTS(SELECT 1 FROM service_assignment_effective_dates oldad
                 WHERE oldad.agency_id=sv.agency_id AND oldad.student_id=st.id
-                  AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,NULL AS last_service_end,0 AS has_closed_assignment';
+                  AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,NULL AS last_service_end,NULL AS closed_service_start,0 AS closed_service_count,0 AS has_closed_assignment';
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
@@ -545,11 +551,17 @@ final class OperationsService
             if($actualStart!==null && $actualStart!=='' && !self::validDate((string)$actualStart))
                 throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
             $changes=$driverChangesByService[$serviceId]??[];
-            // An explicitly ended service must never earn an undated full-month
-            // estimate. A replacement needs its own documented day allocation.
+            // One documented closed period can be priced exactly through its
+            // last served day. Ambiguous multiple periods still require review.
             $lastServiceEnd=$member['last_service_end']??null;
-            if($estimateRequested && !$changes && $lastServiceEnd!==null && $lastServiceEnd<$to &&
-                ($actualStart===null || $actualStart==='' || $lastServiceEnd>=$from)){
+            $closedCount=(int)($member['closed_service_count']??0);
+            $actualEnd=null;
+            if($estimateRequested && !$changes && ($actualStart===null||$actualStart==='') && $closedCount===1){
+                $actualStart=(string)$member['closed_service_start'];
+                $actualEnd=(string)$lastServiceEnd;
+            }
+            if($estimateRequested && !$changes && $lastServiceEnd!==null &&
+                ($closedCount>1 || ($member['actual_service_start']??null)!==null && $lastServiceEnd>=$from && $actualStart<=$to)){
                 $conflicts[]=[
                     'studentId'=>$studentId,
                     'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
@@ -726,22 +738,23 @@ final class OperationsService
             $base=$currentBasisValid?(int)round((float)$member['driver_base_monthly']):0;
             $activeDays=$periodDays;
             $effectiveRateStart=$actualStart!==null&&$actualStart!==''?max($from,(string)$actualStart):$from;
-            $monthly=$estimateRequested && $history && $effectiveRateStart<=$to
-                ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$to,$base,$history)
+            $effectiveRateEnd=$actualEnd===null?$to:min($to,$actualEnd);
+            $monthly=$estimateRequested && $history && $effectiveRateStart<=$effectiveRateEnd
+                ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$effectiveRateEnd,$base,$history)
                 :$base;
             // A proven actual start replaces the record creation timestamp.
             // For part-month service, apportion the original monthly basis once.
             if($estimateRequested && $actualStart!==null && $actualStart!==''){
-                if((string)$actualStart>$to)continue;
+                if((string)$actualStart>$effectiveRateEnd || $effectiveRateEnd<$from)continue;
                 $activeFrom=max($from,(string)$actualStart);
-                $activeDays=(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($to))->days+1;
+                $activeDays=(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($effectiveRateEnd))->days+1;
                 $monthly=intdiv($monthly*$activeDays+intdiv($periodDays,2),$periodDays);
             }
             $individualDiscount=0;
             if($estimateRequested){
                 foreach($discountHistory[$studentId.':'.$serviceId.':'.(int)$member['driver_id']]??[] as $discount){
                     $lo=max($from,(string)$discount['effective_from'],(string)($actualStart?:$from));
-                    $hi=min($to,(new \DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
+                    $hi=min($effectiveRateEnd,(new \DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
                     if($lo>$hi)continue;
                     $individualDiscount+=StudentDiscountMath::driverPeriodDiscount($lo,$hi,$periodDays,$base,$history,(int)$discount['rate_milli_percent']);
                 }
