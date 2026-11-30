@@ -2977,7 +2977,8 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const memberDriverGross=Number(service.driver_gross_monthly??service.driver_base_monthly_total??0);
   if(token!==pageToken||(previousDialog&&!previousDialog.isConnected))return;
   const canManageMembers=can('services','manage')&&can('students');
-  const canAssign=canManageMembers&&Number(service.is_active)===1&&service.status!=='cancelled';
+  const serviceActuallyEnded=rows.length>0&&rows.every(r=>!!r.actual_service_end&&!r.actual_service_start);
+  const canAssign=canManageMembers&&Number(service.is_active)===1&&service.status!=='cancelled'&&!serviceActuallyEnded;
   const free=Math.max(0,Number(service.capacity)-rows.length);
   const canEndWholeService=canManageMembers&&rows.length>0&&rows.every(r=>!!r.actual_service_start);
   const monthlyTotal=rows.reduce((total,row)=>total+Number(row.monthly_fee||0),0);
@@ -2986,6 +2987,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
   if(adding&&(!canAssign||free===0)){notify('امکان تخصیص دانش‌آموز به این سرویس وجود ندارد.',true);adding=false;}
   dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0?'':'disabled'}>+ افزودن دانش‌آموز</button>${!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
+   ${serviceActuallyEnded?'<p role="status" class="sy-payroll-legacy-warning">خدمت این سرویس در تاریخ ثبت‌شده خاتمه یافته است؛ برای شروع مجدد، درخواست جایگزینی راننده را با تاریخ واقعی تأیید کنید. قراردادها و اسناد قبلی محفوظ‌اند.</p>':''}
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${canEndWholeService?'<div class="member-actions"><button type="button" class="danger" id="endWholeService">ثبت پایان واقعی خدمت کل سرویس</button></div>':''}
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
