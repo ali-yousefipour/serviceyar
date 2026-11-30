@@ -511,9 +511,12 @@ final class OperationsService
         }
         $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
         $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start,
+            (SELECT MAX(oldad.effective_to) FROM service_assignment_effective_dates oldad
+                WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
+                  AND oldad.effective_to IS NOT NULL) AS last_service_end,
             EXISTS(SELECT 1 FROM service_assignment_effective_dates oldad
                 WHERE oldad.agency_id=sv.agency_id AND oldad.student_id=st.id
-                  AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,0 AS has_closed_assignment';
+                  AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,NULL AS last_service_end,0 AS has_closed_assignment';
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
@@ -542,6 +545,27 @@ final class OperationsService
             if($actualStart!==null && $actualStart!=='' && !self::validDate((string)$actualStart))
                 throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
             $changes=$driverChangesByService[$serviceId]??[];
+            // An explicitly ended service must never earn an undated full-month
+            // estimate. A replacement needs its own documented day allocation.
+            $lastServiceEnd=$member['last_service_end']??null;
+            if($estimateRequested && $lastServiceEnd!==null && $lastServiceEnd<$to &&
+                ($actualStart===null || $actualStart==='')){
+                $conflicts[]=[
+                    'studentId'=>$studentId,
+                    'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+                    'driverId'=>(int)($member['driver_id']??0),
+                    'driverName'=>trim((string)$member['driver_first_name'].' '.(string)$member['driver_last_name']),
+                    'serviceId'=>$serviceId,'serviceName'=>(string)$member['title'],
+                    'vehicleName'=>trim((string)$member['vehicle_model'].' '.(string)$member['vehicle_plate']),
+                    'vehicleClass'=>$member['vehicle_class']===null?null:(int)$member['vehicle_class'],
+                    'reasonCode'=>'HISTORICAL_SERVICE_DAYS_UNVERIFIED',
+                    'reason'=>'خدمت این دانش‌آموز در تاریخ مستند خاتمه یافته است؛ برآورد حقوق کل ماه مجاز نیست.',
+                    'severity'=>'blocking','effectiveDate'=>$lastServiceEnd,
+                    'recordedBasis'=>$member['driver_base_monthly'],
+                    'suggestedAction'=>'کارکرد واقعی تا تاریخ پایان و روزهای بدون خدمت یا جایگزینی راننده را مستند کنید.'
+                ];
+                continue;
+            }
             if($estimateRequested && $actualStart!==null && $actualStart!=='' && $actualStart>$to &&
                 empty($member['has_closed_assignment']) && !$changes && !isset($multiplyAssigned[$studentId]))continue;
             $vehicleIssue=PayrollDataHealth::vehicleIssue($member);
