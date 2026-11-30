@@ -50,6 +50,40 @@ final class PayrollAuthorizedBasis
         return MoneyRoundingPolicy::allocateToTarget($parts,$target);
     }
 
+    /** Diagnose stale decisions individually without weakening the strict
+     * batch settlement. Include disappeared members/drivers from the original
+     * decision so health checks never report the period as ready by mistake. */
+    public static function staleConflicts(array $rows,array $approved):array
+    {
+        $byId=[];foreach($rows as $row)$byId[(int)$row['id']]=$row;
+        $out=[];
+        foreach($approved as $id=>$decision){
+            $id=(int)$id;$row=$byId[$id]??null;
+            try{self::apply($row===null?[]:[$row],[$id=>$decision]);continue;}
+            catch(AuthException $e){if($e->codeName!=='AUTHORIZED_PAYROLL_BASIS_STALE')throw $e;}
+            $members=[];
+            foreach(($decision['members']??[]) as $m){
+                $service=(int)($m['serviceId']??0);$student=(int)($m['studentId']??0);
+                $members[$service.':'.$student]=['serviceId'=>$service,'studentId'=>$student];
+            }
+            foreach($row['service_details']??[] as $service){
+                foreach($service['members']??[] as $m){
+                    $sid=(int)$service['serviceId'];$student=(int)$m['id'];
+                    $members[$sid.':'.$student]=['serviceId'=>$sid,'studentId'=>$student,
+                        'serviceName'=>$service['title']??'','studentName'=>$m['name']??''];
+                }
+            }
+            if(!$members)$members[]=['serviceId'=>0,'studentId'=>0];
+            foreach($members as $member)$out[]=$member+[
+                'driverId'=>$id,'driverName'=>trim(($row['first_name']??'').' '.($row['last_name']??'')),
+                'reasonCode'=>'AUTHORIZED_PAYROLL_BASIS_STALE','field'=>'authorized_gross',
+                'reason'=>'مبنای مصوب حقوق با تخصیص یا کارکرد فعلی دوره مطابقت ندارد.',
+                'suggestedAction'=>'مبنای مصوب همین دوره باید با مستندات جدید دوباره تأیید شود؛ سند حقوق قطعی صادر نکنید.',
+                'severity'=>'blocking','affectedDriverIds'=>[$id]];
+        }
+        return $out;
+    }
+
     public static function apply(array $rows,array $approved):array
     {
         if(!$approved)return $rows;
