@@ -812,6 +812,18 @@ try {
  if($method==='GET'&&$path==='/api/v1/operations/dashboard')Response::json(['ok'=>true,'data'=>OperationsService::summary($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/operations/schools')Response::json(['ok'=>true,'data'=>OperationsService::schoolReport($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/operations/payroll/conflicts.xlsx')\ServiceYar\Reports\PayrollConflictsWorkbook::download($s['id'],$aid,$_GET);
+ if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/students/([0-9]+)/actual-end$#D',$path,$actualEndMatch)){
+  $auth->requireCsrf($s);
+  $payload=Request::json();
+  $date=$payload['actualServiceEnd']??null;
+  $reason=$payload['endReason']??null;
+  if(!is_string($date)||!is_string($reason))
+   throw new AuthException(422,'تاریخ واقعی پایان و علت خاتمه خدمت الزامی است.','ACTUAL_SERVICE_END_REQUIRED');
+  \ServiceYar\Domain\OperationsService::transaction(static function(\PDO $pdo)use($s,$aid,$actualEndMatch,$date,$reason):void{
+   \ServiceYar\Domain\PayrollAssignmentDates::endAt($pdo,(int)$s['id'],$aid,(int)$actualEndMatch[1],(int)$actualEndMatch[2],$date,$reason);
+  });
+  Response::json(['ok'=>true,'data'=>['updated'=>true,'actualServiceEnd'=>$date]]);
+ }
  if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/students/([0-9]+)/actual-start$#D',$path,$actualStartMatch)){
   $auth->requireCsrf($s);
   $payload=Request::json();
