@@ -10,6 +10,8 @@
    '<label>نسخه بازسازی<input name="version" type="number" min="1" max="10000" value="1" required></label>'+
    '<label>کلاس تاریخی خودروی قبلی (فقط در صورت نبود مستند)<select name="historicalVehicleClass">'+
    '<option value="">بازیابی مستندات</option><option value="1">کلاس ۱</option><option value="2">کلاس ۲</option><option value="3">کلاس ۳</option></select></label>'+
+   '<label>کلاس تاریخی خودروی جدید (در صورت نبود مستند)<select name="newVehicleClass"><option value="">بازیابی مستندات</option><option value="1">کلاس ۱</option><option value="2">کلاس ۲</option><option value="3">کلاس ۳</option></select></label>'+ 
+   '<label>مرجع مستند تأیید کلاس خودرو<textarea name="historicalEvidence" maxlength="500" placeholder="شماره و تاریخ سند خودرو یا قرارداد؛ در صورت انتخاب کلاس تاریخی الزامی است"></textarea></label>'+
    '<button type="submit" class="primary">بررسی و پیش‌نمایش مالی</button></form>'+
    '<p id="reconstructionState" role="status" aria-live="polite"></p>'+
    '<div id="reconstructionPreview"></div>'+
@@ -63,8 +65,12 @@
     '<p role="note">کسورات قانونی مطابق سیاست حقوق راننده فقط یک‌بار در گزارش حقوق محاسبه می‌شوند؛ این جدول مبلغ ناخالص را نشان می‌دهد.</p>';
   }
   function scopeOf(){
-   const value=form.elements.historicalVehicleClass.value;
-   return {version:Number(form.elements.version.value),...(value?{historicalVehicleClass:Number(value)}:{})};
+   const oldValue=form.elements.historicalVehicleClass.value;
+   const newValue=form.elements.newVehicleClass.value;
+   return {version:Number(form.elements.version.value),
+     ...(oldValue?{historicalVehicleClass:Number(oldValue)}:{}),
+     ...(newValue?{newVehicleClass:Number(newValue)}:{}),
+     historicalEvidence:form.elements.historicalEvidence.value.trim()};
   }
   function busy(value){form.querySelector('[type=submit]').disabled=value;approve.disabled=value;apply.disabled=value;}
   form.onsubmit=async event=>{
