@@ -216,10 +216,20 @@ window.ServiceYarPayrollRemediationWizard=(function(){
               if(proposed.length&&proposed[0].from===period.from&&proposed[proposed.length-1].to===period.to)
                 assignmentDraft=proposed;
             }
+            const suggestions=detail?.assignmentHistory?.rateSuggestions?.[selectedStudent]||{};
+            let filled=false;
+            assignmentDraft=assignmentDraft.map(row=>{
+              const proposal=suggestions[Number(row.driverId)];
+              if(row.monthlyIrr===''&&proposal?.monthlyIrr!=null){
+                filled=true;return {...row,monthlyIrr:String(proposal.monthlyIrr)};
+              }
+              return row;
+            });
+            if(filled&&!startReason)startReason='پیشنهاد نرخ‌نامه فعلی حق سرویس راننده جاری؛ مطابقت کلاس خودرو و نرخ با دوره خدمت باید بررسی و تأیید شود.';
           }
           const drivers=detail?.assignmentHistory?.drivers||[];
           body+='<label>دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
-            '<p>سوابق تغییر راننده و تاریخ‌های واقعیِ مستند: '+(detail?.assignmentHistory?.transitions||[]).map(t=>safe(displayDate(t.old_last_service_date))+' (پایان قبلی) ← '+safe(displayDate(t.new_first_service_date))+' (شروع جایگزین)').join('، ')+'</p><p>بازه‌های پیشنهادی فقط از تاریخ‌های مستند تشکیل شده‌اند؛ نرخ هر راننده را از قرارداد یا مدرک مالی مستقل وارد و پیش‌نمایش را تأیید کنید. روزهای بدون خدمت صفر ریال هستند.</p>'+
+            '<p>سوابق تغییر راننده و تاریخ‌های واقعیِ مستند: '+(detail?.assignmentHistory?.transitions||[]).map(t=>safe(displayDate(t.old_last_service_date))+' (پایان قبلی) ← '+safe(displayDate(t.new_first_service_date))+' (شروع جایگزین)').join('، ')+'</p><p>نرخ پیشنهادی راننده جاری از تعرفه مستقل حق سرویس همین دانش‌آموز محاسبه می‌شود؛ مطابقت آن با دوره خدمت را تأیید کنید. نرخ تاریخی نامستند عمداً خالی می‌ماند. روزهای بدون خدمت صفر ریال هستند.</p>'+
             assignmentDraft.map((s,i)=>'<fieldset><legend>بازه '+app.number(i+1)+'</legend><label>از<input type="date" data-assignment-from="'+i+'" value="'+safe(s.from)+'"></label>'+
               '<label>تا<input type="date" data-assignment-to="'+i+'" value="'+safe(s.to)+'"></label><label>راننده<select data-assignment-driver="'+i+'"><option value="">انتخاب کنید</option>'+
               '<option value="0" '+(String(s.driverId)==='0'?'selected':'')+'>عدم ارائه خدمت</option>'+drivers.map(d=>'<option value="'+Number(d.id)+'" '+(String(s.driverId)===String(d.id)?'selected':'')+'>'+safe([d.first_name,d.last_name].join(' '))+'</option>').join('')+'</select></label>'+
@@ -342,7 +352,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       if(studentSelector)studentSelector.onchange=e=>{
         selectedStudent=Number(e.target.value);
         if(isHistoricRate()){historicDraft=[];historicPlan=null;render();}
-        if(isHistoricAssignment()){assignmentDraft=[];assignmentPlan=null;render();}
+        if(isHistoricAssignment()){assignmentDraft=[];assignmentPlan=null;startReason='';render();}
         if(canEditRate()){basisDraft='';basisPlan=null;render();}
       };
       const addAssignment=document.getElementById('syAddAssignment');
