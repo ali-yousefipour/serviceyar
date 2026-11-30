@@ -270,7 +270,8 @@ final class PayrollDocuments
         $currentDrivers=[];
         foreach($current['items'] as $driver)$currentDrivers[(int)$driver['id']]=$driver;
         $lines=$p->prepare("SELECT l.driver_id,l.earned,l.paid,l.salary,l.supervision_deduction,
-            l.coordination_deduction,l.overhead_deduction,l.insurance_deduction,l.total_deductions
+            l.coordination_deduction,l.overhead_deduction,l.insurance_deduction,l.total_deductions,
+            l.net_earned,l.deductible_gross,l.exempt_gross,l.policy_version
             FROM payroll_document_lines l JOIN payroll_documents d ON d.id=l.document_id
             WHERE d.agency_id=? AND d.id=? ORDER BY l.driver_id");
         $lines->execute([$aid,$id]);
@@ -298,9 +299,20 @@ final class PayrollDocuments
                 if(!$zero&&!$legacyFull)throw new AuthException(409,'کسورات قبلی با الگوی معتبر صفر یا کسر کامل مطابقت ندارد؛ بررسی دستی لازم است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
                 if(abs((float)$line['salary']-((float)$line['earned']-(float)$line['total_deductions']))>0.01)
                     throw new AuthException(409,'مبلغ حقوق این سند دستی تغییر کرده است؛ اصلاح گروهی مجاز نیست.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
-                $after=['salary'=>(int)$calculated['net_earned']];
+                $after=[
+                    'earned'=>(int)$calculated['earned'],
+                    'salary'=>(int)$calculated['net_earned'],
+                    'net_earned'=>(int)$calculated['net_earned'],
+                    'deductible_gross'=>(int)$calculated['deductible_gross'],
+                    'exempt_gross'=>(int)$calculated['exempt_gross'],
+                    'policy_version'=>(string)($calculated['deduction_origin']??'source_aware_driver_settlement')
+                ];
                 foreach($fields as $field)$after[$field]=(int)$calculated[$field];
-                $before=['salary'=>(int)$line['salary']];
+                $before=['salary'=>(int)$line['salary'],'earned'=>(int)$line['earned'],
+                    'net_earned'=>$line['net_earned']===null?null:(int)$line['net_earned'],
+                    'deductible_gross'=>$line['deductible_gross']===null?null:(int)$line['deductible_gross'],
+                    'exempt_gross'=>$line['exempt_gross']===null?null:(int)$line['exempt_gross'],
+                    'policy_version'=>$line['policy_version']];
                 foreach($fields as $field)$before[$field]=(int)$line[$field];
                 $corrections[]=['driverId'=>$driverId,'driverName'=>trim($calculated['first_name'].' '.$calculated['last_name']),
                     'earned'=>(int)$line['earned'],'before'=>$before,'after'=>$after];
@@ -343,8 +355,14 @@ final class PayrollDocuments
             !is_string($body['version']??null)||!hash_equals($version,$body['version']))
             throw new AuthException(409,'پیش‌نمایش اصلاح حقوق معتبر نیست؛ مجدداً بررسی کنید.','PAYROLL_CORRECTION_STALE');
         if(!$changes)return $result+['updated'=>0];
-        $update=$p->prepare('UPDATE payroll_document_lines SET salary=?,supervision_deduction=?,coordination_deduction=?,overhead_deduction=?,insurance_deduction=?,total_deductions=? WHERE document_id=? AND driver_id=?');
-        foreach($changes as $change){$a=$change['after'];$update->execute([$a['salary'],$a['supervision_deduction'],$a['coordination_deduction'],$a['overhead_deduction'],$a['insurance_deduction'],$a['total_deductions'],$id,$change['driverId']]);}
+        self::requirePolicySnapshotSchema($p);
+        $update=$p->prepare('UPDATE payroll_document_lines SET earned=?,salary=?,supervision_deduction=?,coordination_deduction=?,overhead_deduction=?,insurance_deduction=?,total_deductions=?,net_earned=?,deductible_gross=?,exempt_gross=?,policy_version=? WHERE document_id=? AND driver_id=?');
+        foreach($changes as $change){
+            $a=$change['after'];
+            $update->execute([$a['earned'],$a['salary'],$a['supervision_deduction'],$a['coordination_deduction'],
+                $a['overhead_deduction'],$a['insurance_deduction'],$a['total_deductions'],
+                $a['net_earned'],$a['deductible_gross'],$a['exempt_gross'],$a['policy_version'],$id,$change['driverId']]);
+        }
         $p->prepare('UPDATE payroll_documents SET total_amount=(SELECT COALESCE(SUM(l.salary),0) FROM payroll_document_lines l WHERE l.document_id=?) WHERE id=? AND agency_id=? AND status=\'draft\'')->execute([$id,$id,$aid]);
         $p->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
             ->execute([$aid,'payroll_documents',$id,$uid,'اصلاح کسورات پیش‌نویس بر اساس مبنای تعرفه و تنظیمات شرکت',json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),count($changes)]);
