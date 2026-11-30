@@ -113,7 +113,8 @@ final class SchoolServiceChangeCenter
         $q->execute([$agency,$b['serviceId'],$b['studentId']]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
         $open=array_values(array_filter($periods,static fn($r)=>$r['effective_to']===null));
         if(count($open)>1)throw new AuthException(409,'برای دانش‌آموز چند دوره باز وجود دارد.','OVERLAPPING_SERVICE_PERIODS');
-        if(!in_array($b['serviceId'],array_map('intval',$assignments),true))
+        $calendarType=in_array($b['type'],['absence','school_closure','direction_cancel'],true);
+        if(!in_array($b['serviceId'],array_map('intval',$assignments),true)&&!$calendarType)
             throw new AuthException(409,'دانش‌آموز به سرویس مبدأ تخصیص ندارد.','SERVICE_MEMBERSHIP_REQUIRED');
         if($b['type']==='resume'&&$open)
             throw new AuthException(409,'دوره قبلی هنوز باز است.','SERVICE_ALREADY_ACTIVE');
@@ -156,10 +157,33 @@ final class SchoolServiceChangeCenter
             'driverReductionBps'=>0,'eventType'=>$b['type'],'cause'=>$b['cause'],
             'direction'=>$b['direction']??'both','policyId'=>null];
         if(in_array($b['type'],['absence','school_closure','direction_cancel'],true)){
-            if(!$open||$b['from']<(string)$open[0]['effective_from'])
-                throw new AuthException(409,'بازه تعطیلی یا غیبت باید در دوره خدمت فعال و مستند دانش‌آموز باشد.','CALENDAR_EVENT_OUTSIDE_SERVICE');
+            $served=false;
+            foreach($periods as $period){
+                if($period['effective_from']<=$b['from']&&
+                   ($period['effective_to']===null||$period['effective_to']>=$b['to'])){
+                    $served=true;break;
+                }
+            }
+            if(!$served)
+                throw new AuthException(409,'تمام روزهای تعطیلی یا غیبت باید داخل یک دوره خدمت مستند باشند.','CALENDAR_EVENT_OUTSIDE_SERVICE');
             $calendarPolicy=SchoolServiceCalendarPolicy::configured($pdo,$agency,
                 $b['type'],$b['cause'],$b['direction']);
+            // Avoid billing the same day twice under several calendar causes.
+            // Outbound and inbound may co-exist, but identical directions or
+            // an overlapping full-service event are conflicting corrections.
+            $q=$pdo->prepare("SELECT id,event_type,payload_json FROM school_service_change_events
+                WHERE agency_id=? AND service_id=? AND student_id=? AND status='applied'
+                  AND event_type IN ('absence','school_closure','direction_cancel')
+                  AND effective_from<=? AND effective_to>=?".($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId'],$b['to'],$b['from']]);
+            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $existingEvent){
+                if($b['type']!=='direction_cancel'||$existingEvent['event_type']!=='direction_cancel')
+                    throw new AuthException(409,'در این بازه غیبت، تعطیلی یا عدم ارائه خدمت دیگری ثبت شده است.','SERVICE_CALENDAR_EVENT_OVERLAP');
+                $former=json_decode((string)$existingEvent['payload_json'],true,512,JSON_THROW_ON_ERROR);
+                if(($former['direction']??null)===$b['direction'])
+                    throw new AuthException(409,'مسیر رفت یا برگشت در این روز قبلاً لغو شده است.','SERVICE_CALENDAR_EVENT_OVERLAP');
+            }
+
         }
         $contractEvidence=['status'=>'not_applicable','canEstimate'=>false,'contract'=>null];
         if(in_array($b['type'],['terminate','detach','schedule_end'],true)||
