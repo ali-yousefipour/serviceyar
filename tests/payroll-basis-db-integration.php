@@ -203,13 +203,10 @@ try{
     $p->prepare('INSERT INTO drivers(uuid,agency_id,first_name,last_name,status,is_active)
         VALUES(?,?,?,?,?,1)')->execute([Uuid::v4(),$agency,'Dated','Replacement','active']);
     $replacement=(int)$p->lastInsertId();
-    // A real driver handover must include a usable vehicle. Build a complete
-    // transaction-local fixture instead of relaxing production validation.
-    $p->prepare('INSERT INTO vehicles(agency_id,plate,capacity,tariff_vehicle_class,is_active)
-        VALUES(?,?,4,1,1)')->execute([$agency,'CI-DATED-'.Uuid::v4()]);
-    $replacementVehicle=(int)$p->lastInsertId();
+    $replacementVehicle=\ServiceYar\Domain\DomainService::save($user,$agency,'vehicles',[
+        'plate'=>'CI-HANDOVER-'.substr(Uuid::v4(),0,8),'capacity'=>5,'tariffVehicleClass'=>1]);
     $p->prepare('UPDATE drivers SET vehicle_id=? WHERE id=? AND agency_id=?')
-      ->execute([$replacementVehicle,$replacement,$agency]);
+        ->execute([$replacementVehicle['id'],$replacement,$agency]);
     $p->prepare('INSERT INTO driver_changes(agency_id,service_id,old_driver_id,new_driver_id,status,reason)
         VALUES(?,?,?,?,?,?)')->execute([$agency,$service['id'],$driver,$replacement,'pending','CI operator request']);
     $transfer=(int)$p->lastInsertId();
@@ -235,7 +232,7 @@ try{
         $identityPeriods[0]['effective_from']==='2026-10-01' &&
         $identityPeriods[0]['effective_to']==='2026-11-24' &&
         (int)$identityPeriods[1]['driver_id']===$replacement &&
-        (int)$identityPeriods[1]['vehicle_id']===$replacementVehicle &&
+        (int)$identityPeriods[1]['vehicle_id']===(int)$replacementVehicle['id'] &&
         $identityPeriods[1]['effective_from']==='2026-11-28' &&
         $identityPeriods[1]['effective_to']===null &&
         (int)$identityPeriods[1]['driver_change_id']===$transfer,

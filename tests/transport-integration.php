@@ -257,6 +257,7 @@ try{
  check($unknownRow['recorded_basis_review_required']===true,'Unknown legacy work is flagged');
  rejected(fn()=>PayrollDocuments::create($uid,$a,['from'=>$date,'to'=>$date,'lines'=>[['driverId'=>$driver['id'],'amount'=>1]]]),'DRIVER_WORK_BASIS_REQUIRED');
  $p->exec('ROLLBACK TO SAVEPOINT explicit_work_basis_fixture');$p->exec('RELEASE SAVEPOINT explicit_work_basis_fixture');
+ $p->prepare("UPDATE drivers SET status='active' WHERE id=? AND agency_id=?")->execute([$replacement['id'],$a]);
  $change=D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$replacement['id']]);O::changeDriver($uid,$a,(int)$change['id'],'approved',$date,'تاریخ واقعی مستند آزمون',(new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d'));check((int)D::get($uid,$a,'services',(int)$service['id'])['driver_id']===(int)$replacement['id'],'Approved dated change updates service driver');rejected(fn()=>O::changeDriver($uid,$a,(int)$change['id'],'approved',$date,'تاریخ واقعی مستند آزمون',(new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d')),'ALREADY_REVIEWED');
  rejected(fn()=>D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$driver['id'],'status'=>'approved']),'WORKFLOW_REQUIRED');
  $detachRoute=['type'=>'detach','serviceId'=>(int)$service['id'],

@@ -535,7 +535,20 @@ final class DomainService {
   $row['outstanding_fee']=$totals['balance'];
   $row['student_credit']=$totals['credit'];
  }
+ /** Current identity is derived from the current driver, not historical request rows. */
+ private static function attachServiceIdentity(array &$row): void {
+  $pdo=Connection::get();
+  $q=$pdo->prepare("SELECT d.id,CONCAT_WS(' ',d.first_name,d.last_name) AS driver_name,
+    v.id AS vehicle_id,v.plate AS vehicle_plate,v.model AS vehicle_model,
+    v.tariff_vehicle_class AS current_vehicle_class,v.capacity AS vehicle_capacity
+    FROM drivers d LEFT JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id AND v.is_active=1
+    WHERE d.id=? AND d.agency_id=?");
+  $q->execute([$row['driver_id'],$row['agency_id']]);
+  $identity=$q->fetch(\PDO::FETCH_ASSOC);
+  if($identity){unset($identity['id']);$row=array_merge($row,$identity);}
+ }
  private static function attachServicePayable(array &$row): void {
+  self::attachServiceIdentity($row);
   $gross=max(0,(float)($row['driver_base_monthly_total']??0));
   $parts=DriverDeductionPolicy::settlement($gross,(float)$row['driver_deductible_monthly_total'],DriverDeductionPolicy::rates((int)($row['agency_id']??0)));
   $row['driver_gross_monthly']=$gross;
@@ -1249,7 +1262,6 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
  public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): void {
   OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd);
  }
- /** Dated, previewed changes replace unsafe legacy DELETE. */
  public static function removeStudent(int $uid,int $aid,int $serviceId,int $studentId): void {
   Authorization::requirePermission($uid,'services.manage');
   Authorization::requireAgencyAccess($uid,$aid);
