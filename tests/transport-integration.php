@@ -2065,6 +2065,68 @@ try{
  $studentCarHistory=D::serviceStudents($uid,$a,(int)$serviceSwap['id']);
  check(count($studentCarHistory[0]['identity_periods'])===3,
    'Service members API exposes all three driver-car identity periods');
+
+ // Mid-month individually negotiated driver compensation is effective dated.
+ // It must not change parental fees, preceding salary days or paid documents.
+ $agreement=['serviceId'=>(int)$serviceSwap['id'],
+   'effectiveFrom'=>'2026-11-22',
+   'reason'=>'صورتجلسه توافق جدید ناخالص راننده از بیست و دوم آبان به بعد',
+   'rates'=>[['studentId'=>(int)$studentSwap['id'],'newMonthlyIrr'=>1500000]]];
+ $agreementPreview=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::preview($uid,$a,$agreement);
+ check($agreementPreview['totalMonthlyDriverGrossDeltaIrr']===500000&&
+   $agreementPreview['studentChanges'][0]['oldMonthlyIrr']===1000000&&
+   $agreementPreview['parentFeesChanged']===false,
+   'Driver salary agreement previews only an independent driver gross-rate difference');
+ $agreementApplied=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::apply($uid,$a,
+   $agreement+['requestKey'=>str_repeat('7',64),'confirmed'=>true,
+     'previewFingerprint'=>$agreementPreview['previewFingerprint']]);
+ check($agreementApplied['affectedStudents']===1 &&
+   $agreementApplied['settledCorrectionsPending']===0,
+   'First agreement creates one date-scoped student driver rate');
+ $againAgreement=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::apply($uid,$a,
+   $agreement+['requestKey'=>str_repeat('7',64),'confirmed'=>true,
+     'previewFingerprint'=>$agreementPreview['previewFingerprint']]);
+ check($againAgreement['alreadyApplied'] &&
+   $againAgreement['id']===$agreementApplied['id'],
+   'Idempotent replay of driver rate change does not add a period');
+ $rates=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::rateHistory($p,$a);
+ $filteredRates=array_values(array_filter($rates,static fn($r)=>
+   (int)$r['subject_id']===(int)$studentSwap['id']&&
+   (int)$r['service_id']===(int)$serviceSwap['id']));
+ check(count($filteredRates)===1 &&
+   $filteredRates[0]['effective_date']==='2026-11-22',
+   'New rate evidence contains the real effective date and original driver identity');
+ check(\ServiceYar\Domain\VehicleClassEffectiveDates::blendedRate(
+   '2026-11-01','2026-11-30',1500000,$filteredRates)===1150000,
+   'Before the first rate change November gross is 21 days at one million and 9 days at one-and-half million');
+ $q=$p->prepare('SELECT monthly_fee,driver_base_monthly FROM students WHERE agency_id=? AND id=?');
+ $q->execute([$a,$studentSwap['id']]);$agreementMember=$q->fetch(PDO::FETCH_ASSOC);
+ check((int)$agreementMember['monthly_fee']===1200000 &&
+   (int)$agreementMember['driver_base_monthly']===1500000,
+   'Parent invoicing basis remains constant and current driver gross reflects the new agreement');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceAgreedDriverRates::preview($uid,$a,
+   array_replace($agreement,['effectiveFrom'=>'2026-11-21',
+     'rates'=>[['studentId'=>(int)$studentSwap['id'],'newMonthlyIrr'=>1400000]]])),
+   'SERVICE_AGREED_RATE_PERIOD_OVERLAP');
+ $laterAgreement=array_replace($agreement,['effectiveFrom'=>'2026-11-26',
+    'reason'=>'صورتجلسه دوم افزایش حقوق راننده در پایان آبان ماه',
+    'rates'=>[['studentId'=>(int)$studentSwap['id'],'newMonthlyIrr'=>1800000]]]);
+ $laterPreview=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::preview($uid,$a,$laterAgreement);
+ $laterApplied=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::apply($uid,$a,
+   $laterAgreement+['requestKey'=>str_repeat('8',64),'confirmed'=>true,
+     'previewFingerprint'=>$laterPreview['previewFingerprint']]);
+ check($laterApplied['affectedStudents']===1,'Second prospective agreed rate may apply to same student');
+ $rates=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::rateHistory($p,$a);
+ $filteredRates=array_values(array_filter($rates,static fn($r)=>
+   (int)$r['subject_id']===(int)$studentSwap['id']&&
+   (int)$r['service_id']===(int)$serviceSwap['id']));
+ check(count($filteredRates)===2 &&
+   \ServiceYar\Domain\VehicleClassEffectiveDates::blendedRate(
+    '2026-11-01','2026-11-30',1800000,$filteredRates)===1200000,
+   'Three sequential driver rates preserve original 21 days, middle 4 days and final 5 days exactly');
+ check(count(\ServiceYar\Domain\SchoolServiceAgreedDriverRates::history(
+   $uid,$a,(int)$serviceSwap['id']))===2,
+   'Company sees two auditable independent dated driver agreements');
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
