@@ -174,6 +174,9 @@ final class FinancialReconstructionService
             JOIN financial_reconstruction_runs r ON r.id=a.run_id AND r.agency_id=a.agency_id
             WHERE a.agency_id=? AND r.source_type='driver_change' AND r.source_id=?
               AND r.status='applied' AND r.version<>? AND a.student_id=? AND a.academic_year=?");
+        $laterHandover=$pdo->prepare("SELECT 1 FROM service_driver_transitions
+            WHERE agency_id=? AND service_id=? AND driver_change_id<>?
+              AND new_first_service_date>? AND old_last_service_date<? LIMIT 1");
         $rows=[];$adjustments=[];$summaries=[];$grossByDriver=[];$totalDelta=0;
         foreach($students as $student){
             $studentId=(int)$student['id'];
@@ -194,17 +197,20 @@ final class FinancialReconstructionService
             if($start>$oldEnd||$end<$newStart)
                 throw new AuthException(409,'قرارداد دانش‌آموز بازه تغییر راننده را پوشش نمی‌دهد.','CONTRACT_HANDOVER_MISMATCH',
                     ['studentId'=>$studentId]);
+            $laterHandover->execute([$agency,$serviceId,$scope['changeRequestId'],$newStart,$end]);
+            if($laterHandover->fetchColumn())
+                throw new AuthException(409,'تغییر راننده دیگری در همین قرارداد وجود دارد؛ بازسازی مستقل مجاز نیست.','MULTIPLE_HANDOVERS_REQUIRE_TIMELINE');
             $membership->execute([$agency,$serviceId,$studentId]);$periods=$membership->fetchAll(PDO::FETCH_ASSOC);
             // The assignment may have several dated rows for the old and new
             // driver, but each must have an explicit start; never guess one.
             if(!$periods||$periods[0]['effective_from']>$start)
                 throw new AuthException(409,'شروع واقعی خدمت پیش از انتقال مستند نشده است.','HISTORICAL_ASSIGNMENT_START_REQUIRED',
                     ['studentId'=>$studentId]);
+            // The single-handover implementation cannot safely assign a full
+            // contract if a pupil has an unrelated gap or early termination.
+            EffectiveDatedFinancialTimeline::assertHandoverMembership($periods,$start,$end,$oldEnd,$newStart);
             $signed=self::signedRates($pdo,$agency,$serviceId,$studentId,
                 $context['classEvidence']?(int)$context['classEvidence']['id']:null);
-            $oldStudent=$student;$oldStudent['tariff_vehicle_class']=$class['old'];
-            $newStudent=$student;$newStudent['tariff_vehicle_class']=$class['new'];
-            $mode=ServicePricing::source($service['fee_source']);
             $completeSigned=isset($signed['student_debt']['old_monthly_irr'],$signed['student_debt']['new_monthly_irr'],
                 $signed['driver_pay']['old_monthly_irr'],$signed['driver_pay']['new_monthly_irr']);
             // Current distance, fee source and school do not prove historical rates.
@@ -212,11 +218,10 @@ final class FinancialReconstructionService
             if(!$completeSigned)
                 throw new AuthException(409,'نرخ تاریخی کامل و مستند والدین و راننده یافت نشد.','HISTORICAL_RATE_EVIDENCE_REQUIRED',
                     ['studentId'=>$studentId]);
-            $oldQuote=$newQuote=[];
-            $oldParent=(int)($signed['student_debt']['old_monthly_irr']??$oldQuote['monthlyFee']);
-            $newParent=(int)($signed['student_debt']['new_monthly_irr']??$newQuote['monthlyFee']);
-            $oldDriver=(int)($signed['driver_pay']['old_monthly_irr']??$oldQuote['driverBaseMonthly']);
-            $newDriver=(int)($signed['driver_pay']['new_monthly_irr']??$newQuote['driverBaseMonthly']);
+            $oldParent=(int)$signed['student_debt']['old_monthly_irr'];
+            $newParent=(int)$signed['student_debt']['new_monthly_irr'];
+            $oldDriver=(int)$signed['driver_pay']['old_monthly_irr'];
+            $newDriver=(int)$signed['driver_pay']['new_monthly_irr'];
             if(min($oldParent,$newParent,$oldDriver,$newDriver)<0)
                 throw new AuthException(409,'نرخ منفی در سند تاریخی وجود دارد.','INVALID_HISTORICAL_RATE');
             $endExclusive=EffectiveDatedFinancialTimeline::next($end);
