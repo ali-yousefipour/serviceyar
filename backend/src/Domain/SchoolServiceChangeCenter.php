@@ -354,6 +354,13 @@ final class SchoolServiceChangeCenter
                     $end,(int)$event['id'],$user,'terminated',
                     empty($identity['driver_id'])?null:(int)$identity['driver_id'],
                     empty($identity['vehicle_id'])?null:(int)$identity['vehicle_id']);
+                $q=$pdo->prepare('SELECT monthly_fee FROM students WHERE agency_id=? AND id=?');
+                $q->execute([$agency,$student]);
+                $monthly=(int)$q->fetchColumn();
+                $documentary=SchoolServiceContractImpact::estimate(
+                    SchoolServiceContractImpact::fetch($pdo,$agency,$student,$end),$monthly,$end);
+                SchoolServiceFinancialCases::record($pdo,$user,$agency,$service,$student,
+                    (int)$event['id'],'schedule_end',$end,['contractImpact'=>$documentary]);
                 OperationsService::audit($user,$agency,'school_service_scheduled_end','services',$service);
                 $applied++;
             }
