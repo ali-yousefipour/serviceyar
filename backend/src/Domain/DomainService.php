@@ -1298,13 +1298,13 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    ORDER BY ss.pickup_order,st.last_name,st.first_name");
   $params=['agency_student'=>$aid,'s'=>$serviceId,'a'=>$aid];
   if($hasHistory)$params['historyAgency']=$aid;
-  $q->execute($params);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+  $q->execute($params);$rows=$q->fetchAll(\PDO::FETCH_ASSOC);
   if($hasHistory&&$rows){
    $query=$pdo->prepare('SELECT student_id,effective_from,effective_to
      FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=?
      ORDER BY student_id,effective_from,id');
    $query->execute([$aid,$serviceId]);$periods=[];
-   foreach($query->fetchAll(PDO::FETCH_ASSOC) as $period)
+   foreach($query->fetchAll(\PDO::FETCH_ASSOC) as $period)
     $periods[(int)$period['student_id']][]=[
      'from'=>$period['effective_from'],'to'=>$period['effective_to'],
      'status'=>$period['effective_to']===null?'active':'closed'];
