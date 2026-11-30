@@ -48,7 +48,7 @@ final class PayrollAssignmentDates
         // Do not insert a new backdated period that overlaps a closed one.
         $conflict=$pdo->prepare('SELECT id FROM service_assignment_effective_dates
             WHERE agency_id=? AND service_id=? AND student_id=? AND id<>?
-             AND (effective_to IS NULL OR effective_to>?) LIMIT 1');
+             AND (effective_to IS NULL OR effective_to>=?) LIMIT 1');
         $conflict->execute([$agency,$service,$student,$old['id']??0,$date]);
         if($conflict->fetchColumn())
             throw new AuthException(409,'تاریخ جدید با دوره پیشین خدمت تداخل دارد.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES');
@@ -80,7 +80,7 @@ final class PayrollAssignmentDates
         if(!OperationsService::validDate($lastDay))
             throw new AuthException(422,'تاریخ واقعی پایان خدمت معتبر نیست.','INVALID_SERVICE_END_DATE');
         $reason=trim($reason);
-        if($reason===''||mb_strlen($reason)>500)
+        if($reason===''||mb_strlen($reason)>400)
             throw new AuthException(422,'علت خاتمه خدمت الزامی است (حداکثر ۵۰۰ نویسه).','SERVICE_END_REASON_REQUIRED');
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
         if($lastDay<$today)Authorization::requirePermission($user,'finance.manage');
