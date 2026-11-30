@@ -1653,7 +1653,34 @@ async function loadResource(key){
  $('table').querySelectorAll('[data-post-financial]').forEach(b=>b.onclick=()=>financialPostingDialog(key,Number(b.dataset.postFinancial)).catch(e=>notify(e.message,true)));$('table').querySelectorAll('[data-school-shifts]').forEach(b=>b.onclick=()=>schoolShiftsDialog(Number(b.dataset.schoolShifts)).catch(e=>notify(e.message,true)));$('table').querySelectorAll('[data-service-schools]').forEach(b=>b.onclick=()=>serviceSchoolsDialog(Number(b.dataset.serviceSchools)));$('table').querySelectorAll('[data-service-map]').forEach(b=>b.onclick=()=>serviceMap(Number(b.dataset.serviceMap)));$('table').querySelectorAll('[data-documents]').forEach(b=>b.onclick=()=>driverDocuments(Number(b.dataset.documents)));$('table').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>formResource(key,Number(b.dataset.edit)));$('table').querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>viewRecord(key,Number(b.dataset.view)));$('table').querySelectorAll('[data-members]').forEach(b=>b.onclick=()=>serviceMembers(Number(b.dataset.members)));
  $('table').querySelectorAll('[data-student-service]').forEach(b=>b.onclick=()=>formResource('services',Number(b.dataset.studentService),()=>loadResource('students')));
  $('table').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{const row=state.rows.find(r=>String(r.id)===b.dataset.del);if(!row)return;const ledger=key==='ledger',restore=Number(row.is_active)===0;const message=ledger?(restore?'سند '+(row.direction==='receipt'?'دریافت':'پرداخت')+' به مبلغ '+number(row.amount)+' ریال دوباره فعال شود؟':'سند '+(row.direction==='receipt'?'دریافت':'پرداخت')+' به مبلغ '+number(row.amount)+' ریال حذف شود؟ این عملیات سند را غیرفعال می‌کند و از گزارش‌های فعال کنار می‌گذارد. اگر سند حسابداری به آن متصل باشد، حذف مجاز نیست.'):'وضعیت این رکورد تغییر کند؟';if(!confirm(message))return;try{if(restore)await write('/api/v1/'+key+'/'+row.id,{isActive:1},'PUT');else await api(scoped('/api/v1/'+key+'/'+row.id),{method:'DELETE',headers:{'X-CSRF-Token':session.csrfToken}});lookupCache={};await loadResource(key);if(ledger)notify(restore?'سند مالی بازگردانی شد.':'سند مالی از سوابق فعال حذف شد.');}catch(e){notify(e.message,true);}});
- $('table').querySelectorAll('[data-review]').forEach(b=>b.onclick=async()=>{if(!confirm('این تصمیم برای درخواست تغییر راننده ثبت شود؟'))return;try{await write('/api/v1/operations/driver-changes/'+b.dataset.review+'/review',{status:b.dataset.status});await loadResource(key);}catch(e){notify(e.message,true);}});
+ $('table').querySelectorAll('[data-review]').forEach(b=>b.onclick=async()=>{
+  const status=b.dataset.status,id=Number(b.dataset.review);
+  if(status!=='approved'){
+   if(!confirm('درخواست تغییر راننده رد شود؟'))return;
+   try{await write('/api/v1/operations/driver-changes/'+id+'/review',{status});await loadResource(key);}
+   catch(error){notify(error.message,true);}
+   return;
+  }
+  dialog('تأیید تغییر راننده با تاریخ واقعی',`<form id="approveDriverChangeForm" class="form-grid">
+   <p>تاریخ تأیید درخواست لزوماً تاریخ شروع خدمت نیست. تاریخ واقعی را بر اساس مدارک تعیین کنید؛ خدمت راننده قبلی روز پیش از آن خاتمه می‌یابد. تاریخ قرارداد تغییر نمی‌کند.</p>
+   <label>تاریخ واقعی شروع راننده جدید<input name="effectiveStart" type="date" required></label>
+   <label>علت و مستند تغییر<textarea name="reason" maxlength="350" required placeholder="مثلاً نامه انصراف راننده قبلی و معرفی جایگزین"></textarea></label>
+   <div class="member-actions"><button type="button" id="cancelDriverApproval">انصراف</button><button type="submit" class="primary">تأیید و ثبت بازه‌های خدمت</button></div>
+  </form>`);
+  $('cancelDriverApproval').onclick=closeDialog;
+  const form=$('approveDriverChangeForm');
+  form.onsubmit=async event=>{
+   event.preventDefault();if(!form.reportValidity())return;
+   const effectiveStart=form.elements.effectiveStart.value,reason=form.elements.reason.value.trim();
+   if(!confirm('تغییر راننده از تاریخ واقعی انتخاب‌شده تأیید شود؟'))return;
+   const submit=form.querySelector('[type=submit]');submit.disabled=true;
+   try{
+    await write('/api/v1/operations/driver-changes/'+id+'/review',{status,effectiveStart,reason});
+    closeDialog();lookupCache={};await loadResource(key);
+    notify('درخواست تأیید شد؛ بازه‌های خدمت ثبت شدند. حقوق دوره تغییر راننده را در ویزارد مغایرت‌گیری بازبینی کنید.');
+   }catch(error){if(form.isConnected){submit.disabled=false;notify(error.message,true);}}
+  };
+ });
  }catch(e){if(state===gridState&&state.token===pageToken){$('table').setAttribute('aria-busy','false');$('table').innerHTML='<div class="sy-grid-error" role="alert"><strong>دریافت اطلاعات انجام نشد</strong><p>'+esc(e.message)+'</p><button type="button" id="retryGrid">تلاش دوباره</button></div>';$('retryGrid').onclick=()=>loadResource(key);}}
 }
 let modalBackground=[];
