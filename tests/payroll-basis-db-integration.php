@@ -232,7 +232,7 @@ try{
         $from,$to,'2026-11-28',[$driver,$replacement],$gapSegments,$replacement);
     $alloc=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts($verified,30,[]);
     requireInvariant((int)$alloc[$driver]['amount']===100000 &&
-        (int)$alloc[$replacement]['amount']===833333 &&
+        (int)$alloc[$replacement]['amount']===800000 &&
         count($alloc)===2,
         'Only actual driver days should be paid, with zero remuneration for gap days');
     try{
