@@ -1978,6 +1978,93 @@ try{
  $q->execute([$a,$request['id'],$partialStudents[0]]);
  check((int)$q->fetchColumn()>0,'Individual student transfer has an auditable central change event');
 
+
+ // Vehicle-only changes preserve the permanent driver, identity chronology,
+ // monetary agreements and separate car histories even after a second swap.
+ $carSwapOriginal=D::save($uid,$a,'vehicles',['plate'=>'QA-VA-'.$tag,
+   'capacity'=>3,'tariffVehicleClass'=>1]);
+ $carSwapTariff=D::save($uid,$a,'vehicles',['plate'=>'QA-VB-'.$tag,
+   'capacity'=>3,'tariffVehicleClass'=>2]);
+ $carSwapSameClass=D::save($uid,$a,'vehicles',['plate'=>'QA-VC-'.$tag,
+   'capacity'=>3,'tariffVehicleClass'=>2]);
+ $driverSwap=D::save($uid,$a,'drivers',['firstName'=>'راننده','lastName'=>'تعویض خودرو',
+   'vehicleId'=>$carSwapOriginal['id'],'status'=>'active']);
+ $studentSwap=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'دانش‌آموز','lastName'=>'تعویض خودرو','mobile'=>'09120000698',
+   'monthlyFee'=>'1200000']);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed',
+   tariff_vehicle_class=1 WHERE id=? AND agency_id=?")
+   ->execute([$studentSwap['id'],$a]);
+ $serviceSwap=D::save($uid,$a,'services',['title'=>'سرویس تعویض خودرو',
+   'schoolId'=>$school['id'],'driverId'=>$driverSwap['id'],
+   'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+ O::assign($uid,$a,(int)$serviceSwap['id'],(int)$studentSwap['id'],
+   null,null,'2026-11-01','شروع مستند خدمت راننده ثابت');
+ $swapInput=['driverId'=>(int)$driverSwap['id'],
+   'newVehicleId'=>(int)$carSwapTariff['id'],'effectiveFrom'=>'2026-11-14',
+   'financialPolicy'=>'preserve','reason'=>'تعویض خودرو با حفظ نرخ توافقی و هویت راننده طبق صورتجلسه'];
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceVehicleSwaps::preview($uid,$a,
+   array_replace($swapInput,['effectiveFrom'=>'2026-11-01'])),
+   'SERVICE_VEHICLE_EARLY_EFFECTIVE_DATE');
+ $swapPreview=\ServiceYar\Domain\SchoolServiceVehicleSwaps::preview($uid,$a,$swapInput);
+ check($swapPreview['affectedStudents']===1&&
+   $swapPreview['oldVehicleClass']===1&&$swapPreview['newVehicleClass']===2&&
+   $swapPreview['studentFinancialImpacts'][0]['parentMonthlyDeltaIrr']===0,
+   'Vehicle-only class swap previews the historical dates and protects agreed tuition');
+ $swapResult=\ServiceYar\Domain\SchoolServiceVehicleSwaps::apply($uid,$a,
+   $swapInput+['requestKey'=>str_repeat('5',64),'confirmed'=>true,
+     'previewFingerprint'=>$swapPreview['previewFingerprint']]);
+ check($swapResult['status']==='applied'&&$swapResult['classChangeId']>0,
+   'Vehicle-only swap and agreed-rate class evidence post together');
+ $sameResult=\ServiceYar\Domain\SchoolServiceVehicleSwaps::apply($uid,$a,
+   $swapInput+['requestKey'=>str_repeat('5',64),'confirmed'=>true,
+     'previewFingerprint'=>$swapPreview['previewFingerprint']]);
+ check($sameResult['alreadyApplied']&&$sameResult['id']===$swapResult['id'],
+   'Replay cannot create duplicate vehicle changes, rate periods or driver identities');
+ $currentVehicle=$p->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
+ $currentVehicle->execute([$a,$driverSwap['id']]);
+ check((int)$currentVehicle->fetchColumn()===(int)$carSwapTariff['id'],
+   'Current vehicle pointer follows approved replacement with unchanged driver');
+ $q=$p->prepare('SELECT tariff_vehicle_class,monthly_fee,driver_base_monthly FROM students
+   WHERE agency_id=? AND id=?');
+ $q->execute([$a,$studentSwap['id']]);$preserved=$q->fetch(PDO::FETCH_ASSOC);
+ check((int)$preserved['tariff_vehicle_class']===2&&
+   (int)$preserved['monthly_fee']===1200000&&
+   (int)$preserved['driver_base_monthly']===1000000,
+   'Agreed fees remain unchanged even when physical vehicle class changes');
+ $identityQ=$p->prepare('SELECT driver_id,vehicle_id,effective_from,effective_to,
+   vehicle_change_id FROM school_service_identity_periods
+   WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from');
+ $identityQ->execute([$a,$serviceSwap['id'],$studentSwap['id']]);
+ $swappedIdentity=$identityQ->fetchAll(PDO::FETCH_ASSOC);
+ check(count($swappedIdentity)===2 &&
+   $swappedIdentity[0]['effective_to']==='2026-11-13' &&
+   $swappedIdentity[1]['effective_from']==='2026-11-14' &&
+   $swappedIdentity[1]['effective_to']===null &&
+   (int)$swappedIdentity[0]['vehicle_id']===(int)$carSwapOriginal['id'] &&
+   (int)$swappedIdentity[1]['vehicle_id']===(int)$carSwapTariff['id'] &&
+   (int)$swappedIdentity[1]['driver_id']===(int)$driverSwap['id'] &&
+   (int)$swappedIdentity[1]['vehicle_change_id']===(int)$swapResult['id'],
+   'Independent driver/vehicle identity keeps correct actual previous and next periods');
+ $swapBack=['driverId'=>(int)$driverSwap['id'],
+   'newVehicleId'=>(int)$carSwapSameClass['id'],'effectiveFrom'=>'2026-11-20',
+   'financialPolicy'=>'unchanged','reason'=>'تعویض دوم خودرو بدون تغییر کلاس تعرفه و با مستند شرکت'];
+ $backPreview=\ServiceYar\Domain\SchoolServiceVehicleSwaps::preview($uid,$a,$swapBack);
+ $swapBackResult=\ServiceYar\Domain\SchoolServiceVehicleSwaps::apply($uid,$a,
+   $swapBack+['requestKey'=>str_repeat('6',64),'confirmed'=>true,
+     'previewFingerprint'=>$backPreview['previewFingerprint']]);
+ check($swapBackResult['classChangeId']===null,
+   'Second same-class replacement never creates a spurious tariff amendment');
+ $identityQ->execute([$a,$serviceSwap['id'],$studentSwap['id']]);
+ $identityHistory=$identityQ->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identityHistory)===3&&
+   $identityHistory[1]['effective_to']==='2026-11-19'&&
+   $identityHistory[2]['effective_from']==='2026-11-20'&&
+   $identityHistory[2]['effective_to']===null,
+   'Repeated vehicle changes preserve every earlier car without duplicated actual days');
+ $studentCarHistory=D::serviceStudents($uid,$a,(int)$serviceSwap['id']);
+ check(count($studentCarHistory[0]['identity_periods'])===3,
+   'Service members API exposes all three driver-car identity periods');
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
