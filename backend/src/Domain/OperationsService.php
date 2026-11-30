@@ -739,6 +739,13 @@ final class OperationsService
                         $q->fetchAll(PDO::FETCH_ASSOC),$allRates);
                 }
             }
+            // Applied reconstructions are the authoritative historical day
+            // split. They replace only estimates, never posted payroll or work.
+            if($segments===null&&$estimateRequested&&!$substitutes
+                &&FinancialReconstructionService::schemaReady($p)){
+                $segments=FinancialReconstructionService::payrollSegments(
+                    $p,$aid,$serviceId,$studentId,$from,$to);
+            }
             if($segments!==null){
                 $discounts=[];
                 foreach($segments as $segment){
