@@ -306,12 +306,21 @@ final class PayrollDiscrepancyWizard
                     $rates=PayrollHistoricalRates::history($pdo,$agencyId,(int)$serviceId,$did,$sid);
                     if($rates)$assignmentHistory['signedRates'][$sid][$did]=$rates;
                 }
+                $recorded=filter_var($student['driver_base_monthly'],FILTER_VALIDATE_INT,
+                    ['options'=>['min_range'=>0,'max_range'=>999999999999]]);
+                if($student['driver_base_monthly']!==null&&$recorded!==false){
+                    $assignmentHistory['rateSuggestions'][$sid][(int)$driverId]=[
+                        'monthlyIrr'=>$recorded,'source'=>'recorded_driver_basis',
+                        'reason'=>'مبنای مستقل حقوق ثبت‌شده دانش‌آموز؛ انتساب آن به دوره و راننده جاری باید تأیید شود.'
+                    ];
+                }
                 try{
                     $quote=PayrollDriverBasisCorrection::quote($pdo,$agencyId,(int)$serviceId,$sid);
                     $amount=$quote['suggestedMonthlyIrr'];
                     if($amount!==null){
                         $assignmentHistory['rateSuggestions'][$sid][(int)$driverId]=[
-                            'monthlyIrr'=>$amount,'source'=>'current_tariff',
+                            'monthlyIrr'=>$amount,'source'=>'current_tariff','recordedMonthlyIrr'=>$recorded===false?null:$recorded,
+                            'differsFromRecorded'=>$recorded!==false&&$amount!==$recorded,
                             'reason'=>'پیشنهاد نرخ‌نامه فعلی برای کلاس خودروی راننده جاری؛ تأیید مطابقت با دوره خدمت الزامی است.'
                         ];
                     }

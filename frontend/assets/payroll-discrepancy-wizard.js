@@ -80,7 +80,10 @@ window.ServiceYarPayrollRemediationWizard=(function(){
               }
               return row;
             });
-            if(filled&&!reason)reason='پیشنهاد نرخ‌نامه فعلی حق سرویس راننده جاری؛ مطابقت کلاس خودرو و نرخ با دوره خدمت باید بررسی و تأیید شود.';
+            if(filled){
+              const evidence=[...new Set(draft.map(row=>suggestions[Number(row.driverId)]?.reason).filter(Boolean))];
+              reason=[reason,...evidence].filter(Boolean).join('؛ ').slice(0,500);
+            }
 
       return {segments:draft,startReason:reason};
     }
@@ -254,8 +257,14 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             if(!startReason)startReason=proposed.startReason;
           }
           const drivers=detail?.assignmentHistory?.drivers||[];
+          const rateProposal=detail?.assignmentHistory?.rateSuggestions?.[selectedStudent]?.[Number(group().driverId)];
+          const rateError=detail?.assignmentHistory?.rateSuggestionErrors?.[selectedStudent];
+          body+=(rateError?'<p class="sy-remediation-warning">استعلام تعرفه: '+safe(rateError)+'</p>':'')+
+            (rateProposal?'<p>منبع پیشنهاد: '+safe(rateProposal.source==='recorded_driver_basis'?'مبنای مستقل ثبت‌شده حقوق دانش‌آموز':'نرخ‌نامه جاری')+' · '+safe(app.number(rateProposal.monthlyIrr))+' ریال</p>':'')+
+            (rateProposal?.differsFromRecorded?'<p class="sy-remediation-warning">مبنای ثبت‌شده '+safe(app.number(rateProposal.recordedMonthlyIrr))+' ریال با تعرفه پیشنهادی متفاوت است؛ پیش از تأیید، نرخ معتبر دوره را بررسی کنید.</p>':'')+
+            (!rateProposal&&!rateError?'<p class="sy-remediation-warning">نرخ مستقل قابل بازیابی برای راننده جاری وجود ندارد؛ مستند مالی لازم است.</p>':'');
           body+='<label>دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
-            '<p>سوابق تغییر راننده و تاریخ‌های واقعیِ مستند: '+(detail?.assignmentHistory?.transitions||[]).map(t=>safe(displayDate(t.old_last_service_date))+' (پایان قبلی) ← '+safe(displayDate(t.new_first_service_date))+' (شروع جایگزین)').join('، ')+'</p><p>نرخ پیشنهادی راننده جاری از تعرفه مستقل حق سرویس همین دانش‌آموز محاسبه می‌شود؛ مطابقت آن با دوره خدمت را تأیید کنید. نرخ تاریخی نامستند عمداً خالی می‌ماند. روزهای بدون خدمت صفر ریال هستند.</p>'+
+            '<p>سوابق تغییر راننده و تاریخ‌های واقعیِ مستند: '+(detail?.assignmentHistory?.transitions||[]).map(t=>safe(displayDate(t.old_last_service_date))+' (پایان قبلی) ← '+safe(displayDate(t.new_first_service_date))+' (شروع جایگزین)').join('، ')+'</p><p>نرخ پیشنهادی از تعرفه مستقل یا مبنای ثبت‌شده حقوق همین دانش‌آموز دریافت می‌شود؛ مطابقت آن با دوره خدمت را تأیید کنید. نرخ تاریخی نامستند عمداً خالی می‌ماند. روزهای بدون خدمت صفر ریال هستند.</p>'+
             assignmentDraft.map((s,i)=>'<fieldset><legend>بازه '+app.number(i+1)+'</legend><label>از<input type="date" data-assignment-from="'+i+'" value="'+safe(s.from)+'"></label>'+
               '<label>تا<input type="date" data-assignment-to="'+i+'" value="'+safe(s.to)+'"></label><label>راننده<select data-assignment-driver="'+i+'"><option value="">انتخاب کنید</option>'+
               '<option value="0" '+(String(s.driverId)==='0'?'selected':'')+'>عدم ارائه خدمت</option>'+drivers.map(d=>'<option value="'+Number(d.id)+'" '+(String(s.driverId)===String(d.id)?'selected':'')+'>'+safe([d.first_name,d.last_name].join(' '))+'</option>').join('')+'</select></label>'+
