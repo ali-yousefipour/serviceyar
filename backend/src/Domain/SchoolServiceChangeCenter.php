@@ -1,0 +1,284 @@
+<?php
+declare(strict_types=1);
+
+namespace ServiceYar\Domain;
+
+use PDO;
+use ServiceYar\Auth\Authorization;
+use ServiceYar\Auth\AuthException;
+use ServiceYar\Database\Connection;
+
+/**
+ * Documentary service changes are independent of contract and payment ledgers.
+ * All writes are company-scoped, reviewed against a fresh preview and serialized.
+ */
+final class SchoolServiceChangeCenter
+{
+    private const TYPES=[
+        'terminate'=>'خاتمه خدمت',
+        'detach'=>'حذف تخصیص با ثبت پایان واقعی',
+        'suspend'=>'تعلیق خدمت',
+        'resume'=>'شروع مجدد خدمت',
+        'schedule_end'=>'زمان‌بندی پایان خدمت',
+        'absence'=>'غیبت دانش‌آموز',
+        'school_closure'=>'تعطیلی مدرسه',
+        'direction_cancel'=>'عدم ارائه مسیر رفت یا برگشت',
+        'transfer'=>'انتقال دانش‌آموز بین سرویس‌ها',
+    ];
+    private const CAUSES=['driver_resignation','student_absence','vehicle_failure',
+        'official_school_closure','emergency_closure','parent_request','other'];
+
+    public static function schemaReady(PDO $pdo):bool
+    {
+        try{$pdo->query('SELECT id FROM school_service_change_events LIMIT 0');return true;}
+        catch(\PDOException $e){if((int)($e->errorInfo[1]??0)===1146)return false;throw $e;}
+    }
+    private static function authorize(int $user,int $agency,bool $write):PDO
+    {
+        Authorization::requireAgencyAccess($user,$agency);
+        Authorization::requirePermission($user,'services.'.($write?'manage':'view'));
+        if($write)Authorization::requirePermission($user,'finance.manage');
+        $pdo=Connection::get();
+        if(!self::schemaReady($pdo)||!PayrollAssignmentDates::schemaReady($pdo))
+            throw new AuthException(503,'میگریشن ۰۱۸۵ و میگریشن تاریخ خدمت ۰۱۷۲ باید اجرا شوند.','SERVICE_CHANGE_SCHEMA_REQUIRED');
+        return $pdo;
+    }
+    public static function types():array {return self::TYPES;}
+    private static function input(array $input):array
+    {
+        $type=$input['type']??null;
+        $service=filter_var($input['serviceId']??null,FILTER_VALIDATE_INT);
+        $student=filter_var($input['studentId']??null,FILTER_VALIDATE_INT);
+        $from=$input['from']??null;$to=$input['to']??null;
+        $reason=$input['reason']??null;$cause=$input['cause']??'other';
+        if(!is_string($type)||!isset(self::TYPES[$type])||!$service||!$student||
+            !is_string($from)||!OperationsService::validDate($from)||
+            ($to!==null&&($to===''||!is_string($to)||!OperationsService::validDate($to)||$to<$from))||
+            !is_string($reason)||trim($reason)===''||mb_strlen(trim($reason))>500||
+            !is_string($cause)||!in_array($cause,self::CAUSES,true))
+            throw new AuthException(422,'نوع عملیات، سرویس، دانش‌آموز، بازه و مستند باید معتبر باشند.','SERVICE_CHANGE_INVALID');
+        if(in_array($type,['absence','school_closure','direction_cancel'],true)&&$to===null)
+            throw new AuthException(422,'برای وقفه موقت تاریخ پایان الزامی است.','SERVICE_CHANGE_END_REQUIRED');
+        if($type==='direction_cancel'&&!in_array($input['direction']??null,['outbound','inbound'],true))
+            throw new AuthException(422,'مسیر رفت یا برگشت باید انتخاب شود.','SERVICE_CHANGE_DIRECTION_REQUIRED');
+        $target=null;
+        if($type==='transfer'){
+            $target=filter_var($input['targetServiceId']??null,FILTER_VALIDATE_INT);
+            if(!$target||$target===$service)
+                throw new AuthException(422,'سرویس مقصد معتبر و متفاوت از مبدأ انتخاب کنید.','SERVICE_TRANSFER_DESTINATION_REQUIRED');
+        }
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+        if(in_array($type,['terminate','detach','suspend','transfer'],true)&&$from>$today)
+            throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
+        if($type==='schedule_end'&&$from<=$today)
+            throw new AuthException(422,'پایان زمان‌بندی‌شده باید بعد از امروز باشد.','SCHEDULED_END_NOT_FUTURE');
+        $key=$input['requestKey']??null;
+        if($key!==null&&(!is_string($key)||!preg_match('/^[a-f0-9]{64}$/D',$key)))
+            throw new AuthException(422,'شناسه یکتای درخواست معتبر نیست.','INVALID_REQUEST_KEY');
+        return ['type'=>$type,'serviceId'=>$service,'studentId'=>$student,'from'=>$from,'to'=>$to,
+            'reason'=>trim($reason),'cause'=>$cause,'direction'=>$type==='direction_cancel'?$input['direction']:null,
+            'targetServiceId'=>$target,'requestKey'=>$key];
+    }
+    /** Snapshot under a locking read in apply(), nonlocking in preview(). */
+    private static function snapshot(PDO $pdo,int $agency,array $b,bool $lock):array
+    {
+        $q=$pdo->prepare('SELECT id,driver_id,school_id,capacity,status,is_active FROM services
+             WHERE id=? AND agency_id=?'.($lock?' FOR UPDATE':''));
+        $q->execute([$b['serviceId'],$agency]);$service=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$service||(int)$service['is_active']!==1)
+            throw new AuthException(404,'سرویس مبدأ فعال یافت نشد.','NOT_FOUND');
+        $q=$pdo->prepare('SELECT id,school_id,monthly_fee,driver_base_monthly,academic_year,is_active
+             FROM students WHERE id=? AND agency_id=?'.($lock?' FOR UPDATE':''));
+        $q->execute([$b['studentId'],$agency]);$student=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$student||(int)$student['is_active']!==1)
+            throw new AuthException(404,'دانش‌آموز فعال یافت نشد.','NOT_FOUND');
+        $q=$pdo->prepare('SELECT service_id FROM service_students WHERE student_id=?'.($lock?' FOR UPDATE':''));
+        $q->execute([$b['studentId']]);$assignments=$q->fetchAll(PDO::FETCH_COLUMN);
+        $q=$pdo->prepare('SELECT id,effective_from,effective_to FROM service_assignment_effective_dates
+          WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from,id'.($lock?' FOR UPDATE':''));
+        $q->execute([$agency,$b['serviceId'],$b['studentId']]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
+        $open=array_values(array_filter($periods,static fn($r)=>$r['effective_to']===null));
+        if(count($open)>1)throw new AuthException(409,'برای دانش‌آموز چند دوره باز وجود دارد.','OVERLAPPING_SERVICE_PERIODS');
+        if(!in_array($b['serviceId'],array_map('intval',$assignments),true))
+            throw new AuthException(409,'دانش‌آموز به سرویس مبدأ تخصیص ندارد.','SERVICE_MEMBERSHIP_REQUIRED');
+        if($b['type']==='resume'&&$open)
+            throw new AuthException(409,'دوره قبلی هنوز باز است.','SERVICE_ALREADY_ACTIVE');
+        if(in_array($b['type'],['terminate','detach','suspend','schedule_end','transfer'],true)&&!$open)
+            throw new AuthException(409,'دوره خدمت فعال برای خاتمه وجود ندارد.','OPEN_SERVICE_PERIOD_REQUIRED');
+        if($open&&in_array($b['type'],['terminate','detach','suspend','transfer'],true)&&
+            $b['from']<$open[0]['effective_from'])
+            throw new AuthException(422,'آخرین روز خدمت قبل از تاریخ شروع دوره است.','SERVICE_END_BEFORE_START');
+        $target=null;
+        if($b['targetServiceId']){
+            $q=$pdo->prepare('SELECT id,school_id,driver_id,capacity,status,is_active FROM services
+                WHERE agency_id=? AND id=?'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['targetServiceId']]);$target=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$target||(int)$target['is_active']!==1||$target['status']!=='active')
+                throw new AuthException(409,'سرویس مقصد فعال نیست.','TARGET_SERVICE_NOT_ACTIVE');
+            $q=$pdo->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+            $q->execute([$b['targetServiceId']]);$occupied=(int)$q->fetchColumn();
+            if($occupied>=(int)$target['capacity'])
+                throw new AuthException(409,'ظرفیت سرویس مقصد تکمیل است.','CAPACITY_EXCEEDED');
+            $q=$pdo->prepare('SELECT school_id FROM service_schools WHERE service_id=?');
+            $q->execute([$b['targetServiceId']]);$schools=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+            $schools[]=(int)$target['school_id'];
+            if(!in_array((int)$student['school_id'],$schools,true))
+                throw new AuthException(409,'مدرسه دانش‌آموز با مدارس سرویس مقصد تطابق ندارد.','SCHOOL_MISMATCH');
+        }
+        return ['service'=>$service,'student'=>$student,'assignments'=>$assignments,
+            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target];
+    }
+    private static function impact(array $b,array $snapshot):array
+    {
+        $monthlyParent=(int)$snapshot['student']['monthly_fee'];
+        $monthlyDriver=(int)$snapshot['student']['driver_base_monthly'];
+        $state=in_array($b['type'],['terminate','detach','transfer'],true)?'terminated':
+            ($b['type']==='suspend'?'suspended':($b['type']==='schedule_end'?'pending':'active'));
+        return [
+            'serviceState'=>$state,'contractChanged'=>false,'invoiceChanged'=>false,
+            'settledPayrollChanged'=>false,'requiresFinancialReconciliation'=>true,
+            'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
+            'estimatedRefundIrr'=>null,
+            'refundPolicy'=>'manual_review_required',
+            'explanation'=>'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.'
+        ];
+    }
+    private static function fingerprint(int $user,int $agency,array $b,array $snapshot):string
+    {
+        unset($b['requestKey']);
+        return hash('sha256',json_encode([$user,$agency,$b,$snapshot],JSON_THROW_ON_ERROR));
+    }
+    public static function preview(int $user,int $agency,array $input):array
+    {
+        $pdo=self::authorize($user,$agency,false);
+        $b=self::input($input);$snapshot=self::snapshot($pdo,$agency,$b,false);
+        return ['type'=>$b['type'],'label'=>self::TYPES[$b['type']],
+            'operation'=>$b,'impact'=>self::impact($b,$snapshot),
+            'previewFingerprint'=>self::fingerprint($user,$agency,$b,$snapshot),
+            'requiresConfirmation'=>true];
+    }
+    public static function history(int $user,int $agency,int $service):array
+    {
+        $pdo=self::authorize($user,$agency,false);
+        $q=$pdo->prepare('SELECT * FROM school_service_change_events
+            WHERE agency_id=? AND service_id=? ORDER BY id DESC LIMIT 200');
+        $q->execute([$agency,$service]);return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+    /** Execute due, previously reviewed end dates; never close in advance. */
+    public static function processDue(int $user,int $agency):array
+    {
+        $pdo=self::authorize($user,$agency,true);
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency):array{
+            $agencyLock=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+            $agencyLock->execute([$agency]);$agencyLock->fetchColumn();
+            $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+            $q=$pdo->prepare("SELECT * FROM school_service_change_events
+                WHERE agency_id=? AND event_type='schedule_end' AND status='pending'
+                  AND effective_from<=? ORDER BY effective_from,id LIMIT 100 FOR UPDATE");
+            $q->execute([$agency,$today]);$due=$q->fetchAll(PDO::FETCH_ASSOC);
+            $applied=0;$conflicts=[];
+            foreach($due as $event){
+                $service=(int)$event['service_id'];$student=(int)$event['student_id'];
+                $q=$pdo->prepare('SELECT ad.id,ad.effective_from FROM service_assignment_effective_dates ad
+                    JOIN service_students ss ON ss.service_id=ad.service_id AND ss.student_id=ad.student_id
+                    WHERE ad.agency_id=? AND ad.service_id=? AND ad.student_id=?
+                      AND ad.effective_to IS NULL FOR UPDATE');
+                $q->execute([$agency,$service,$student]);$open=$q->fetch(PDO::FETCH_ASSOC);
+                $end=(string)$event['effective_from'];
+                if(!$open || $open['effective_from']>$end){
+                    $conflicts[]=(int)$event['id'];continue;
+                }
+                $q=$pdo->prepare("SELECT id FROM school_service_change_events
+                    WHERE agency_id=? AND service_id=? AND student_id=? AND id>?
+                      AND event_type IN ('resume','transfer','detach','suspend','terminate')
+                      AND status='applied' LIMIT 1");
+                $q->execute([$agency,$service,$student,(int)$event['id']]);
+                if($q->fetchColumn()){
+                    $conflicts[]=(int)$event['id'];continue;
+                }
+                PayrollAssignmentDates::endAt($pdo,$user,$agency,$service,$student,$end,
+                    'پایان زمان‌بندی‌شده شماره '.$event['id'].'؛ '.$event['reason']);
+                $pdo->prepare("UPDATE school_service_change_events SET status='applied',applied_at=NOW()
+                    WHERE id=? AND agency_id=? AND status='pending'")
+                    ->execute([(int)$event['id'],$agency]);
+                OperationsService::audit($user,$agency,'school_service_scheduled_end','services',$service);
+                $applied++;
+            }
+            return ['applied'=>$applied,'conflictIds'=>$conflicts,'checked'=>count($due)];
+        });
+    }
+
+    public static function apply(int $user,int $agency,array $input):array
+    {
+        $pdo=self::authorize($user,$agency,true);
+        $b=self::input($input);$accepted=$input['previewFingerprint']??null;
+        if(($input['confirmed']??false)!==true||!is_string($accepted)||!preg_match('/^[a-f0-9]{64}$/D',$accepted))
+            throw new AuthException(422,'پیش‌نمایش و تأیید آگاهانه ضروری است.','SERVICE_CHANGE_CONFIRMATION_REQUIRED');
+        if($b['requestKey']===null)
+            throw new AuthException(422,'برای جلوگیری از ثبت تکراری شناسه درخواست الزامی است.','SERVICE_CHANGE_IDEMPOTENCY_REQUIRED');
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$b,$accepted):array{
+            $lock=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+            $lock->execute([$agency]);$lock->fetchColumn();
+            $existing=$pdo->prepare('SELECT id,status,payload_json FROM school_service_change_events WHERE agency_id=? AND request_key=?');
+            $existing->execute([$agency,$b['requestKey']]);$prior=$existing->fetch(PDO::FETCH_ASSOC);
+            if($prior){
+                if(json_decode((string)$prior['payload_json'],true,512,JSON_THROW_ON_ERROR)!==$b)
+                    throw new AuthException(409,'شناسه درخواست قبلاً برای تغییر متفاوتی استفاده شده است.','SERVICE_CHANGE_IDEMPOTENCY_CONFLICT');
+                return ['id'=>(int)$prior['id'],'status'=>$prior['status'],'alreadyApplied'=>true];
+            }
+            $snapshot=self::snapshot($pdo,$agency,$b,true);
+            if(!hash_equals(self::fingerprint($user,$agency,$b,$snapshot),$accepted))
+                throw new AuthException(409,'وضعیت سرویس پس از پیش‌نمایش تغییر کرده است. دوباره بررسی کنید.','STALE_SERVICE_CHANGE_PREVIEW');
+            $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+            $status=$b['type']==='schedule_end'?'pending':'applied';
+            $impact=self::impact($b,$snapshot);
+            $q=$pdo->prepare('INSERT INTO school_service_change_events
+              (agency_id,service_id,student_id,event_type,effective_from,effective_to,status,reason,payload_json,impact_json,request_key,recorded_by,applied_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+            $q->execute([$agency,$b['serviceId'],$b['studentId'],$b['type'],$b['from'],$b['to'],
+                $status,$b['reason'],json_encode($b,JSON_THROW_ON_ERROR),
+                json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
+                $b['requestKey'],$user,$status==='applied'?$today:null]);
+            $event=(int)$pdo->lastInsertId();
+            if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)){
+                PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
+                if($b['type']==='detach'){
+                    $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
+                        ->execute([$b['serviceId'],$b['studentId']]);
+                    $pdo->prepare("UPDATE students st SET service_status='waiting'
+                        WHERE st.id=? AND st.agency_id=?
+                          AND NOT EXISTS(SELECT 1 FROM service_students ss JOIN services sv
+                            ON sv.id=ss.service_id AND sv.agency_id=st.agency_id
+                            WHERE ss.student_id=st.id AND sv.is_active=1)")
+                        ->execute([$b['studentId'],$agency]);
+                }
+                if($b['type']==='transfer'){
+                    $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
+                        ->execute([$b['serviceId'],$b['studentId']]);
+                    $newStart=(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
+                    OperationsService::assign($user,$agency,$b['targetServiceId'],$b['studentId'],null,null,
+                        $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason']);
+                }
+            } elseif($b['type']==='resume'){
+                PayrollAssignmentDates::record($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
+            }
+            $driverId=(int)($snapshot['service']['driver_id']??0);
+            $vehicleId=null;
+            if($driverId){
+                $query=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
+                $query->execute([$agency,$driverId]);$vehicleId=$query->fetchColumn()?:null;
+            }
+            $state=$impact['serviceState'];
+            if($b['type']==='resume')$state='active';
+            if(in_array($b['type'],['terminate','detach','suspend','transfer','resume'],true)){
+                $identity=$pdo->prepare('INSERT INTO school_service_identity_periods
+                  (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,service_state,change_event_id,recorded_by)
+                  VALUES(?,?,?,?,?,?,?,?,?,?)');
+                $identity->execute([$agency,$b['serviceId'],$b['studentId'],$driverId?:null,$vehicleId,
+                    $b['from'],$b['type']==='resume'?null:$b['from'],$state,$event,$user]);
+            }
+            OperationsService::audit($user,$agency,'school_service_change_'.$b['type'],'services',$b['serviceId']);
+            return ['id'=>$event,'status'=>$status,'alreadyApplied'=>false,'impact'=>$impact];
+        });
+    }
+}

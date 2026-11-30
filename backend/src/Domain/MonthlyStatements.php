@@ -108,6 +108,17 @@ final class MonthlyStatements
         [$year,$month,$from,$to]=self::range($input);
         $academic=$month>=7?$year.'-'.($year+1):($year-1).'-'.$year;
         $pdo=Connection::get();
+        $hasHistory=PayrollAssignmentDates::schemaReady($pdo);
+        $membershipSource=$hasHistory?'
+            (SELECT service_id,student_id FROM service_students
+             UNION
+             SELECT service_id,student_id FROM service_assignment_effective_dates
+              WHERE agency_id=:histagency AND effective_from<=:histto
+                AND (effective_to IS NULL OR effective_to>=:histfrom))':'service_students';
+        $historicServices=$hasHistory?" OR EXISTS(
+             SELECT 1 FROM service_assignment_effective_dates sad
+              WHERE sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id
+                AND sad.effective_from<='$to' AND sad.effective_to>='$from')":'';
         $q=$pdo->prepare("SELECT st.id AS student_id,CONCAT_WS(' ',st.first_name,st.last_name) student_name,
           st.national_code student_national_code,st.grade,st.monthly_fee,st.driver_base_monthly,st.fee_source,st.tariff_distance_km,st.tariff_vehicle_class,
           st.guardian_first_name,st.guardian_last_name,st.mobile,st.address,
@@ -116,16 +127,18 @@ final class MonthlyStatements
           dr.id driver_id,CONCAT_WS(' ',dr.first_name,dr.last_name) driver_name,dr.national_code driver_national_code,
           dr.mobile driver_mobile,dr.iban driver_iban,dr.bank_name,dr.bank_account,
           vh.plate vehicle_plate,vh.model vehicle_model
-          FROM service_students ss
+          FROM $membershipSource ss
           JOIN students st ON st.id=ss.student_id AND st.agency_id=:a
           JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=:agency
-            AND sv.is_active=1 AND sv.status='active'
+            AND sv.is_active=1 AND (sv.status='active' $historicServices)
           LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
           LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
           LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=dr.agency_id
           WHERE st.is_active=1 AND (REPLACE(st.academic_year,'/','-')=:academic OR st.academic_year IS NULL OR st.academic_year='')
           ORDER BY dr.last_name,dr.first_name,sc.name,st.last_name,st.first_name");
-        $q->execute(['a'=>$aid,'agency'=>$aid,'academic'=>$academic]);
+        $params=['a'=>$aid,'agency'=>$aid,'academic'=>$academic];
+        if($hasHistory)$params+=['histagency'=>$aid,'histto'=>$to,'histfrom'=>$from];
+        $q->execute($params);
         $rates=DriverDeductionPolicy::rates($aid);
         $tariffCache=[];
         $items=[];$drivers=[];$seenStudents=[];$totals=['students'=>0,'drivers'=>0,'schools'=>0,'gross'=>0.0,'deductions'=>0.0,'net'=>0.0,
@@ -157,8 +170,25 @@ final class MonthlyStatements
         }
         }
         foreach($q->fetchAll() as $row){
-            if(isset($seenStudents[$row['student_id']]))throw new AuthException(409,'یک دانش‌آموز به چند سرویس فعال تخصیص داده شده است؛ پیش از ثبت صورت‌وضعیت اصلاح کنید.','DUPLICATE_STUDENT_ASSIGNMENT');
-            $seenStudents[$row['student_id']]=true;
+            if(isset($seenStudents[$row['student_id']]) && $seenStudents[$row['student_id']]!==(int)$row['service_id']){
+                // A student may transfer mid-period, but overlapping
+                // assignments are never permitted to duplicate charges.
+                if(!$hasHistory)throw new AuthException(409,'تخصیص هم‌زمان دانش‌آموز به دو سرویس معتبر نیست.','DUPLICATE_STUDENT_ASSIGNMENT');
+                $overlap=$pdo->prepare('SELECT 1
+                   FROM service_assignment_effective_dates a
+                   JOIN service_assignment_effective_dates b
+                     ON b.student_id=a.student_id AND b.agency_id=a.agency_id
+                    AND b.service_id=? AND a.service_id<>b.service_id
+                   WHERE a.agency_id=? AND a.student_id=? AND a.service_id=?
+                     AND GREATEST(a.effective_from,b.effective_from,?) <=
+                         LEAST(COALESCE(a.effective_to,\'9999-12-31\'),COALESCE(b.effective_to,\'9999-12-31\'),?)
+                   LIMIT 1');
+                $overlap->execute([(int)$row['service_id'],$aid,(int)$row['student_id'],
+                    (int)$seenStudents[$row['student_id']],$from,$to]);
+                if($overlap->fetchColumn())
+                    throw new AuthException(409,'بازه واقعی خدمت دانش‌آموز در دو سرویس هم‌پوشانی دارد.','DUPLICATE_STUDENT_ASSIGNMENT');
+            }
+            $seenStudents[$row['student_id']]=(int)$row['service_id'];
             if(empty($row['driver_id'])){
                 $missingDriver[]=[
                     'student_id'=>(int)$row['student_id'],
@@ -363,15 +393,24 @@ final class MonthlyStatements
             // so rounding cannot change the aggregate payable.
             foreach(['supervision','coordination','overhead','insurance','deductions','net'] as $field)$item[$field]=0;
         }unset($item);
-        // The official template has a single driver per student. Until a
-        // documented split is represented in that template, do not approve
-        // a statement that silently attributes a former driver's work to
-        // the current driver. Contractual totals above retain the split.
+        // Source payroll must be complete before a dated multi-driver
+        // statement can be approved. A missing member is never attributed
+        // silently to the most recent service driver.
         foreach($items as $item){
-            $owners=array_unique(array_column($item['contractual_members'],'driver_id'));
-            if(count($owners)>1||($owners&& (int)reset($owners)!==(int)$item['driver_id'])){
-                $validationErrors[]=['student_id'=>(int)$item['student_id'],'student_name'=>$item['student_name'],
-                    'message'=>'تخصیص تاریخی چند راننده در قالب رسمی تک‌راننده نیازمند مستندات و بازبینی است.'];
+            $members=$item['contractual_members'];
+            if(!$members){
+                $validationErrors[]=['student_id'=>(int)$item['student_id'],
+                    'student_name'=>$item['student_name'],
+                    'message'=>'کارکرد مستند رانندگان این دانش‌آموز برای دوره موجود نیست.'];
+                continue;
+            }
+            foreach($members as $member){
+                $memberDriver=(int)($member['driver_id']??0);
+                if(!$memberDriver||!isset($central[$memberDriver])){
+                    $validationErrors[]=['student_id'=>(int)$item['student_id'],
+                        'student_name'=>$item['student_name'],
+                        'message'=>'راننده تاریخی دارای اطلاعات مالی معتبر نیست.'];
+                }
             }
         }
         // Allocate each rounded driver deduction cumulatively to its members.
@@ -403,6 +442,7 @@ final class MonthlyStatements
         // documented service-day coverage. The official and contractual
         // amounts are separate; a driver discount must not change official fees.
         $referenceTotals=array_fill_keys($referenceKeys,0.0);$referenceDrivers=[];$schools=[];
+        $statementRows=[];
         $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
         foreach($items as &$item){
             $ref=$item['reference'];$weightedDays=0.0;
@@ -414,8 +454,6 @@ final class MonthlyStatements
             foreach(['driver_fee','oversight_3pct','municipality_2_75pct','municipality_vat_10pct',
                 'road_police_0_25pct','education_1pct','company_7pct','statement_excluding_certificate_insurance'] as $field)
                 $ref[$field]=(float)$ref[$field]*$ratio;
-            // The reference workbook charges qualification only on a positive
-            // service row; insurance is on the official subtotal, not payroll.
             $ref['certificate_fee']=$ref['driver_fee']>0?(float)$ref['certificate_fee']:0.0;
             if(abs($ratio-1.0)>0.0000001){
                 $subtotal=$ref['statement_excluding_certificate_insurance']+$ref['certificate_fee'];
@@ -423,25 +461,47 @@ final class MonthlyStatements
                 $ref['parent_total']=$subtotal+$ref['insurance_fee'];
             }
             $item['reference']=$ref;
-            $id=(int)$item['driver_id'];
-            if(!isset($referenceDrivers[$id]))$referenceDrivers[$id]=[
-                'driver_id'=>$id,'driver_name'=>$item['driver_name']?:'راننده نامشخص',
-                'driver_iban'=>$item['driver_iban'],'student_count'=>0
-            ]+array_fill_keys($referenceKeys,0.0);
-            $referenceDrivers[$id]['student_count']++;
-            foreach($referenceKeys as $field){
-                $referenceTotals[$field]+=(float)$ref[$field];
-                $referenceDrivers[$id][$field]+=(float)$ref[$field];
+            // Group repeated segments of the same driver within one student
+            // and distribute each official amount exactly once. Remainder
+            // stays on the last row; summed reference totals are unchanged.
+            $allocation=MonthlyStatementDriverAllocation::split($ref,$item['contractual_members']);
+            if(!$allocation){
+                foreach($referenceKeys as $field)$referenceTotals[$field]+=(float)$ref[$field];
+                $schools[(string)$item['school_name']]=true;
+                continue;
+            }
+            foreach($allocation as $id=>$alloc){
+                $driverRef=$alloc['reference'];
+                foreach($referenceKeys as $field)$referenceTotals[$field]+=(float)$driverRef[$field];
+                $driver=$central[$id]??null;
+                if(!$driver)continue;
+                $row=$item;
+                $row['driver_id']=$id;$row['driver_name']=$driver['driver_name'];
+                $row['driver_iban']=$driver['driver_iban'];
+                $row['reference']=$driverRef;
+                $row['gross']=array_sum(array_map(
+                    static fn($m)=>(int)($m['driver_id']??0)===$id?(int)$m['earnedGross']:0,
+                    $item['contractual_members']));
+                $row['actual_service_days']=$alloc['activeDays'];
+                $row['statement_split_driver_count']=count($allocation);
+                $statementRows[]=$row;
+                if(!isset($referenceDrivers[$id]))$referenceDrivers[$id]=[
+                    'driver_id'=>$id,'driver_name'=>$driver['driver_name'],
+                    'driver_iban'=>$driver['driver_iban'],'student_count'=>0
+                ]+array_fill_keys($referenceKeys,0.0);
+                $referenceDrivers[$id]['student_count']++;
+                foreach($referenceKeys as $field)
+                    $referenceDrivers[$id][$field]+=(float)$driverRef[$field];
             }
             $schools[(string)$item['school_name']]=true;
         }unset($item);
         foreach(['gross','deductions','net','supervision','coordination','overhead','insurance'] as $key)
             $totals[$key]=array_sum(array_column($central,$key));
         $drivers=$central;
-        $totals['students']=count($items);$totals['drivers']=count($drivers);$totals['schools']=count($schools);
+        $totals['students']=count($seenStudents);$totals['drivers']=count($drivers);$totals['schools']=count($schools);
         $data=['year'=>$year,'month'=>$month,'month_name'=>self::MONTHS[$month],'from'=>$from,'to'=>$to,
           'academic_year'=>$academic,'rates'=>$rates,'totals'=>$totals,'drivers'=>array_values($drivers),
-          'items'=>$items,'reference_totals'=>$referenceTotals,
+          'items'=>$items,'statement_rows'=>$statementRows,'reference_totals'=>$referenceTotals,
           'contractual_basis'=>'central_payroll_assignment_estimate',
           'service_days_overrides'=>$input['serviceDays']??[],
           'reference_drivers'=>array_values($referenceDrivers),

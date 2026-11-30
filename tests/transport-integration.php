@@ -1385,6 +1385,104 @@ try{
        &&(int)$cancelledDiscountDetail['amount']===$classOriginalAmount,
        'Cancelled student discount reverses invoice effective amount without rewriting the issued charge');
 
+
+ // Service change center: strict preview, idempotency, historical dates and
+ // safe suspension/resumption without editing immutable contract documents.
+ $ownFixtureTransaction=!$p->inTransaction();
+ if($ownFixtureTransaction)$p->beginTransaction();
+ check($p->inTransaction(),'Change scenario operates inside disposable CI transaction');
+ $changeStudent=D::save($uid,$a,'students',[
+   'schoolId'=>$school['id'],'firstName'=>'سناریو','lastName'=>'تاریخی',
+   'mobile'=>'09120000661','monthlyFee'=>'1000000'
+ ]);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+   ->execute([$changeStudent['id'],$a]);
+ $changeService=D::save($uid,$a,'services',[
+   'title'=>'کنترل تغییرات سرویس','schoolId'=>$school['id'],
+   'driverId'=>$driver['id'],'capacity'=>3,'status'=>'active'
+ ]);
+ O::assign($uid,$a,(int)$changeService['id'],(int)$changeStudent['id'],null,null,
+   '2026-11-01','مستند شروع خدمت آزمایشی');
+ $changeBase=[
+   'serviceId'=>(int)$changeService['id'],
+   'studentId'=>(int)$changeStudent['id'],
+   'cause'=>'parent_request','reason'=>'ثبت مستند وقفه در مرکز تغییرات'
+ ];
+ $suspend=$changeBase+['type'=>'suspend','from'=>'2026-11-24'];
+ $first=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$suspend);
+ check(($first['impact']['invoiceChanged']??true)===false,
+   'Preview does not silently rewrite issued tuition invoice');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,
+   $suspend+['confirmed'=>true,'requestKey'=>str_repeat('a',64)]),'SERVICE_CHANGE_CONFIRMATION_REQUIRED');
+ $accepted=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$suspend+[
+   'requestKey'=>str_repeat('a',64),'confirmed'=>true,
+   'previewFingerprint'=>$first['previewFingerprint']
+ ]);
+ check($accepted['status']==='applied','Suspension saves dated service change');
+ $duplicate=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$suspend+[
+   'requestKey'=>str_repeat('a',64),'confirmed'=>true,
+   'previewFingerprint'=>$first['previewFingerprint']
+ ]);
+ check($duplicate['alreadyApplied']===true&&$duplicate['id']===$accepted['id'],
+   'Replay with same key cannot duplicate a service change');
+ $members=D::serviceStudents($uid,$a,(int)$changeService['id']);
+ check($members[0]['actual_service_status']==='suspended' &&
+   $members[0]['actual_service_end']==='2026-11-24',
+   'Closed service displays dated end rather than an invented active period');
+ $resume=$changeBase+['type'=>'resume','from'=>'2026-11-26'];
+ $resumePreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$resume);
+ $resumed=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$resume+[
+   'requestKey'=>str_repeat('b',64),'confirmed'=>true,
+   'previewFingerprint'=>$resumePreview['previewFingerprint']
+ ]);
+ check($resumed['status']==='applied','Resume creates new dated service period');
+ $members=D::serviceStudents($uid,$a,(int)$changeService['id']);
+ check($members[0]['actual_service_status']==='active' &&
+   $members[0]['actual_service_end']===null &&
+   $members[0]['actual_service_start']==='2026-11-26',
+   'Active resumed service does not display previous closed end date');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$resume),
+   'SERVICE_ALREADY_ACTIVE');
+ $scheduled=$changeBase+['type'=>'schedule_end','from'=>'2027-01-03'];
+ $scheduledPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$scheduled);
+ $pending=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$scheduled+[
+   'requestKey'=>str_repeat('c',64),'confirmed'=>true,
+   'previewFingerprint'=>$scheduledPreview['previewFingerprint']
+ ]);
+ check($pending['status']==='pending'&&D::serviceStudents($uid,$a,(int)$changeService['id'])[0]['actual_service_end']===null,
+   'Future end remains pending without closing service prematurely');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+   $changeBase+['type'=>'terminate','from'=>'2027-01-05']),
+   'FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
+ check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===3,
+   'Tenant-scoped audit history includes suspension, resume and scheduled end');
+
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,
+   array_replace($suspend,['reason'=>'Conflicting duplicate key','requestKey'=>str_repeat('a',64),
+    'confirmed'=>true,'previewFingerprint'=>$first['previewFingerprint']])),
+   'SERVICE_CHANGE_IDEMPOTENCY_CONFLICT');
+ $premature=\ServiceYar\Domain\SchoolServiceChangeCenter::processDue($uid,$a);
+ check($premature['applied']===0&&$premature['checked']===0,
+   'Future scheduled end must not close a current service');
+ $detach=$changeBase+['type'=>'detach','from'=>'2026-11-28'];
+ $detachPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$detach);
+ $detached=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$detach+[
+   'requestKey'=>str_repeat('d',64),'confirmed'=>true,
+   'previewFingerprint'=>$detachPreview['previewFingerprint']
+ ]);
+ check($detached['status']==='applied','Dated detachment applies');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=? AND student_id=?');
+ $q->execute([$changeService['id'],$changeStudent['id']]);
+ check((int)$q->fetchColumn()===0,'Detachment removes only the current membership');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_assignment_effective_dates
+   WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NOT NULL');
+ $q->execute([$a,$changeService['id'],$changeStudent['id']]);
+ check((int)$q->fetchColumn()===2,'Former service history survives detachment');
+ check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===4,
+   'Detachment is separately auditable');
+
+ check($p->inTransaction(),'Change scenario retains outer rollback protection');
+ if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
 }finally{if($p->inTransaction())$p->rollBack();}
 

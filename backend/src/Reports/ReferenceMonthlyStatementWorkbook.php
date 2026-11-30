@@ -419,7 +419,7 @@ final class ReferenceMonthlyStatementWorkbook
         // Excel worksheets cannot exceed 1,048,576 rows. Allow arbitrary
         // business-sized months, retaining room for headers and the driver
         // statement's moved footer. This replaces the historical 630/122 cap.
-        return count($d['items']??[])<=1048569
+        return count($d['statement_rows']??$d['items']??[])<=1048569
             && count($d['reference_drivers']??$d['drivers']??[])<=1048559;
     }
 
@@ -453,7 +453,7 @@ final class ReferenceMonthlyStatementWorkbook
             if($zip->open($temp)!==true)throw new \RuntimeException('Cannot open reference XLSX');
             try{
                 $stage='BUILD_SOURCE_ROWS';$progress(15,$stage);
-                $items=$d['items'];
+                $items=$d['statement_rows']??$d['items'];
                 $students=[];$drivers=[];$parents=[];$final=[];$archive=[];
                 $driverRowNumber=[];$driverCounter=0;
                 foreach($items as $item){
@@ -508,7 +508,7 @@ final class ReferenceMonthlyStatementWorkbook
                         'AU'=>(float)$ref['parent_total'],
                         'AV'=>(float)$ref['statement_excluding_certificate_insurance'],
                         'AW'=>$iban,'AX'=>$d['month_name'].' '.$d['year'],
-                        'AZ'=>$i===0?count($items):null,
+                        'AZ'=>$i===0?count($d['items']??$items):null,
                         'BA'=>$i===0?count($driverRowNumber):null,
                         'BB'=>$i===0?($d['totals']['schools']??0):null
                     ];

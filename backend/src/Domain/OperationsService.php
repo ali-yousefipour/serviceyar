@@ -539,19 +539,33 @@ final class OperationsService
                 WHERE oldad.agency_id=sv.agency_id AND oldad.student_id=st.id
                   AND oldad.effective_to IS NOT NULL) AS has_closed_assignment':',NULL AS actual_service_start,NULL AS last_service_end,NULL AS closed_service_start,0 AS closed_service_count,0 AS has_closed_assignment';
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
+        // Historical membership remains reportable after current assignment is
+        // removed. UNION prevents duplicates when the member is still active.
+        $memberJoin=$hasActualServiceDates?' JOIN (
+            SELECT service_id,student_id FROM service_students
+            UNION
+            SELECT service_id,student_id FROM service_assignment_effective_dates
+              WHERE agency_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)
+          ) ss ON ss.service_id=sv.id'
+          :' JOIN service_students ss ON ss.service_id=sv.id';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
             vh.id AS vehicle_id,vh.is_active AS vehicle_active,
             vh.model AS vehicle_model,vh.plate AS vehicle_plate,vh.tariff_vehicle_class AS vehicle_class".$actualDateSelect."
-            FROM services sv JOIN service_students ss ON ss.service_id=sv.id
+            FROM services sv".$memberJoin."
             JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id AND st.is_active=1
             LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
-            WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
+            WHERE sv.agency_id=? AND sv.is_active=1 AND
+              (sv.status='active' OR ".($hasActualServiceDates?"
+                EXISTS(SELECT 1 FROM service_assignment_effective_dates hist
+                  WHERE hist.agency_id=sv.agency_id AND hist.service_id=sv.id
+                    AND hist.student_id=st.id AND hist.effective_from<='$to'
+                    AND hist.effective_to>='$from')":"0").")
             ORDER BY sv.id,st.id");
-        $details->execute([$aid]);$tariffEvidenceCache=[];$transitionHistoryCache=[];$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
+        $details->execute($hasActualServiceDates?[$aid,$to,$from,$aid]:[$aid]);$tariffEvidenceCache=[];$transitionHistoryCache=[];$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
             $serviceId=(int)$member['service_id'];
             $studentId=(int)$member['student_id'];

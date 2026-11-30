@@ -83,6 +83,8 @@ final class PayrollAssignmentDates
         if($reason===''||mb_strlen($reason)>400)
             throw new AuthException(422,'علت خاتمه خدمت الزامی است (حداکثر ۵۰۰ نویسه).','SERVICE_END_REASON_REQUIRED');
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+        if($lastDay>$today)
+            throw new AuthException(422,'پایان خدمت در آینده باید از مسیر زمان‌بندی‌شده ثبت شود.','FUTURE_SERVICE_END_SCHEDULING_REQUIRED');
         if($lastDay<$today)Authorization::requirePermission($user,'finance.manage');
         $q=$pdo->prepare('SELECT ad.id,ad.effective_from FROM service_assignment_effective_dates ad
             JOIN service_students ss ON ss.service_id=ad.service_id AND ss.student_id=ad.student_id
@@ -111,7 +113,9 @@ final class PayrollAssignmentDates
         $q->execute([$agency,$service,$student]);$active=$q->fetch(PDO::FETCH_ASSOC);
         if(!$active)return;
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
-        $to=max($today,(string)$active['effective_from']);
+        if((string)$active['effective_from']>$today)
+            throw new AuthException(409,'شروع خدمت آینده است و نمی‌توان آن را با تاریخ امروز خاتمه داد.','SERVICE_END_BEFORE_START');
+        $to=$today;
         $q=$pdo->prepare('UPDATE service_assignment_effective_dates SET effective_to=?,updated_at=NOW()
             WHERE id=? AND agency_id=? AND effective_to IS NULL');
         $q->execute([$to,$active['id'],$agency]);
