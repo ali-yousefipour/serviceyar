@@ -53,7 +53,7 @@ async function checkMemberModal(){
  assert(/id="syServiceAddStudent"\s+disabled/.test(full.markup),'Full service must disable add action');
 }
 checkMemberModal().catch(err=>{console.error(err);process.exitCode=1;});
-assert(source.includes("Number(service.capacity)-rows.length"),'Available seats must derive from current service capacity');
+assert(source.includes("Number(service.capacity)-activeRows.length"),'Available seats must derive from current service capacity excluding historical students');
 assert(wizard.includes('id="editServiceVehicle"'),'Missing selected vehicle editor');
 assert(wizard.includes("formResource('vehicles',vehicleId,")&&wizard.includes('driverVehicleCache.set(vehicleId,updated)'),'Vehicle editor must reload saved vehicle');
 assert(wizard.includes('driverId!==selectedId')&&wizard.includes('selectDriver(driver);'),'Vehicle refresh must guard driver changes and synchronize capacity');
