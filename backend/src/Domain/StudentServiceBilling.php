@@ -108,8 +108,33 @@ final class StudentServiceBilling {
     }
    }
   }
+  $reconstructionAdjustments=[];
+  if(FinancialReconstructionService::schemaReady($pdo)){
+   $q=$pdo->prepare("SELECT adj.id,adj.invoice_id,adj.amount_irr,adj.effective_from,
+       adj.run_id
+       FROM financial_reconstruction_invoice_adjustments adj
+       JOIN financial_reconstruction_runs run ON run.id=adj.run_id AND run.agency_id=adj.agency_id
+       WHERE adj.agency_id=? AND adj.student_id=? AND run.status='applied'
+         AND adj.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)
+       ORDER BY adj.id");
+   $q->execute([$agencyId,$studentId]);
+   $reconstructionAdjustments=$q->fetchAll(PDO::FETCH_ASSOC);
+   $byInvoice=[];
+   foreach($reconstructionAdjustments as $adj){
+    $total+=(int)$adj['amount_irr'];
+    $invoiceId=(int)$adj['invoice_id'];
+    $byInvoice[$invoiceId]=($byInvoice[$invoiceId]??0)+(int)$adj['amount_irr'];
+   }
+   foreach($invoices as &$invoice){
+    $invoice['originalAmount']=$invoice['originalAmount']??$invoice['amount'];
+    $invoice['reconstructionAdjustmentAmount']=$byInvoice[(int)$invoice['id']]??0;
+    $invoice['amount']=(int)$invoice['amount']+$invoice['reconstructionAdjustmentAmount'];
+    $invoice['effectiveAmount']=$invoice['amount'];
+   }
+   unset($invoice);
+  }
   StudentBalance::allocate($invoices,$received);
-  return ['invoices'=>$invoices,'payments'=>$payments,'vehicleClassAdjustments'=>$adjustments,'studentDiscounts'=>$studentDiscounts,'serviceChangeAdjustments'=>$serviceChanges,'totals'=>StudentBalance::totals($total,$received)];
+  return ['invoices'=>$invoices,'payments'=>$payments,'vehicleClassAdjustments'=>$adjustments,'studentDiscounts'=>$studentDiscounts,'serviceChangeAdjustments'=>$serviceChanges,'reconstructionAdjustments'=>$reconstructionAdjustments,'totals'=>StudentBalance::totals($total,$received)];
  }
 
  public static function driverAccount(int $uid,int $agencyId,int $driverId): array {
