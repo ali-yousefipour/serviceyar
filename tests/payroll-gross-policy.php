@@ -1,19 +1,44 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../backend/src/Domain/MoneyRoundingPolicy.php';
-require_once __DIR__.'/../backend/src/Domain/PayrollEngine.php';
-use ServiceYar\Domain\PayrollEngine;
+foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','PayrollEngine'] as $class)
+    require_once __DIR__.'/../backend/src/Domain/'.$class.'.php';
+use ServiceYar\Domain\Math\Fraction as F;
+use ServiceYar\Domain\PayrollEngine as E;
+use ServiceYar\Domain\MoneyRoundingPolicy as R;
+function eq($actual,$expected):void {
+    if($actual!==$expected)throw new RuntimeException(var_export([$actual,$expected],true));
+}
+eq((string)(new F(13390714045))->mul(new F(39,500)),'104447569551/100');
+eq((string)(new F(67681932))->div(new F(30)),'11280322/5');
+eq((string)(new F(1))->div(new F(31)),'1/31');
+eq((string)E::exact(new F(676819325,10))['insurance_deduction'],'1055838147/200');
+eq((string)(new F(PHP_INT_MAX,7))->mul(new F(7,PHP_INT_MAX)),'1/1');
+eq((new F(PHP_INT_MAX,PHP_INT_MAX-1))->compare(new F(PHP_INT_MAX-1,PHP_INT_MAX-2)),-1);
+eq(R::roundFinal(new F(-5,2)),-3);
+eq(R::roundFinal(new F(5,2)),3);
+eq(R::roundFinal(new F(1,3)),0);
+foreach ([fn()=>new F(1,0),fn()=>(new F(1))->div(new F(0))] as $invalid) {
+    try {$invalid();} catch(InvalidArgumentException $e){continue;}
+    throw new RuntimeException('Invalid fraction accepted');
+}
+foreach ([fn()=>(new F(PHP_INT_MAX))->add(new F(1)),fn()=>(new F(PHP_INT_MAX))->mul(new F(2)),fn()=>new F(PHP_INT_MIN)] as $overflow) {
+    try {$overflow();} catch(OverflowException $e){continue;}
+    throw new RuntimeException('Overflow accepted');
+}
 $gross=[1=>67681932,2=>84882769,3=>75285324,4=>153437333,5=>74412693,6=>0];
-$exact=PayrollEngine::exact($gross[1]);
-if($exact['insurance_deduction']!==67681932*78||$exact['total_deductions']!==67681932*188)
-    throw new RuntimeException('Intermediate rounding detected');
-$rows=PayrollEngine::finalize($gross);
+$rows=E::finalize($gross);
 foreach($rows as $id=>$row){
     $parts=$row['supervision_deduction']+$row['coordination_deduction']+$row['overhead_deduction']+$row['insurance_deduction'];
-    if($parts!==$row['total_deductions']||$row['net_earned']+$parts!==$gross[$id])
-        throw new RuntimeException('Unbalanced payroll row');
-    if(abs($row['net_earned']-$gross[$id]*0.812)>=1)throw new RuntimeException('Rounding drift');
+    eq($parts,$row['total_deductions']);eq($row['net_earned']+$parts,$gross[$id]);
 }
-if(array_sum(array_column($rows,'total_deductions'))!==(int)round(array_sum($gross)*0.188))
-    throw new RuntimeException('Unbalanced batch');
-echo "Exact payroll policy and final allocation: OK\n";
+eq(array_sum(array_column($rows,'total_deductions')),R::roundFinal((new F(array_sum($gross)))->mul(new F(188,1000))));
+$whole=E::finalize([1=>13390714045])[1];
+eq($whole['total_deductions'],2517454240);eq($whole['net_earned'],10873259805);
+$control=E::finalize([1=>67681932])[1];
+eq($control['total_deductions'],12724203);eq($control['net_earned'],54957729);
+$components=E::calculateFromComponents([['monthly'=>100,'days'=>1,'period'=>31],['monthly'=>100,'days'=>2,'period'=>30,'discount'=>new F(1,3)]]);
+eq((string)$components['gross'],'889/93');
+$batch=E::finalize(array_fill(0,45,new F(100,31)));
+eq(array_sum(array_column($batch,'total_deductions')),R::roundFinal(new F(846,31)));
+foreach($batch as $row)eq(array_sum(array_intersect_key($row,array_flip(['supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction']))),$row['total_deductions']);
+echo "Exact rational payroll tests passed\n";
