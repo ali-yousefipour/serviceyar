@@ -3036,22 +3036,25 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const memberDriverGross=Number(service.driver_gross_monthly??service.driver_base_monthly_total??0);
   if(token!==pageToken||(previousDialog&&!previousDialog.isConnected))return;
   const canManageMembers=can('services','manage')&&can('students');
-  const serviceActuallyEnded=rows.length>0&&rows.every(r=>!!r.actual_service_end&&!r.actual_service_start);
+  // Historical memberships are visible for audit, never counted as seats or
+  // exposed to the current-period end/detach actions.
+  const activeRows=rows.filter(r=>Number(r.current_membership)!==0);
+  const serviceActuallyEnded=activeRows.length>0&&activeRows.every(r=>r.actual_service_status!=='active');
   const canAssign=canManageMembers&&Number(service.is_active)===1&&service.status!=='cancelled'&&!serviceActuallyEnded;
-  const free=Math.max(0,Number(service.capacity)-rows.length);
-  const canEndWholeService=canManageMembers&&rows.length>0&&rows.every(r=>!!r.actual_service_start);
-  const monthlyTotal=rows.reduce((total,row)=>total+Number(row.monthly_fee||0),0);
+  const free=Math.max(0,Number(service.capacity)-activeRows.length);
+  const canEndWholeService=canManageMembers&&activeRows.length>0&&activeRows.every(r=>!!r.actual_service_start&&r.actual_service_status==='active');
+  const monthlyTotal=activeRows.reduce((total,row)=>total+Number(row.monthly_fee||0),0);
   const annualMonths=row=>serviceAcademicMonths(row);
-  const annualUnknown=rows.some(row=>annualMonths(row)===null);
-  const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
+  const annualUnknown=activeRows.some(row=>annualMonths(row)===null);
+  const annualTotal=annualUnknown?null:activeRows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
   if(adding&&(!canAssign||free===0)){notify('امکان تخصیص دانش‌آموز به این سرویس وجود ندارد.',true);adding=false;}
-  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0&&!serviceActuallyEnded?'':'disabled'}>+ افزودن دانش‌آموز</button>${serviceActuallyEnded?'<small role="status">خدمت خاتمه یافته؛ ابتدا جایگزینی راننده را ثبت کنید.</small>':!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
+  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص جاری ${number(activeRows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0&&!serviceActuallyEnded?'':'disabled'}>+ افزودن دانش‌آموز</button>${serviceActuallyEnded?'<small role="status">خدمت خاتمه یافته؛ ابتدا جایگزینی راننده را ثبت کنید.</small>':!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص جاری ${number(activeRows.length)} · جای خالی ${number(free)}</p>
    ${serviceActuallyEnded?'<p role="status" class="sy-payroll-legacy-warning">خدمت این سرویس در تاریخ ثبت‌شده خاتمه یافته است؛ برای شروع مجدد، درخواست جایگزینی راننده را با تاریخ واقعی تأیید کنید. قراردادها و اسناد قبلی محفوظ‌اند.</p>':''}
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${canEndWholeService?'<div class="member-actions"><button type="button" class="danger" id="endWholeService">ثبت پایان واقعی خدمت کل سرویس</button></div>':''}
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
-   ${simpleTable(['نام','شروع واقعی خدمت','پایان دوره فعلی','وضعیت خدمت','تاریخ ثبت دانش‌آموز','تاریخ ثبت سرویس','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),r.actual_service_start?dateText(r.actual_service_start):'ثبت نشده',r.actual_service_end?dateText(r.actual_service_end):'—',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending_replacement:'در انتظار جایگزین'})[r.actual_service_status]||'ثبت نشده',r.student_created_at?dateText(r.student_created_at.slice(0,10)):'—',r.service_created_at?dateText(r.service_created_at.slice(0,10)):'—',km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
-   ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}${r.actual_service_start?`<button type="button" data-end-member="${r.id}">ثبت پایان واقعی خدمت</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
+   ${simpleTable(['نام','شروع واقعی خدمت','پایان دوره فعلی','وضعیت خدمت','عضویت','تاریخ ثبت دانش‌آموز','تاریخ ثبت سرویس','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),r.actual_service_start?dateText(r.actual_service_start):(r.last_service_start?dateText(r.last_service_start):'ثبت نشده'),r.actual_service_end?dateText(r.actual_service_end):'—',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending_replacement:'در انتظار جایگزین'})[r.actual_service_status]||'ثبت نشده',Number(r.current_membership)===0?'تاریخی':'جاری',r.student_created_at?dateText(r.student_created_at.slice(0,10)):'—',r.service_created_at?dateText(r.service_created_at.slice(0,10)):'—',km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
+   ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${activeRows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}${r.actual_service_start?`<button type="button" data-end-member="${r.id}">ثبت پایان واقعی خدمت</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
    `}${adding?`
    <div class="sy-service-member-header"><div><strong>${esc(service.title)}</strong><span>جای خالی: ${number(free)} نفر</span></div><button type="button" id="backToServiceMembers">بازگشت به فهرست</button></div>
    <form id="assignForm">
@@ -3066,9 +3069,9 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    <div id="syAssignActions" class="wizard-actions"><button type="button" id="cancelServiceAssign">انصراف</button><span id="syAssignHint" role="status">ابتدا دانش‌آموز را انتخاب کنید.</span><button type="submit" form="assignForm" id="syAssignSubmit" class="primary" disabled>ثبت دانش‌آموز در سرویس</button></div>`:canAssign&&!free?'<p>ظرفیت این سرویس تکمیل است.</p>':''}`);
   const endWholeButton=$('endWholeService');
   if(endWholeButton)endWholeButton.onclick=()=>{
-   const earliest=rows.reduce((latest,r)=>r.actual_service_start>latest?r.actual_service_start:latest,rows[0].actual_service_start);
+   const earliest=activeRows.reduce((latest,r)=>r.actual_service_start>latest?r.actual_service_start:latest,activeRows[0].actual_service_start);
    dialog('خاتمه واقعی خدمت کل سرویس',`<form id="wholeServiceEndForm" class="form-grid">
-    <p>خاتمه خدمت ${number(rows.length)} دانش‌آموز این سرویس ثبت می‌شود. تاریخ قراردادها و اسناد قطعی بدون تغییر می‌ماند؛ محاسبه حقوق پس از این تاریخ نیازمند بررسی کارکرد است.</p>
+    <p>خاتمه خدمت ${number(activeRows.length)} دانش‌آموز این سرویس ثبت می‌شود. تاریخ قراردادها و اسناد قطعی بدون تغییر می‌ماند؛ محاسبه حقوق پس از این تاریخ نیازمند بررسی کارکرد است.</p>
     <label>آخرین روز خدمت<input name="actualServiceEnd" type="date" min="${esc(earliest)}" required></label>
     <label>علت خاتمه خدمت<textarea name="endReason" maxlength="400" required placeholder="مثلاً انصراف راننده"></textarea></label>
     <div class="member-actions"><button type="button" id="cancelWholeServiceEnd">انصراف</button><button type="submit" class="danger">ثبت پایان خدمت</button></div>
@@ -3188,7 +3191,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
     const filter=new URLSearchParams({active:1,unassigned:1,eligibleServiceId:id,search:ServiceYarDates.digits(search.value).trim(),page,limit:50});
     const data=await api(scoped('/api/v1/students?'+filter));
     if(!form.isConnected||version!==revision)return;
-    const items=data.items.filter(r=>r.service_status!=='cancelled'&&!rows.some(m=>Number(m.id)===Number(r.id)));
+    const items=data.items.filter(r=>r.service_status!=='cancelled'&&!activeRows.some(m=>Number(m.id)===Number(r.id)));
     select.replaceChildren(new Option('انتخاب کنید',''),...items.map(r=>new Option(person(r)+(r.address?' · '+r.address:''),r.id)));
     status.textContent=items.length?'دانش‌آموز مورد نظر را انتخاب کنید.':'در این صفحه دانش‌آموز واجد شرایط پیدا نشد.';
     pager.replaceChildren();
