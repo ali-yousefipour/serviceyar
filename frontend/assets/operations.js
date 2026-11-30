@@ -4787,6 +4787,7 @@ async function serviceChangesPage(token){
  '<label>تا تاریخ (برای وقفه‌ها الزامی)<input name="to" type="date"></label>'+
  '<label>علت رخداد<select name="cause">'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join('')+'</select></label>'+
  picker('targetServiceId','سرویس مقصد','جست‌وجوی نام یا کد سرویس مقصد',false,'syServiceTransferTarget')+
+ picker('newSchoolId','مدرسه جدید','جست‌وجوی نام مدرسه مقصد',false,'syServiceChangeNewSchool')+
  '<label id="syServiceTemporaryDriver" hidden>راننده جایگزین موقت<select name="temporaryDriverId"><option value="">انتخاب راننده</option>'+driversList.map(r=>'<option value="'+Number(r.id)+'">'+esc([r.first_name,r.last_name].filter(Boolean).join(' '))+'</option>').join('')+'</select></label>'+
  '<label id="syServiceTemporaryRate" hidden>حقوق ناخالص ماهانه مستند راننده موقت (ریال)<input name="temporaryMonthlyIrr" type="number" min="1" max="1000000000000" step="1"></label>'+
  '<label id="syServiceDirection" hidden>مسیر<select name="direction"><option value="">انتخاب کنید</option><option value="outbound">رفت</option><option value="inbound">برگشت</option></select></label>'+
@@ -4853,6 +4854,8 @@ async function serviceChangesPage(token){
  const renderService=makePicker('serviceId',servicesList,serviceLabel,r=>[serviceLabel(r),r.code,r.id].join(' '));
  const renderStudent=makePicker('studentId',studentsList,studentLabel,r=>[studentLabel(r),r.first_name,r.last_name,r.national_code].join(' '),
   r=>!schoolFilter.value||String(r.school_id)===schoolFilter.value);
+ const renderNewSchool=makePicker('newSchoolId',schoolsList,r=>r.name||String(r.id),
+    r=>[r.name,r.code,r.id].join(' '),r=>String(r.id)!==schoolFilter.value);
  const renderTarget=makePicker('targetServiceId',servicesList,serviceLabel,r=>[serviceLabel(r),r.code,r.id].join(' '),
   r=>String(r.id)!==form.elements.serviceId.value);
  const clearSelectionDetails=()=>{
@@ -4861,13 +4864,17 @@ async function serviceChangesPage(token){
   $('syServiceFinanceEntries').replaceChildren();
   $('syServiceFinanceForm').elements.changeEventId.replaceChildren(new Option('ابتدا تاریخچه سرویس را نمایش دهید',''));
  };
- schoolFilter.addEventListener('change',()=>{renderStudent();});
+ schoolFilter.addEventListener('change',()=>{renderStudent();renderNewSchool();});
  form.elements.serviceId.addEventListener('change',()=>{renderTarget();clearSelectionDetails();});
  form.elements.studentId.addEventListener('change',clearSelectionDetails);
- renderSchool();renderService();renderStudent();renderTarget();
+ renderSchool();renderService();renderStudent();renderTarget();renderNewSchool();
  const sync=()=>{
   const type=form.elements.type.value;
-  $('syServiceTransferTarget').hidden=type!=='transfer';form.elements.targetServiceId.required=type==='transfer';
+  const requiresTarget=type==='transfer'||type==='school_transfer';
+  $('syServiceTransferTarget').hidden=!requiresTarget;
+  form.elements.targetServiceId.required=requiresTarget;
+  $('syServiceChangeNewSchool').hidden=type!=='school_transfer';
+  form.elements.newSchoolId.required=type==='school_transfer';
   $('syServiceDirection').hidden=type!=='direction_cancel';form.elements.direction.required=type==='direction_cancel';
   $('syServiceTemporaryDriver').hidden=type!=='temporary_driver';
   $('syServiceTemporaryRate').hidden=type!=='temporary_driver';
@@ -5075,6 +5082,8 @@ async function serviceChangesPage(token){
   else delete body.temporaryDriverId;
   if(raw.temporaryMonthlyIrr)body.temporaryMonthlyIrr=Number(raw.temporaryMonthlyIrr);
   else delete body.temporaryMonthlyIrr;
+  if(raw.newSchoolId)body.newSchoolId=Number(raw.newSchoolId);
+  else delete body.newSchoolId;
   if(raw.targetServiceId)body.targetServiceId=Number(raw.targetServiceId);
   else delete body.targetServiceId;
   if(!raw.to)delete body.to;
