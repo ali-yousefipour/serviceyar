@@ -4819,14 +4819,16 @@ async function balePaymentsPage(token){
 
 
 async function serviceChangesPage(token){
- const [services,students,schools,types,drivers]=await Promise.all([
+ const [services,students,schools,types,drivers,vehicles]=await Promise.all([
   lookup('services',true),lookup('students',true),lookup('schools',true),
-  api(scoped('/api/v1/operations/service-changes/types')),lookup('drivers',true)
+  api(scoped('/api/v1/operations/service-changes/types')),lookup('drivers',true),
+  lookup('vehicles',true)
  ]);
  if(token!==pageToken)return;
  const servicesList=Array.isArray(services)?services:services.items||[];
  const studentsList=Array.isArray(students)?students:students.items||[];
  const driversList=Array.isArray(drivers)?drivers:drivers.items||[];
+ const vehiclesList=Array.isArray(vehicles)?vehicles:vehicles.items||[];
  const schoolsList=Array.isArray(schools)?schools:schools.items||[];
  const schoolNames=new Map(schoolsList.map(r=>[String(r.id),r.name||'']));
  const labels={
@@ -4879,6 +4881,18 @@ async function serviceChangesPage(token){
  '<div class="member-actions"><button type="button" id="syGroupLoadMembers">نمایش دانش‌آموزان مبدأ</button><button type="submit" class="primary">پیش‌نمایش انتقال گروهی</button></div>'+
  '<fieldset id="syGroupTransferMembers"><legend>دانش‌آموزان انتخاب‌شده</legend><p>ابتدا دانش‌آموزان سرویس مبدأ را دریافت کنید.</p></fieldset></form>'+
  '<div id="syGroupTransferPreview" aria-live="polite"></div></section>'+
+ '<section class="panel" id="syServiceVehicleSwapPanel"><h3>تعویض خودرو با حفظ راننده</h3>'+
+ '<p>تغییر خودرو به تاریخ واقعی ثبت می‌شود. در صورت تفاوت کلاس، برای تعرفه‌های تاکسی اصلاح تاریخ‌دار قرارداد، بدهی و حقوق الزامی است؛ برای نرخ توافقی تصمیم مستند حفظ مبلغ ممکن است.</p>'+
+ '<form class="form-grid" id="syServiceVehicleSwapForm" autocomplete="off">'+
+ '<label>راننده ثابت<select name="driverId" required><option value="">انتخاب راننده</option>'+
+ driversList.map(r=>'<option value="'+Number(r.id)+'">'+esc([r.first_name,r.last_name,r.national_code].filter(Boolean).join(' · '))+'</option>').join('')+'</select></label>'+
+ '<label>جست‌وجوی خودروی جایگزین<input id="syVehicleSwapSearch" type="search" placeholder="شماره پلاک یا مدل"></label>'+
+ '<label>خودروی جدید<select name="newVehicleId" required><option value="">خودرو را انتخاب کنید</option></select></label>'+
+ '<label>اولین روز کار خودرو جدید<input name="effectiveFrom" type="date" required></label>'+
+ '<label>اثر مالی تعویض<select name="financialPolicy" required><option value="unchanged">کلاس یکسان؛ بدون تغییر نرخ</option><option value="reprice">کلاس متفاوت؛ اصلاح تاریخ‌دار تعرفه و حقوق</option><option value="preserve">کلاس متفاوت؛ نرخ توافقی بدون تغییر</option></select></label>'+
+ '<label>علت و مستند تعویض<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>'+
+ '<div class="member-actions"><button type="submit" class="primary">پیش‌نمایش تعویض خودرو</button><button type="button" id="syVehicleSwapHistoryButton">تاریخچه تعویض خودرو</button></div></form>'+
+ '<div id="syVehicleSwapPreview" aria-live="polite"></div><div id="syVehicleSwapHistory" aria-live="polite"></div></section>'+
  '<section class="panel" id="syCalendarPolicyPanel"><h3>قواعد مالی غیبت، تعطیلی و توقف مسیر</h3>'+
  '<p>پیش‌فرض هر علت صفر است. درصدهای تأییدشده فقط پیشنهاد اصلاحیه مالی در انتظار بررسی ایجاد می‌کنند و سند قطعی را بازنویسی نمی‌کنند.</p>'+
  '<form class="form-grid" id="syCalendarPolicyForm">'+
@@ -5093,6 +5107,88 @@ async function serviceChangesPage(token){
    policyStatus.textContent='سیاست شماره '+number(data.policyId)+' ثبت شد. درصد اعتبار والدین: '+
     number(data.parentCreditBps/100)+'٪، درصد کاهش حقوق پیشنهادی: '+
     number(data.driverReductionBps/100)+'٪.';
+  }catch(error){notify(error.message,true);}finally{if(button.isConnected)button.disabled=false;}
+ };
+ const vehicleSwapForm=$('syServiceVehicleSwapForm');
+ const swapPreview=$('syVehicleSwapPreview');
+ const swapHistory=$('syVehicleSwapHistory');
+ const swapSearch=$('syVehicleSwapSearch');
+ const swapVehicleSelect=vehicleSwapForm.elements.newVehicleId;
+ const swapDriverSelect=vehicleSwapForm.elements.driverId;
+ const swapLabel=v=>[v.model,v.plate,'کلاس '+v.tariff_vehicle_class,'ظرفیت '+v.capacity].filter(Boolean).join(' · ');
+ const refreshSwapCars=()=>{
+  const keyword=normalizeServiceSearch(swapSearch.value);
+  const old=driversList.find(r=>Number(r.id)===Number(swapDriverSelect.value));
+  const selected=swapVehicleSelect.value;
+  const matches=vehiclesList.filter(v=>Number(v.is_active)!==0 &&
+   Number(v.id)!==Number(old?.vehicle_id||old?.vehicleId||0) &&
+   (!keyword||normalizeServiceSearch(swapLabel(v)).includes(keyword))).slice(0,80);
+  swapVehicleSelect.replaceChildren(new Option(matches.length?'انتخاب خودروی جدید':'خودرویی پیدا نشد',''),
+   ...matches.map(v=>new Option(swapLabel(v),String(v.id))));
+  if(matches.some(v=>String(v.id)===selected))swapVehicleSelect.value=selected;
+ };
+ swapSearch.addEventListener('input',refreshSwapCars);
+ swapDriverSelect.addEventListener('change',()=>{refreshSwapCars();swapPreview.replaceChildren();});
+ refreshSwapCars();
+ $('syVehicleSwapHistoryButton').onclick=async()=>{
+  try{
+   const driver=Number(swapDriverSelect.value)||0;
+   const items=await api(scoped('/api/v1/operations/service-changes/vehicle-swaps?driverId='+driver));
+   if(token!==pageToken||!swapHistory.isConnected)return;
+   swapHistory.innerHTML='<h4>سوابق ثبت‌شده تعویض خودرو</h4><div class="table-wrap"><table>'+
+     '<thead><tr><th>راننده</th><th>خودرو قبلی</th><th>خودرو جدید</th><th>شروع جدید</th><th>کلاس قبلی/جدید</th><th>سیاست مالی</th></tr></thead><tbody>'+
+    (items.map(r=>'<tr><td>'+number(r.driver_id)+'</td><td>'+number(r.old_vehicle_id)+'</td>'+
+       '<td>'+number(r.new_vehicle_id)+'</td><td>'+dateText(r.first_new_service_date)+'</td>'+
+       '<td>'+number(r.old_vehicle_class)+' / '+number(r.new_vehicle_class)+'</td>'+
+       '<td>'+esc(r.financial_policy)+'</td></tr>').join('')||'<tr><td colspan="6">سابقه‌ای ثبت نشده است.</td></tr>')+
+    '</tbody></table></div>';
+  }catch(error){notify(error.message,true);}
+ };
+ vehicleSwapForm.onsubmit=async event=>{
+  event.preventDefault();if(!vehicleSwapForm.reportValidity())return;
+  const body={
+   driverId:Number(swapDriverSelect.value),
+   newVehicleId:Number(swapVehicleSelect.value),
+   effectiveFrom:vehicleSwapForm.elements.effectiveFrom.value,
+   financialPolicy:vehicleSwapForm.elements.financialPolicy.value,
+   reason:vehicleSwapForm.elements.reason.value.trim()
+  };
+  if(!body.driverId||!body.newVehicleId){notify('راننده و خودروی جایگزین الزامی هستند.',true);return;}
+  const button=vehicleSwapForm.querySelector('button[type=submit]');button.disabled=true;
+  try{
+   const impact=await write('/api/v1/operations/service-changes/vehicle-swaps/preview',body);
+   if(token!==pageToken||!swapPreview.isConnected)return;
+   const rows=impact.studentFinancialImpacts||[];
+   swapPreview.innerHTML='<h4>پیش‌نمایش هویت و آثار تعویض خودرو</h4>'+
+     '<p>راننده ثابت: '+number(impact.driverId)+' · خودروی قبلی: '+number(impact.oldVehicleId)+
+     ' · خودروی جدید: '+number(impact.newVehicleId)+
+     ' · کلاس قبلی: '+number(impact.oldVehicleClass)+' · کلاس جدید: '+number(impact.newVehicleClass)+
+     ' · آخرین روز خودرو قبلی: '+dateText(impact.lastOldServiceDate)+
+     ' · اولین روز خودرو جدید: '+dateText(impact.firstNewServiceDate)+'</p>'+
+     '<p>سرویس‌های مرتبط: '+number(impact.affectedServices)+
+     ' · دانش‌آموزان دارای خدمت فعال: '+number(impact.affectedStudents)+
+     ' · اسناد مالی قطعی بدون تغییر باقی می‌مانند.</p>'+
+     '<div class="table-wrap"><table><thead><tr><th>سرویس</th><th>دانش‌آموز</th><th>تغییر ماهانه بدهی (ریال)</th><th>تغییر ماهانه حقوق (ریال)</th></tr></thead><tbody>'+
+     (rows.map(r=>'<tr><td>'+number(r.serviceId)+'</td><td>'+number(r.studentId)+'</td><td>'+
+      number(r.parentMonthlyDeltaIrr)+'</td><td>'+number(r.driverMonthlyDeltaIrr)+'</td></tr>').join('')||
+      '<tr><td colspan="4">دانش‌آموز دارای دوره خدمت فعال پیدا نشد.</td></tr>')+'</tbody></table></div>'+
+     '<label><input id="syVehicleSwapConsent" type="checkbox"> تاریخچه خودرو و اصلاحات مالی تاریخ‌دار را مطالعه و تأیید کردم.</label>'+
+     '<button type="button" class="primary" id="syVehicleSwapCommit" disabled>تأیید نهایی تعویض خودرو</button>';
+   const consent=$('syVehicleSwapConsent'),commit=$('syVehicleSwapCommit');
+   const randomBytes=new Uint8Array(32);crypto.getRandomValues(randomBytes);
+   const requestKey=[...randomBytes].map(v=>v.toString(16).padStart(2,'0')).join('');
+   consent.onchange=()=>{commit.disabled=!consent.checked;};
+   commit.onclick=async()=>{
+    if(!consent.checked)return;
+    commit.disabled=true;
+    try{
+     const saved=await write('/api/v1/operations/service-changes/vehicle-swaps/apply',
+       {...body,requestKey,previewFingerprint:impact.previewFingerprint,confirmed:true});
+     lookupCache={};notify('تعویض خودرو شماره '+number(saved.id)+' ثبت شد.');
+     swapPreview.innerHTML='<p role="status">خودروی راننده با حفظ سابقه قبلی تعویض شد.</p>';
+     await $('syVehicleSwapHistoryButton').onclick();
+    }catch(error){commit.disabled=false;notify(error.message,true);}
+   };
   }catch(error){notify(error.message,true);}finally{if(button.isConnected)button.disabled=false;}
  };
  const financialForm=$('syServiceFinanceForm');
