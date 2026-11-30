@@ -26,18 +26,8 @@ final class PayrollEngine
     /** Each supplied rate is the original monthly driver basis, not parent tuition. */
     public static function calculateFromComponents(array $components):array
     {
-        $gross=new Fraction(0);
-        foreach($components as $component){
-            $monthly=$component['monthly'];$days=$component['days'];$period=$component['period'];
-            if(!is_int($monthly)||!is_int($days)||!is_int($period)||$monthly<0||$days<0||$period<1||$days>$period)
-                throw new \InvalidArgumentException('Invalid payroll period component');
-            $discount=$component['discount']??new Fraction(0);
-            $base=(new Fraction($monthly))->mul(new Fraction($days,$period));
-            if(!$discount instanceof Fraction||$discount->num<0||$discount->compare($base)>0)
-                throw new \InvalidArgumentException('Invalid component discount');
-            $gross=$gross->add($base->sub($discount));
-        }
-        return self::exact($gross);
+        $resolved=GrossResolver::resolve($components);
+        return self::exact($resolved['gross']);
     }
 
     /** Finalize one selected batch, allocating exact gross and deductions together. */
