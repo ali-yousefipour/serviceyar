@@ -4781,13 +4781,13 @@ async function serviceChangesPage(token){
      ['استرداد یا اعتبار','مبلغ قطعی تعیین نشده است']].map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+
     '</dl><p>'+esc(impact.explanation)+'</p><label><input id="syServiceChangeConsent" type="checkbox"> با آثار عملیاتی و نیاز به بررسی مالی موافقم.</label>'+
     '<button id="syServiceChangeCommit" class="primary" type="button" disabled>تأیید و ثبت تغییر</button></section>';
+   const randomBytes=new Uint8Array(32);crypto.getRandomValues(randomBytes);
+   const requestKey=[...randomBytes].map(v=>v.toString(16).padStart(2,'0')).join('');
    const consent=$('syServiceChangeConsent'),commit=$('syServiceChangeCommit');
    consent.onchange=()=>{commit.disabled=!consent.checked;};
    commit.onclick=async()=>{
     if(!consent.checked)return;
     commit.disabled=true;
-    const randomBytes=new Uint8Array(32);crypto.getRandomValues(randomBytes);
-    const requestKey=[...randomBytes].map(v=>v.toString(16).padStart(2,'0')).join('');
     try{
      const saved=await write('/api/v1/operations/service-changes/apply',{
       ...body,requestKey,previewFingerprint:result.previewFingerprint,confirmed:true
