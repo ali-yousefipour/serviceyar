@@ -423,7 +423,11 @@ final class OperationsService
         if($approvedBasis)$includeMembers=true;
         $assignmentEvidence=$estimateRequested?PayrollHistoricalAssignments::load($p,$aid,$from,$to):[];
         foreach($startPreview['assignments']??[] as $key=>$evidence)$assignmentEvidence[$key]=$evidence;
+        $temporaryAssignments=$estimateRequested?ServiceTemporaryDrivers::load($p,$aid,$from,$to):[];
+        $temporaryPeriods=$temporaryAssignments?ServiceTemporaryDrivers::activePeriods($p,$aid,$from,$to):[];
         $extraDriverIds=[];
+        foreach($temporaryAssignments as $records)foreach($records as $replacement)
+            $extraDriverIds[(int)$replacement['temporary_driver_id']]=true;
         foreach($assignmentEvidence as $evidence)foreach($evidence['segments']??[] as $s)
             if((int)($s['driverId']??0)>0)$extraDriverIds[(int)$s['driverId']]=true;
         $extraDriverSql=$extraDriverIds?' OR d.id IN ('.implode(',',array_keys($extraDriverIds)).')':'';
@@ -663,7 +667,42 @@ final class OperationsService
             // assignment only. Current records and signed source rates are untouched.
             $evidence=$assignmentEvidence[$previewKey]??null;
             $segments=null;
-            if($estimateRequested&&$changes&&$evidence&&(int)$evidence['current_driver_id']===$currentDriver&&
+            $substitutes=$temporaryAssignments[$previewKey]??[];
+            if($estimateRequested&&$substitutes){
+                $baseRate=$member['driver_base_monthly'];
+                if($changes||$evidence||$history||
+                   $baseRate===null||$baseRate===''||!is_numeric($baseRate)||(float)$baseRate<0){
+                    $conflicts[]=[
+                        'studentId'=>$studentId,
+                        'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+                        'driverId'=>$currentDriver,'serviceId'=>$serviceId,
+                        'serviceName'=>$member['title'],'reasonCode'=>'TEMPORARY_DRIVER_RECONCILIATION_REQUIRED',
+                        'reason'=>'جایگزینی موقت با تغییر دیگر راننده، تعرفه تاریخی یا مبنای حقوق ناقص هم‌زمان شده است.',
+                        'severity'=>'blocking','effectiveDate'=>$from,
+                        'suggestedAction'=>'پیش از تأیید حقوق، اسناد تاریخی نرخ و تخصیص رانندگان را در ویزارد مغایرت‌گیری بررسی کنید.'
+                    ];
+                    continue;
+                }
+                try{
+                    $segments=ServiceTemporaryDrivers::segments($from,$to,
+                        $temporaryPeriods[$previewKey]??[],$substitutes,$currentDriver,(int)round((float)$baseRate));
+                    foreach($segments as $period){
+                        if($period['driverId']>0&&!isset($knownDrivers[(int)$period['driverId']]))
+                            throw new AuthException(409,'راننده تاریخی در بانک شرکت وجود ندارد.','TEMPORARY_DRIVER_NOT_FOUND');
+                    }
+                }catch(AuthException $e){
+                    $conflicts[]=[
+                        'studentId'=>$studentId,
+                        'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+                        'driverId'=>$currentDriver,'serviceId'=>$serviceId,
+                        'serviceName'=>$member['title'],'reasonCode'=>$e->codeName,
+                        'reason'=>$e->getMessage(),'severity'=>'blocking','effectiveDate'=>$from,
+                        'suggestedAction'=>'بازه‌های شروع و خاتمه خدمت و مدارک جایگزینی موقت را اصلاح کنید.'
+                    ];
+                    continue;
+                }
+            }
+            if($segments===null&&$estimateRequested&&$changes&&$evidence&&(int)$evidence['current_driver_id']===$currentDriver&&
                 hash_equals(PayrollHistoricalAssignments::sourceHash($currentDriver,$actualStart,$changes),(string)$evidence['source_hash'])){
                 $allowed=array_values(array_filter(PayrollHistoricalAssignments::allowedDriverIds($currentDriver,$changes),
                     static fn($id)=>isset($knownDrivers[$id])));
@@ -1079,6 +1118,15 @@ final class OperationsService
                 $q=$p->prepare('SELECT student_id FROM service_students WHERE service_id=? ORDER BY student_id FOR UPDATE');
                 $q->execute([$serviceId]);$studentIds=$q->fetchAll(PDO::FETCH_COLUMN);
                 if(!$studentIds)throw new AuthException(409,'سرویس دانش‌آموزی ندارد.','EMPTY_SERVICE');
+                if(ServiceTemporaryDrivers::schemaReady($p)){
+                    $q=$p->prepare('SELECT id FROM service_student_temporary_drivers
+                       WHERE agency_id=? AND service_id=? AND effective_to>=?
+                       LIMIT 1 FOR UPDATE');
+                    $q->execute([$aid,$serviceId,$previousEnd]);
+                    if($q->fetchColumn())
+                        throw new AuthException(409,'تغییر دائم راننده با دوره جایگزینی موقت دانش‌آموز تداخل دارد؛ تاریخ‌های خدمت و جانشینی را مغایرت‌گیری کنید.','TEMPORARY_DRIVER_HANDOVER_CONFLICT');
+                }
+
                 $check=$p->prepare('SELECT effective_from FROM service_assignment_effective_dates
                     WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
                 $closed=$p->prepare('SELECT MAX(effective_to) FROM service_assignment_effective_dates

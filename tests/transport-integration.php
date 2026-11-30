@@ -1536,6 +1536,73 @@ try{
  check((float)$studentCount->fetchColumn()===-300000.0,
    'Central student list includes approved signed adjustment once');
 
+
+ // A selected student's temporary driver keeps the owner of the service
+ // unchanged, records both vehicles, and returns to original automatically.
+ $carPrimary=D::save($uid,$a,'vehicles',['plate'=>'QA-TP-'.$tag,'capacity'=>3,'tariffVehicleClass'=>1]);
+ $carSpare=D::save($uid,$a,'vehicles',['plate'=>'QA-TS-'.$tag,'capacity'=>3,'tariffVehicleClass'=>1]);
+ $driverPrimary=D::save($uid,$a,'drivers',['firstName'=>'راننده','lastName'=>'اصلی موقت',
+   'vehicleId'=>$carPrimary['id'],'status'=>'active']);
+ $driverSpare=D::save($uid,$a,'drivers',['firstName'=>'راننده','lastName'=>'جانشین موقت',
+   'vehicleId'=>$carSpare['id'],'status'=>'active']);
+ $tempMember=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'موقت','lastName'=>'جایگزینی','mobile'=>'09120000662','monthlyFee'=>'1200000']);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+   ->execute([$tempMember['id'],$a]);
+ $tempService=D::save($uid,$a,'services',['title'=>'سرویس جانشین موقت',
+   'driverId'=>$driverPrimary['id'],'schoolId'=>$school['id'],
+   'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+ O::assign($uid,$a,(int)$tempService['id'],(int)$tempMember['id'],null,null,
+   '2026-11-01','شروع خدمت آزمایشی جانشین موقت');
+ $tempBody=['type'=>'temporary_driver','serviceId'=>(int)$tempService['id'],
+   'studentId'=>(int)$tempMember['id'],'from'=>'2026-11-10','to'=>'2026-11-14',
+   'temporaryDriverId'=>(int)$driverSpare['id'],'temporaryMonthlyIrr'=>1200000,
+   'cause'=>'vehicle_failure','reason'=>'خودروی اصلی خراب شد و صورتجلسه معرفی جانشین ثبت شد'];
+ $tempPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$tempBody);
+ $tempApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$tempBody+[
+   'requestKey'=>str_repeat('f',64),'confirmed'=>true,
+   'previewFingerprint'=>$tempPreview['previewFingerprint']
+ ]);
+ check($tempApplied['status']==='applied','Temporary substitute event is applied after consent');
+ $ownerCheck=$p->prepare('SELECT driver_id FROM services WHERE id=? AND agency_id=?');
+ $ownerCheck->execute([$tempService['id'],$a]);
+ check((int)$ownerCheck->fetchColumn()===(int)$driverPrimary['id'],
+   'Temporary substitute does not overwrite shared service driver');
+ $sub=\ServiceYar\Domain\ServiceTemporaryDrivers::load($p,$a,'2026-11-01','2026-11-30');
+ $subkey=$tempService['id'].':'.$tempMember['id'];
+ check(count($sub[$subkey]??[])===1&&
+   (int)$sub[$subkey][0]['temporary_driver_id']===(int)$driverSpare['id'],
+   'Temporary driver only affects its selected student');
+ $idq=$p->prepare('SELECT driver_id,effective_from,effective_to FROM school_service_identity_periods
+   WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from');
+ $idq->execute([$a,$tempService['id'],$tempMember['id']]);$identities=$idq->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identities)===3&&
+   $identities[0]['effective_to']==='2026-11-09'&&
+   $identities[1]['effective_from']==='2026-11-10'&&
+   $identities[1]['effective_to']==='2026-11-14'&&
+   (int)$identities[1]['driver_id']===(int)$driverSpare['id']&&
+   $identities[2]['effective_from']==='2026-11-15'&&
+   $identities[2]['effective_to']===null,
+   'Original, substitute and returning driver identity periods are preserved');
+ $periods=\ServiceYar\Domain\ServiceTemporaryDrivers::activePeriods($p,$a,'2026-11-01','2026-11-30');
+ $segments=\ServiceYar\Domain\ServiceTemporaryDrivers::segments('2026-11-01','2026-11-30',
+   $periods[$subkey],$sub[$subkey],(int)$driverPrimary['id'],1000000);
+ $amounts=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts($segments,30,[]);
+ check($amounts[(int)$driverPrimary['id']]['days']===25&&
+   $amounts[(int)$driverPrimary['id']]['amount']===833333&&
+   $amounts[(int)$driverSpare['id']]['days']===5&&
+   $amounts[(int)$driverSpare['id']]['amount']===200000,
+   'Original driver is not paid twice for the temporary days');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+   array_replace($tempBody,['from'=>'2026-11-12','to'=>'2026-11-13'])),
+   'TEMPORARY_DRIVER_PERIOD_OVERLAP');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+   ['type'=>'suspend','serviceId'=>(int)$tempService['id'],
+    'studentId'=>(int)$tempMember['id'],'from'=>'2026-11-12',
+    'cause'=>'vehicle_failure','reason'=>'درخواست خاتمه پیش از پایان جانشینی ثبت‌شده']),
+   'TEMPORARY_DRIVER_END_CONFLICT');
+
+
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
