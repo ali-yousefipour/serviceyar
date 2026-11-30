@@ -1604,6 +1604,35 @@ try{
 
 
 
+
+ // Company-level school calendar treatment is auditable and never invents
+ // parent credits without an issued contract that matches the current rate.
+ $policy=\ServiceYar\Domain\SchoolServiceCalendarPolicy::save($uid,$a,[
+    'eventType'=>'school_closure','cause'=>'official_school_closure',
+    'direction'=>'both','parentCreditBps'=>2500,'driverReductionBps'=>0,
+    'reason'=>'صورتجلسه سیاست تعطیلی رسمی مدارس شرکت'
+ ]);
+ check($policy['configured']&&$policy['parentCreditBps']===2500,
+    'Administrator can configure signed no-service financial policy');
+ $readPolicy=\ServiceYar\Domain\SchoolServiceCalendarPolicy::read($uid,$a,[
+    'eventType'=>'school_closure','cause'=>'official_school_closure','direction'=>'both'
+ ]);
+ check($readPolicy['policyId']===$policy['policyId'],
+    'Scoped policy read returns same signed revision');
+ $policyEvent=['type'=>'school_closure','serviceId'=>(int)$tempService['id'],
+    'studentId'=>(int)$tempMember['id'],'from'=>'2026-11-16','to'=>'2026-11-17',
+    'cause'=>'official_school_closure','reason'=>'تعطیلی رسمی مستند آموزش و پرورش'];
+ $policyPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$policyEvent);
+ check($policyPreview['impact']['calendarImpact']['status']==='contract_not_reconciled',
+    'Unsigned or missing contract blocks automatic parent credit proposal');
+ $policyApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$policyEvent+[
+    'requestKey'=>str_repeat('1',64),'confirmed'=>true,
+    'previewFingerprint'=>$policyPreview['previewFingerprint']
+ ]);
+ $q=$p->prepare('SELECT COUNT(*) FROM school_service_change_adjustments WHERE agency_id=? AND change_event_id=?');
+ $q->execute([$a,$policyApplied['id']]);
+ check((int)$q->fetchColumn()===0,'No amendment is posted without original contract evidence');
+
  // Atomic split/merge: two student service memberships move together with
  // original fiscal documents intact. Insufficient capacity rolls back ALL.
  $batchStudents=[];
