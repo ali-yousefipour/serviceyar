@@ -73,4 +73,10 @@ foreach([
  catch(AuthException $e){$membershipFailures++;}
 }
 check($membershipFailures===4,'Early termination, unrelated gaps and overlap must fail closed');
+$taxi=\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal('17500000','taxi');
+check($taxi['monthlyIrr']===14210000&&$taxi['deductionsMonthlyIrr']===3290000,'Taxi fallback uses already-net share');
+$agreed=\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(17500000,'agreed');
+check($agreed['monthlyIrr']===17500000&&$agreed['netMonthlyIrr']===14210000,'Agreed fallback remains gross for one withholding');
+check(\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(null,'taxi')===null,'Missing fee cannot generate a rate');
+check(\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(-1,'taxi')===null,'Invalid fee cannot generate a rate');
 echo "Effective-dated five-student handover and payroll policy tests passed\n";
