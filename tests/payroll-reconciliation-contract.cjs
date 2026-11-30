@@ -40,3 +40,28 @@ console.log('Payroll read-only reconciliation and gross work entry contract pass
 assert.match(ui,/\['draft','approved'\]\.includes\(d\.status\)&&can\('drivers'\)/,'Both saved document statuses expose Excel');
 assert.match(ui,/data-document-standard-xlsx/);
 assert.match(ui,/workbookFormat=standard/);
+
+ 
+// Main payroll table: keep selection/actions, only the five financial/identity columns.
+const renderStart=ui.indexOf('async function renderPayroll(data,token){');
+const renderEnd=ui.indexOf('function showDriverPayslip(',renderStart);
+assert.ok(renderStart>=0&&renderEnd>renderStart);
+const render=ui.slice(renderStart,renderEnd);
+const header=render.match(/<table class="sy-payroll-driver-table"><thead><tr>(.*?)<\/tr><\/thead>/s);
+assert.ok(header,'Payroll header exists');
+assert.deepEqual([...header[1].matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(m=>m[1]),
+ ['راننده','کارکرد ناخالص','کسورات','خالص کارکرد','مبلغ حقوق سند','عملیات']);
+assert.equal((header[1].match(/<th scope="col">/g)||[]).length,7,'Selection plus five columns plus actions');
+const row=render.match(/<tr data-payroll-driver=.*?<\/tr>/s);
+assert.ok(row,'Driver row exists');
+assert.equal((row[0].match(/<td data-label="/g)||[]).length,7);
+assert.doesNotMatch(row[0],/assigned_monthly_net|مبنای ماهانه فعلی/);
+assert.match(render,/class="sy-payroll-detail-row" hidden><td colspan="7">/);
+assert.match(render,/<td colspan="7" class="sy-payroll-empty">/);
+assert.match(render,/جمع کسورات<\/span><strong>'\+number\(deductionTotal\)/);
+assert.match(render,/number\(r\.net_earned\)/);
+assert.match(render,/data-preview-driver/);
+assert.match(render,/data-details-driver/);
+assert.match(render,/data-salary/);
+assert.match(render,/payrollSelected/);
+console.log('Compact payroll table and preserved actions contract: OK');

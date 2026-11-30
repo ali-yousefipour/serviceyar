@@ -2122,7 +2122,7 @@ body.sy-menu-palette-open{overflow:hidden}
 #content .sy-payroll-overview>div:first-child{max-width:520px}
 #content .sy-payroll-overview h3{font-size:21px;font-weight:850;color:#1d5237;margin:5px 0}
 #content .sy-payroll-overview p{color:#637d6b;line-height:1.85;font-size:12px;margin:5px 0}
-#content .sy-payroll-summary{display:grid;grid-template-columns:repeat(3,minmax(140px,1fr));gap:9px}
+#content .sy-payroll-summary{display:grid;grid-template-columns:repeat(2,minmax(140px,1fr));gap:9px}
 #content .sy-payroll-summary>div{display:grid;gap:5px;border:1px solid #d5e6db;border-radius:11px;padding:10px 12px;background:#fff}
 #content .sy-payroll-summary span{font-size:11px;color:#607868}
 #content .sy-payroll-summary strong{font-size:14px;line-height:1.7;color:#19583b;font-variant-numeric:tabular-nums}
@@ -2134,7 +2134,7 @@ body.sy-menu-palette-open{overflow:hidden}
 #content .sy-payroll-filterbar input{min-height:44px;padding:8px 12px;border:1px solid #cadfd0;border-radius:10px;box-sizing:border-box;background:#fff}
 #content .sy-payroll-filterbar p{font-size:12px;color:#698270;margin:0;line-height:1.8}
 #content .sy-payroll-driver-scroll{overflow:auto;max-height:520px;border:1px solid #dce7de;border-radius:12px;scrollbar-gutter:stable}
-#content .sy-payroll-driver-table{border-collapse:separate;border-spacing:0;width:100%;min-width:930px}
+#content .sy-payroll-driver-table{border-collapse:separate;border-spacing:0;width:100%;min-width:790px}
 #content .sy-payroll-driver-table th{position:sticky;top:0;background:#eaf4ed;z-index:2;font-size:11px;text-align:right;color:#29583f;padding:12px 10px;white-space:nowrap}
 #content .sy-payroll-driver-table td{padding:9px 10px;font-size:12px;color:#334a3b;border-bottom:1px solid #e8efe9;vertical-align:middle}
 #content .sy-payroll-driver-table tr:has(input[name=payrollSelected]:checked){background:#f0f9f3}
