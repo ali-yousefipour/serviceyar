@@ -119,10 +119,30 @@ final class MonthlyStatements
              SELECT 1 FROM service_assignment_effective_dates sad
               WHERE sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id
                 AND sad.effective_from<='$to' AND sad.effective_to>='$from')":'';
+        // A student moving schools must not retroactively relabel prior
+        // service statement rows with the student's *current* school.
+        // The optional 0190 migration is additive; keep legacy installs safe.
+        $historicalSchoolReady=false;
+        try{
+            $pdo->query('SELECT id FROM school_service_school_transfers LIMIT 0');
+            $historicalSchoolReady=true;
+        }catch(\PDOException $e){
+            if((int)($e->errorInfo[1]??0)!==1146)throw $e;
+        }
+        $oldSchoolJoin=$historicalSchoolReady?"
+          LEFT JOIN schools historic_sc ON historic_sc.id=(
+            SELECT tr.old_school_id FROM school_service_school_transfers tr
+            WHERE tr.agency_id=sv.agency_id AND tr.student_id=st.id
+              AND tr.source_service_id=sv.id
+            ORDER BY tr.first_new_service_date ASC,tr.id ASC LIMIT 1
+          ) AND historic_sc.agency_id=sv.agency_id":"";
+        $schoolName=$historicalSchoolReady?'COALESCE(historic_sc.name,sc.name)':'sc.name';
+        $schoolRegion=$historicalSchoolReady?'COALESCE(historic_sc.region,sc.region)':'sc.region';
+        $schoolType=$historicalSchoolReady?'COALESCE(historic_sc.school_type,sc.school_type)':'sc.school_type';
         $q=$pdo->prepare("SELECT st.id AS student_id,CONCAT_WS(' ',st.first_name,st.last_name) student_name,
           st.national_code student_national_code,st.grade,st.monthly_fee,st.driver_base_monthly,st.fee_source,st.tariff_distance_km,st.tariff_vehicle_class,
           st.guardian_first_name,st.guardian_last_name,st.mobile,st.address,
-          sc.name school_name,sc.region,sc.school_type,
+          $schoolName school_name,$schoolRegion region,$schoolType school_type,
           sv.id service_id,sv.title service_name,sv.code service_code,
           dr.id driver_id,CONCAT_WS(' ',dr.first_name,dr.last_name) driver_name,dr.national_code driver_national_code,
           dr.mobile driver_mobile,dr.iban driver_iban,dr.bank_name,dr.bank_account,
@@ -132,6 +152,7 @@ final class MonthlyStatements
           JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=:agency
             AND sv.is_active=1 AND (sv.status='active' $historicServices)
           LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
+          $oldSchoolJoin
           LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
           LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=dr.agency_id
           WHERE st.is_active=1 AND (REPLACE(st.academic_year,'/','-')=:academic OR st.academic_year IS NULL OR st.academic_year='')
