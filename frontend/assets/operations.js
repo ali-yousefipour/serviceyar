@@ -3774,10 +3774,23 @@ async function operationPage(key,token){
   tabs.className='accounting-tabs sy-payroll-health-tabs';
   tabs.setAttribute('aria-label','بخش‌های مدیریت حقوق رانندگان');
   tabs.innerHTML='<button type="button" id="payrollHealthTab" aria-controls="operationResult">سلامت اطلاعات و پیشگیری از مغایرت</button>'+
-                 '<button type="button" id="payrollResultsTab" aria-controls="operationResult">محاسبه حقوق</button>';
+                 '<button type="button" id="payrollResultsTab" aria-controls="operationResult">محاسبه حقوق</button>'+
+                 '<button type="button" id="payrollStoredDocsTab" aria-controls="operationResult">اسناد حقوق ثبت‌شده</button>';
   header?.after(tabs);
   $('payrollResultsTab').onclick=()=>{
     $('operationSubmit').click();
+  };
+  $('payrollStoredDocsTab').onclick=async()=>{
+    // Documents are independently accessible even when a live estimate
+    // fails because current assignments differ from historical evidence.
+    if(activeController)activeController.abort();
+    ++request;
+    const params=new URLSearchParams(new FormData($('operationFilters')));
+    const result=$('operationResult');
+    $('operationSubmit').disabled=false;
+    result.removeAttribute('aria-busy');
+    $('operationResultStatus').textContent='اسناد ثبت‌شده دوره انتخابی';
+    await renderPayroll({items:[],from:params.get('from'),to:params.get('to'),calculationMode:'recorded',documentsOnly:true},token);
   };
   $('payrollHealthTab').onclick=async()=>{
     const filters=$('operationFilters');
@@ -4728,6 +4741,11 @@ async function renderPayroll(data,token){
  $('payrollDocuments').querySelectorAll('[data-document-standard-xlsx]').forEach(b=>b.onclick=async()=>{if(b.disabled)return;b.disabled=true;try{await downloadFile('/api/v1/operations/payroll-documents/'+b.dataset.documentStandardXlsx+'/xlsx?workbookFormat=standard','payroll-'+b.dataset.exportStatus+'-'+b.dataset.documentStandardXlsx+'.xlsx');}finally{b.disabled=false;}});
  $('payrollDocuments').querySelectorAll('[data-document-bank]').forEach(b=>b.onclick=()=>downloadFile('/api/v1/operations/payroll-documents/'+b.dataset.documentBank+'/bank','payroll-bank.csv'));
  };
+ if(data.documentsOnly){
+  result.querySelector('.sy-payroll-overview')?.setAttribute('hidden','');
+  tabs.drivers.hidden=true;
+  selectTab('docs');
+ }
  $('createPayrollDocument')?.addEventListener('click',async()=>{const lines=[...result.querySelectorAll('input[name="payrollSelected"]:checked')].map(c=>({driverId:Number(c.value),amount:result.querySelector(`[data-salary="${c.value}"]`).value}));if(!lines.length){notify('رانندگان را انتخاب کنید.',true);return;}if(lines.some(line=>line.amount.trim()===''||!Number.isSafeInteger(Number(line.amount))||Number(line.amount)<0||Number(line.amount)>1000000000000)){notify('مبلغ حقوق باید عدد صحیح و غیرمنفی به ریال باشد.',true);return;}const selectedEstimated=lines.some(line=>drivers.find(r=>Number(r.id)===line.driverId)?.estimate_requires_confirmation);
  if(selectedEstimated&&!confirm('بخشی از حقوق از تخصیص‌های فعلی دانش‌آموزان برآورد شده است؛ تاریخ شروع/پایان و تغییرات تاریخی تخصیص و تعداد روزهای حضور مشخص نیست. آیا مبالغ را شخصاً بررسی کرده‌اید و مایلید سند پیش‌نویس برآوردی ایجاد شود؟'))return;
  $('createPayrollDocument').disabled=true;try{await write('/api/v1/operations/payroll-documents',{from:data.from,to:data.to,lines,serviceDays:payrollServiceDays,calculationMode:data.calculationMode,confirmEstimate:selectedEstimated});selectTab('docs');notify('سند پیش‌نویس حقوق ذخیره شد؛ هیچ انتقال وجهی انجام نشد.');}catch(e){notify(e.message,true);}finally{if($('createPayrollDocument'))$('createPayrollDocument').disabled=false;}});
