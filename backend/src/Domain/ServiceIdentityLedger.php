@@ -26,6 +26,45 @@ final class ServiceIdentityLedger
     }
 
     /**
+     * Freeze the physical service identity when a dated student joins.
+     * Legacy undated assignments remain explicitly unverified.
+     */
+    public static function recordAssignment(PDO $pdo,int $actor,int $agency,
+        int $service,int $student,string $effectiveFrom):void
+    {
+        if(!$pdo->inTransaction())throw new \LogicException('Dated assignment identity requires transaction');
+        if(!self::schemaReady($pdo))
+            throw new AuthException(503,'میگریشن ۰۱۹۳ تاریخچه مستقل راننده و خودرو لازم است.','SERVICE_IDENTITY_HANDOVER_SCHEMA_REQUIRED');
+        if(!OperationsService::validDate($effectiveFrom))
+            throw new AuthException(422,'تاریخ شروع هویت خدمت نامعتبر است.','SERVICE_IDENTITY_START_INVALID');
+        $q=$pdo->prepare('SELECT s.driver_id,d.vehicle_id FROM services s
+            LEFT JOIN drivers d ON d.id=s.driver_id AND d.agency_id=s.agency_id
+            WHERE s.id=? AND s.agency_id=? FOR UPDATE');
+        $q->execute([$service,$agency]);$identity=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$identity)
+            throw new AuthException(404,'سرویس جهت ثبت هویت یافت نشد.','NOT_FOUND');
+        $check=$pdo->prepare('SELECT id FROM school_service_identity_periods
+            WHERE agency_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
+        $check->execute([$agency,$student]);
+        if($check->fetchColumn())
+            throw new AuthException(409,'دانش‌آموز قبلاً دوره هویت فعال دارد.','SERVICE_IDENTITY_ACTIVE_ASSIGNMENT');
+        $history=$pdo->prepare('SELECT id FROM school_service_identity_periods
+            WHERE agency_id=? AND student_id=? AND (effective_to IS NULL OR effective_to>=?)
+            LIMIT 1 FOR UPDATE');
+        $history->execute([$agency,$student,$effectiveFrom]);
+        if($history->fetchColumn())
+            throw new AuthException(409,'زمان شروع دانش‌آموز با هویت قبلی هم‌پوشانی دارد.','SERVICE_IDENTITY_HISTORICAL_OVERLAP');
+        $pdo->prepare('INSERT INTO school_service_identity_periods
+            (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,
+             effective_to,service_state,change_event_id,driver_change_id,recorded_by)
+            VALUES(?,?,?,?,?,?,NULL,\'active\',NULL,NULL,?)')
+            ->execute([$agency,$service,$student,
+                $identity['driver_id']===null?null:(int)$identity['driver_id'],
+                $identity['vehicle_id']===null?null:(int)$identity['vehicle_id'],
+                $effectiveFrom,$actor]);
+    }
+
+    /**
      * Invoke after payroll periods have been split and before the service
      * driver pointer is changed. All records succeed together or roll back.
      *
