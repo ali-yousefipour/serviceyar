@@ -17,6 +17,14 @@ final class StudentBalance {
   $base="(SELECT COALESCE(SUM(i.amount),0) FROM invoices i WHERE i.party_type='student' AND i.party_id=students.id AND i.agency_id=students.agency_id AND i.status<>'cancelled')";
   if(VehicleClassSchema::exists())$base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0) FROM vehicle_class_debt_adjustments adj WHERE adj.student_id=students.id AND adj.agency_id=students.agency_id AND adj.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
   if(StudentDiscountSchema::exists())$base="($base - (SELECT COALESCE(SUM(CASE WHEN sd.event_type='create' THEN sd.student_discount_irr ELSE -sd.student_discount_irr END),0) FROM student_discount_financial_effects sd WHERE sd.student_id=students.id AND sd.agency_id=students.agency_id AND sd.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
+  if(SchoolServiceChangeCenter::schemaReady(\ServiceYar\Database\Connection::get()))
+   $base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0)
+     FROM school_service_change_adjustments adj
+     JOIN school_service_change_events ev ON ev.id=adj.change_event_id
+       AND ev.agency_id=adj.agency_id
+     WHERE adj.agency_id=students.agency_id AND adj.student_id=students.id
+       AND adj.status='approved' AND adj.adjustment_kind<>'payroll_correction'
+       AND ev.status='applied' AND ev.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
   return $base;
  }
  public static function receiptsSql(): string {
