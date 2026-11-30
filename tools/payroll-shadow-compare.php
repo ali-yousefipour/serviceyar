@@ -22,7 +22,9 @@ if(!is_string($source)||!is_file($source)){
 }
 $raw=file_get_contents($source);
 if($raw===false||strlen($raw)>5_000_000)throw new RuntimeException('Invalid fixture size');
-$records=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+$decoded=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+$metadata=is_array($decoded['metadata']??null)?$decoded['metadata']:[];
+$records=$decoded['items']??$decoded;
 if(!is_array($records)||!array_is_list($records)||count($records)!==129)
     throw new RuntimeException('Fixture must contain exactly 129 audited driver entries');
 foreach($records as &$record){
@@ -41,6 +43,12 @@ foreach($records as &$record){
 }
 unset($record);
 $report=PayrollShadowMode::compare($records);
+if(($metadata['identity_type']??'')==='spreadsheet_row_number_only'
+    ||($metadata['fee_source_verified']??true)===false
+    ||($metadata['independently_verified_identity']??true)===false){
+    $report['can_promote']=false;
+    $report['promotion_blocker']='Driver identities / contractual rate sources are not verified';
+}
 $json=json_encode($report,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
 echo $json."\n";
 if(!$report['can_promote']){
