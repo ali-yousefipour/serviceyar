@@ -26,6 +26,7 @@ if($result['rows'][0]['new_deductions']!==$reference[1]['total_deductions'])
     throw new RuntimeException('Wrong single-deduction comparison');
 
 $rows[1]['expected_net']++;
+$rows[1]['expected_deductions']--;
 $result=PayrollShadowMode::compare($rows);
 if($result['summary']['unexplained']===0)
     throw new RuntimeException('Unexpected differences must not be accepted');
