@@ -1,0 +1,417 @@
+<?php
+declare(strict_types=1);
+namespace ServiceYar\Domain;
+
+use PDO;
+use ServiceYar\Auth\AuthException;
+use ServiceYar\Auth\Authorization;
+use ServiceYar\Database\Connection;
+
+/**
+ * Documentary reconstruction of an approved, effective-dated driver handover.
+ * No mutation of finalized financial documents. Rates and liabilities remain
+ * independently sourced; the driver base is never mistaken for parent tuition.
+ */
+final class FinancialReconstructionService
+{
+    private static function json(mixed $value):string
+    {
+        return json_encode($value,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+    }
+
+    public static function schemaReady(PDO $pdo):bool
+    {
+        try{$pdo->query('SELECT id FROM financial_reconstruction_runs LIMIT 0');return true;}
+        catch(\PDOException $e){if((int)($e->errorInfo[1]??0)===1146)return false;throw $e;}
+    }
+
+    private static function access(int $user,int $agency,bool $write):PDO
+    {
+        Authorization::requireAgencyAccess($user,$agency);
+        Authorization::requirePermission($user,'services.'.($write?'manage':'view'));
+        Authorization::requirePermission($user,'finance.'.($write?'manage':'view'));
+        if(!filter_var($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION')?:'0',FILTER_VALIDATE_BOOLEAN))
+            throw new AuthException(503,'بازسازی مالی هنوز برای این سامانه فعال نشده است.','FINANCIAL_RECONSTRUCTION_DISABLED');
+        $pdo=Connection::get();
+        if(!self::schemaReady($pdo)||!ServiceDriverTransitions::schemaReady($pdo)||
+            !PayrollAssignmentDates::schemaReady($pdo)||!VehicleClassSchema::exists($pdo))
+            throw new AuthException(503,'مهاجرت‌های تاریخچه نرخ، خدمت و بازسازی مالی را اجرا کنید.','FINANCIAL_RECONSTRUCTION_SCHEMA_REQUIRED');
+        return $pdo;
+    }
+
+    private static function scope(array $request):array
+    {
+        $id=filter_var($request['changeRequestId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $version=filter_var($request['version']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
+        $historicalClass=$request['historicalVehicleClass']??null;
+        if($historicalClass!==null && !in_array((string)$historicalClass,['1','2','3'],true))
+            throw new AuthException(422,'کلاس تاریخی باید یکی از ۱، ۲ یا ۳ باشد.','INVALID_HISTORICAL_CLASS');
+        if($id===false||$version===false)
+            throw new AuthException(422,'شناسه درخواست تغییر یا نسخه معتبر نیست.','INVALID_RECONSTRUCTION_SCOPE');
+        return ['changeRequestId'=>(int)$id,'version'=>(int)$version,
+            'historicalVehicleClass'=>$historicalClass===null?null:(int)$historicalClass];
+    }
+
+    /** Evidence is intentionally read from dated sources, not from services.driver_id. */
+    private static function source(PDO $pdo,int $agency,int $id):array
+    {
+        $q=$pdo->prepare("SELECT dc.id,dc.agency_id,dc.service_id,dc.old_driver_id,dc.new_driver_id,
+            dc.reviewed_at,dc.partial_transfer,dc.target_service_id,
+            t.old_last_service_date,t.new_first_service_date,t.id AS transition_id
+            FROM driver_changes dc
+            LEFT JOIN service_driver_transitions t ON t.driver_change_id=dc.id AND t.agency_id=dc.agency_id
+            WHERE dc.agency_id=? AND dc.id=? AND dc.status='approved'");
+        $q->execute([$agency,$id]);$source=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$source)throw new AuthException(404,'درخواست تغییر راننده تأییدشده یافت نشد.','DRIVER_CHANGE_NOT_APPROVED');
+        if((int)$source['partial_transfer']===1)
+            throw new AuthException(409,'برای انتقال بخشی از دانش‌آموزان، بازسازی باید بر اساس سوابق جداگانه سرویس مقصد انجام شود.','PARTIAL_TRANSFER_RECONSTRUCTION_REQUIRES_SERVICE_EVENT');
+        if(!$source['transition_id'])
+            throw new AuthException(409,'این تغییر فاقد سند تاریخ پایان و شروع واقعی خدمت است.','UNDATED_DRIVER_CHANGE');
+        $q=$pdo->prepare("SELECT sv.id,sv.fee_source,sv.status,sv.is_active,
+            od.first_name AS old_first,od.last_name AS old_last,nd.first_name AS new_first,nd.last_name AS new_last,
+            ov.tariff_vehicle_class AS current_old_class,nv.tariff_vehicle_class AS current_new_class
+            FROM services sv
+            JOIN drivers od ON od.id=? AND od.agency_id=sv.agency_id
+            JOIN drivers nd ON nd.id=? AND nd.agency_id=sv.agency_id
+            LEFT JOIN vehicles ov ON ov.id=od.vehicle_id AND ov.agency_id=sv.agency_id
+            LEFT JOIN vehicles nv ON nv.id=nd.vehicle_id AND nv.agency_id=sv.agency_id
+            WHERE sv.agency_id=? AND sv.id=?");
+        $q->execute([(int)$source['old_driver_id'],(int)$source['new_driver_id'],$agency,(int)$source['service_id']]);
+        $service=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$service)throw new AuthException(409,'سرویس یا راننده تاریخی یافت نشد.','MISSING_DRIVER_EVIDENCE');
+        $q=$pdo->prepare("SELECT vc.id,vc.old_vehicle_class,vc.new_vehicle_class,vc.created_at
+            FROM vehicle_class_changes vc
+            WHERE vc.agency_id=? AND JSON_UNQUOTE(JSON_EXTRACT(vc.decision_snapshot,'$.driverChangeId'))=?
+            ORDER BY vc.id DESC");
+        $q->execute([$agency,(string)$id]);$classEvidence=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($classEvidence)>1)
+            throw new AuthException(409,'بیش از یک تغییر کلاس برای همین انتقال ثبت شده است.','AMBIGUOUS_CLASS_HANDOVER');
+        return ['change'=>$source,'service'=>$service,'classEvidence'=>$classEvidence[0]??null];
+    }
+
+    private static function historicalClass(array $context,?int $confirmed):array
+    {
+        $document=$context['classEvidence'];
+        $old=$document?($document['old_vehicle_class']===null?0:(int)$document['old_vehicle_class']):0;
+        $new=$document?(int)$document['new_vehicle_class']:0;
+        $source=$document?'signed_vehicle_class_change':'unresolved';
+        // Current vehicle links are not acceptable evidence of past class.
+        if(!in_array($old,[1,2,3],true)&&$confirmed!==null){
+            $old=$confirmed;$source='single_approved_historical_class';
+        }
+        if(!in_array($old,[1,2,3],true)||!in_array($new,[1,2,3],true)){
+            if(!$document && $confirmed!==null){
+                // Same-class handovers have no vehicle-class change document.
+                // A new class still requires its own historical confirmation.
+                $newClass=(int)$context['service']['current_new_class'];
+                if(in_array($newClass,[1,2,3],true)){$new=$newClass;$source='approved_historical_class_current_new_vehicle';}
+            }
+        }
+        if(!in_array($old,[1,2,3],true)||!in_array($new,[1,2,3],true))
+            throw new AuthException(409,'کلاس تاریخی معتبر راننده قبلی/جدید یافت نشد؛ کلاس قبلی را یک‌بار با مدرک تأیید و سوابق خودروی جدید را بررسی کنید.','HISTORICAL_CLASS_CONFIRMATION_REQUIRED');
+        return ['old'=>$old,'new'=>$new,'source'=>$source];
+    }
+
+    private static function signedRates(PDO $pdo,int $agency,int $service,int $student,?int $classChange):array
+    {
+        if(!$classChange)return [];
+        $q=$pdo->prepare("SELECT subject_type,old_monthly_irr,new_monthly_irr,
+            old_class,new_class,effective_date,calculation_snapshot
+            FROM vehicle_class_rate_periods
+            WHERE agency_id=? AND service_id=? AND subject_id=? AND change_id=?
+            ORDER BY id");
+        $q->execute([$agency,$service,$student,$classChange]);$found=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$found[$row['subject_type']]=$row;
+        return $found;
+    }
+
+    /** Return a deterministic preview; no financial write is performed here. */
+    private static function build(PDO $pdo,int $agency,array $scope):array
+    {
+        $context=self::source($pdo,$agency,$scope['changeRequestId']);
+        $change=$context['change'];$service=$context['service'];$serviceId=(int)$change['service_id'];
+        $oldEnd=(string)$change['old_last_service_date'];$newStart=(string)$change['new_first_service_date'];
+        EffectiveDatedFinancialTimeline::date($oldEnd);
+        EffectiveDatedFinancialTimeline::date($newStart);
+        if($oldEnd >= $newStart)throw new AuthException(409,'تاریخ‌های خدمت هم‌پوشانی دارند.','OVERLAPPING_DRIVER_HANDOVER');
+        $class=self::historicalClass($context,$scope['historicalVehicleClass']);
+        // Only students with documentary service-day membership are considered.
+        $q=$pdo->prepare("SELECT DISTINCT st.*,sc.school_type,sc.education_levels
+            FROM service_assignment_effective_dates ad
+            JOIN students st ON st.id=ad.student_id AND st.agency_id=ad.agency_id
+            JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
+            WHERE ad.agency_id=? AND ad.service_id=?
+              AND ad.effective_from<=? AND (ad.effective_to IS NULL OR ad.effective_to>=?)
+            ORDER BY st.id");
+        $q->execute([$agency,$serviceId,$newStart,$oldEnd]);
+        $students=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(!$students)throw new AuthException(409,'هیچ بازه خدمت مستندی برای دانش‌آموزان این انتقال وجود ندارد.','MISSING_DOCUMENTED_MEMBERSHIP');
+        $membership=$pdo->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+            WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from');
+        $contracts=$pdo->prepare("SELECT m.academic_year,m.invoice_id,c.id AS contract_id,c.start_date,c.end_date,c.amount AS contract_amount,
+            i.amount AS invoice_amount
+            FROM student_contract_invoices m
+            JOIN contracts c ON c.id=m.contract_id AND c.agency_id=m.agency_id AND c.status<>'cancelled'
+            JOIN invoices i ON i.id=m.invoice_id AND i.agency_id=m.agency_id AND i.status<>'cancelled'
+            WHERE m.agency_id=? AND m.student_id=?
+            ORDER BY m.id DESC");
+        $existing=$pdo->prepare("SELECT COALESCE(SUM(a.amount_irr),0)
+            FROM vehicle_class_debt_adjustments a WHERE a.agency_id=? AND a.service_id=?
+              AND a.student_id=? AND a.change_id=?");
+        $rows=[];$adjustments=[];$summaries=[];$grossByDriver=[];$totalDelta=0;
+        foreach($students as $student){
+            $studentId=(int)$student['id'];
+            $contracts->execute([$agency,$studentId]);
+            $matches=$contracts->fetchAll(PDO::FETCH_ASSOC);
+            $year=ContractBilling::year((string)$student['academic_year']);
+            $matches=array_values(array_filter($matches,static fn(array $r):bool=>
+                ContractBilling::year((string)$r['academic_year'])===$year));
+            if(count($matches)!==1)
+                throw new AuthException(409,'برای همه دانش‌آموزان باید دقیقاً یک قرارداد و فاکتور مستند در سال تحصیلی وجود داشته باشد.','HISTORICAL_CONTRACT_REQUIRED',
+                    ['studentId'=>$studentId]);
+            $contract=$matches[0];
+            $start=(string)$contract['start_date'];$end=(string)$contract['end_date'];
+            if($start===''||$end===''||$end<$start)
+                throw new AuthException(409,'تاریخ‌های قرارداد معتبر نیستند.','INVALID_HISTORICAL_CONTRACT');
+            if($start>$oldEnd||$end<$newStart)
+                throw new AuthException(409,'قرارداد دانش‌آموز بازه تغییر راننده را پوشش نمی‌دهد.','CONTRACT_HANDOVER_MISMATCH',
+                    ['studentId'=>$studentId]);
+            $membership->execute([$agency,$serviceId,$studentId]);$periods=$membership->fetchAll(PDO::FETCH_ASSOC);
+            // The assignment may have several dated rows for the old and new
+            // driver, but each must have an explicit start; never guess one.
+            if(!$periods||$periods[0]['effective_from']>$start)
+                throw new AuthException(409,'شروع واقعی خدمت پیش از انتقال مستند نشده است.','HISTORICAL_ASSIGNMENT_START_REQUIRED',
+                    ['studentId'=>$studentId]);
+            $signed=self::signedRates($pdo,$agency,$serviceId,$studentId,
+                $context['classEvidence']?(int)$context['classEvidence']['id']:null);
+            $oldStudent=$student;$oldStudent['tariff_vehicle_class']=$class['old'];
+            $newStudent=$student;$newStudent['tariff_vehicle_class']=$class['new'];
+            $mode=ServicePricing::source($service['fee_source']);
+            $oldQuote=ServicePricing::quote($pdo,$agency,$oldStudent,$mode);
+            $newQuote=ServicePricing::quote($pdo,$agency,$newStudent,$mode);
+            $oldParent=(int)($signed['student_debt']['old_monthly_irr']??$oldQuote['monthlyFee']);
+            $newParent=(int)($signed['student_debt']['new_monthly_irr']??$newQuote['monthlyFee']);
+            $oldDriver=(int)($signed['driver_pay']['old_monthly_irr']??$oldQuote['driverBaseMonthly']);
+            $newDriver=(int)($signed['driver_pay']['new_monthly_irr']??$newQuote['driverBaseMonthly']);
+            if(min($oldParent,$newParent,$oldDriver,$newDriver)<0)
+                throw new AuthException(409,'نرخ منفی در سند تاریخی وجود دارد.','INVALID_HISTORICAL_RATE');
+            $endExclusive=EffectiveDatedFinancialTimeline::next($end);
+            $segments=EffectiveDatedFinancialTimeline::handover($start,$endExclusive,$oldEnd,$newStart,
+                (int)$change['old_driver_id'],(int)$change['new_driver_id'],$class['old'],$class['new']);
+            $lineRows=[];
+            foreach($segments as $segment){
+                $driver=(int)$segment['driverId'];
+                $parent=$driver===(int)$change['old_driver_id']?$oldParent:($driver===0?0:$newParent);
+                $driverRate=$driver===(int)$change['old_driver_id']?$oldDriver:($driver===0?0:$newDriver);
+                $gross=$driver===0?0:ContractBilling::quote($year,$segment['from'],
+                    EffectiveDatedFinancialTimeline::date((new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')),
+                    $driverRate)['amount'];
+                if($driver>0)$grossByDriver[$driver]=($grossByDriver[$driver]??0)+$gross;
+                $lineRows[]=$segment+[
+                    'serviceId'=>$serviceId,'studentId'=>$studentId,'parentMonthlyIrr'=>$parent,
+                    'driverMonthlyIrr'=>$driverRate,'grossIrr'=>$gross,
+                    'distanceKm'=>$student['tariff_distance_km'],
+                    'rateSource'=>$signed?'signed_vehicle_class_rate_period':'documented_'. $class['source']];
+            }
+            $existing->execute([$agency,$serviceId,$studentId,(int)($context['classEvidence']['id']??0)]);
+            $alreadyPosted=(int)$existing->fetchColumn();
+            $effectiveFrom=max($newStart,$start);
+            $proposed=ContractBilling::quote($year,$effectiveFrom,$end,$newParent)['amount']
+                -ContractBilling::quote($year,$effectiveFrom,$end,$oldParent)['amount'];
+            // An auto-posted class-change adjustment already affects the account.
+            // Post only the residual, never the gross proposed difference again.
+            $delta=$proposed-$alreadyPosted;
+            $totalDelta+=$delta;
+            $rows=array_merge($rows,$lineRows);
+            $adjustments[]=[
+                'studentId'=>$studentId,'studentName'=>trim($student['first_name'].' '.$student['last_name']),
+                'academicYear'=>$year,'contractId'=>(int)$contract['contract_id'],
+                'invoiceId'=>(int)$contract['invoice_id'],'serviceId'=>$serviceId,
+                'effectiveFrom'=>$effectiveFrom,'oldClass'=>$class['old'],'newClass'=>$class['new'],
+                'oldParentMonthlyIrr'=>$oldParent,'newParentMonthlyIrr'=>$newParent,
+                'oldDriverMonthlyIrr'=>$oldDriver,'newDriverMonthlyIrr'=>$newDriver,
+                'alreadyPostedIrr'=>$alreadyPosted,'proposedDeltaIrr'=>$proposed,'residualDeltaIrr'=>$delta];
+            $summaries[]=['studentId'=>$studentId,'daysWithoutDriver'=>EffectiveDatedFinancialTimeline::days(
+                EffectiveDatedFinancialTimeline::next($oldEnd),$newStart),'segments'=>$lineRows];
+        }
+        $plan=['sourceType'=>'driver_change','sourceId'=>(int)$change['id'],'version'=>$scope['version'],
+            'serviceId'=>$serviceId,'oldDriverId'=>(int)$change['old_driver_id'],'newDriverId'=>(int)$change['new_driver_id'],
+            'oldDriverName'=>trim($service['old_first'].' '.$service['old_last']),
+            'newDriverName'=>trim($service['new_first'].' '.$service['new_last']),
+            'previousEnd'=>$oldEnd,'effectiveStart'=>$newStart,
+            'oldVehicleClass'=>$class['old'],'newVehicleClass'=>$class['new'],
+            'vehicleClassEvidence'=>$class['source'],'students'=>$summaries,'adjustments'=>$adjustments,
+            'grossByDriver'=>$grossByDriver,'studentDebtDeltaIrr'=>$totalDelta,'lines'=>$rows,
+            'originalDocumentsPreserved'=>true,'idempotencyVersion'=>$scope['version']];
+        $plan['evidenceHash']=hash('sha256',self::json([$scope,$context,$students,$plan]));
+        return $plan;
+    }
+
+    private static function audit(PDO $pdo,int $run,int $agency,int $source,string $action,int $user,string $hash,array $details=[]):void
+    {
+        $pdo->prepare('INSERT INTO financial_reconstruction_audit
+            (run_id,agency_id,source_type,source_id,action,user_id,evidence_hash,detail_json)
+            VALUES(?,?,?,?,?,?,?,?)')
+            ->execute([$run,$agency,'driver_change',$source,$action,$user,$hash,self::json($details)]);
+    }
+
+    public static function validate(int $user,int $agency,array $request):array
+    {
+        $scope=self::scope($request);$pdo=self::access($user,$agency,false);
+        return self::build($pdo,$agency,$scope);
+    }
+
+    public static function preview(int $user,int $agency,array $request):array
+    {
+        $scope=self::scope($request);$pdo=self::access($user,$agency,false);
+        $plan=self::build($pdo,$agency,$scope);
+        $key=hash('sha256','driver_change|'.$agency.'|'.$scope['changeRequestId'].'|'.$scope['version']);
+        $json=self::json($plan);
+        $pdo->prepare("INSERT INTO financial_reconstruction_runs
+            (agency_id,source_type,source_id,version,request_key,status,evidence_hash,options_json,preview_json,created_by)
+            VALUES(?,'driver_change',?,? ,?,'preview',?,?,?,?)
+            ON DUPLICATE KEY UPDATE
+              evidence_hash=IF(status IN ('draft','preview','failed'),VALUES(evidence_hash),evidence_hash),
+              preview_json=IF(status IN ('draft','preview','failed'),VALUES(preview_json),preview_json),
+              options_json=IF(status IN ('draft','preview','failed'),VALUES(options_json),options_json),
+              status=IF(status IN ('draft','preview','failed'),'preview',status)")
+            ->execute([$agency,$scope['changeRequestId'],$scope['version'],$key,$plan['evidenceHash'],
+                self::json($scope),$json,$user]);
+        $q=$pdo->prepare("SELECT id,status,evidence_hash,preview_json FROM financial_reconstruction_runs
+            WHERE agency_id=? AND source_type='driver_change' AND source_id=? AND version=?");
+        $q->execute([$agency,$scope['changeRequestId'],$scope['version']]);$run=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$run)throw new \LogicException('Failed to store reconstruction preview');
+        self::audit($pdo,(int)$run['id'],$agency,$scope['changeRequestId'],'preview',$user,$plan['evidenceHash']);
+        $stored=json_decode((string)$run['preview_json'],true,512,JSON_THROW_ON_ERROR);
+        return $stored+['runId'=>(int)$run['id'],'status'=>$run['status'],'currentEvidenceHash'=>$plan['evidenceHash']];
+    }
+
+    public static function approve(int $user,int $agency,array $request):array
+    {
+        $scope=self::scope($request);self::access($user,$agency,true);
+        $fingerprint=$request['evidenceHash']??null;
+        if(($request['confirmed']??false)!==true||!is_string($fingerprint)||
+            !preg_match('/^[a-f0-9]{64}$/D',$fingerprint))
+            throw new AuthException(422,'پیش‌نمایش و تأیید مالی معتبر الزامی است.','RECONSTRUCTION_CONFIRMATION_REQUIRED');
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$scope,$fingerprint):array{
+            $pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$agency]);
+            $q=$pdo->prepare("SELECT * FROM financial_reconstruction_runs
+                WHERE agency_id=? AND source_type='driver_change' AND source_id=? AND version=? FOR UPDATE");
+            $q->execute([$agency,$scope['changeRequestId'],$scope['version']]);$run=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$run)throw new AuthException(404,'ابتدا پیش‌نمایش مالی تهیه کنید.','RECONSTRUCTION_PREVIEW_REQUIRED');
+            if($run['status']==='applied')return ['runId'=>(int)$run['id'],'status'=>'applied','alreadyApplied'=>true];
+            if($run['status']==='approved'&&hash_equals((string)$run['evidence_hash'],$fingerprint))
+                return ['runId'=>(int)$run['id'],'status'=>'approved','alreadyApproved'=>true];
+            if($run['status']!=='preview'||!hash_equals((string)$run['evidence_hash'],$fingerprint))
+                throw new AuthException(409,'نسخه پیش‌نمایش تغییر کرده است.','STALE_RECONSTRUCTION_PREVIEW');
+            $plan=self::build($pdo,$agency,$scope);
+            if(!hash_equals($fingerprint,$plan['evidenceHash']))
+                throw new AuthException(409,'اطلاعات مالی تغییر کرده است. دوباره پیش‌نمایش بگیرید.','STALE_RECONSTRUCTION_PREVIEW');
+            $pdo->prepare("UPDATE financial_reconstruction_runs SET status='approved',
+                approved_by=?,approved_at=UTC_TIMESTAMP(6) WHERE id=?")
+                ->execute([$user,$run['id']]);
+            self::audit($pdo,(int)$run['id'],$agency,$scope['changeRequestId'],'approve',$user,$fingerprint);
+            return ['runId'=>(int)$run['id'],'status'=>'approved','evidenceHash'=>$fingerprint];
+        });
+    }
+
+    public static function apply(int $user,int $agency,array $request):array
+    {
+        $scope=self::scope($request);self::access($user,$agency,true);
+        $hash=$request['evidenceHash']??null;
+        if(($request['confirmed']??false)!==true||!is_string($hash)||!preg_match('/^[a-f0-9]{64}$/D',$hash))
+            throw new AuthException(422,'تأیید آگاهانه اثر مالی لازم است.','RECONSTRUCTION_CONFIRMATION_REQUIRED');
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$scope,$hash):array{
+            $pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$agency]);
+            $q=$pdo->prepare("SELECT * FROM financial_reconstruction_runs
+                WHERE agency_id=? AND source_type='driver_change' AND source_id=? AND version=? FOR UPDATE");
+            $q->execute([$agency,$scope['changeRequestId'],$scope['version']]);$run=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$run)throw new AuthException(404,'پیش‌نمایش یافت نشد.','RECONSTRUCTION_PREVIEW_REQUIRED');
+            if($run['status']==='applied')return ['runId'=>(int)$run['id'],'status'=>'applied','alreadyApplied'=>true];
+            if($run['status']!=='approved'||!hash_equals((string)$run['evidence_hash'],$hash))
+                throw new AuthException(409,'ابتدا نسخه فعلی را تأیید مالی کنید.','RECONSTRUCTION_APPROVAL_REQUIRED');
+            $plan=self::build($pdo,$agency,$scope);
+            if(!hash_equals($hash,$plan['evidenceHash']))
+                throw new AuthException(409,'اطلاعات مالی از زمان تأیید تغییر کرده است.','STALE_RECONSTRUCTION_PREVIEW');
+            $id=(int)$run['id'];
+            $line=$pdo->prepare('INSERT INTO financial_reconstruction_lines
+                (run_id,agency_id,service_id,student_id,driver_id,effective_from,effective_to,
+                 vehicle_class,distance_km,rate_source,parent_monthly_irr,driver_monthly_irr,
+                 payroll_gross_irr,evidence_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+            $pay=$pdo->prepare('INSERT INTO financial_reconstruction_payroll_adjustments
+                (run_id,agency_id,service_id,student_id,driver_id,effective_from,effective_to,gross_irr,evidence_json)
+                VALUES(?,?,?,?,?,?,?,?,?)');
+            foreach($plan['lines'] as $r){
+                $line->execute([$id,$agency,$r['serviceId'],$r['studentId'],$r['driverId']?:null,$r['from'],$r['to'],
+                    $r['vehicleClass']?:null,$r['distanceKm'],$r['rateSource'],$r['parentMonthlyIrr'],
+                    $r['driverMonthlyIrr'],$r['grossIrr'],self::json($r)]);
+                if($r['driverId'])
+                    $pay->execute([$id,$agency,$r['serviceId'],$r['studentId'],$r['driverId'],$r['from'],$r['to'],
+                        $r['grossIrr'],self::json($r)]);
+            }
+            $amend=$pdo->prepare('INSERT INTO financial_reconstruction_contract_amendments
+                (run_id,agency_id,contract_id,student_id,effective_from,change_snapshot) VALUES(?,?,?,?,?,?)');
+            $debt=$pdo->prepare('INSERT INTO financial_reconstruction_student_debt_adjustments
+                (run_id,agency_id,student_id,academic_year,effective_from,amount_irr,evidence_json) VALUES(?,?,?,?,?,?,?)');
+            $invoice=$pdo->prepare('INSERT INTO financial_reconstruction_invoice_adjustments
+                (run_id,agency_id,invoice_id,student_id,effective_from,amount_irr) VALUES(?,?,?,?,?,?)');
+            foreach($plan['adjustments'] as $a){
+                $amend->execute([$id,$agency,$a['contractId'],$a['studentId'],$a['effectiveFrom'],self::json($a)]);
+                if($a['residualDeltaIrr']!==0){
+                    $debt->execute([$id,$agency,$a['studentId'],$a['academicYear'],$a['effectiveFrom'],
+                        $a['residualDeltaIrr'],self::json($a)]);
+                    $invoice->execute([$id,$agency,$a['invoiceId'],$a['studentId'],$a['effectiveFrom'],
+                        $a['residualDeltaIrr']]);
+                }
+            }
+            $pdo->prepare("UPDATE financial_reconstruction_runs SET status='applied',
+                applied_by=?,applied_at=UTC_TIMESTAMP(6) WHERE id=? AND status='approved'")
+                ->execute([$user,$id]);
+            self::audit($pdo,$id,$agency,$scope['changeRequestId'],'apply',$user,$hash,
+                ['students'=>count($plan['adjustments']),'residualDebtIrr'=>$plan['studentDebtDeltaIrr']]);
+            OperationsService::audit($user,$agency,'financial_reconstruction_applied','driver_changes',$scope['changeRequestId']);
+            return ['runId'=>$id,'status'=>'applied','alreadyApplied'=>false,
+                'students'=>count($plan['adjustments']),'studentDebtDeltaIrr'=>$plan['studentDebtDeltaIrr']];
+        });
+    }
+
+    public static function status(int $user,int $agency,int $changeId):array
+    {
+        $pdo=self::access($user,$agency,false);
+        if($changeId<1)throw new AuthException(422,'شناسه تغییر نامعتبر است.','INVALID_CHANGE_REQUEST');
+        $q=$pdo->prepare("SELECT id,status,version,evidence_hash,created_at,approved_at,applied_at,failure_code
+            FROM financial_reconstruction_runs WHERE agency_id=? AND source_type='driver_change' AND source_id=?
+            ORDER BY version DESC");
+        $q->execute([$agency,$changeId]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Applied daily evidence for the payroll engine. Never mutate posted payroll. */
+    public static function payrollSegments(PDO $pdo,int $agency,int $service,int $student,string $from,string $to):?array
+    {
+        if(!self::schemaReady($pdo))return null;
+        $q=$pdo->prepare("SELECT l.driver_id,l.driver_monthly_irr,l.effective_from,l.effective_to,
+            r.applied_at,l.id
+            FROM financial_reconstruction_lines l
+            JOIN financial_reconstruction_runs r ON r.id=l.run_id AND r.agency_id=l.agency_id
+            WHERE l.agency_id=? AND l.service_id=? AND l.student_id=?
+              AND r.status='applied' AND l.effective_from<=? AND l.effective_to>?
+            ORDER BY r.applied_at DESC,l.id DESC");
+        $q->execute([$agency,$service,$student,$to,$from]);
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);if(!$rows)return null;
+        $result=[];
+        for($day=$from;$day<=$to;$day=EffectiveDatedFinancialTimeline::next($day)){
+            $chosen=null;
+            foreach($rows as $r)if($r['effective_from']<=$day&&$r['effective_to']>$day){$chosen=$r;break;}
+            if(!$chosen)return null;
+            $driver=(int)$chosen['driver_id'];$rate=(int)$chosen['driver_monthly_irr'];
+            $last=count($result)-1;
+            if($last>=0&&$result[$last]['driverId']===$driver&&$result[$last]['monthlyIrr']===$rate){
+                $result[$last]['to']=$day;
+            }else{
+                $result[]=['from'=>$day,'to'=>$day,'driverId'=>$driver,'monthlyIrr'=>$rate];
+            }
+        }
+        return $result;
+    }
+}
