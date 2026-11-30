@@ -31,17 +31,17 @@ final class PayrollEngine
     public static function settlePosted(int $gross,int $deductible,array $rates):array
     {
         if($gross<0||$deductible<0||$deductible>$gross)
-            throw new \\InvalidArgumentException('Invalid posted payroll basis');
+            throw new \InvalidArgumentException('Invalid posted payroll basis');
         $parts=[];$total=new Fraction(0);$sum=0;
         foreach(self::RATES as $key=>$default){
             $rate=$rates[$key]??null;
             if(!is_int($rate)||$rate<0||$rate>100000)
-                throw new \\InvalidArgumentException('Invalid milli-percent rate');
+                throw new \InvalidArgumentException('Invalid milli-percent rate');
             $sum+=$rate;
             $parts[$key.'_deduction']=(new Fraction($deductible))->mul(new Fraction($rate,100000));
             $total=$total->add($parts[$key.'_deduction']);
         }
-        if($sum>100000)throw new \\InvalidArgumentException('Invalid total rate');
+        if($sum>100000)throw new \InvalidArgumentException('Invalid total rate');
         $allocated=MoneyRoundingPolicy::allocateRemainder($parts,$total);
         $deductions=array_sum($allocated);
         return $allocated+['total_deductions'=>$deductions,'net_earned'=>$gross-$deductions,

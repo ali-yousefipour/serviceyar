@@ -80,7 +80,7 @@ final class DriverDeductionPolicy
         if($exact){
             $milli=[];
             foreach(self::DEFAULTS as $key=>$default)$milli[$key]=(int)round((float)$rates[$key]*1000);
-            $parts=PayrollEngine::settlePosted((int)$gross,(int)$deductible,$milli);
+            $parts=array_map('floatval',PayrollEngine::settlePosted((int)$gross,(int)$deductible,$milli));
             foreach(self::DEFAULTS as $key=>$default)$parts[$key.'_rate']=(float)$rates[$key];
             $parts['independent_of_parent_fare_shares']=true;
             $parts['coordination_beneficiary_allocation']='not_performed';
