@@ -73,4 +73,25 @@ $observations[0]['service_details'][0]['days']=15;
 $skip=PayrollShadowMode::probeOperational($observations);
 if($skip['summary']['skipped']!==1)
     throw new RuntimeException('Ambiguous partial-day aggregates must not enter exact shadow comparison');
+$evidencePath=__DIR__.'/fixtures/payroll-129-rows-anonymized.json';
+$evidence=json_decode(file_get_contents($evidencePath),true,512,JSON_THROW_ON_ERROR);
+if(($evidence['metadata']['independently_verified_identity']??null)!==false
+    ||($evidence['metadata']['fee_source_verified']??null)!==false)
+    throw new RuntimeException('Uploaded anonymized rows must be marked as source-unverified');
+$verified=PayrollShadowMode::compare($evidence['items']);
+if($verified['summary']['drivers']!==129
+   ||$verified['summary']['gross']!==13390714045
+   ||$verified['summary']['deductions']!==2517454240
+   ||$verified['summary']['net']!==10873259805
+   ||$verified['summary']['unexplained']!==0
+   ||$verified['can_promote']!==false)
+    throw new RuntimeException('Real 129-row Excel arithmetic must reconcile while promotion remains blocked');
+$legacyTotal=array_sum(array_column($evidence['items'],'legacy_deductions'));
+if($legacyTotal!==2211964045)
+    throw new RuntimeException('Legacy 129-row deduction evidence was modified');
+foreach($evidence['items'] as $row){
+    if($row['legacy_net']+$row['legacy_deductions']!==$row['gross']
+       ||$row['expected_net']+$row['expected_deductions']!==$row['gross'])
+        throw new RuntimeException('One driver has an inconsistent gross/net/deduction identity');
+}
 echo "Read-only payroll shadow mode classifications: OK\n";
