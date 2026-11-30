@@ -1481,6 +1481,37 @@ try{
  check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===4,
    'Detachment is separately auditable');
 
+ // A financial correction is a signed, separately approved debt event.
+ $accountBefore=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
+ $proposalBody=[
+   'changeEventId'=>$detached['id'],'kind'=>'student_credit',
+   'amountIrr'=>-300000,'evidence'=>'توافق کتبی استرداد جزئی پایان خدمت'
+ ];
+ $proposal=\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,$proposalBody);
+ check($proposal['status']==='pending','Parent correction awaits financial approval');
+ $accountPending=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
+ check(abs($accountBefore['totals']['net']-$accountPending['totals']['net'])<0.01,
+   'Unapproved financial proposal cannot silently alter parent debt');
+ $again=\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,$proposalBody);
+ check($again['alreadyProposed']===true&&$again['id']===$proposal['id'],
+   'A duplicate financial proposal cannot create a second credit');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,
+   array_replace($proposalBody,['amountIrr'=>-400000])),'SERVICE_FINANCE_PROPOSAL_CONFLICT');
+ $review=\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$proposal['id'],'approved');
+ check($review['accountEffect']===true,'Approved credit is a signed parent-balance amendment');
+ $accountApproved=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
+ check(abs($accountApproved['totals']['net']-($accountBefore['totals']['net']-300000))<0.01,
+   'Approved credit reduces parent payable without modifying issued invoice');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$proposal['id'],'approved'),
+   'SERVICE_FINANCE_ALREADY_REVIEWED');
+ $list=\ServiceYar\Domain\SchoolServiceChangeCenter::adjustmentHistory($uid,$a,(int)$changeStudent['id']);
+ check(count($list)===1&&$list[0]['status']==='approved',
+   'Audit history includes approved amendment and its effective event');
+ $studentCount=$p->prepare('SELECT '.\ServiceYar\Domain\StudentBalance::invoicesSql().' AS charged FROM students WHERE agency_id=? AND id=?');
+ $studentCount->execute([$a,$changeStudent['id']]);
+ check((float)$studentCount->fetchColumn()===-300000.0,
+   'Central student list includes approved signed adjustment once');
+
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
