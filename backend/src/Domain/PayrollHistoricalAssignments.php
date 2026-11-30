@@ -65,8 +65,46 @@ final class PayrollHistoricalAssignments
         return filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>$max]]);
     }
 
+    /**
+     * A reviewed transition is stronger evidence than an operator's estimated
+     * allocation. A driver cannot receive salary for a known no-service gap
+     * or for days assigned to another driver.
+     */
+    public static function validateTimeline(array $segments,array $transitions):void
+    {
+        if(!$transitions)return;
+        usort($transitions,static fn($a,$b)=>strcmp((string)$a['new_first_service_date'],(string)$b['new_first_service_date']));
+        $previous=null;
+        foreach($transitions as $transition){
+            if($previous!==null && (
+                (int)$transition['old_driver_id']!==(int)$previous['new_driver_id'] ||
+                $transition['old_last_service_date']<$previous['new_first_service_date']))
+                throw new AuthException(409,'سوابق تغییر راننده پیوستگی معتبر ندارند و باید بازبینی شوند.','INCONSISTENT_DRIVER_TRANSITION_HISTORY');
+            $previous=$transition;
+        }
+        foreach($segments as $segment){
+            $end=new DateTimeImmutable($segment['to']);
+            for($date=new DateTimeImmutable($segment['from']);$date<=$end;$date=$date->modify('+1 day')){
+                $day=$date->format('Y-m-d');
+                $expected=(int)$transitions[0]['old_driver_id'];
+                foreach($transitions as $transition){
+                    if($day<=$transition['old_last_service_date'])break;
+                    if($day<$transition['new_first_service_date']){$expected=0;break;}
+                    $expected=(int)$transition['new_driver_id'];
+                }
+                $given=(int)$segment['driverId'];
+                // A zero-service day remains valid even when a driver was
+                // assigned; a nonzero driver must match the dated assignment.
+                if($given!==0 && $given!==$expected)
+                    throw new AuthException(422,'روز خدمت با تاریخ مستند رانندگان یا فاصله بدون سرویس تطبیق ندارد.','HISTORICAL_DRIVER_TIMELINE_MISMATCH');
+                if($expected===0 && $given!==0)
+                    throw new AuthException(422,'روز بدون خدمت نباید به نام راننده ثبت شود.','HISTORICAL_DRIVER_GAP_PAY_FORBIDDEN');
+            }
+        }
+    }
+
     /** Every calendar day must be accounted for exactly once, including explicit no-service days. */
-    public static function normalize(string $from,string $to,?string $actualStart,array $allowed,mixed $raw,?int $currentDriver=null):array
+    public static function normalize(string $from,string $to,?string $actualStart,array $allowed,mixed $raw,?int $currentDriver=null,array $transitions=[]):array
     {
         if(!self::date($from)||!self::date($to)||$from>$to||!is_array($raw)||!array_is_list($raw)||count($raw)<1||count($raw)>31)
             throw new AuthException(422,'بازه‌های تخصیص تاریخی معتبر نیستند.','INVALID_HISTORICAL_ASSIGNMENT');
@@ -88,6 +126,7 @@ final class PayrollHistoricalAssignments
             $cursor=(new DateTimeImmutable($r['to']))->modify('+1 day')->format('Y-m-d');
         }
         if($rows[count($rows)-1]['to']!==$to)throw new AuthException(422,'تمام روزهای دوره را تعیین تکلیف کنید.','INVALID_HISTORICAL_ASSIGNMENT_COVERAGE');
+        self::validateTimeline($rows,$transitions);
         return $rows;
     }
 
@@ -165,7 +204,7 @@ final class PayrollHistoricalAssignments
         if(!$history['changes'])throw new AuthException(409,'سوابق تأییدشده تغییر راننده یافت نشد.','STALE_PAYROLL_REMEDIATION');
         $allowed=array_map('intval',array_column($history['drivers'],'id'));
         $actual=$student['documented_start']??null;
-        $segments=self::normalize($scope['from'],$scope['to'],$actual,$allowed,$request['segments']??null,$scope['driverId']);
+        $segments=self::normalize($scope['from'],$scope['to'],$actual,$allowed,$request['segments']??null,$scope['driverId'],$history['transitions']);
         $sourceHash=self::sourceHash($scope['driverId'],$actual,$history['changes']);
         $evidence=['service_id'=>$scope['serviceId'],'student_id'=>$scope['studentId'],'current_driver_id'=>$scope['driverId'],
             'source_hash'=>$sourceHash,'segments'=>$segments];
