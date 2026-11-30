@@ -975,7 +975,16 @@ final class OperationsService
                 $driverChangesByService[(int)$conflict['serviceId']]??[]);
         unset($conflict);
         if($approvedBasis&&!$conflicts){
-            $rows=PayrollAuthorizedBasis::apply($rows,$approvedBasis);
+            // A proposed or newly documented assignment can invalidate an
+            // earlier authorization. Keep the authorization immutable and
+            // report a blocking conflict rather than aborting remediation.
+            try{
+                $rows=PayrollAuthorizedBasis::apply($rows,$approvedBasis);
+            }catch(AuthException $e){
+                if($e->codeName!=='AUTHORIZED_PAYROLL_BASIS_STALE')throw $e;
+                $conflicts=PayrollAuthorizedBasis::staleConflicts($rows,$approvedBasis);
+                if(!$conflicts)throw $e;
+            }
             if(!$requestedMembers)foreach($rows as &$row){
                 foreach($row['service_details'] as &$service)unset($service['members']);
                 unset($service);
