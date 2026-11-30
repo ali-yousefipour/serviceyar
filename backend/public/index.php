@@ -621,6 +621,20 @@ try {
   $auth->requireCsrf($s);
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::apply((int)$s['id'],$aid,Request::json())]);
  }
+ if($method==='GET'&&$path==='/api/v1/operations/service-changes/adjustments'){
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::adjustmentHistory(
+   (int)$s['id'],$aid,(int)($_GET['studentId']??0))]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/adjustments/propose'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment(
+   (int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&preg_match('#^/api/v1/operations/service-changes/adjustments/(\d+)/(approve|reject)$#D',$path,$m)){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment(
+   (int)$s['id'],$aid,(int)$m[1],$m[2]==='approve'?'approved':'rejected')]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/service-finance')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ServiceFinanceReport::report($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/reports/service-finance.xlsx')ExportService::serviceFinance($s['id'],$aid,$_GET);
  if($path==='/api/v1/representatives/standalone'&&$method==='POST'){
