@@ -253,8 +253,11 @@ final class SchoolServiceChangeCenter
     {
         $pdo=self::authorize($user,$agency,false);
         $b=self::input($input);$snapshot=self::snapshot($pdo,$agency,$b,false);
+        $impact=self::impact($b,$snapshot);
+        $impact['financialReview']=SchoolServiceFinancialCases::preview(
+            $pdo,$agency,$b['serviceId'],$b['studentId'],$b['type'],$b['from'],$impact);
         return ['type'=>$b['type'],'label'=>self::TYPES[$b['type']],
-            'operation'=>$b,'impact'=>self::impact($b,$snapshot),
+            'operation'=>$b,'impact'=>$impact,
             'previewFingerprint'=>self::fingerprint($user,$agency,$b,$snapshot),
             'requiresConfirmation'=>true];
     }
@@ -388,6 +391,14 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(409,'برای رخداد اعمال‌نشده اصلاحیه مالی صادر نمی‌شود.','SERVICE_CHANGE_NOT_APPLIED');
             if($event['student_id']===null)
                 throw new AuthException(409,'رخداد باید به دانش‌آموز مشخص متصل باشد.','SERVICE_FINANCE_STUDENT_REQUIRED');
+            // Financial case evidence is frozen after independent review.
+            if(SchoolServiceFinancialCases::schemaReady($pdo)){
+                $caseCheck=$pdo->prepare('SELECT status FROM school_service_financial_review_cases
+                    WHERE agency_id=? AND event_id=? FOR UPDATE');
+                $caseCheck->execute([$agency,$eventId]);
+                if($caseCheck->fetchColumn()==='reviewed')
+                    throw new AuthException(409,'پرونده مالی قبلاً بسته شده است.','SERVICE_CASE_ALREADY_REVIEWED');
+            }
             $q=$pdo->prepare('INSERT INTO school_service_change_adjustments
                 (agency_id,change_event_id,student_id,adjustment_kind,amount_irr,evidence,status)
                 VALUES (?,?,?,?,?,? ,\'pending\')');
@@ -443,9 +454,23 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(409,'اصلاحیه مالی قبلاً بررسی شده است.','SERVICE_FINANCE_ALREADY_REVIEWED');
             if($row['event_status']!=='applied')
                 throw new AuthException(409,'رخداد اصلی هنوز اعمال نشده است.','SERVICE_CHANGE_NOT_APPLIED');
+            if($decision==='approved'&&$row['adjustment_kind']!=='payroll_correction'){
+                // Never count an event credit and an event refund twice.
+                $duplicate=$pdo->prepare("SELECT id FROM school_service_change_adjustments
+                  WHERE agency_id=? AND change_event_id=? AND student_id=? AND id<>?
+                    AND adjustment_kind IN ('debt_correction','student_credit','refund_due')
+                    AND status='approved' LIMIT 1 FOR UPDATE");
+                $duplicate->execute([$agency,$row['change_event_id'],$row['student_id'],$adjustmentId]);
+                if($duplicate->fetchColumn())
+                    throw new AuthException(409,'برای این رخداد قبلاً یک اصلاحیه مؤثر بر بدهی تأیید شده است.','SERVICE_PARENT_ADJUSTMENT_ALREADY_APPROVED');
+            }
             $pdo->prepare('UPDATE school_service_change_adjustments SET status=?,approved_at=NOW(),approved_by=?
                 WHERE id=? AND agency_id=? AND status=\'pending\'')
                 ->execute([$decision,$user,$adjustmentId,$agency]);
+            if($decision==='approved'&&SchoolServiceFinancialCases::schemaReady($pdo))
+                SchoolServiceFinancialCases::approvedAdjustment($pdo,$user,$agency,
+                    (int)$row['change_event_id'],$adjustmentId,(string)$row['adjustment_kind'],
+                    (int)$row['amount_irr']);
             OperationsService::audit($user,$agency,'school_service_financial_'.$decision,
                 'school_service_change_adjustments',$adjustmentId);
             return ['id'=>$adjustmentId,'status'=>$decision,
@@ -478,6 +503,8 @@ final class SchoolServiceChangeCenter
             $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
             $status=$b['type']==='schedule_end'?'pending':'applied';
             $impact=self::impact($b,$snapshot);
+            $impact['financialReview']=SchoolServiceFinancialCases::preview(
+                $pdo,$agency,$b['serviceId'],$b['studentId'],$b['type'],$b['from'],$impact);
             $q=$pdo->prepare('INSERT INTO school_service_change_events
               (agency_id,service_id,student_id,event_type,effective_from,effective_to,status,reason,payload_json,impact_json,request_key,recorded_by,applied_at)
               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
@@ -486,6 +513,9 @@ final class SchoolServiceChangeCenter
                 json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
                 $b['requestKey'],$user,$status==='applied'?$today:null]);
             $event=(int)$pdo->lastInsertId();
+            if($status==='applied')
+                SchoolServiceFinancialCases::record($pdo,$user,$agency,$b['serviceId'],
+                    $b['studentId'],$event,$b['type'],$b['from'],$impact);
             SchoolServiceCalendarPolicy::createPending($pdo,$agency,$event,$b['studentId'],
                 $impact['calendarImpact']);
 
