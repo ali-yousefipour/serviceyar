@@ -160,11 +160,11 @@ final class VehicleClassChangeWorkflow
             'updateStudentDebt'=>true,'studentDebtEffectiveDate'=>$date,
             'updateDriverPay'=>true,'driverPayEffectiveDate'=>$date,
             'source'=>'driver_handover','driverChangeId'=>$driverChangeId,'serviceId'=>$serviceId];
-        $oldRates=self::collectRates($pdo,$aid,$linked,$class,$choices);
         if($sameClass){
             $choices['preserveHandoverRates']=true;
             $choices['updateContract']=false;
         }
+        $oldRates=self::collectRates($pdo,$aid,$linked,$class,$choices);
         return self::recordFinancialChange($pdo,$uid,$aid,$vehicleId,$driverId,$old,$new,$class,$choices,$oldRates,$linked,$capacityWarnings);
     }
 
@@ -186,7 +186,7 @@ final class VehicleClassChangeWorkflow
                     throw new AuthException(409,'دانش‌آموز به چند سرویس فعال متصل است؛ ابتدا تخصیص تکراری را اصلاح کنید.','DUPLICATE_STUDENT_ASSIGNMENT');
                 $newRow=$student;$newRow['tariff_vehicle_class']=(int)$class;
                 $mode=ServicePricing::source($service['fee_source']??'taxi');
-                $quote=(!$choices['updateStudentDebt']&&!$choices['updateDriverPay'])||$mode==='agreed'
+                $quote=(!$choices['updateStudentDebt']&&!$choices['updateDriverPay'])||$mode==='agreed'||!empty($choices['preserveHandoverRates'])
                     ?['monthlyFee'=>(int)$student['monthly_fee'],'driverBaseMonthly'=>(int)($student['driver_base_monthly']??0)]
                     :ServicePricing::quote($pdo,$aid,$newRow,$mode);
                 $oldRates[$sid]=[
