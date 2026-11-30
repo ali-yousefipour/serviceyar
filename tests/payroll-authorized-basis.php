@@ -26,4 +26,15 @@ check(B::apply($rows,[])===$rows);
 $rows[0]['service_details'][0]['members'][0]['activeDays']=29;
 try{B::apply($rows,$approved);throw new RuntimeException('Changed assignment accepted');}
 catch(AuthException $e){check($e->codeName==='AUTHORIZED_PAYROLL_BASIS_STALE');}
+$issues=B::staleConflicts($rows,$approved);
+check(count($issues)===2);
+foreach($issues as $issue){
+    check($issue['reasonCode']==='AUTHORIZED_PAYROLL_BASIS_STALE');
+    check($issue['affectedDriverIds']===[7]);
+}
+$rows[0]['service_details'][0]['members'][0]['activeDays']=30;
+check(B::staleConflicts($rows,$approved)===[]);
+$missing=B::staleConflicts([], $approved);
+check(count($missing)===3);
+check($missing[0]['driverId']===7);
 echo "Authorized payroll gross and allocation: OK\n";
