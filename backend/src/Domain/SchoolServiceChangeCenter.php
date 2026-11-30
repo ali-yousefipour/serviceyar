@@ -16,6 +16,7 @@ final class SchoolServiceChangeCenter
 {
     private const TYPES=[
         'terminate'=>'خاتمه خدمت',
+        'detach'=>'حذف تخصیص با ثبت پایان واقعی',
         'suspend'=>'تعلیق خدمت',
         'resume'=>'شروع مجدد خدمت',
         'schedule_end'=>'زمان‌بندی پایان خدمت',
@@ -67,7 +68,7 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(422,'سرویس مقصد معتبر و متفاوت از مبدأ انتخاب کنید.','SERVICE_TRANSFER_DESTINATION_REQUIRED');
         }
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
-        if(in_array($type,['terminate','suspend','transfer'],true)&&$from>$today)
+        if(in_array($type,['terminate','detach','suspend','transfer'],true)&&$from>$today)
             throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
         if($type==='schedule_end'&&$from<=$today)
             throw new AuthException(422,'پایان زمان‌بندی‌شده باید بعد از امروز باشد.','SCHEDULED_END_NOT_FUTURE');
@@ -102,9 +103,9 @@ final class SchoolServiceChangeCenter
             throw new AuthException(409,'دانش‌آموز به سرویس مبدأ تخصیص ندارد.','SERVICE_MEMBERSHIP_REQUIRED');
         if($b['type']==='resume'&&$open)
             throw new AuthException(409,'دوره قبلی هنوز باز است.','SERVICE_ALREADY_ACTIVE');
-        if(in_array($b['type'],['terminate','suspend','schedule_end','transfer'],true)&&!$open)
+        if(in_array($b['type'],['terminate','detach','suspend','schedule_end','transfer'],true)&&!$open)
             throw new AuthException(409,'دوره خدمت فعال برای خاتمه وجود ندارد.','OPEN_SERVICE_PERIOD_REQUIRED');
-        if($open&&in_array($b['type'],['terminate','suspend','transfer'],true)&&
+        if($open&&in_array($b['type'],['terminate','detach','suspend','transfer'],true)&&
             $b['from']<$open[0]['effective_from'])
             throw new AuthException(422,'آخرین روز خدمت قبل از تاریخ شروع دوره است.','SERVICE_END_BEFORE_START');
         $target=null;
@@ -131,7 +132,7 @@ final class SchoolServiceChangeCenter
     {
         $monthlyParent=(int)$snapshot['student']['monthly_fee'];
         $monthlyDriver=(int)$snapshot['student']['driver_base_monthly'];
-        $state=in_array($b['type'],['terminate','transfer'],true)?'terminated':
+        $state=in_array($b['type'],['terminate','detach','transfer'],true)?'terminated':
             ($b['type']==='suspend'?'suspended':($b['type']==='schedule_end'?'pending':'active'));
         return [
             'serviceState'=>$state,'contractChanged'=>false,'invoiceChanged'=>false,
@@ -195,8 +196,18 @@ final class SchoolServiceChangeCenter
                 json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
                 $b['requestKey'],$user,$status==='applied'?$today:null]);
             $event=(int)$pdo->lastInsertId();
-            if(in_array($b['type'],['terminate','suspend','transfer'],true)){
+            if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)){
                 PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
+                if($b['type']==='detach'){
+                    $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
+                        ->execute([$b['serviceId'],$b['studentId']]);
+                    $pdo->prepare("UPDATE students st SET service_status='waiting'
+                        WHERE st.id=? AND st.agency_id=?
+                          AND NOT EXISTS(SELECT 1 FROM service_students ss JOIN services sv
+                            ON sv.id=ss.service_id AND sv.agency_id=st.agency_id
+                            WHERE ss.student_id=st.id AND sv.is_active=1)")
+                        ->execute([$b['studentId'],$agency]);
+                }
                 if($b['type']==='transfer'){
                     $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
                         ->execute([$b['serviceId'],$b['studentId']]);
@@ -215,7 +226,7 @@ final class SchoolServiceChangeCenter
             }
             $state=$impact['serviceState'];
             if($b['type']==='resume')$state='active';
-            if(in_array($b['type'],['terminate','suspend','transfer','resume'],true)){
+            if(in_array($b['type'],['terminate','detach','suspend','transfer','resume'],true)){
                 $identity=$pdo->prepare('INSERT INTO school_service_identity_periods
                   (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,service_state,change_event_id,recorded_by)
                   VALUES(?,?,?,?,?,?,?,?,?,?)');
