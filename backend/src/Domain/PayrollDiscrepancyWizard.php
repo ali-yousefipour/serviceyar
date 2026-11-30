@@ -300,6 +300,12 @@ final class PayrollDiscrepancyWizard
             $assignmentHistory['rateSuggestions']=[];
             foreach($students as $student){
                 $sid=(int)$student['id'];
+                // Signed rate records are stronger evidence than a current tariff proposal.
+                foreach($assignmentHistory['drivers'] as $historicalDriver){
+                    $did=(int)$historicalDriver['id'];
+                    $rates=PayrollHistoricalRates::history($pdo,$agencyId,(int)$serviceId,$did,$sid);
+                    if($rates)$assignmentHistory['signedRates'][$sid][$did]=$rates;
+                }
                 try{
                     $quote=PayrollDriverBasisCorrection::quote($pdo,$agencyId,(int)$serviceId,$sid);
                     $amount=$quote['suggestedMonthlyIrr'];
