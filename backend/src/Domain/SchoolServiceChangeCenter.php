@@ -68,7 +68,7 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(422,'سرویس مقصد معتبر و متفاوت از مبدأ انتخاب کنید.','SERVICE_TRANSFER_DESTINATION_REQUIRED');
         }
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
-        if(in_array($type,['terminate','detach','suspend','transfer'],true)&&$from>$today)
+        if(in_array($type,['terminate','detach','suspend','transfer','resume'],true)&&$from>$today)
             throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
         if($type==='schedule_end'&&$from<=$today)
             throw new AuthException(422,'پایان زمان‌بندی‌شده باید بعد از امروز باشد.','SCHEDULED_END_NOT_FUTURE');
@@ -164,6 +164,47 @@ final class SchoolServiceChangeCenter
             WHERE agency_id=? AND service_id=? ORDER BY id DESC LIMIT 200');
         $q->execute([$agency,$service]);return $q->fetchAll(PDO::FETCH_ASSOC);
     }
+    /** Snapshot actual identity on first change; subsequent changes close its open period. */
+    private static function closeIdentity(PDO $pdo,int $agency,int $service,int $student,
+        string $actualStart,string $end,int $event,int $user,string $state,
+        ?int $currentDriver,?int $currentVehicle):void
+    {
+        $q=$pdo->prepare('SELECT id,effective_from FROM school_service_identity_periods
+            WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL
+            ORDER BY id DESC FOR UPDATE');
+        $q->execute([$agency,$service,$student]);$open=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($open)>1)throw new AuthException(409,'چند دوره هویت باز یافت شد؛ اصلاح سوابق لازم است.','OVERLAPPING_SERVICE_IDENTITY_PERIODS');
+        if($open){
+            if($end<(string)$open[0]['effective_from'])
+                throw new AuthException(409,'تاریخ خاتمه قبل از شروع دوره هویت فعال است.','IDENTITY_END_BEFORE_START');
+            $pdo->prepare('UPDATE school_service_identity_periods SET effective_to=?,service_state=?,
+                change_event_id=? WHERE id=? AND agency_id=? AND effective_to IS NULL')
+                ->execute([$end,$state,$event,(int)$open[0]['id'],$agency]);
+            return;
+        }
+        // Older members have no identity snapshots. Use their documented
+        // actual start, never approximate from creation/review timestamps.
+        $pdo->prepare('INSERT INTO school_service_identity_periods
+          (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,
+           service_state,change_event_id,recorded_by) VALUES(?,?,?,?,?,?,?,?,?,?)')
+          ->execute([$agency,$service,$student,$currentDriver,$currentVehicle,$actualStart,
+              $end,$state,$event,$user]);
+    }
+
+    private static function startIdentity(PDO $pdo,int $agency,int $service,int $student,
+        string $start,int $event,int $user,?int $driver,?int $vehicle):void
+    {
+        $q=$pdo->prepare('SELECT id FROM school_service_identity_periods
+          WHERE agency_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
+        $q->execute([$agency,$student]);
+        if($q->fetchColumn())
+            throw new AuthException(409,'برای دانش‌آموز دوره هویت باز دیگری وجود دارد.','ACTIVE_SERVICE_IDENTITY_CONFLICT');
+        $pdo->prepare('INSERT INTO school_service_identity_periods
+          (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,
+           service_state,change_event_id,recorded_by) VALUES(?,?,?,?,?, ?,NULL,\'active\',?,?)')
+          ->execute([$agency,$service,$student,$driver,$vehicle,$start,$event,$user]);
+    }
+
     /** Execute due, previously reviewed end dates; never close in advance. */
     public static function processDue(int $user,int $agency):array
     {
@@ -201,6 +242,14 @@ final class SchoolServiceChangeCenter
                 $pdo->prepare("UPDATE school_service_change_events SET status='applied',applied_at=NOW()
                     WHERE id=? AND agency_id=? AND status='pending'")
                     ->execute([(int)$event['id'],$agency]);
+                $current=$pdo->prepare('SELECT sv.driver_id,d.vehicle_id FROM services sv
+                    LEFT JOIN drivers d ON d.id=sv.driver_id AND d.agency_id=sv.agency_id
+                    WHERE sv.id=? AND sv.agency_id=?');
+                $current->execute([$service,$agency]);$identity=$current->fetch(PDO::FETCH_ASSOC);
+                self::closeIdentity($pdo,$agency,$service,$student,(string)$open['effective_from'],
+                    $end,(int)$event['id'],$user,'terminated',
+                    empty($identity['driver_id'])?null:(int)$identity['driver_id'],
+                    empty($identity['vehicle_id'])?null:(int)$identity['vehicle_id']);
                 OperationsService::audit($user,$agency,'school_service_scheduled_end','services',$service);
                 $applied++;
             }
@@ -364,14 +413,25 @@ final class SchoolServiceChangeCenter
                 $query=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
                 $query->execute([$agency,$driverId]);$vehicleId=$query->fetchColumn()?:null;
             }
-            $state=$impact['serviceState'];
-            if($b['type']==='resume')$state='active';
-            if(in_array($b['type'],['terminate','detach','suspend','transfer','resume'],true)){
-                $identity=$pdo->prepare('INSERT INTO school_service_identity_periods
-                  (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,service_state,change_event_id,recorded_by)
-                  VALUES(?,?,?,?,?,?,?,?,?,?)');
-                $identity->execute([$agency,$b['serviceId'],$b['studentId'],$driverId?:null,$vehicleId,
-                    $b['from'],$b['type']==='resume'?null:$b['from'],$state,$event,$user]);
+            if(in_array($b['type'],['terminate','detach','suspend','transfer'],true)){
+                self::closeIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
+                    (string)$snapshot['open']['effective_from'],$b['from'],$event,$user,
+                    $impact['serviceState'],$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
+                if($b['type']==='transfer'){
+                    $start=(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
+                    $targetDriver=(int)($snapshot['target']['driver_id']??0);
+                    $targetVehicle=null;
+                    if($targetDriver){
+                        $q=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
+                        $q->execute([$agency,$targetDriver]);$targetVehicle=$q->fetchColumn()?:null;
+                    }
+                    self::startIdentity($pdo,$agency,(int)$b['targetServiceId'],$b['studentId'],
+                        $start,$event,$user,$targetDriver?:null,
+                        $targetVehicle===null?null:(int)$targetVehicle);
+                }
+            } elseif($b['type']==='resume'){
+                self::startIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
+                    $b['from'],$event,$user,$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
             }
             OperationsService::audit($user,$agency,'school_service_change_'.$b['type'],'services',$b['serviceId']);
             return ['id'=>$event,'status'=>$status,'alreadyApplied'=>false,'impact'=>$impact];
