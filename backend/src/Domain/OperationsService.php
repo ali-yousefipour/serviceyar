@@ -1032,14 +1032,17 @@ final class OperationsService
                 if((int)$driver!==(int)$row['old_driver_id'])
                     throw new AuthException(409,'راننده سرویس تغییر کرده است؛ درخواست جدید ثبت کنید.','STALE_DRIVER');
                 $serviceId=(int)$row['service_id'];
+                if(!PayrollAssignmentDates::schemaReady($p))
+                    throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
+                $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+                if($effectiveStart>$today)
+                    throw new AuthException(422,'تاریخ شروع راننده جدید نمی‌تواند در آینده باشد؛ درخواست را در تاریخ شروع خدمت تأیید کنید.','FUTURE_DRIVER_CHANGE_DATE');
                 $previousDay=(new \DateTimeImmutable($effectiveStart))->modify('-1 day')->format('Y-m-d');
                 $q=$p->prepare('SELECT student_id FROM service_students WHERE service_id=? ORDER BY student_id FOR UPDATE');
                 $q->execute([$serviceId]);$studentIds=$q->fetchAll(PDO::FETCH_COLUMN);
                 $check=$p->prepare('SELECT effective_from FROM service_assignment_effective_dates
                     WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
                 foreach($studentIds as $studentId){
-                    if(!PayrollAssignmentDates::schemaReady($p))
-                        throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
                     $check->execute([$aid,$serviceId,$studentId]);
                     $openStart=$check->fetchColumn();
                     if($openStart!==false){
