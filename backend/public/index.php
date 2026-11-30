@@ -812,6 +812,28 @@ try {
  if($method==='GET'&&$path==='/api/v1/operations/dashboard')Response::json(['ok'=>true,'data'=>OperationsService::summary($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/operations/schools')Response::json(['ok'=>true,'data'=>OperationsService::schoolReport($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/operations/payroll/conflicts.xlsx')\ServiceYar\Reports\PayrollConflictsWorkbook::download($s['id'],$aid,$_GET);
+ if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/actual-end$#D',$path,$serviceEndMatch)){
+  $auth->requireCsrf($s);
+  $payload=Request::json();
+  $date=$payload['actualServiceEnd']??null;
+  $reason=$payload['endReason']??null;
+  if(!is_string($date)||!is_string($reason))
+   throw new AuthException(422,'تاریخ واقعی پایان و علت خاتمه خدمت الزامی است.','ACTUAL_SERVICE_END_REQUIRED');
+  $ended=\ServiceYar\Domain\OperationsService::transaction(static function(\PDO $pdo)use($s,$aid,$serviceEndMatch,$date,$reason):int{
+   $serviceId=(int)$serviceEndMatch[1];
+   $q=$pdo->prepare('SELECT id FROM services WHERE id=? AND agency_id=? FOR UPDATE');
+   $q->execute([$serviceId,$aid]);
+   if(!$q->fetchColumn())throw new AuthException(404,'سرویس یافت نشد.','NOT_FOUND');
+   $q=$pdo->prepare('SELECT student_id FROM service_students WHERE service_id=? ORDER BY student_id FOR UPDATE');
+   $q->execute([$serviceId]);
+   $students=$q->fetchAll(\PDO::FETCH_COLUMN);
+   if(!$students)throw new AuthException(409,'سرویس دانش‌آموز تخصیص‌یافته ندارد.','EMPTY_SERVICE');
+   foreach($students as $studentId)
+    \ServiceYar\Domain\PayrollAssignmentDates::endAt($pdo,(int)$s['id'],$aid,$serviceId,(int)$studentId,$date,$reason);
+   return count($students);
+  });
+  Response::json(['ok'=>true,'data'=>['updated'=>true,'endedStudents'=>$ended,'actualServiceEnd'=>$date]]);
+ }
  if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/students/([0-9]+)/actual-end$#D',$path,$actualEndMatch)){
   $auth->requireCsrf($s);
   $payload=Request::json();
