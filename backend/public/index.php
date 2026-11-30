@@ -640,6 +640,15 @@ try {
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceBatchTransfer::apply(
    (int)$s['id'],$aid,Request::json())]);
  }
+ if($method==='GET'&&$path==='/api/v1/operations/service-changes/financial-cases'){
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceFinancialCases::list(
+   (int)$s['id'],$aid,(int)($_GET['studentId']??0),(int)($_GET['serviceId']??0))]);
+ }
+ if($method==='POST'&&preg_match('#^/api/v1/operations/service-changes/financial-cases/(\d+)/review$#D',$path,$m)){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceFinancialCases::review(
+   (int)$s['id'],$aid,(int)$m[1],(string)(Request::json()['reason']??''))]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/service-changes/adjustments'){
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::adjustmentHistory(
    (int)$s['id'],$aid,(int)($_GET['studentId']??0))]);
