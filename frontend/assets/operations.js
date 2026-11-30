@@ -4789,7 +4789,17 @@ async function serviceChangesPage(token){
  '<label>علت و مستند مالی<textarea name="evidence" minlength="10" maxlength="500" required></textarea></label>'+
  '<button type="submit" class="primary">ثبت پیشنهاد اصلاحیه مالی</button>'+
  '<button type="button" id="syServiceFinanceRefresh">نمایش اصلاحیه‌های دانش‌آموز</button></form>'+
- '<div id="syServiceFinanceEntries" aria-live="polite"></div></section></section>';
+ '<div id="syServiceFinanceEntries" aria-live="polite"></div></section>'+
+ '<section class="panel" id="syServiceGroupTransfer"><h3>انتقال گروهی دانش‌آموزان (تفکیک یا ادغام سرویس)</h3>'+
+ '<p>انتقال چند دانش‌آموز به یک سرویس مقصد فقط پس از پیش‌نمایش، بررسی ظرفیت و تأیید آگاهانه، به‌صورت یک تراکنش انجام می‌شود. در صورت مشکل هر عضو، هیچ انتقالی ثبت نخواهد شد.</p>'+
+ '<form id="syGroupTransferForm" class="form-grid">'+
+ '<label>سرویس مبدأ<select name="serviceId" required></select></label>'+
+ '<label>سرویس مقصد<select name="targetServiceId" required></select></label>'+
+ '<label>آخرین روز خدمت سرویس مبدأ<input type="date" name="lastServiceDate" required></label>'+
+ '<label>علت و مستند<textarea name="reason" minlength="5" maxlength="500" required></textarea></label>'+
+ '<div class="member-actions"><button type="button" id="syGroupLoadMembers">نمایش دانش‌آموزان مبدأ</button><button type="submit" class="primary">پیش‌نمایش انتقال گروهی</button></div>'+
+ '<fieldset id="syGroupTransferMembers"><legend>دانش‌آموزان انتخاب‌شده</legend><p>ابتدا دانش‌آموزان سرویس مبدأ را دریافت کنید.</p></fieldset></form>'+
+ '<div id="syGroupTransferPreview" aria-live="polite"></div></section></section>';
  const form=$('schoolServiceChangeForm');
  const preview=$('syServiceChangePreview');
  const makePicker=(name,rows,label,searchText,eligible=()=>true,empty='انتخاب کنید')=>{
@@ -4869,6 +4879,80 @@ async function serviceChangesPage(token){
       events.map(e=>[e.id,types[e.event_type]||e.event_type,e.student_id,dateText(e.effective_from),
        e.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده',e.reason]));
   }catch(error){notify(error.message,true);}
+ };
+ const groupForm=$('syGroupTransferForm'),groupPreview=$('syGroupTransferPreview');
+ const groupSource=groupForm.elements.serviceId,groupTarget=groupForm.elements.targetServiceId;
+ const groupOptions=rows=>'<option value="">انتخاب کنید</option>'+rows.map(r=>
+   '<option value="'+Number(r.id)+'">'+esc(serviceLabel(r))+'</option>').join('');
+ groupSource.innerHTML=groupOptions(servicesList);
+ groupTarget.innerHTML=groupOptions(servicesList);
+ const groupMembers=$('syGroupTransferMembers');
+ const clearGroup=()=>{
+  groupMembers.innerHTML='<legend>دانش‌آموزان انتخاب‌شده</legend><p>دانش‌آموزان سرویس مبدأ را دریافت کنید.</p>';
+  groupPreview.replaceChildren();
+ };
+ groupSource.addEventListener('change',clearGroup);
+ groupTarget.addEventListener('change',()=>groupPreview.replaceChildren());
+ groupForm.querySelectorAll('input,textarea').forEach(el=>
+   el.addEventListener('change',()=>groupPreview.replaceChildren()));
+ $('syGroupLoadMembers').onclick=async()=>{
+  const serviceId=Number(groupSource.value);
+  if(!serviceId){notify('سرویس مبدأ را انتخاب کنید.',true);return;}
+  try{
+   const members=await api(scoped('/api/v1/services/'+serviceId+'/students'));
+   if(token!==pageToken||!groupMembers.isConnected||Number(groupSource.value)!==serviceId)return;
+   groupMembers.replaceChildren();
+   const legend=document.createElement('legend');legend.textContent='دانش‌آموزان سرویس مبدأ';groupMembers.append(legend);
+   if(!members.length){groupMembers.append('دانش‌آموزی یافت نشد.');return;}
+   for(const member of members){
+    const row=document.createElement('label');
+    const check=document.createElement('input');check.type='checkbox';
+    check.value=String(member.id);check.name='batchStudent';
+    check.addEventListener('change',()=>groupPreview.replaceChildren());
+    row.append(check,document.createTextNode(' '+person(member)));
+    groupMembers.append(row);
+   }
+  }catch(error){notify(error.message,true);}
+ };
+ groupForm.onsubmit=async event=>{
+  event.preventDefault();
+  if(!groupForm.reportValidity())return;
+  const ids=[...groupMembers.querySelectorAll('input[name=batchStudent]:checked')].map(e=>Number(e.value));
+  if(!ids.length){notify('حداقل یک دانش‌آموز را انتخاب کنید.',true);return;}
+  const values=Object.fromEntries(new FormData(groupForm));
+  const body={
+   serviceId:Number(values.serviceId),targetServiceId:Number(values.targetServiceId),
+   studentIds:ids,lastServiceDate:values.lastServiceDate,
+   reason:values.reason.trim(),cause:'parent_request'
+  };
+  if(body.serviceId===body.targetServiceId){notify('سرویس مقصد باید متفاوت باشد.',true);return;}
+  const submit=groupForm.querySelector('button[type=submit]');submit.disabled=true;
+  try{
+   const result=await write('/api/v1/operations/service-changes/batch-transfer/preview',body);
+   if(!groupPreview.isConnected||token!==pageToken)return;
+   groupPreview.innerHTML='<h4>پیش‌نمایش انتقال گروهی</h4><p>'+
+    number(result.memberCount)+' دانش‌آموز · مبنای ماهانه بدهی: '+
+    number(result.totalMonthlyParentBasisIrr)+' ریال · مبنای ماهانه راننده: '+
+    number(result.totalMonthlyDriverBasisIrr)+' ریال</p><p>'+esc(result.description)+'</p>'+
+    '<label><input id="syGroupTransferConsent" type="checkbox"> انتقال تمام دانش‌آموزان انتخابی و آثار آن را تأیید می‌کنم.</label>'+
+    '<button type="button" id="syGroupTransferCommit" class="primary" disabled>ثبت قطعی انتقال گروهی</button>';
+   const consent=$('syGroupTransferConsent'),commit=$('syGroupTransferCommit');
+   const random=new Uint8Array(32);crypto.getRandomValues(random);
+   const requestKey=[...random].map(x=>x.toString(16).padStart(2,'0')).join('');
+   consent.onchange=()=>{commit.disabled=!consent.checked;};
+   commit.onclick=async()=>{
+    if(!consent.checked)return;
+    commit.disabled=true;
+    try{
+     const saved=await write('/api/v1/operations/service-changes/batch-transfer/apply',
+       {...body,requestKey,members:result.members,confirmed:true});
+     groupPreview.textContent='انتقال گروهی '+number(saved.moved)+' دانش‌آموز ثبت شد. شناسه‌های رخداد: '+
+       saved.events.map(e=>number(e.eventId)).join('، ');
+     lookupCache={};clearGroup();
+     groupPreview.textContent='انتقال گروهی با موفقیت ثبت شد. تعداد دانش‌آموزان: '+number(saved.moved);
+    }catch(error){commit.disabled=false;notify(error.message,true);}
+   };
+  }catch(error){notify(error.message,true);}finally{if(submit.isConnected)submit.disabled=false;}
  };
  const financialForm=$('syServiceFinanceForm');
  const financialEntries=$('syServiceFinanceEntries');

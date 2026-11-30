@@ -621,6 +621,16 @@ try {
   $auth->requireCsrf($s);
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::apply((int)$s['id'],$aid,Request::json())]);
  }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/batch-transfer/preview'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceBatchTransfer::preview(
+   (int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/batch-transfer/apply'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceBatchTransfer::apply(
+   (int)$s['id'],$aid,Request::json())]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/service-changes/adjustments'){
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::adjustmentHistory(
    (int)$s['id'],$aid,(int)($_GET['studentId']??0))]);
