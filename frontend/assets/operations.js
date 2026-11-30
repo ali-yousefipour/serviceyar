@@ -3086,13 +3086,46 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
     }catch(error){if(form.isConnected){submit.disabled=false;notify(error.message,true);}}
    };
   });
-  $('modal').querySelectorAll('[data-remove-member]').forEach(button=>button.onclick=async()=>{
-   if(!confirm('این دانش‌آموز از سرویس حذف شود؟ پرونده دانش‌آموز حذف نخواهد شد.'))return;
-   button.disabled=true;
-   try{
-    await api(scoped('/api/v1/services/'+id+'/students?studentId='+button.dataset.removeMember),{method:'DELETE',headers:{'X-CSRF-Token':session.csrfToken}});
-    lookupCache={};if(button.isConnected)await serviceMembers(id,back,backLabel);
-   }catch(err){if(button.isConnected){button.disabled=false;notify(err.message,true);}}
+  $('modal').querySelectorAll('[data-remove-member]').forEach(button=>button.onclick=()=>{
+   const student=rows.find(r=>Number(r.id)===Number(button.dataset.removeMember));
+   if(!student){notify('دانش‌آموز در این سرویس یافت نشد.',true);return;}
+   dialog('خاتمه تاریخ‌دار و حذف تخصیص',`<form id="datedServiceDetach" class="form-grid">
+    <p>با حذف تخصیص، سابقه بازه خدمت حفظ می‌شود. هیچ قرارداد یا فاکتور قطعی مستقیماً تغییر نمی‌کند.</p>
+    <p>دانش‌آموز: ${esc(person(student))}</p>
+    <label>آخرین روز خدمت<input name="from" type="date" min="${esc(student.actual_service_start||'')}" required></label>
+    <label>علت و مستند<textarea name="reason" minlength="5" maxlength="500" required></textarea></label>
+    <button class="primary" type="submit">پیش‌نمایش آثار حذف</button>
+    <button type="button" id="cancelServiceDetach">بازگشت</button>
+    <div id="serviceDetachReview" aria-live="polite"></div></form>`);
+   $('cancelServiceDetach').onclick=()=>serviceMembers(id,back,backLabel);
+   const form=$('datedServiceDetach');
+   form.onsubmit=async e=>{
+    e.preventDefault();if(!form.reportValidity())return;
+    const body={type:'detach',serviceId:Number(id),studentId:Number(student.id),
+      from:form.elements.from.value,cause:'parent_request',reason:form.elements.reason.value.trim()};
+    try{
+     const preview=await write('/api/v1/operations/service-changes/preview',body);
+     if(!form.isConnected)return;
+     const impact=preview.impact;
+     $('serviceDetachReview').innerHTML='<p>پایان کارکرد: '+dateText(body.from)+' · مبنای ماهانه: '+number(impact.parentMonthlyBasisIrr)+' ریال. اصلاحیه بدهی و استرداد، نیازمند بررسی حسابداری مستقل است.</p>'+
+      '<label><input id="confirmServiceDetach" type="checkbox"> آثار مالی را بررسی کردم و ثبت خاتمه را تأیید می‌کنم.</label>'+
+      '<button class="danger" id="applyServiceDetach" type="button" disabled>تأیید نهایی حذف تخصیص</button>';
+     const check=$('confirmServiceDetach'),apply=$('applyServiceDetach');
+     check.onchange=()=>{apply.disabled=!check.checked;};
+     const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);
+     const requestKey=[...bytes].map(v=>v.toString(16).padStart(2,'0')).join('');
+     apply.onclick=async()=>{
+      if(!check.checked)return;
+      apply.disabled=true;
+      try{
+       await write('/api/v1/operations/service-changes/apply',{
+        ...body,requestKey,previewFingerprint:preview.previewFingerprint,confirmed:true});
+       lookupCache={};notify('پایان واقعی خدمت و سابقه حذف تخصیص ثبت شد.');
+       await serviceMembers(id,back,backLabel);
+      }catch(err){apply.disabled=false;notify(err.message,true);}
+     };
+    }catch(err){notify(err.message,true);}
+   };
   });
   const form=$('assignForm');if(!form)return;
   const search=$('memberSearch'),status=$('memberSearchStatus'),pager=$('memberPager');
