@@ -1059,7 +1059,7 @@ final class OperationsService
                     throw new AuthException(503,'ابتدا میگریشن ۰۱۷۲ تاریخ خدمت را اجرا کنید.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
                 if(!ServiceDriverTransitions::schemaReady($p))
                     throw new AuthException(503,'ابتدا میگریشن ۰۱۸۴ مربوط به تاریخ تغییر راننده را اجرا کنید.','SERVICE_DRIVER_TRANSITION_SCHEMA_REQUIRED');
-                $today=(new \\DateTimeImmutable('now',new \\DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+                $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
                 if($effectiveStart>$today)
                     throw new AuthException(422,'شروع واقعی راننده جدید نمی‌تواند در آینده باشد.','FUTURE_DRIVER_CHANGE_DATE');
                 $q=$p->prepare('SELECT student_id FROM service_students WHERE service_id=? ORDER BY student_id FOR UPDATE');
