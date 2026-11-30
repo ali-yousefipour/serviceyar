@@ -4893,6 +4893,16 @@ async function serviceChangesPage(token){
  '<label>علت و مستند تعویض<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>'+
  '<div class="member-actions"><button type="submit" class="primary">پیش‌نمایش تعویض خودرو</button><button type="button" id="syVehicleSwapHistoryButton">تاریخچه تعویض خودرو</button></div></form>'+
  '<div id="syVehicleSwapPreview" aria-live="polite"></div><div id="syVehicleSwapHistory" aria-live="polite"></div></section>'+
+ '<section class="panel" id="syAgreedDriverRatePanel"><h3>تغییر تاریخ‌دار نرخ توافقی راننده</h3>'+
+ '<p>مبلغ نرخ، ناخالص حق سرویس راننده برای هر دانش‌آموز است و ارتباطی با بدهی والدین ندارد. حقوق دوره‌های گذشته با نرخ همان تاریخ محاسبه و اسناد قطعی فقط با اصلاحیه مستقل تکمیل می‌شوند.</p>'+
+ '<form class="form-grid" id="syAgreedDriverRateForm" autocomplete="off">'+
+ '<label>سرویس راننده<select name="serviceId" required><option value="">انتخاب سرویس</option>'+
+ servicesList.map(s=>'<option value="'+Number(s.id)+'">'+esc(serviceLabel(s))+'</option>').join('')+'</select></label>'+
+ '<label>نخستین روز نرخ جدید<input name="effectiveFrom" type="date" required></label>'+
+ '<label>مستند توافق حقوق<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>'+
+ '<div class="member-actions"><button type="button" id="syAgreedRateLoadMembers">دریافت دانش‌آموزان سرویس</button><button type="submit" class="primary">پیش‌نمایش توافق نرخ</button><button type="button" id="syAgreedRateHistoryButton">سوابق و اصلاحیه‌های حقوق</button></div>'+
+ '<fieldset id="syAgreedRateMembers"><legend>نرخ ناخالص جدید برای دانش‌آموزان منتخب (ریال)</legend><p>ابتدا دانش‌آموزان سرویس را انتخاب کنید.</p></fieldset></form>'+
+ '<div id="syAgreedRatePreview" aria-live="polite"></div><div id="syAgreedRateHistory" aria-live="polite"></div></section>'+
  '<section class="panel" id="syCalendarPolicyPanel"><h3>قواعد مالی غیبت، تعطیلی و توقف مسیر</h3>'+
  '<p>پیش‌فرض هر علت صفر است. درصدهای تأییدشده فقط پیشنهاد اصلاحیه مالی در انتظار بررسی ایجاد می‌کنند و سند قطعی را بازنویسی نمی‌کنند.</p>'+
  '<form class="form-grid" id="syCalendarPolicyForm">'+
