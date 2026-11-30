@@ -82,7 +82,7 @@ final class PayrollShadowMode
                 ||!is_int($row['expected_net'])||!is_int($row['expected_deductions'])
                 ||$row['expected_net']<0||$row['expected_deductions']<0)
                 throw new \InvalidArgumentException('Audited shadow evidence is incomplete');
-            if(!in_array($row['source']??null,['taxi','agency','agreed'],true))
+            if(!in_array($row['source']??null,['taxi','agency','agreed','unverified_excel_row'],true))
                 throw new \InvalidArgumentException('Financial source must be documented');
             if(!isset($row['gross'])||!is_int($row['gross'])||$row['gross']<0
                 ||$row['expected_net']+$row['expected_deductions']!==$row['gross'])
@@ -121,8 +121,9 @@ final class PayrollShadowMode
             $summary['deductions']+=$deductions;
             $summary['net']+=$net;
         }
+        $allSourcesVerified=!in_array('unverified_excel_row',array_column($reference,'source'),true);
         return ['summary'=>$summary,'rows'=>$differences,
-            'can_promote'=>$summary['drivers']===129&&$summary['unexplained']===0
+            'can_promote'=>$allSourcesVerified&&$summary['drivers']===129&&$summary['unexplained']===0
                 &&$summary['gross']===13390714045
                 &&$summary['deductions']===2517454240
                 &&$summary['net']===10873259805];
