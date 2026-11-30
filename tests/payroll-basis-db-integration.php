@@ -225,6 +225,21 @@ try{
         $periods[0]['effective_to']==='2026-11-24'&&
         $periods[1]['effective_from']==='2026-11-28'&&$periods[1]['effective_to']===null,
         'Driver replacement must split the two service periods without overlapping days');
+    $identityCheck=$p->prepare('SELECT driver_id,vehicle_id,effective_from,effective_to,
+        driver_change_id FROM school_service_identity_periods
+        WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from,id');
+    $identityCheck->execute([$agency,$service['id'],$student]);
+    $identityPeriods=$identityCheck->fetchAll(PDO::FETCH_ASSOC);
+    requireInvariant(count($identityPeriods)===2 &&
+        (int)$identityPeriods[0]['driver_id']===$driver &&
+        $identityPeriods[0]['effective_from']==='2026-10-01' &&
+        $identityPeriods[0]['effective_to']==='2026-11-24' &&
+        (int)$identityPeriods[1]['driver_id']===$replacement &&
+        (int)$identityPeriods[1]['vehicle_id']===$replacementVehicle &&
+        $identityPeriods[1]['effective_from']==='2026-11-28' &&
+        $identityPeriods[1]['effective_to']===null &&
+        (int)$identityPeriods[1]['driver_change_id']===$transfer,
+        'Per-student vehicle and driver identity must follow the dated handover independently');
     $history=\ServiceYar\Domain\ServiceDriverTransitions::history($p,$agency,(int)$service['id']);
     requireInvariant(count($history)===1 &&
         $history[0]['old_last_service_date']==='2026-11-24' &&
