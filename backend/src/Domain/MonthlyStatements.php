@@ -108,6 +108,17 @@ final class MonthlyStatements
         [$year,$month,$from,$to]=self::range($input);
         $academic=$month>=7?$year.'-'.($year+1):($year-1).'-'.$year;
         $pdo=Connection::get();
+        $hasHistory=PayrollAssignmentDates::schemaReady($pdo);
+        $membershipSource=$hasHistory?'
+            (SELECT service_id,student_id FROM service_students
+             UNION
+             SELECT service_id,student_id FROM service_assignment_effective_dates
+              WHERE agency_id=:histagency AND effective_from<=:histto
+                AND (effective_to IS NULL OR effective_to>=:histfrom))':'service_students';
+        $historicServices=$hasHistory?" OR EXISTS(
+             SELECT 1 FROM service_assignment_effective_dates sad
+              WHERE sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id
+                AND sad.effective_from<='$to' AND sad.effective_to>='$from')":'';
         $q=$pdo->prepare("SELECT st.id AS student_id,CONCAT_WS(' ',st.first_name,st.last_name) student_name,
           st.national_code student_national_code,st.grade,st.monthly_fee,st.driver_base_monthly,st.fee_source,st.tariff_distance_km,st.tariff_vehicle_class,
           st.guardian_first_name,st.guardian_last_name,st.mobile,st.address,
@@ -116,16 +127,18 @@ final class MonthlyStatements
           dr.id driver_id,CONCAT_WS(' ',dr.first_name,dr.last_name) driver_name,dr.national_code driver_national_code,
           dr.mobile driver_mobile,dr.iban driver_iban,dr.bank_name,dr.bank_account,
           vh.plate vehicle_plate,vh.model vehicle_model
-          FROM service_students ss
+          FROM $membershipSource ss
           JOIN students st ON st.id=ss.student_id AND st.agency_id=:a
           JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=:agency
-            AND sv.is_active=1 AND sv.status='active'
+            AND sv.is_active=1 AND (sv.status='active' $historicServices)
           LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
           LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
           LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=dr.agency_id
           WHERE st.is_active=1 AND (REPLACE(st.academic_year,'/','-')=:academic OR st.academic_year IS NULL OR st.academic_year='')
           ORDER BY dr.last_name,dr.first_name,sc.name,st.last_name,st.first_name");
-        $q->execute(['a'=>$aid,'agency'=>$aid,'academic'=>$academic]);
+        $params=['a'=>$aid,'agency'=>$aid,'academic'=>$academic];
+        if($hasHistory)$params+=['histagency'=>$aid,'histto'=>$to,'histfrom'=>$from];
+        $q->execute($params);
         $rates=DriverDeductionPolicy::rates($aid);
         $tariffCache=[];
         $items=[];$drivers=[];$seenStudents=[];$totals=['students'=>0,'drivers'=>0,'schools'=>0,'gross'=>0.0,'deductions'=>0.0,'net'=>0.0,
@@ -157,8 +170,25 @@ final class MonthlyStatements
         }
         }
         foreach($q->fetchAll() as $row){
-            if(isset($seenStudents[$row['student_id']]))throw new AuthException(409,'یک دانش‌آموز به چند سرویس فعال تخصیص داده شده است؛ پیش از ثبت صورت‌وضعیت اصلاح کنید.','DUPLICATE_STUDENT_ASSIGNMENT');
-            $seenStudents[$row['student_id']]=true;
+            if(isset($seenStudents[$row['student_id']]) && $seenStudents[$row['student_id']]!==(int)$row['service_id']){
+                // A student may transfer mid-period, but overlapping
+                // assignments are never permitted to duplicate charges.
+                if(!$hasHistory)throw new AuthException(409,'تخصیص هم‌زمان دانش‌آموز به دو سرویس معتبر نیست.','DUPLICATE_STUDENT_ASSIGNMENT');
+                $overlap=$pdo->prepare('SELECT 1
+                   FROM service_assignment_effective_dates a
+                   JOIN service_assignment_effective_dates b
+                     ON b.student_id=a.student_id AND b.agency_id=a.agency_id
+                    AND b.service_id=? AND a.service_id<>b.service_id
+                   WHERE a.agency_id=? AND a.student_id=? AND a.service_id=?
+                     AND GREATEST(a.effective_from,b.effective_from,?) <=
+                         LEAST(COALESCE(a.effective_to,\'9999-12-31\'),COALESCE(b.effective_to,\'9999-12-31\'),?)
+                   LIMIT 1');
+                $overlap->execute([(int)$row['service_id'],$aid,(int)$row['student_id'],
+                    (int)$seenStudents[$row['student_id']],$from,$to]);
+                if($overlap->fetchColumn())
+                    throw new AuthException(409,'بازه واقعی خدمت دانش‌آموز در دو سرویس هم‌پوشانی دارد.','DUPLICATE_STUDENT_ASSIGNMENT');
+            }
+            $seenStudents[$row['student_id']]=(int)$row['service_id'];
             if(empty($row['driver_id'])){
                 $missingDriver[]=[
                     'student_id'=>(int)$row['student_id'],
@@ -468,7 +498,7 @@ final class MonthlyStatements
         foreach(['gross','deductions','net','supervision','coordination','overhead','insurance'] as $key)
             $totals[$key]=array_sum(array_column($central,$key));
         $drivers=$central;
-        $totals['students']=count($items);$totals['drivers']=count($drivers);$totals['schools']=count($schools);
+        $totals['students']=count($seenStudents);$totals['drivers']=count($drivers);$totals['schools']=count($schools);
         $data=['year'=>$year,'month'=>$month,'month_name'=>self::MONTHS[$month],'from'=>$from,'to'=>$to,
           'academic_year'=>$academic,'rates'=>$rates,'totals'=>$totals,'drivers'=>array_values($drivers),
           'items'=>$items,'statement_rows'=>$statementRows,'reference_totals'=>$referenceTotals,
