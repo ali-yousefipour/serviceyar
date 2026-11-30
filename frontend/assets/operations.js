@@ -4799,7 +4799,18 @@ async function serviceChangesPage(token){
  '<label>علت و مستند<textarea name="reason" minlength="5" maxlength="500" required></textarea></label>'+
  '<div class="member-actions"><button type="button" id="syGroupLoadMembers">نمایش دانش‌آموزان مبدأ</button><button type="submit" class="primary">پیش‌نمایش انتقال گروهی</button></div>'+
  '<fieldset id="syGroupTransferMembers"><legend>دانش‌آموزان انتخاب‌شده</legend><p>ابتدا دانش‌آموزان سرویس مبدأ را دریافت کنید.</p></fieldset></form>'+
- '<div id="syGroupTransferPreview" aria-live="polite"></div></section></section>';
+ '<div id="syGroupTransferPreview" aria-live="polite"></div></section>'+
+ '<section class="panel" id="syCalendarPolicyPanel"><h3>قواعد مالی غیبت، تعطیلی و توقف مسیر</h3>'+
+ '<p>پیش‌فرض هر علت صفر است. درصدهای تأییدشده فقط پیشنهاد اصلاحیه مالی در انتظار بررسی ایجاد می‌کنند و سند قطعی را بازنویسی نمی‌کنند.</p>'+
+ '<form class="form-grid" id="syCalendarPolicyForm">'+
+ '<label>نوع رویداد<select name="eventType" required><option value="absence">غیبت دانش‌آموز</option><option value="school_closure">تعطیلی مدرسه</option><option value="direction_cancel">توقف یک مسیر</option></select></label>'+
+ '<label>علت<select name="cause" required>'+Object.entries(labels).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join('')+'</select></label>'+
+ '<label>جهت مسیر<select name="direction"><option value="both">کل خدمت</option><option value="outbound">رفت</option><option value="inbound">برگشت</option></select></label>'+
+ '<label>درصد اعتبار والدین<input name="parentPercent" type="number" step="0.01" min="0" max="100" required value="0"></label>'+
+ '<label>درصد کاهش حقوق راننده (پیشنهادی)<input name="driverPercent" type="number" step="0.01" min="0" max="100" required value="0"></label>'+
+ '<label>مستند تغییر سیاست<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>'+
+ '<div class="member-actions"><button type="button" id="syCalendarPolicyLoad">نمایش سیاست فعلی</button><button type="submit" class="primary">ثبت سیاست مالی</button></div></form>'+
+ '<p id="syCalendarPolicyStatus" role="status" aria-live="polite"></p></section></section>';
  const form=$('schoolServiceChangeForm');
  const preview=$('syServiceChangePreview');
  const makePicker=(name,rows,label,searchText,eligible=()=>true,empty='انتخاب کنید')=>{
@@ -4954,6 +4965,51 @@ async function serviceChangesPage(token){
    };
   }catch(error){notify(error.message,true);}finally{if(submit.isConnected)submit.disabled=false;}
  };
+ const policyForm=$('syCalendarPolicyForm'),policyStatus=$('syCalendarPolicyStatus');
+ const policyDirection=()=>{
+  const enabled=policyForm.elements.eventType.value==='direction_cancel';
+  policyForm.elements.direction.disabled=!enabled;
+  if(!enabled)policyForm.elements.direction.value='both';
+  else if(policyForm.elements.direction.value==='both')policyForm.elements.direction.value='outbound';
+ };
+ policyForm.elements.eventType.addEventListener('change',policyDirection);
+ policyDirection();
+ $('syCalendarPolicyLoad').onclick=async()=>{
+  const query=new URLSearchParams({
+   eventType:policyForm.elements.eventType.value,
+   cause:policyForm.elements.cause.value,
+   direction:policyForm.elements.direction.value
+  });
+  try{
+   const data=await api(scoped('/api/v1/operations/service-changes/calendar-policy?'+query.toString()));
+   if(!policyForm.isConnected||token!==pageToken)return;
+   policyForm.elements.parentPercent.value=(data.parentCreditBps/100).toFixed(2);
+   policyForm.elements.driverPercent.value=(data.driverReductionBps/100).toFixed(2);
+   policyStatus.textContent=data.configured?'سیاست ثبت‌شده بارگذاری شد.':'برای این حالت هنوز سیاست مالی ثبت نشده؛ پیش‌فرض صفر است.';
+  }catch(error){notify(error.message,true);}
+ };
+ policyForm.onsubmit=async event=>{
+  event.preventDefault();if(!policyForm.reportValidity())return;
+  const percent=val=>Math.round(Number(val)*100);
+  const parentCreditBps=percent(policyForm.elements.parentPercent.value);
+  const driverReductionBps=percent(policyForm.elements.driverPercent.value);
+  if(!Number.isInteger(parentCreditBps)||!Number.isInteger(driverReductionBps)||
+     parentCreditBps<0||driverReductionBps<0||parentCreditBps>10000||driverReductionBps>10000){
+   notify('درصدهای مالی باید بین صفر تا صد باشند.',true);return;
+  }
+  if(!confirm('سیاست مالی برای رخدادهای بعدی ثبت شود؟ اصلاحیه‌ها فقط پس از تأیید مالی اثر می‌گذارند.'))return;
+  const button=policyForm.querySelector('button[type=submit]');button.disabled=true;
+  try{
+   const data=await write('/api/v1/operations/service-changes/calendar-policy',{
+    eventType:policyForm.elements.eventType.value,cause:policyForm.elements.cause.value,
+    direction:policyForm.elements.direction.value,parentCreditBps,driverReductionBps,
+    reason:policyForm.elements.reason.value.trim()
+   });
+   policyStatus.textContent='سیاست شماره '+number(data.policyId)+' ثبت شد. درصد اعتبار والدین: '+
+    number(data.parentCreditBps/100)+'٪، درصد کاهش حقوق پیشنهادی: '+
+    number(data.driverReductionBps/100)+'٪.';
+  }catch(error){notify(error.message,true);}finally{if(button.isConnected)button.disabled=false;}
+ };
  const financialForm=$('syServiceFinanceForm');
  const financialEntries=$('syServiceFinanceEntries');
  const financeKinds={student_credit:'اعتبار',debt_correction:'اصلاح بدهی',
@@ -5019,6 +5075,10 @@ async function serviceChangesPage(token){
     [['عملیات',result.label],['شروع',dateText(body.from)],['خاتمه',body.to?dateText(body.to):'—'],
      ['مبنای ماهانه بدهی دانش‌آموز',number(impact.parentMonthlyBasisIrr)+' ریال'],
      ['مبنای ماهانه راننده',number(impact.driverMonthlyBasisIrr)+' ریال'],
+     ['سیاست مالی تعطیلی و غیبت',impact.calendarImpact?.status==='financial_proposal_ready'?'پیشنهاد قابل بررسی':impact.calendarImpact?.status==='no_financial_change'?'بدون اصلاح مالی خودکار':'نیازمند مغایرت‌گیری مالی'],
+     ['اعتبار پیشنهادی والدین',impact.calendarImpact?.parentCreditIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.parentCreditIrr||0)+' ریال'],
+     ['کاهش پیشنهادی حقوق راننده',impact.calendarImpact?.driverReductionIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.driverReductionIrr||0)+' ریال'],
+
      ['وضعیت شواهد قرارداد',({verified_monthly_rate:'قرارداد و فاکتور همخوان',rate_or_document_mismatch:'اختلاف سند یا تعرفه؛ نیازمند حسابرسی',no_verified_contract:'قرارداد معتبر یافت نشد',multiple_contracts:'قراردادهای هم‌پوشان',not_applicable:'بدون اثر مستقیم بر مدت قرارداد'})[impact.contractImpact?.status]||impact.contractImpact?.status||'ثبت نشده'],
      ['ارزش صرفاً برآوردی روزهای خدمت ارائه‌نشده',impact.illustrativeUnservedValueIrr===null?'قابل برآورد معتبر نیست':number(impact.illustrativeUnservedValueIrr)+' ریال'],
      ['تعداد روزهای باقیمانده در سند',impact.contractImpact?.unservedDays===null?'نامشخص':number(impact.contractImpact?.unservedDays)],
