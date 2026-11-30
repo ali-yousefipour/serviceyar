@@ -1807,6 +1807,21 @@ try{
  check($schoolRepeat['alreadyApplied']===true&&
    $schoolRepeat['id']===$schoolApplied['id'],'School transfer is idempotent on replay');
 
+ $schoolStatement=\ServiceYar\Domain\MonthlyStatements::preview($uid,$a,[
+     'year'=>1405,'month'=>8,'from'=>'2026-10-23','to'=>'2026-11-21'
+ ]);
+ $schoolStatementMembers=array_values(array_filter($schoolStatement['items'],
+     static fn($r)=>(int)$r['student_id']===(int)$schoolStudent['id']));
+ check(count($schoolStatementMembers)===2,
+   'Historic statement includes both services after school transfer in the same Jalali month');
+ $byService=[];
+ foreach($schoolStatementMembers as $row)$byService[(int)$row['service_id']]=$row;
+ check(($byService[(int)$schoolSource['id']]['school_name']??null)==='مدرسه الف',
+   'Former service statement remains attributed to the old school');
+ check(($byService[(int)$schoolTarget['id']]['school_name']??null)==='مدرسه مقصد انتقال تاریخ‌دار',
+   'New service statement is attributed to the destination school');
+
+
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
