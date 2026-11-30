@@ -208,16 +208,54 @@ try{
     $transfer=(int)$p->lastInsertId();
     \ServiceYar\Domain\PayrollAssignmentDates::record($p,$user,$agency,(int)$service['id'],$student,
         '2026-10-01','Documented old driver start');
-    $decision=OperationsService::changeDriver($user,$agency,$transfer,'approved','2026-11-25','Documented replacement');
-    requireInvariant($decision['status']==='approved'&&$decision['actualServiceStart']==='2026-11-25',
+    $decision=OperationsService::changeDriver($user,$agency,$transfer,'approved','2026-11-28','Documented gap and replacement','2026-11-24');
+    requireInvariant($decision['status']==='approved'&&$decision['actualServiceStart']==='2026-11-28' && $decision['previousServiceEnd']==='2026-11-24',
         'Driver transfer must retain documentary effective date');
     $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
         WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from');
     $q->execute([$agency,$service['id'],$student]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
     requireInvariant(count($periods)===2 &&
         $periods[0]['effective_to']==='2026-11-24'&&
-        $periods[1]['effective_from']==='2026-11-25'&&$periods[1]['effective_to']===null,
+        $periods[1]['effective_from']==='2026-11-28'&&$periods[1]['effective_to']===null,
         'Driver replacement must split the two service periods without overlapping days');
+    $history=\ServiceYar\Domain\ServiceDriverTransitions::history($p,$agency,(int)$service['id']);
+    requireInvariant(count($history)===1 &&
+        $history[0]['old_last_service_date']==='2026-11-24' &&
+        $history[0]['new_first_service_date']==='2026-11-28',
+        'Handover evidence must preserve three no-service days');
+    $gapSegments=[
+        ['from'=>'2026-11-22','to'=>'2026-11-24','driverId'=>$driver,'monthlyIrr'=>1000000],
+        ['from'=>'2026-11-25','to'=>'2026-11-27','driverId'=>0,'monthlyIrr'=>0],
+        ['from'=>'2026-11-28','to'=>'2026-12-21','driverId'=>$replacement,'monthlyIrr'=>1000000]
+    ];
+    $verified=\ServiceYar\Domain\PayrollHistoricalAssignments::normalize(
+        $from,$to,'2026-11-28',[$driver,$replacement],$gapSegments,$replacement,$history);
+    // Explicit salary on a documented no-service day must be rejected.
+    try{
+        \ServiceYar\Domain\PayrollHistoricalAssignments::normalize(
+            $from,$to,'2026-11-28',[$driver,$replacement],
+            array_replace($gapSegments,[1=>['from'=>'2026-11-25','to'=>'2026-11-27','driverId'=>$driver,'monthlyIrr'=>1000000]]),
+            $replacement,$history);
+        throw new RuntimeException('Gap days attributed to former driver');
+    }catch(AuthException $e){
+        requireInvariant($e->codeName==='HISTORICAL_DRIVER_TIMELINE_MISMATCH',
+            'Documented zero-service gap should reject driver remuneration');
+    }
+    $alloc=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts($verified,30,[]);
+    requireInvariant((int)$alloc[$driver]['amount']===100000 &&
+        (int)$alloc[$replacement]['amount']===800000 &&
+        count($alloc)===2,
+        'Only actual driver days should be paid, with zero remuneration for gap days');
+    try{
+        \ServiceYar\Domain\PayrollHistoricalAssignments::normalize(
+            $from,$to,'2026-11-28',[$driver,$replacement],
+            array_replace($gapSegments,[1=>['from'=>'2026-11-25','to'=>'2026-11-27','driverId'=>$replacement,'monthlyIrr'=>1000000]]),
+            $replacement);
+        throw new RuntimeException('Replacement received salary before start date');
+    }catch(AuthException $e){
+        requireInvariant($e->codeName==='INVALID_HISTORICAL_ASSIGNMENT',
+            'Replacement early service must be rejected');
+    }
     $q=$p->prepare('SELECT driver_id FROM services WHERE id=? AND agency_id=?');
     $q->execute([$service['id'],$agency]);
     requireInvariant((int)$q->fetchColumn()===$replacement,'Replacement driver was not activated');

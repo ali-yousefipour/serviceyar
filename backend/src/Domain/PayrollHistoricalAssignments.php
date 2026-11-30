@@ -50,7 +50,8 @@ final class PayrollHistoricalAssignments
             $q=$pdo->prepare('SELECT id,first_name,last_name,is_active FROM drivers WHERE agency_id=? AND id IN ('.implode(',',array_fill(0,count($ids),'?')).') ORDER BY id');
             $q->execute(array_merge([$agency],$ids));$drivers=$q->fetchAll(PDO::FETCH_ASSOC);
         }
-        return ['changes'=>$changes,'drivers'=>$drivers];
+        return ['changes'=>$changes,'drivers'=>$drivers,
+            'transitions'=>ServiceDriverTransitions::history($pdo,$agency,$service)];
     }
 
     private static function date(mixed $value):bool
@@ -64,8 +65,46 @@ final class PayrollHistoricalAssignments
         return filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>$max]]);
     }
 
+    /**
+     * A reviewed transition is stronger evidence than an operator's estimated
+     * allocation. A driver cannot receive salary for a known no-service gap
+     * or for days assigned to another driver.
+     */
+    public static function validateTimeline(array $segments,array $transitions):void
+    {
+        if(!$transitions)return;
+        usort($transitions,static fn($a,$b)=>strcmp((string)$a['new_first_service_date'],(string)$b['new_first_service_date']));
+        $previous=null;
+        foreach($transitions as $transition){
+            if($previous!==null && (
+                (int)$transition['old_driver_id']!==(int)$previous['new_driver_id'] ||
+                $transition['old_last_service_date']<$previous['new_first_service_date']))
+                throw new AuthException(409,'سوابق تغییر راننده پیوستگی معتبر ندارند و باید بازبینی شوند.','INCONSISTENT_DRIVER_TRANSITION_HISTORY');
+            $previous=$transition;
+        }
+        foreach($segments as $segment){
+            $end=new DateTimeImmutable($segment['to']);
+            for($date=new DateTimeImmutable($segment['from']);$date<=$end;$date=$date->modify('+1 day')){
+                $day=$date->format('Y-m-d');
+                $expected=(int)$transitions[0]['old_driver_id'];
+                foreach($transitions as $transition){
+                    if($day<=$transition['old_last_service_date'])break;
+                    if($day<$transition['new_first_service_date']){$expected=0;break;}
+                    $expected=(int)$transition['new_driver_id'];
+                }
+                $given=(int)$segment['driverId'];
+                // A zero-service day remains valid even when a driver was
+                // assigned; a nonzero driver must match the dated assignment.
+                if($given!==0 && $given!==$expected)
+                    throw new AuthException(422,'روز خدمت با تاریخ مستند رانندگان یا فاصله بدون سرویس تطبیق ندارد.','HISTORICAL_DRIVER_TIMELINE_MISMATCH');
+                if($expected===0 && $given!==0)
+                    throw new AuthException(422,'روز بدون خدمت نباید به نام راننده ثبت شود.','HISTORICAL_DRIVER_GAP_PAY_FORBIDDEN');
+            }
+        }
+    }
+
     /** Every calendar day must be accounted for exactly once, including explicit no-service days. */
-    public static function normalize(string $from,string $to,?string $actualStart,array $allowed,mixed $raw):array
+    public static function normalize(string $from,string $to,?string $actualStart,array $allowed,mixed $raw,?int $currentDriver=null,array $transitions=[]):array
     {
         if(!self::date($from)||!self::date($to)||$from>$to||!is_array($raw)||!array_is_list($raw)||count($raw)<1||count($raw)>31)
             throw new AuthException(422,'بازه‌های تخصیص تاریخی معتبر نیستند.','INVALID_HISTORICAL_ASSIGNMENT');
@@ -76,7 +115,7 @@ final class PayrollHistoricalAssignments
             $driver=self::integer($r['driverId']??null,PHP_INT_MAX);
             $rate=self::integer($r['monthlyIrr']??null,999999999999);
             if(!self::date($lo)||!self::date($hi)||$lo<$from||$hi>$to||$lo>$hi||$driver===false||$rate===false||
-                ($driver===0&&$rate!==0)||($driver>0&&(!in_array($driver,$allowed,true)||($actualStart&&$lo<$actualStart))))
+                ($driver===0&&$rate!==0)||($driver>0&&(!in_array($driver,$allowed,true)||($actualStart&&$driver===$currentDriver&&$lo<$actualStart))))
                 throw new AuthException(422,'تاریخ، راننده یا نرخ مستند یکی از بازه‌ها نامعتبر است.','INVALID_HISTORICAL_ASSIGNMENT');
             $rows[]=['from'=>$lo,'to'=>$hi,'driverId'=>$driver,'monthlyIrr'=>$rate];
         }
@@ -87,6 +126,7 @@ final class PayrollHistoricalAssignments
             $cursor=(new DateTimeImmutable($r['to']))->modify('+1 day')->format('Y-m-d');
         }
         if($rows[count($rows)-1]['to']!==$to)throw new AuthException(422,'تمام روزهای دوره را تعیین تکلیف کنید.','INVALID_HISTORICAL_ASSIGNMENT_COVERAGE');
+        self::validateTimeline($rows,$transitions);
         return $rows;
     }
 
@@ -164,7 +204,7 @@ final class PayrollHistoricalAssignments
         if(!$history['changes'])throw new AuthException(409,'سوابق تأییدشده تغییر راننده یافت نشد.','STALE_PAYROLL_REMEDIATION');
         $allowed=array_map('intval',array_column($history['drivers'],'id'));
         $actual=$student['documented_start']??null;
-        $segments=self::normalize($scope['from'],$scope['to'],$actual,$allowed,$request['segments']??null);
+        $segments=self::normalize($scope['from'],$scope['to'],$actual,$allowed,$request['segments']??null,$scope['driverId'],$history['transitions']);
         $sourceHash=self::sourceHash($scope['driverId'],$actual,$history['changes']);
         $evidence=['service_id'=>$scope['serviceId'],'student_id'=>$scope['studentId'],'current_driver_id'=>$scope['driverId'],
             'source_hash'=>$sourceHash,'segments'=>$segments];

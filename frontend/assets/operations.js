@@ -1662,20 +1662,31 @@ async function loadResource(key){
    return;
   }
   dialog('تأیید تغییر راننده با تاریخ واقعی',`<form id="approveDriverChangeForm" class="form-grid">
-   <p>تاریخ تأیید درخواست لزوماً تاریخ شروع خدمت نیست. تاریخ واقعی را بر اساس مدارک تعیین کنید؛ خدمت راننده قبلی روز پیش از آن خاتمه می‌یابد. تاریخ قرارداد تغییر نمی‌کند.</p>
-   <label>تاریخ واقعی شروع راننده جدید<input name="effectiveStart" type="date" required></label>
+   <p>تاریخ‌های پایان خدمت راننده قبلی و شروع راننده جایگزین را مستقل از قرارداد ثبت کنید. اگر بین این دو تاریخ فاصله باشد، روزهای میانی «بدون خدمت» هستند و به هیچ راننده‌ای حقوق تعلق نمی‌گیرد. تسهیم مالی نیازمند تأیید ویزارد حقوق است.</p>
+   <label>آخرین روز واقعی خدمت راننده قبلی<input name="previousEnd" type="date" required></label>
+   <label>اولین روز واقعی خدمت راننده جدید<input name="effectiveStart" type="date" required></label>
+   <p id="driverChangeGapNote" role="status"></p>
    <label>علت و مستند تغییر<textarea name="reason" maxlength="350" required placeholder="مثلاً نامه انصراف راننده قبلی و معرفی جایگزین"></textarea></label>
    <div class="member-actions"><button type="button" id="cancelDriverApproval">انصراف</button><button type="submit" class="primary">تأیید و ثبت بازه‌های خدمت</button></div>
   </form>`);
   $('cancelDriverApproval').onclick=closeDialog;
   const form=$('approveDriverChangeForm');
+  const gapNote=$('driverChangeGapNote');
+  const syncGap=()=>{
+   const from=form.elements.previousEnd.value,to=form.elements.effectiveStart.value;
+   if(!from||!to||from>=to){gapNote.textContent='آخرین روز قبلی باید قبل از شروع راننده جایگزین باشد.';return;}
+   const days=Math.round((Date.parse(to+'T12:00:00Z')-Date.parse(from+'T12:00:00Z'))/86400000)-1;
+   gapNote.textContent=days>0?'فاصله بدون خدمت: '+number(days)+' روز. در ویزارد حقوق، این روزها را با گزینه «عدم ارائه خدمت» ثبت کنید.':'انتقال بدون فاصله زمانی انجام می‌شود.';
+  };
+  form.elements.previousEnd.onchange=syncGap;form.elements.effectiveStart.onchange=syncGap;
   form.onsubmit=async event=>{
    event.preventDefault();if(!form.reportValidity())return;
-   const effectiveStart=form.elements.effectiveStart.value,reason=form.elements.reason.value.trim();
-   if(!confirm('تغییر راننده از تاریخ واقعی انتخاب‌شده تأیید شود؟'))return;
+   const effectiveStart=form.elements.effectiveStart.value,previousEnd=form.elements.previousEnd.value,reason=form.elements.reason.value.trim();
+   if(previousEnd>=effectiveStart){notify('آخرین روز خدمت قبلی باید پیش از اولین روز راننده جدید باشد.',true);return;}
+   if(!confirm('تغییر راننده با تاریخ‌های مستقل و روزهای بدون خدمتِ احتمالی ثبت شود؟'))return;
    const submit=form.querySelector('[type=submit]');submit.disabled=true;
    try{
-    await write('/api/v1/operations/driver-changes/'+id+'/review',{status,effectiveStart,reason});
+    await write('/api/v1/operations/driver-changes/'+id+'/review',{status,effectiveStart,previousEnd,reason});
     closeDialog();lookupCache={};await loadResource(key);
     notify('درخواست تأیید شد؛ بازه‌های خدمت ثبت شدند. حقوق دوره تغییر راننده را در ویزارد مغایرت‌گیری بازبینی کنید.');
    }catch(error){if(form.isConnected){submit.disabled=false;notify(error.message,true);}}

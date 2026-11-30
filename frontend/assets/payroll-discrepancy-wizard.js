@@ -197,10 +197,29 @@ window.ServiceYarPayrollRemediationWizard=(function(){
             '<label>تاریخ واقعی شروع خدمت<input id="syRemediationDate" type="date" required value="'+safe(actualServiceStart)+'"></label>'+
             '<label>علت و مستند تاریخ شروع خدمت<textarea id="syRemediationReason" rows="3" maxlength="500" required>'+safe(startReason)+'</textarea></label>';
         }else if(isHistoricAssignment()){
-          if(!assignmentDraft.length)assignmentDraft=[{from:period.from,to:period.to,driverId:'',monthlyIrr:''}];
+          if(!assignmentDraft.length){
+            assignmentDraft=[{from:period.from,to:period.to,driverId:'',monthlyIrr:''}];
+            const transitions=detail?.assignmentHistory?.transitions||[];
+            if(transitions.length===1){
+              const t=transitions[0];
+              const shift=(day,delta)=>new Date(Date.parse(day+'T12:00:00Z')+delta*86400000).toISOString().slice(0,10);
+              const oldEnd=t.old_last_service_date,newStart=t.new_first_service_date;
+              const proposed=[];
+              if(period.from<=oldEnd)proposed.push({from:period.from,to:oldEnd<period.to?oldEnd:period.to,
+                driverId:String(t.old_driver_id),monthlyIrr:''});
+              const gapFrom=shift(oldEnd,1),gapTo=shift(newStart,-1);
+              if(gapFrom<=gapTo && gapTo>=period.from && gapFrom<=period.to)
+                proposed.push({from:gapFrom>period.from?gapFrom:period.from,to:gapTo<period.to?gapTo:period.to,
+                  driverId:'0',monthlyIrr:'0'});
+              if(newStart<=period.to)proposed.push({from:newStart>period.from?newStart:period.from,to:period.to,
+                driverId:String(t.new_driver_id),monthlyIrr:''});
+              if(proposed.length&&proposed[0].from===period.from&&proposed[proposed.length-1].to===period.to)
+                assignmentDraft=proposed;
+            }
+          }
           const drivers=detail?.assignmentHistory?.drivers||[];
           body+='<label>دانش‌آموز<select id="syRemediationStudent">'+options().map(st=>'<option value="'+Number(st.id)+'"'+(Number(st.id)===selectedStudent?' selected':'')+'>'+safe([st.first_name,st.last_name].join(' '))+'</option>').join('')+'</select></label>'+
-            '<p>سوابق تأیید تغییر راننده (نه تاریخ واقعی خدمت): '+(detail?.assignmentHistory?.changes||[]).map(c=>safe(displayDate(String(c.reviewed_at).slice(0,10)))).join('، ')+'</p>'+
+            '<p>سوابق تغییر راننده و تاریخ‌های واقعیِ مستند: '+(detail?.assignmentHistory?.transitions||[]).map(t=>safe(displayDate(t.old_last_service_date))+' (پایان قبلی) ← '+safe(displayDate(t.new_first_service_date))+' (شروع جایگزین)').join('، ')+'</p><p>بازه‌های پیشنهادی فقط از تاریخ‌های مستند تشکیل شده‌اند؛ نرخ هر راننده را از قرارداد یا مدرک مالی مستقل وارد و پیش‌نمایش را تأیید کنید. روزهای بدون خدمت صفر ریال هستند.</p>'+
             assignmentDraft.map((s,i)=>'<fieldset><legend>بازه '+app.number(i+1)+'</legend><label>از<input type="date" data-assignment-from="'+i+'" value="'+safe(s.from)+'"></label>'+
               '<label>تا<input type="date" data-assignment-to="'+i+'" value="'+safe(s.to)+'"></label><label>راننده<select data-assignment-driver="'+i+'"><option value="">انتخاب کنید</option>'+
               '<option value="0" '+(String(s.driverId)==='0'?'selected':'')+'>عدم ارائه خدمت</option>'+drivers.map(d=>'<option value="'+Number(d.id)+'" '+(String(s.driverId)===String(d.id)?'selected':'')+'>'+safe([d.first_name,d.last_name].join(' '))+'</option>').join('')+'</select></label>'+
