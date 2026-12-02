@@ -260,7 +260,15 @@ try{
  $p->prepare("UPDATE drivers SET status='active' WHERE id=? AND agency_id=?")->execute([$replacement['id'],$a]);
  $change=D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$replacement['id']]);O::changeDriver($uid,$a,(int)$change['id'],'approved',$date,'تاریخ واقعی مستند آزمون',(new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d'));check((int)D::get($uid,$a,'services',(int)$service['id'])['driver_id']===(int)$replacement['id'],'Approved dated change updates service driver');rejected(fn()=>O::changeDriver($uid,$a,(int)$change['id'],'approved',$date,'تاریخ واقعی مستند آزمون',(new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d')),'ALREADY_REVIEWED');
  rejected(fn()=>D::save($uid,$a,'driver-changes',['serviceId'=>$service['id'],'newDriverId'=>$driver['id'],'status'=>'approved']),'WORKFLOW_REQUIRED');
- D::removeStudent($uid,$a,(int)$service['id'],(int)$s1['id']);check(D::get($uid,$a,'students',(int)$s1['id'])['service_status']==='waiting','Removal restores waiting status');
+ $detachRoute=['type'=>'detach','serviceId'=>(int)$service['id'],
+   'studentId'=>(int)$s1['id'],'from'=>$date,'reason'=>'پایان واقعی خدمت و حذف تاریخ‌دار آزمایشی',
+   'cause'=>'parent_request'];
+ $detachQuote=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$detachRoute);
+ \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$detachRoute+[
+   'requestKey'=>hash('sha256','integration-first-service-'.$tag),'confirmed'=>true,
+   'previewFingerprint'=>$detachQuote['previewFingerprint']]);
+ check(D::get($uid,$a,'students',(int)$s1['id'])['service_status']==='waiting',
+   'Dated change-center detachment restores waiting status');
  $before=(int)$p->query('SELECT COUNT(*) FROM services')->fetchColumn();rejected(fn()=>O::createGroup($uid,$a,['title'=>'bad','schoolId'=>$school['id'],'capacity'=>2,'ids'=>[$s1['id'],$foreign['id']]]),'NOT_FOUND');check((int)$p->query('SELECT COUNT(*) FROM services')->fetchColumn()===$before,'Failed group creates no orphan service');
  $group=O::createGroup($uid,$a,['title'=>'group','schoolId'=>$school['id'],'capacity'=>2,'ids'=>[$s1['id'],$s2['id']]]);check($group['assigned']===2,'Group creation assigns all students');
  // The operational statement keeps tariff estimates and invoice balances separate.
@@ -344,7 +352,18 @@ try{
  rejected(fn()=>\ServiceYar\Domain\ServiceFinanceReport::report($viewer,$feeAgency,$filter),'SCOPE_FORBIDDEN');
  rejected(fn()=>\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,['months'=>13]+$filter),'VALIDATION_ERROR');
  rejected(fn()=>\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,$filter,(int)$foreign['id']),'NOT_FOUND');
- D::removeStudent($uid,$feeAgency,(int)$feeService['id'],(int)$feeStudent['id']);
+ O::transaction(static function(PDO $pdo)use($uid,$feeAgency,$feeService,$feeStudent):void{
+   \ServiceYar\Domain\PayrollAssignmentDates::record($pdo,$uid,$feeAgency,
+     (int)$feeService['id'],(int)$feeStudent['id'],'2026-11-01',
+     'شروع واقعی خدمت پیش از خاتمه تاریخ‌دار');
+ });
+ $financeDetach=['type'=>'detach','serviceId'=>(int)$feeService['id'],
+   'studentId'=>(int)$feeStudent['id'],'from'=>'2026-11-25',
+   'reason'=>'خاتمه و حذف مستند برای گزارش مالی','cause'=>'parent_request'];
+ $financePreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$feeAgency,$financeDetach);
+ \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$feeAgency,$financeDetach+[
+   'requestKey'=>hash('sha256','integration-finance-service-'.$tag),
+   'previewFingerprint'=>$financePreview['previewFingerprint'],'confirmed'=>true]);
  check(\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,$filter)['items']===[],'Operational report omits a removed assignment');
  $individual=\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,$filter,(int)$feeStudent['id']);
  check($individual['items'][0]['service']===null&&abs((float)$individual['items'][0]['balance']-($automaticDebt+900000.25))<0.01,'Student retains invoice history after assignment removal');
@@ -1490,6 +1509,15 @@ try{
    'previewFingerprint'=>$detachPreview['previewFingerprint']
  ]);
  check($detached['status']==='applied','Dated detachment applies');
+ $cases=\ServiceYar\Domain\SchoolServiceFinancialCases::list($uid,$a,(int)$changeStudent['id']);
+ check(count($cases)===2 &&
+   array_sum(array_map(static fn($v)=>count($v['items']),$cases))===10,
+   'Suspension and dated detachment each create complete five-component financial audit packages');
+ check((int)$cases[0]['event_id']===(int)$detached['id'] &&
+   $cases[0]['status']==='pending_review' &&
+   $cases[0]['evidence']['original']['refundIrr']===null &&
+   count($cases[0]['documents'])===0,
+   'Financial preview does not guess a cash refund or modify signed documents');
  $idq->execute([$a,$changeService['id'],$changeStudent['id']]);
  $identity=$idq->fetchAll(PDO::FETCH_ASSOC);
  check(count($identity)===2&&$identity[1]['effective_to']==='2026-11-28'
@@ -1503,6 +1531,13 @@ try{
    WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NOT NULL');
  $q->execute([$a,$changeService['id'],$changeStudent['id']]);
  check((int)$q->fetchColumn()===2,'Former service history survives detachment');
+ $detachedHistory=D::serviceStudents($uid,$a,(int)$changeService['id']);
+ check(count($detachedHistory)===1 &&
+   (int)$detachedHistory[0]['current_membership']===0 &&
+   $detachedHistory[0]['actual_service_end']==='2026-11-28' &&
+   $detachedHistory[0]['actual_service_start']===null &&
+   count($detachedHistory[0]['service_periods'])===2,
+   'Detached student has past periods and no active period or current membership');
  check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===4,
    'Detachment is separately auditable');
 
@@ -1524,14 +1559,36 @@ try{
    array_replace($proposalBody,['amountIrr'=>-400000])),'SERVICE_FINANCE_PROPOSAL_CONFLICT');
  $review=\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$proposal['id'],'approved');
  check($review['accountEffect']===true,'Approved credit is a signed parent-balance amendment');
+ $cases=\ServiceYar\Domain\SchoolServiceFinancialCases::list($uid,$a,(int)$changeStudent['id']);
+ check(count($cases[0]['documents'])===2 &&
+   array_sum(array_map(static fn($v)=>(int)$v['signed_amount_irr'],$cases[0]['documents']))===-600000,
+   'Approved credit creates linked accounting evidence, while ledger posts one signed adjustment only');
+ $invoiceCase=array_column($cases[0]['items'],'status','item_kind');
+ check($invoiceCase['student_debt']==='approved_adjustment'&&
+   $invoiceCase['student_credit_or_refund']==='approved_adjustment',
+   'Debt and credit annexes refer to the same approved ledger change');
+ $other=\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,[
+   'changeEventId'=>$detached['id'],'kind'=>'refund_due',
+   'amountIrr'=>-150000,'evidence'=>'توافق کتبی دیگری که نباید اعتبار دوم ایجاد کند']);
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,
+   $other['id'],'approved'),'SERVICE_PARENT_ADJUSTMENT_ALREADY_APPROVED');
+ \ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$other['id'],'rejected');
+ $closedCase=\ServiceYar\Domain\SchoolServiceFinancialCases::review($uid,$a,
+   (int)$cases[0]['id'],'صورت‌جلسه بررسی نهایی قرارداد، فاکتور، بدهی و حقوق');
+ check($closedCase['status']==='reviewed',
+   'Finance review closes only after all proposed adjustments are decided');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$a,
+   ['changeEventId'=>$detached['id'],'kind'=>'payroll_correction',
+    'amountIrr'=>1,'evidence'=>'درخواست پس از بسته‌شدن پرونده مالی']),
+   'SERVICE_CASE_ALREADY_REVIEWED');
  $accountApproved=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
  check(abs($accountApproved['totals']['net']-($accountBefore['totals']['net']-300000))<0.01,
    'Approved credit reduces parent payable without modifying issued invoice');
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::decideAdjustment($uid,$a,$proposal['id'],'approved'),
    'SERVICE_FINANCE_ALREADY_REVIEWED');
  $list=\ServiceYar\Domain\SchoolServiceChangeCenter::adjustmentHistory($uid,$a,(int)$changeStudent['id']);
- check(count($list)===1&&$list[0]['status']==='approved',
-   'Audit history includes approved amendment and its effective event');
+ check(count($list)===2&&count(array_filter($list,static fn($r)=>$r['status']==='approved'))===1,
+   'Audit history includes approved and rejected amendments with event evidence');
  $studentCount=$p->prepare('SELECT '.\ServiceYar\Domain\StudentBalance::invoicesSql().' AS charged FROM students WHERE agency_id=? AND id=?');
  $studentCount->execute([$a,$changeStudent['id']]);
  check((float)$studentCount->fetchColumn()===-300000.0,
@@ -1706,6 +1763,12 @@ try{
  $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
  $q->execute([$batchSource['id']]);
  check((int)$q->fetchColumn()===0,'Batch source no longer has current transferred members');
+ $pastMembers=D::serviceStudents($uid,$a,(int)$batchSource['id']);
+ check(count($pastMembers)===2 &&
+   array_sum(array_map(static fn($v)=>(int)$v['current_membership'],$pastMembers))===0 &&
+   count($pastMembers[0]['service_periods'])===1 &&
+   $pastMembers[0]['actual_service_status']==='terminated',
+   'Transferred students remain visible as historical members without occupying seats');
  $q->execute([$batchTarget['id']]);
  check((int)$q->fetchColumn()===2,'Batch destination has exactly the selected members');
  $historical=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
@@ -1736,7 +1799,19 @@ try{
    'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>2,'status'=>'active']);
  $restoreSid=(int)$restoreService['id'];
  O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','شروع واقعی خدمت آزمایشی');
- D::removeStudent($uid,$a,$restoreSid,$restoreId);
+ // Unsafe undated removal must never select today's date silently.
+ rejected(fn()=>D::removeStudent($uid,$a,$restoreSid,$restoreId),'DATED_SERVICE_CHANGE_REQUIRED');
+ // A true pre-0185 legacy unlink had no independent service identity.
+ // Emulate the historic legacy state only in this rolled-back fixture.
+ $p->prepare('DELETE FROM school_service_identity_periods
+   WHERE agency_id=? AND service_id=? AND student_id=?')
+   ->execute([$a,$restoreSid,$restoreId]);
+ $historicalLastDay=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+ $p->prepare('UPDATE service_assignment_effective_dates SET effective_to=?
+   WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL')
+   ->execute([$historicalLastDay,$a,$restoreSid,$restoreId]);
+ $p->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
+   ->execute([$restoreSid,$restoreId]);
  $periodQuery=$p->prepare('SELECT id,effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?');
  $periodQuery->execute([$a,$restoreSid,$restoreId]);$closed=$periodQuery->fetch(PDO::FETCH_ASSOC);
  check($closed && $closed['effective_to']!==null,'Legacy removal closes the historical period');
@@ -1903,6 +1978,155 @@ try{
  $q->execute([$a,$request['id'],$partialStudents[0]]);
  check((int)$q->fetchColumn()>0,'Individual student transfer has an auditable central change event');
 
+
+ // Vehicle-only changes preserve the permanent driver, identity chronology,
+ // monetary agreements and separate car histories even after a second swap.
+ $carSwapOriginal=D::save($uid,$a,'vehicles',['plate'=>'QA-VA-'.$tag,
+   'capacity'=>3,'tariffVehicleClass'=>1]);
+ $carSwapTariff=D::save($uid,$a,'vehicles',['plate'=>'QA-VB-'.$tag,
+   'capacity'=>3,'tariffVehicleClass'=>2]);
+ $carSwapSameClass=D::save($uid,$a,'vehicles',['plate'=>'QA-VC-'.$tag,
+   'capacity'=>3,'tariffVehicleClass'=>2]);
+ $driverSwap=D::save($uid,$a,'drivers',['firstName'=>'راننده','lastName'=>'تعویض خودرو',
+   'vehicleId'=>$carSwapOriginal['id'],'status'=>'active']);
+ $studentSwap=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'دانش‌آموز','lastName'=>'تعویض خودرو','mobile'=>'09120000698',
+   'monthlyFee'=>'1200000']);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed',
+   tariff_vehicle_class=1 WHERE id=? AND agency_id=?")
+   ->execute([$studentSwap['id'],$a]);
+ $serviceSwap=D::save($uid,$a,'services',['title'=>'سرویس تعویض خودرو',
+   'schoolId'=>$school['id'],'driverId'=>$driverSwap['id'],
+   'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+ O::assign($uid,$a,(int)$serviceSwap['id'],(int)$studentSwap['id'],
+   null,null,'2026-11-01','شروع مستند خدمت راننده ثابت');
+ $swapInput=['driverId'=>(int)$driverSwap['id'],
+   'newVehicleId'=>(int)$carSwapTariff['id'],'effectiveFrom'=>'2026-11-14',
+   'financialPolicy'=>'preserve','reason'=>'تعویض خودرو با حفظ نرخ توافقی و هویت راننده طبق صورتجلسه'];
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceVehicleSwaps::preview($uid,$a,
+   array_replace($swapInput,['effectiveFrom'=>'2026-11-01'])),
+   'SERVICE_VEHICLE_EARLY_EFFECTIVE_DATE');
+ $swapPreview=\ServiceYar\Domain\SchoolServiceVehicleSwaps::preview($uid,$a,$swapInput);
+ check($swapPreview['affectedStudents']===1&&
+   $swapPreview['oldVehicleClass']===1&&$swapPreview['newVehicleClass']===2&&
+   $swapPreview['studentFinancialImpacts'][0]['parentMonthlyDeltaIrr']===0,
+   'Vehicle-only class swap previews the historical dates and protects agreed tuition');
+ $swapResult=\ServiceYar\Domain\SchoolServiceVehicleSwaps::apply($uid,$a,
+   $swapInput+['requestKey'=>str_repeat('5',64),'confirmed'=>true,
+     'previewFingerprint'=>$swapPreview['previewFingerprint']]);
+ check($swapResult['status']==='applied'&&$swapResult['classChangeId']>0,
+   'Vehicle-only swap and agreed-rate class evidence post together');
+ $sameResult=\ServiceYar\Domain\SchoolServiceVehicleSwaps::apply($uid,$a,
+   $swapInput+['requestKey'=>str_repeat('5',64),'confirmed'=>true,
+     'previewFingerprint'=>$swapPreview['previewFingerprint']]);
+ check($sameResult['alreadyApplied']&&$sameResult['id']===$swapResult['id'],
+   'Replay cannot create duplicate vehicle changes, rate periods or driver identities');
+ $currentVehicle=$p->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
+ $currentVehicle->execute([$a,$driverSwap['id']]);
+ check((int)$currentVehicle->fetchColumn()===(int)$carSwapTariff['id'],
+   'Current vehicle pointer follows approved replacement with unchanged driver');
+ $q=$p->prepare('SELECT tariff_vehicle_class,monthly_fee,driver_base_monthly FROM students
+   WHERE agency_id=? AND id=?');
+ $q->execute([$a,$studentSwap['id']]);$preserved=$q->fetch(PDO::FETCH_ASSOC);
+ check((int)$preserved['tariff_vehicle_class']===2&&
+   (int)$preserved['monthly_fee']===1200000&&
+   (int)$preserved['driver_base_monthly']===1000000,
+   'Agreed fees remain unchanged even when physical vehicle class changes');
+ $identityQ=$p->prepare('SELECT driver_id,vehicle_id,effective_from,effective_to,
+   vehicle_change_id FROM school_service_identity_periods
+   WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from');
+ $identityQ->execute([$a,$serviceSwap['id'],$studentSwap['id']]);
+ $swappedIdentity=$identityQ->fetchAll(PDO::FETCH_ASSOC);
+ check(count($swappedIdentity)===2 &&
+   $swappedIdentity[0]['effective_to']==='2026-11-13' &&
+   $swappedIdentity[1]['effective_from']==='2026-11-14' &&
+   $swappedIdentity[1]['effective_to']===null &&
+   (int)$swappedIdentity[0]['vehicle_id']===(int)$carSwapOriginal['id'] &&
+   (int)$swappedIdentity[1]['vehicle_id']===(int)$carSwapTariff['id'] &&
+   (int)$swappedIdentity[1]['driver_id']===(int)$driverSwap['id'] &&
+   (int)$swappedIdentity[1]['vehicle_change_id']===(int)$swapResult['id'],
+   'Independent driver/vehicle identity keeps correct actual previous and next periods');
+ $swapBack=['driverId'=>(int)$driverSwap['id'],
+   'newVehicleId'=>(int)$carSwapSameClass['id'],'effectiveFrom'=>'2026-11-20',
+   'financialPolicy'=>'unchanged','reason'=>'تعویض دوم خودرو بدون تغییر کلاس تعرفه و با مستند شرکت'];
+ $backPreview=\ServiceYar\Domain\SchoolServiceVehicleSwaps::preview($uid,$a,$swapBack);
+ $swapBackResult=\ServiceYar\Domain\SchoolServiceVehicleSwaps::apply($uid,$a,
+   $swapBack+['requestKey'=>str_repeat('6',64),'confirmed'=>true,
+     'previewFingerprint'=>$backPreview['previewFingerprint']]);
+ check($swapBackResult['classChangeId']===null,
+   'Second same-class replacement never creates a spurious tariff amendment');
+ $identityQ->execute([$a,$serviceSwap['id'],$studentSwap['id']]);
+ $identityHistory=$identityQ->fetchAll(PDO::FETCH_ASSOC);
+ check(count($identityHistory)===3&&
+   $identityHistory[1]['effective_to']==='2026-11-19'&&
+   $identityHistory[2]['effective_from']==='2026-11-20'&&
+   $identityHistory[2]['effective_to']===null,
+   'Repeated vehicle changes preserve every earlier car without duplicated actual days');
+ $studentCarHistory=D::serviceStudents($uid,$a,(int)$serviceSwap['id']);
+ check(count($studentCarHistory[0]['identity_periods'])===3,
+   'Service members API exposes all three driver-car identity periods');
+
+ // Mid-month individually negotiated driver compensation is effective dated.
+ // It must not change parental fees, preceding salary days or paid documents.
+ $agreement=['serviceId'=>(int)$serviceSwap['id'],
+   'effectiveFrom'=>'2026-11-22',
+   'reason'=>'صورتجلسه توافق جدید ناخالص راننده از بیست و دوم آبان به بعد',
+   'rates'=>[['studentId'=>(int)$studentSwap['id'],'newMonthlyIrr'=>1500000]]];
+ $agreementPreview=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::preview($uid,$a,$agreement);
+ check($agreementPreview['totalMonthlyDriverGrossDeltaIrr']===500000&&
+   $agreementPreview['studentChanges'][0]['oldMonthlyIrr']===1000000&&
+   $agreementPreview['parentFeesChanged']===false,
+   'Driver salary agreement previews only an independent driver gross-rate difference');
+ $agreementApplied=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::apply($uid,$a,
+   $agreement+['requestKey'=>str_repeat('7',64),'confirmed'=>true,
+     'previewFingerprint'=>$agreementPreview['previewFingerprint']]);
+ check($agreementApplied['affectedStudents']===1 &&
+   $agreementApplied['settledCorrectionsPending']===0,
+   'First agreement creates one date-scoped student driver rate');
+ $againAgreement=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::apply($uid,$a,
+   $agreement+['requestKey'=>str_repeat('7',64),'confirmed'=>true,
+     'previewFingerprint'=>$agreementPreview['previewFingerprint']]);
+ check($againAgreement['alreadyApplied'] &&
+   $againAgreement['id']===$agreementApplied['id'],
+   'Idempotent replay of driver rate change does not add a period');
+ $rates=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::rateHistory($p,$a);
+ $filteredRates=array_values(array_filter($rates,static fn($r)=>
+   (int)$r['subject_id']===(int)$studentSwap['id']&&
+   (int)$r['service_id']===(int)$serviceSwap['id']));
+ check(count($filteredRates)===1 &&
+   $filteredRates[0]['effective_date']==='2026-11-22',
+   'New rate evidence contains the real effective date and original driver identity');
+ check(\ServiceYar\Domain\VehicleClassEffectiveDates::blendedRate(
+   '2026-11-01','2026-11-30',1500000,$filteredRates)===1150000,
+   'Before the first rate change November gross is 21 days at one million and 9 days at one-and-half million');
+ $q=$p->prepare('SELECT monthly_fee,driver_base_monthly FROM students WHERE agency_id=? AND id=?');
+ $q->execute([$a,$studentSwap['id']]);$agreementMember=$q->fetch(PDO::FETCH_ASSOC);
+ check((int)$agreementMember['monthly_fee']===1200000 &&
+   (int)$agreementMember['driver_base_monthly']===1500000,
+   'Parent invoicing basis remains constant and current driver gross reflects the new agreement');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceAgreedDriverRates::preview($uid,$a,
+   array_replace($agreement,['effectiveFrom'=>'2026-11-21',
+     'rates'=>[['studentId'=>(int)$studentSwap['id'],'newMonthlyIrr'=>1400000]]])),
+   'SERVICE_AGREED_RATE_PERIOD_OVERLAP');
+ $laterAgreement=array_replace($agreement,['effectiveFrom'=>'2026-11-26',
+    'reason'=>'صورتجلسه دوم افزایش حقوق راننده در پایان آبان ماه',
+    'rates'=>[['studentId'=>(int)$studentSwap['id'],'newMonthlyIrr'=>1800000]]]);
+ $laterPreview=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::preview($uid,$a,$laterAgreement);
+ $laterApplied=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::apply($uid,$a,
+   $laterAgreement+['requestKey'=>str_repeat('8',64),'confirmed'=>true,
+     'previewFingerprint'=>$laterPreview['previewFingerprint']]);
+ check($laterApplied['affectedStudents']===1,'Second prospective agreed rate may apply to same student');
+ $rates=\ServiceYar\Domain\SchoolServiceAgreedDriverRates::rateHistory($p,$a);
+ $filteredRates=array_values(array_filter($rates,static fn($r)=>
+   (int)$r['subject_id']===(int)$studentSwap['id']&&
+   (int)$r['service_id']===(int)$serviceSwap['id']));
+ check(count($filteredRates)===2 &&
+   \ServiceYar\Domain\VehicleClassEffectiveDates::blendedRate(
+    '2026-11-01','2026-11-30',1800000,$filteredRates)===1200000,
+   'Three sequential driver rates preserve original 21 days, middle 4 days and final 5 days exactly');
+ check(count(\ServiceYar\Domain\SchoolServiceAgreedDriverRates::history(
+   $uid,$a,(int)$serviceSwap['id']))===2,
+   'Company sees two auditable independent dated driver agreements');
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";

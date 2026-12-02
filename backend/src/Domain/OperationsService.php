@@ -147,12 +147,12 @@ final class OperationsService
         return ['items'=>$rows,'total'=>(int)($rows[0]['total']??0)];
     }
 
-    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): void
+    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null,bool $deferIdentitySnapshot=false): void
     {
         self::scope($uid,$aid,'services.manage');
         if($order!==null&&$order<1)throw new AuthException(422,'ترتیب توقف نامعتبر است.','VALIDATION_ERROR');
         $canSetTariff=Authorization::isSuperAdmin($uid)||in_array('students.manage',Authorization::permissions($uid),true);
-        self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd){
+        self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd,$deferIdentitySnapshot){
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
             // A fully ended service cannot quietly accept new students while
@@ -185,6 +185,8 @@ final class OperationsService
             $p->prepare('INSERT INTO service_students(service_id,student_id,pickup_address,pickup_order) VALUES(:s,:st,:p,:o) ON DUPLICATE KEY UPDATE pickup_address=VALUES(pickup_address),pickup_order=VALUES(pickup_order)')->execute(['s'=>$serviceId,'st'=>$studentId,'p'=>$address,'o'=>$order]);
             if($effectiveFrom!==null && $restorePeriodId===null){
                 PayrollAssignmentDates::record($p,$uid,$aid,$serviceId,$studentId,$effectiveFrom,(string)$startReason);
+                if(!$deferIdentitySnapshot)
+                    ServiceIdentityLedger::recordAssignment($p,$uid,$aid,$serviceId,$studentId,$effectiveFrom);
             }
             if($restorePeriodId!==null){
                 // Restoration is not a new tariff decision or invoice issuance.
@@ -496,6 +498,19 @@ final class OperationsService
                 $rateHistory[(int)$period['subject_id'].':'.(int)$period['service_id']][]=$period;
             }
         }
+        // Effective-dated agreed-driver remuneration uses the same historical
+        // blending and signed-discount pipeline as vehicle tariff periods.
+        // Never overlay these records on immutable recorded work or payroll.
+        if(SchoolServiceAgreedDriverRates::schemaReady($p)){
+            foreach(SchoolServiceAgreedDriverRates::rateHistory($p,$aid) as $period)
+                $rateHistory[(int)$period['subject_id'].':'.(int)$period['service_id']][]=$period;
+        }
+        foreach($rateHistory as &$chronology){
+            usort($chronology,static fn(array $a,array $b)=>
+                strcmp((string)$a['effective_date'],(string)$b['effective_date'])
+                ?:((int)$a['id']<=>(int)$b['id']));
+        }
+        unset($chronology);
         // Signed individual discounts affect estimates only; recorded work and
         // approved payroll remain immutable. Driver and parent bases are separate.
         $discountHistory=[];

@@ -36,6 +36,24 @@ final class ServiceDriverTransitions
         $q->execute([$agency,(int)$change['service_id'],(int)$change['id'],
           (int)$change['old_driver_id'],(int)$change['new_driver_id'],
           $oldEnd,$newStart,$reason,$user]);
+        // The handover is not just a services.driver_id mutation. Freeze each
+        // student's real driver/vehicle identity under the same transaction.
+        $q=$pdo->prepare('SELECT id,vehicle_id FROM drivers WHERE agency_id=?
+            AND id IN (?,?) FOR UPDATE');
+        $q->execute([$agency,(int)$change['old_driver_id'],(int)$change['new_driver_id']]);
+        $vehicles=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $identity)
+            $vehicles[(int)$identity['id']]=$identity['vehicle_id']===null?null:(int)$identity['vehicle_id'];
+        if(count($vehicles)!==2)
+            throw new AuthException(409,'هر دو راننده باید در شرکت موجود باشند.','DRIVER_TRANSITION_IDENTITY_REQUIRED');
+        $q=$pdo->prepare('SELECT student_id FROM service_students
+            WHERE service_id=? ORDER BY student_id FOR UPDATE');
+        $q->execute([(int)$change['service_id']]);
+        $students=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+        ServiceIdentityLedger::recordHandover($pdo,$user,$agency,(int)$change['service_id'],
+            (int)$change['id'],$students,(int)$change['old_driver_id'],
+            (int)$change['new_driver_id'],$vehicles[(int)$change['old_driver_id']],
+            $vehicles[(int)$change['new_driver_id']],$oldEnd,$newStart);
     }
 
     /** Read evidence only; older approved changes remain undated and require manual review. */

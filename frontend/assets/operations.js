@@ -3037,22 +3037,39 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const memberDriverGross=Number(service.driver_gross_monthly??service.driver_base_monthly_total??0);
   if(token!==pageToken||(previousDialog&&!previousDialog.isConnected))return;
   const canManageMembers=can('services','manage')&&can('students');
-  const serviceActuallyEnded=rows.length>0&&rows.every(r=>!!r.actual_service_end&&!r.actual_service_start);
+  // Historical memberships are visible for audit, never counted as seats or
+  // exposed to the current-period end/detach actions.
+  const activeRows=rows.filter(r=>Number(r.current_membership)!==0);
+  const serviceActuallyEnded=activeRows.length>0&&activeRows.every(r=>r.actual_service_status!=='active');
   const canAssign=canManageMembers&&Number(service.is_active)===1&&service.status!=='cancelled'&&!serviceActuallyEnded;
-  const free=Math.max(0,Number(service.capacity)-rows.length);
-  const canEndWholeService=canManageMembers&&rows.length>0&&rows.every(r=>!!r.actual_service_start);
-  const monthlyTotal=rows.reduce((total,row)=>total+Number(row.monthly_fee||0),0);
+  const free=Math.max(0,Number(service.capacity)-activeRows.length);
+  const canEndWholeService=canManageMembers&&activeRows.length>0&&activeRows.every(r=>!!r.actual_service_start&&r.actual_service_status==='active');
+  const monthlyTotal=activeRows.reduce((total,row)=>total+Number(row.monthly_fee||0),0);
   const annualMonths=row=>serviceAcademicMonths(row);
-  const annualUnknown=rows.some(row=>annualMonths(row)===null);
-  const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
+  const annualUnknown=activeRows.some(row=>annualMonths(row)===null);
+  const annualTotal=annualUnknown?null:activeRows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
+  // Archived identity is independent from the current service driver.
+  // Never synthesize old drivers or vehicles from today's selections.
+  const identityHistoryMarkup=rows.filter(r=>Array.isArray(r.identity_periods)&&r.identity_periods.length).map(r=>{
+    const periods=r.identity_periods.map(period=>{
+      const from=period.from?dateText(period.from):'ثبت نشده';
+      const to=period.to?dateText(period.to):'ادامه دارد';
+      const driver=esc(period.driverName||'راننده ثبت نشده');
+      const vehicle=esc([period.vehicleModel,period.vehiclePlate].filter(Boolean).join(' · ')||'خودرو ثبت نشده');
+      const status=({active:'فعال',suspended:'تعلیق',terminated:'پایان‌یافته',pending_replacement:'در انتظار جایگزین'})[period.state]||'ثبت نشده';
+      return '<li><span>'+esc(from)+' تا '+esc(to)+'</span> · '+driver+' · '+vehicle+' · '+esc(status)+'</li>';
+    }).join('');
+    return '<section class="sy-member-identity-timeline"><strong>'+esc(person(r))+'</strong><ol>'+periods+'</ol></section>';
+  }).join('');
   if(adding&&(!canAssign||free===0)){notify('امکان تخصیص دانش‌آموز به این سرویس وجود ندارد.',true);adding=false;}
-  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0&&!serviceActuallyEnded?'':'disabled'}>+ افزودن دانش‌آموز</button>${serviceActuallyEnded?'<small role="status">خدمت خاتمه یافته؛ ابتدا جایگزینی راننده را ثبت کنید.</small>':!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
+  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص جاری ${number(activeRows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0&&!serviceActuallyEnded?'':'disabled'}>+ افزودن دانش‌آموز</button>${serviceActuallyEnded?'<small role="status">خدمت خاتمه یافته؛ ابتدا جایگزینی راننده را ثبت کنید.</small>':!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص جاری ${number(activeRows.length)} · جای خالی ${number(free)}</p>
    ${serviceActuallyEnded?'<p role="status" class="sy-payroll-legacy-warning">خدمت این سرویس در تاریخ ثبت‌شده خاتمه یافته است؛ برای شروع مجدد، درخواست جایگزینی راننده را با تاریخ واقعی تأیید کنید. قراردادها و اسناد قبلی محفوظ‌اند.</p>':''}
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${canEndWholeService?'<div class="member-actions"><button type="button" class="danger" id="endWholeService">ثبت پایان واقعی خدمت کل سرویس</button></div>':''}
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
-   ${simpleTable(['نام','شروع واقعی خدمت','پایان دوره فعلی','وضعیت خدمت','تاریخ ثبت دانش‌آموز','تاریخ ثبت سرویس','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),r.actual_service_start?dateText(r.actual_service_start):'ثبت نشده',r.actual_service_end?dateText(r.actual_service_end):'—',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending_replacement:'در انتظار جایگزین'})[r.actual_service_status]||'ثبت نشده',r.student_created_at?dateText(r.student_created_at.slice(0,10)):'—',r.service_created_at?dateText(r.service_created_at.slice(0,10)):'—',km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
-   ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}${r.actual_service_start?`<button type="button" data-end-member="${r.id}">ثبت پایان واقعی خدمت</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
+   ${simpleTable(['نام','شروع واقعی خدمت','پایان دوره فعلی','وضعیت خدمت','عضویت','تاریخ ثبت دانش‌آموز','تاریخ ثبت سرویس','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),r.actual_service_start?dateText(r.actual_service_start):(r.last_service_start?dateText(r.last_service_start):'ثبت نشده'),r.actual_service_end?dateText(r.actual_service_end):'—',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending_replacement:'در انتظار جایگزین'})[r.actual_service_status]||'ثبت نشده',Number(r.current_membership)===0?'تاریخی':'جاری',r.student_created_at?dateText(r.student_created_at.slice(0,10)):'—',r.service_created_at?dateText(r.service_created_at.slice(0,10)):'—',km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':number(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
+   ${identityHistoryMarkup?'<details class="sy-member-identity-history"><summary>تاریخچه رانندگان و خودروهای خدمت</summary>'+identityHistoryMarkup+'</details>':''}
+   ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${activeRows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}${r.actual_service_start?`<button type="button" data-end-member="${r.id}">ثبت پایان واقعی خدمت</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
    `}${adding?`
    <div class="sy-service-member-header"><div><strong>${esc(service.title)}</strong><span>جای خالی: ${number(free)} نفر</span></div><button type="button" id="backToServiceMembers">بازگشت به فهرست</button></div>
    <form id="assignForm">
@@ -3067,9 +3084,9 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    <div id="syAssignActions" class="wizard-actions"><button type="button" id="cancelServiceAssign">انصراف</button><span id="syAssignHint" role="status">ابتدا دانش‌آموز را انتخاب کنید.</span><button type="submit" form="assignForm" id="syAssignSubmit" class="primary" disabled>ثبت دانش‌آموز در سرویس</button></div>`:canAssign&&!free?'<p>ظرفیت این سرویس تکمیل است.</p>':''}`);
   const endWholeButton=$('endWholeService');
   if(endWholeButton)endWholeButton.onclick=()=>{
-   const earliest=rows.reduce((latest,r)=>r.actual_service_start>latest?r.actual_service_start:latest,rows[0].actual_service_start);
+   const earliest=activeRows.reduce((latest,r)=>r.actual_service_start>latest?r.actual_service_start:latest,activeRows[0].actual_service_start);
    dialog('خاتمه واقعی خدمت کل سرویس',`<form id="wholeServiceEndForm" class="form-grid">
-    <p>خاتمه خدمت ${number(rows.length)} دانش‌آموز این سرویس ثبت می‌شود. تاریخ قراردادها و اسناد قطعی بدون تغییر می‌ماند؛ محاسبه حقوق پس از این تاریخ نیازمند بررسی کارکرد است.</p>
+    <p>خاتمه خدمت ${number(activeRows.length)} دانش‌آموز این سرویس ثبت می‌شود. تاریخ قراردادها و اسناد قطعی بدون تغییر می‌ماند؛ محاسبه حقوق پس از این تاریخ نیازمند بررسی کارکرد است.</p>
     <label>آخرین روز خدمت<input name="actualServiceEnd" type="date" min="${esc(earliest)}" required></label>
     <label>علت خاتمه خدمت<textarea name="endReason" maxlength="400" required placeholder="مثلاً انصراف راننده"></textarea></label>
     <div class="member-actions"><button type="button" id="cancelWholeServiceEnd">انصراف</button><button type="submit" class="danger">ثبت پایان خدمت</button></div>
@@ -3189,7 +3206,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
     const filter=new URLSearchParams({active:1,unassigned:1,eligibleServiceId:id,search:ServiceYarDates.digits(search.value).trim(),page,limit:50});
     const data=await api(scoped('/api/v1/students?'+filter));
     if(!form.isConnected||version!==revision)return;
-    const items=data.items.filter(r=>r.service_status!=='cancelled'&&!rows.some(m=>Number(m.id)===Number(r.id)));
+    const items=data.items.filter(r=>r.service_status!=='cancelled'&&!activeRows.some(m=>Number(m.id)===Number(r.id)));
     select.replaceChildren(new Option('انتخاب کنید',''),...items.map(r=>new Option(person(r)+(r.address?' · '+r.address:''),r.id)));
     status.textContent=items.length?'دانش‌آموز مورد نظر را انتخاب کنید.':'در این صفحه دانش‌آموز واجد شرایط پیدا نشد.';
     pager.replaceChildren();
@@ -4803,14 +4820,16 @@ async function balePaymentsPage(token){
 
 
 async function serviceChangesPage(token){
- const [services,students,schools,types,drivers]=await Promise.all([
+ const [services,students,schools,types,drivers,vehicles]=await Promise.all([
   lookup('services',true),lookup('students',true),lookup('schools',true),
-  api(scoped('/api/v1/operations/service-changes/types')),lookup('drivers',true)
+  api(scoped('/api/v1/operations/service-changes/types')),lookup('drivers',true),
+  lookup('vehicles',true)
  ]);
  if(token!==pageToken)return;
  const servicesList=Array.isArray(services)?services:services.items||[];
  const studentsList=Array.isArray(students)?students:students.items||[];
  const driversList=Array.isArray(drivers)?drivers:drivers.items||[];
+ const vehiclesList=Array.isArray(vehicles)?vehicles:vehicles.items||[];
  const schoolsList=Array.isArray(schools)?schools:schools.items||[];
  const schoolNames=new Map(schoolsList.map(r=>[String(r.id),r.name||'']));
  const labels={
@@ -4863,6 +4882,28 @@ async function serviceChangesPage(token){
  '<div class="member-actions"><button type="button" id="syGroupLoadMembers">نمایش دانش‌آموزان مبدأ</button><button type="submit" class="primary">پیش‌نمایش انتقال گروهی</button></div>'+
  '<fieldset id="syGroupTransferMembers"><legend>دانش‌آموزان انتخاب‌شده</legend><p>ابتدا دانش‌آموزان سرویس مبدأ را دریافت کنید.</p></fieldset></form>'+
  '<div id="syGroupTransferPreview" aria-live="polite"></div></section>'+
+ '<section class="panel" id="syServiceVehicleSwapPanel"><h3>تعویض خودرو با حفظ راننده</h3>'+
+ '<p>تغییر خودرو به تاریخ واقعی ثبت می‌شود. در صورت تفاوت کلاس، برای تعرفه‌های تاکسی اصلاح تاریخ‌دار قرارداد، بدهی و حقوق الزامی است؛ برای نرخ توافقی تصمیم مستند حفظ مبلغ ممکن است.</p>'+
+ '<form class="form-grid" id="syServiceVehicleSwapForm" autocomplete="off">'+
+ '<label>راننده ثابت<select name="driverId" required><option value="">انتخاب راننده</option>'+
+ driversList.map(r=>'<option value="'+Number(r.id)+'">'+esc([r.first_name,r.last_name,r.national_code].filter(Boolean).join(' · '))+'</option>').join('')+'</select></label>'+
+ '<label>جست‌وجوی خودروی جایگزین<input id="syVehicleSwapSearch" type="search" placeholder="شماره پلاک یا مدل"></label>'+
+ '<label>خودروی جدید<select name="newVehicleId" required><option value="">خودرو را انتخاب کنید</option></select></label>'+
+ '<label>اولین روز کار خودرو جدید<input name="effectiveFrom" type="date" required></label>'+
+ '<label>اثر مالی تعویض<select name="financialPolicy" required><option value="unchanged">کلاس یکسان؛ بدون تغییر نرخ</option><option value="reprice">کلاس متفاوت؛ اصلاح تاریخ‌دار تعرفه و حقوق</option><option value="preserve">کلاس متفاوت؛ نرخ توافقی بدون تغییر</option></select></label>'+
+ '<label>علت و مستند تعویض<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>'+
+ '<div class="member-actions"><button type="submit" class="primary">پیش‌نمایش تعویض خودرو</button><button type="button" id="syVehicleSwapHistoryButton">تاریخچه تعویض خودرو</button></div></form>'+
+ '<div id="syVehicleSwapPreview" aria-live="polite"></div><div id="syVehicleSwapHistory" aria-live="polite"></div></section>'+
+ '<section class="panel" id="syAgreedDriverRatePanel"><h3>تغییر تاریخ‌دار نرخ توافقی راننده</h3>'+
+ '<p>مبلغ نرخ، ناخالص حق سرویس راننده برای هر دانش‌آموز است و ارتباطی با بدهی والدین ندارد. حقوق دوره‌های گذشته با نرخ همان تاریخ محاسبه و اسناد قطعی فقط با اصلاحیه مستقل تکمیل می‌شوند.</p>'+
+ '<form class="form-grid" id="syAgreedDriverRateForm" autocomplete="off">'+
+ '<label>سرویس راننده<select name="serviceId" required><option value="">انتخاب سرویس</option>'+
+ servicesList.map(s=>'<option value="'+Number(s.id)+'">'+esc(serviceLabel(s))+'</option>').join('')+'</select></label>'+
+ '<label>نخستین روز نرخ جدید<input name="effectiveFrom" type="date" required></label>'+
+ '<label>مستند توافق حقوق<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>'+
+ '<div class="member-actions"><button type="button" id="syAgreedRateLoadMembers">دریافت دانش‌آموزان سرویس</button><button type="submit" class="primary">پیش‌نمایش توافق نرخ</button><button type="button" id="syAgreedRateHistoryButton">سوابق و اصلاحیه‌های حقوق</button></div>'+
+ '<fieldset id="syAgreedRateMembers"><legend>نرخ ناخالص جدید برای دانش‌آموزان منتخب (ریال)</legend><p>ابتدا دانش‌آموزان سرویس را انتخاب کنید.</p></fieldset></form>'+
+ '<div id="syAgreedRatePreview" aria-live="polite"></div><div id="syAgreedRateHistory" aria-live="polite"></div></section>'+
  '<section class="panel" id="syCalendarPolicyPanel"><h3>قواعد مالی غیبت، تعطیلی و توقف مسیر</h3>'+
  '<p>پیش‌فرض هر علت صفر است. درصدهای تأییدشده فقط پیشنهاد اصلاحیه مالی در انتظار بررسی ایجاد می‌کنند و سند قطعی را بازنویسی نمی‌کنند.</p>'+
  '<form class="form-grid" id="syCalendarPolicyForm">'+
@@ -5079,6 +5120,219 @@ async function serviceChangesPage(token){
     number(data.driverReductionBps/100)+'٪.';
   }catch(error){notify(error.message,true);}finally{if(button.isConnected)button.disabled=false;}
  };
+ const vehicleSwapForm=$('syServiceVehicleSwapForm');
+ const swapPreview=$('syVehicleSwapPreview');
+ const swapHistory=$('syVehicleSwapHistory');
+ const swapSearch=$('syVehicleSwapSearch');
+ const swapVehicleSelect=vehicleSwapForm.elements.newVehicleId;
+ const swapDriverSelect=vehicleSwapForm.elements.driverId;
+ const swapLabel=v=>[v.model,v.plate,'کلاس '+v.tariff_vehicle_class,'ظرفیت '+v.capacity].filter(Boolean).join(' · ');
+ const refreshSwapCars=()=>{
+  const keyword=normalizeServiceSearch(swapSearch.value);
+  const old=driversList.find(r=>Number(r.id)===Number(swapDriverSelect.value));
+  const selected=swapVehicleSelect.value;
+  const matches=vehiclesList.filter(v=>Number(v.is_active)!==0 &&
+   Number(v.id)!==Number(old?.vehicle_id||old?.vehicleId||0) &&
+   (!keyword||normalizeServiceSearch(swapLabel(v)).includes(keyword))).slice(0,80);
+  swapVehicleSelect.replaceChildren(new Option(matches.length?'انتخاب خودروی جدید':'خودرویی پیدا نشد',''),
+   ...matches.map(v=>new Option(swapLabel(v),String(v.id))));
+  if(matches.some(v=>String(v.id)===selected))swapVehicleSelect.value=selected;
+ };
+ swapSearch.addEventListener('input',refreshSwapCars);
+ swapDriverSelect.addEventListener('change',()=>{refreshSwapCars();swapPreview.replaceChildren();});
+ refreshSwapCars();
+ $('syVehicleSwapHistoryButton').onclick=async()=>{
+  try{
+   const driver=Number(swapDriverSelect.value)||0;
+   const items=await api(scoped('/api/v1/operations/service-changes/vehicle-swaps?driverId='+driver));
+   if(token!==pageToken||!swapHistory.isConnected)return;
+   swapHistory.innerHTML='<h4>سوابق ثبت‌شده تعویض خودرو</h4><div class="table-wrap"><table>'+
+     '<thead><tr><th>راننده</th><th>خودرو قبلی</th><th>خودرو جدید</th><th>شروع جدید</th><th>کلاس قبلی/جدید</th><th>سیاست مالی</th></tr></thead><tbody>'+
+    (items.map(r=>'<tr><td>'+number(r.driver_id)+'</td><td>'+number(r.old_vehicle_id)+'</td>'+
+       '<td>'+number(r.new_vehicle_id)+'</td><td>'+dateText(r.first_new_service_date)+'</td>'+
+       '<td>'+number(r.old_vehicle_class)+' / '+number(r.new_vehicle_class)+'</td>'+
+       '<td>'+esc(r.financial_policy)+'</td></tr>').join('')||'<tr><td colspan="6">سابقه‌ای ثبت نشده است.</td></tr>')+
+    '</tbody></table></div>';
+  }catch(error){notify(error.message,true);}
+ };
+ vehicleSwapForm.onsubmit=async event=>{
+  event.preventDefault();if(!vehicleSwapForm.reportValidity())return;
+  const body={
+   driverId:Number(swapDriverSelect.value),
+   newVehicleId:Number(swapVehicleSelect.value),
+   effectiveFrom:vehicleSwapForm.elements.effectiveFrom.value,
+   financialPolicy:vehicleSwapForm.elements.financialPolicy.value,
+   reason:vehicleSwapForm.elements.reason.value.trim()
+  };
+  if(!body.driverId||!body.newVehicleId){notify('راننده و خودروی جایگزین الزامی هستند.',true);return;}
+  const button=vehicleSwapForm.querySelector('button[type=submit]');button.disabled=true;
+  try{
+   const impact=await write('/api/v1/operations/service-changes/vehicle-swaps/preview',body);
+   if(token!==pageToken||!swapPreview.isConnected)return;
+   const rows=impact.studentFinancialImpacts||[];
+   swapPreview.innerHTML='<h4>پیش‌نمایش هویت و آثار تعویض خودرو</h4>'+
+     '<p>راننده ثابت: '+number(impact.driverId)+' · خودروی قبلی: '+number(impact.oldVehicleId)+
+     ' · خودروی جدید: '+number(impact.newVehicleId)+
+     ' · کلاس قبلی: '+number(impact.oldVehicleClass)+' · کلاس جدید: '+number(impact.newVehicleClass)+
+     ' · آخرین روز خودرو قبلی: '+dateText(impact.lastOldServiceDate)+
+     ' · اولین روز خودرو جدید: '+dateText(impact.firstNewServiceDate)+'</p>'+
+     '<p>سرویس‌های مرتبط: '+number(impact.affectedServices)+
+     ' · دانش‌آموزان دارای خدمت فعال: '+number(impact.affectedStudents)+
+     ' · اسناد مالی قطعی بدون تغییر باقی می‌مانند.</p>'+
+     '<div class="table-wrap"><table><thead><tr><th>سرویس</th><th>دانش‌آموز</th><th>تغییر ماهانه بدهی (ریال)</th><th>تغییر ماهانه حقوق (ریال)</th></tr></thead><tbody>'+
+     (rows.map(r=>'<tr><td>'+number(r.serviceId)+'</td><td>'+number(r.studentId)+'</td><td>'+
+      number(r.parentMonthlyDeltaIrr)+'</td><td>'+number(r.driverMonthlyDeltaIrr)+'</td></tr>').join('')||
+      '<tr><td colspan="4">دانش‌آموز دارای دوره خدمت فعال پیدا نشد.</td></tr>')+'</tbody></table></div>'+
+     '<label><input id="syVehicleSwapConsent" type="checkbox"> تاریخچه خودرو و اصلاحات مالی تاریخ‌دار را مطالعه و تأیید کردم.</label>'+
+     '<button type="button" class="primary" id="syVehicleSwapCommit" disabled>تأیید نهایی تعویض خودرو</button>';
+   const consent=$('syVehicleSwapConsent'),commit=$('syVehicleSwapCommit');
+   const randomBytes=new Uint8Array(32);crypto.getRandomValues(randomBytes);
+   const requestKey=[...randomBytes].map(v=>v.toString(16).padStart(2,'0')).join('');
+   consent.onchange=()=>{commit.disabled=!consent.checked;};
+   commit.onclick=async()=>{
+    if(!consent.checked)return;
+    commit.disabled=true;
+    try{
+     const saved=await write('/api/v1/operations/service-changes/vehicle-swaps/apply',
+       {...body,requestKey,previewFingerprint:impact.previewFingerprint,confirmed:true});
+     lookupCache={};notify('تعویض خودرو شماره '+number(saved.id)+' ثبت شد.');
+     swapPreview.innerHTML='<p role="status">خودروی راننده با حفظ سابقه قبلی تعویض شد.</p>';
+     await $('syVehicleSwapHistoryButton').onclick();
+    }catch(error){commit.disabled=false;notify(error.message,true);}
+   };
+  }catch(error){notify(error.message,true);}finally{if(button.isConnected)button.disabled=false;}
+ };
+ const agreedRateForm=$('syAgreedDriverRateForm');
+ const agreedRateFieldset=$('syAgreedRateMembers');
+ const agreedRatePreview=$('syAgreedRatePreview');
+ const agreedRateHistory=$('syAgreedRateHistory');
+ agreedRateForm.elements.serviceId.addEventListener('change',()=>{
+  agreedRateFieldset.innerHTML='<legend>نرخ ناخالص جدید برای دانش‌آموزان منتخب (ریال)</legend><p>برای سرویس جدید، فهرست را دوباره بارگذاری کنید.</p>';
+  agreedRatePreview.replaceChildren();
+ });
+ $('syAgreedRateLoadMembers').onclick=async()=>{
+  const sid=Number(agreedRateForm.elements.serviceId.value);
+  if(!sid){notify('سرویس را انتخاب کنید.',true);return;}
+  try{
+   const members=await api(scoped('/api/v1/services/'+sid+'/students'));
+   if(token!==pageToken||!agreedRateFieldset.isConnected)return;
+   const current=members.filter(r=>Number(r.current_membership)!==0 &&
+     r.actual_service_status==='active'&&r.actual_service_start);
+   agreedRateFieldset.innerHTML='<legend>نرخ توافقی جدید راننده برای دانش‌آموزان فعال (ریال)</legend>'+
+     (current.map(r=>'<label class="sy-agreed-driver-rate-row">'+
+      '<input type="checkbox" data-agreed-student="'+Number(r.id)+'">'+
+      '<span>'+esc(person(r))+' · نرخ فعلی: '+number(r.driver_base_monthly)+'</span>'+
+      '<input type="number" min="1" max="1000000000000" step="1" data-agreed-rate="'+Number(r.id)+
+       '" value="'+(Number.isSafeInteger(Number(r.driver_base_monthly))?Number(r.driver_base_monthly):'')+
+       '" aria-label="نرخ ناخالص ماهانه جدید '+esc(person(r))+'"></label>').join('')||
+      '<p>دانش‌آموز دارای دوره خدمت فعال پیدا نشد.</p>');
+  }catch(error){notify(error.message,true);}
+ };
+ const collectAgreedRateItems=()=>{
+  const rates=[];
+  for(const checkbox of agreedRateFieldset.querySelectorAll('[data-agreed-student]:checked')){
+   const id=Number(checkbox.dataset.agreedStudent);
+   const editor=agreedRateFieldset.querySelector('[data-agreed-rate="'+id+'"]');
+   const value=Number(editor?.value);
+   if(!Number.isSafeInteger(value)||value<1||value>1e12)
+    throw new Error('مبلغ ناخالص ماهانه جدید برای دانش‌آموز '+number(id)+' معتبر نیست.');
+   rates.push({studentId:id,newMonthlyIrr:value});
+  }
+  if(!rates.length)throw new Error('حداقل یک دانش‌آموز و نرخ توافقی جدید او را انتخاب کنید.');
+  return rates;
+ };
+ const showAgreedRateHistory=async()=>{
+  try{
+   const serviceId=Number(agreedRateForm.elements.serviceId.value)||0;
+   const [history,corrections]=await Promise.all([
+    api(scoped('/api/v1/operations/service-changes/agreed-driver-rates?serviceId='+serviceId)),
+    api(scoped('/api/v1/operations/service-changes/agreed-driver-rates/corrections?serviceId='+serviceId))
+   ]);
+   if(token!==pageToken||!agreedRateHistory.isConnected)return;
+   agreedRateHistory.innerHTML='<h4>تاریخچه نرخ توافقی</h4><div class="table-wrap"><table>'+
+     '<thead><tr><th>سرویس</th><th>راننده</th><th>تاریخ مؤثر</th><th>تعداد دانش‌آموزان</th><th>مستند</th></tr></thead><tbody>'+
+    (history.map(r=>'<tr><td>'+number(r.service_id)+'</td><td>'+number(r.driver_id)+'</td>'+
+      '<td>'+dateText(r.effective_from)+'</td><td>'+number(r.studentChanges?.length||0)+'</td><td>'+
+      esc(r.evidence)+'</td></tr>').join('')||'<tr><td colspan="5">توافق جدیدی ثبت نشده است.</td></tr>')+
+    '</tbody></table></div><h4>اصلاحیه حقوق اسناد قطعی</h4>'+
+    '<p>مبلغ برآوردی فقط برای بررسی است. مبلغ تأییدشده سند تکمیلی جداگانه‌ای صادر می‌کند و سند اولیه تغییر نمی‌کند.</p>'+
+    '<div class="table-wrap"><table><thead><tr><th>سند حقوق</th><th>دانش‌آموز</th><th>برآورد ریال</th><th>مبلغ مصوب</th><th>وضعیت</th><th>اقدام</th></tr></thead><tbody>'+
+    (corrections.map(r=>'<tr><td>'+number(r.payroll_document_id)+'</td><td>'+
+      number(r.student_id)+'</td><td>'+number(r.estimated_delta_irr)+'</td><td>'+
+      (r.approved_delta_irr===null?'—':number(r.approved_delta_irr))+'</td><td>'+
+      esc(({pending_review:'در انتظار بررسی',approved:'تأییدشده',rejected:'ردشده'})[r.status]||r.status)+'</td><td>'+
+      (r.status==='pending_review'?'<button type="button" data-agreed-payroll-review="'+Number(r.id)+'">رسیدگی مالی</button>':'—')+
+      '</td></tr>').join('')||'<tr><td colspan="6">اصلاحیه قطعی در انتظار بررسی وجود ندارد.</td></tr>')+
+    '</tbody></table></div>';
+   for(const button of agreedRateHistory.querySelectorAll('[data-agreed-payroll-review]')){
+    button.onclick=async()=>{
+     const id=Number(button.dataset.agreedPayrollReview);
+     const row=corrections.find(c=>Number(c.id)===id);
+     if(!row)return;
+     const decision=confirm('اصلاحیه حقوق سند '+number(row.payroll_document_id)+' را تأیید می‌کنید؟ «انصراف» به معنای رد است.');
+     const reason=prompt('صورتجلسه و مستند تصمیم درباره اصلاحیه حقوق را بنویسید:');
+     if(!reason||reason.trim().length<10){notify('برای بررسی حقوق، علت مستند حداقل ۱۰ نویسه است.',true);return;}
+     const body={decision:decision?'approved':'rejected',reason:reason.trim()};
+     if(decision){
+      const amount=prompt('مبلغ قطعی اصلاحیه ریال (می‌تواند با برآورد متفاوت باشد):',String(row.estimated_delta_irr));
+      if(amount===null)return;
+      const parsed=Number(amount);
+      if(!Number.isSafeInteger(parsed)||Math.abs(parsed)>1e12){notify('مبلغ ریالی اصلاحیه نامعتبر است.',true);return;}
+      body.approvedDeltaIrr=parsed;
+     }
+     button.disabled=true;
+     try{
+      await write('/api/v1/operations/service-changes/agreed-driver-rates/corrections/'+id+'/review',body);
+      await showAgreedRateHistory();notify('تصمیم مستند اصلاحیه حقوق ثبت شد.');
+     }catch(error){button.disabled=false;notify(error.message,true);}
+    };
+   }
+  }catch(error){notify(error.message,true);}
+ };
+ $('syAgreedRateHistoryButton').onclick=showAgreedRateHistory;
+ agreedRateForm.onsubmit=async event=>{
+  event.preventDefault();if(!agreedRateForm.reportValidity())return;
+  let rates;
+  try{rates=collectAgreedRateItems();}catch(error){notify(error.message,true);return;}
+  const body={
+   serviceId:Number(agreedRateForm.elements.serviceId.value),
+   effectiveFrom:agreedRateForm.elements.effectiveFrom.value,
+   reason:agreedRateForm.elements.reason.value.trim(),rates
+  };
+  const button=agreedRateForm.querySelector('button[type=submit]');button.disabled=true;
+  try{
+   const impact=await write('/api/v1/operations/service-changes/agreed-driver-rates/preview',body);
+   if(token!==pageToken||!agreedRatePreview.isConnected)return;
+   agreedRatePreview.innerHTML='<h4>پیش‌نمایش تاریخ‌دار حقوق توافقی</h4><p>'+
+     'راننده: '+number(impact.driverId)+' · شروع نرخ جدید: '+dateText(impact.effectiveFrom)+
+     ' · تغییر جمع ناخالص ماهانه: '+number(impact.totalMonthlyDriverGrossDeltaIrr)+
+     ' ریال · بدهی والدین تغییر نمی‌کند.</p>'+
+     '<div class="table-wrap"><table><thead><tr><th>دانش‌آموز</th><th>نرخ قبلی ریال</th><th>نرخ جدید ریال</th><th>اختلاف ریال</th></tr></thead><tbody>'+
+     (impact.studentChanges||[]).map(r=>'<tr><td>'+number(r.studentId)+'</td>'+
+       '<td>'+number(r.oldMonthlyIrr)+'</td><td>'+number(r.newMonthlyIrr)+'</td>'+
+       '<td>'+number(r.monthlyGrossDeltaIrr)+'</td></tr>').join('')+'</tbody></table></div>'+
+     '<p>الحاقیه قرارداد راننده: '+(impact.driverContractId?number(impact.driverContractId):'سند قرارداد یافت نشد؛ پیگیری مستقل لازم است')+
+     ' · اصلاحیه‌های سند قطعی جهت بررسی: '+number((impact.settledDocumentCorrections||[]).length)+
+     ' · اسناد قبلی بدون تغییر باقی می‌مانند.</p>'+
+     '<label><input id="syAgreedRateConsent" type="checkbox"> مبنای ناخالص مستقل راننده، تاریخ و آثار مالی را تأیید کردم.</label>'+
+     '<button type="button" id="syAgreedRateCommit" class="primary" disabled>تأیید و ثبت نرخ توافقی</button>';
+   const consent=$('syAgreedRateConsent'),commit=$('syAgreedRateCommit');
+   const randomBytes=new Uint8Array(32);crypto.getRandomValues(randomBytes);
+   const requestKey=[...randomBytes].map(v=>v.toString(16).padStart(2,'0')).join('');
+   consent.onchange=()=>{commit.disabled=!consent.checked;};
+   commit.onclick=async()=>{
+    if(!consent.checked)return;
+    commit.disabled=true;
+    try{
+     const saved=await write('/api/v1/operations/service-changes/agreed-driver-rates/apply',
+       {...body,requestKey,previewFingerprint:impact.previewFingerprint,confirmed:true});
+     lookupCache={};notify('نرخ جدید '+number(saved.affectedStudents)+' دانش‌آموز ثبت شد.');
+     agreedRatePreview.innerHTML='<p role="status">نرخ تاریخ‌دار ثبت شد؛ اسناد قبلی بدون تغییر باقی ماندند.</p>';
+     await showAgreedRateHistory();
+    }catch(error){commit.disabled=false;notify(error.message,true);}
+   };
+  }catch(error){notify(error.message,true);}finally{if(button.isConnected)button.disabled=false;}
+ };
  const financialForm=$('syServiceFinanceForm');
  const financialEntries=$('syServiceFinanceEntries');
  const financeKinds={student_credit:'اعتبار',debt_correction:'اصلاح بدهی',
@@ -5086,13 +5340,45 @@ async function serviceChangesPage(token){
  const loadFinance=async()=>{
   if(!form.elements.studentId.value){notify('دانش‌آموز را انتخاب کنید.',true);return;}
   const student=Number(form.elements.studentId.value);
-  const items=await api(scoped('/api/v1/operations/service-changes/adjustments?studentId='+student));
+  const [items,cases]=await Promise.all([
+   api(scoped('/api/v1/operations/service-changes/adjustments?studentId='+student)),
+   api(scoped('/api/v1/operations/service-changes/financial-cases?studentId='+student))
+  ]);
   if(token!==pageToken||!financialEntries.isConnected)return;
-  financialEntries.innerHTML='<h4>سوابق اصلاحیه‌های دانش‌آموز</h4>'+
+  const caseCards=cases.map(review=>{
+   const original=review.evidence?.original||{};
+   const link='قرارداد '+(review.contract_id?number(review.contract_id):'نامشخص')+
+     ' · فاکتور '+(review.invoice_id?number(review.invoice_id):'نامشخص');
+   const verified=original.rateAndDocumentVerified===true;
+   const sourceText='ارزش برآوردی: '+(original.illustrativeUnservedIrr===null?'بدون شواهد کافی':number(original.illustrativeUnservedIrr)+' ریال')+
+     ' · اسناد تکمیلی صادرشده: '+number(review.documents?.length||0);
+   return '<article class="sy-service-finance-review"><h4>پرونده مالی تغییر '+number(review.event_id)+
+      ' · '+(review.status==='reviewed'?'رسیدگی‌شده':'در انتظار بررسی')+'</h4><p>'+
+      esc(link)+'</p><p>'+esc(sourceText)+'</p><p>'+
+      esc(verified?'شواهد نرخ قرارداد بررسی شده‌اند':'نیازمند بررسی مستقل مدارک قرارداد و پرداخت')+
+      '</p>'+((review.status==='pending_review')?
+      '<button type="button" data-finance-case-review="'+number(review.id)+'">ثبت تکمیل بررسی مالی</button>':'')+
+      '</article>';
+  }).join('')||'<p>برای این دانش‌آموز پرونده اصلاحیه خدمات ثبت نشده است.</p>';
+  financialEntries.innerHTML='<h4>زنجیره قرارداد، فاکتور، بدهی و حقوق</h4>'+caseCards+
+   '<h4>سوابق اصلاحیه‌های دانش‌آموز</h4>'+
    '<div class="table-wrap"><table><thead><tr><th>شماره</th><th>رخداد</th><th>نوع</th><th>مبلغ ریال</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>'+
    (items.map(a=>'<tr><td>'+number(a.id)+'</td><td>'+number(a.change_event_id)+'</td><td>'+esc(financeKinds[a.adjustment_kind]||a.adjustment_kind)+'</td><td>'+number(a.amount_irr)+'</td><td>'+esc(({pending:'در انتظار بررسی',approved:'تأییدشده',rejected:'ردشده'})[a.status]||a.status)+'</td><td>'+
     (a.status==='pending'?'<button type="button" data-finance-approve="'+Number(a.id)+'">تأیید مالی</button> <button type="button" data-finance-reject="'+Number(a.id)+'">رد اصلاحیه</button>':'—')+'</td></tr>').join('')||
     '<tr><td colspan="6">اصلاحیه مالی ثبت نشده است.</td></tr>')+'</tbody></table></div>';
+  for(const button of financialEntries.querySelectorAll('[data-finance-case-review]')){
+   button.onclick=async()=>{
+    const caseId=Number(button.dataset.financeCaseReview);
+    const reason=prompt('مستند تأیید رسیدگی به اصلاحیه‌های مالی و بررسی اسناد قبلی را وارد کنید:');
+    if(!reason||reason.trim().length<10){notify('مستند حداقل ۱۰ نویسه لازم است.',true);return;}
+    if(!confirm('رسیدگی مالی به این رخداد کامل شد؟ فقط با تأیید آگاهانه پرونده بسته می‌شود.'))return;
+    button.disabled=true;
+    try{
+     await write('/api/v1/operations/service-changes/financial-cases/'+caseId+'/review',{reason:reason.trim()});
+     await loadFinance();notify('پرونده اصلاحیه مالی با مستند بسته شد.');
+    }catch(error){button.disabled=false;notify(error.message,true);}
+   };
+  }
   for(const button of financialEntries.querySelectorAll('[data-finance-approve],[data-finance-reject]')){
    button.onclick=async()=>{
     const approve=button.hasAttribute('data-finance-approve');
@@ -5150,6 +5436,14 @@ async function serviceChangesPage(token){
      ['اعتبار پیشنهادی والدین',impact.calendarImpact?.parentCreditIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.parentCreditIrr||0)+' ریال'],
      ['کاهش پیشنهادی حقوق راننده',impact.calendarImpact?.driverReductionIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.driverReductionIrr||0)+' ریال'],
 
+     ['زنجیره اصلاحیه مالی',impact.financialReview?.required?
+       'پرونده مستقل قرارداد، فاکتور، بدهی و حقوق بعد از ثبت ساخته می‌شود':'برای این تغییر لازم نیست'],
+     ['سند قرارداد مرجع',impact.financialReview?.original?.contractId?
+       number(impact.financialReview.original.contractId):'سند قطعی معتبر پیدا نشد'],
+     ['فاکتور مرجع',impact.financialReview?.original?.invoiceId?
+       number(impact.financialReview.original.invoiceId):'سند قطعی معتبر پیدا نشد'],
+     ['حقوق/صورت‌وضعیت‌های قطعی مرتبط',number((impact.financialReview?.original?.settledPayrollDocuments||[]).length+
+       (impact.financialReview?.original?.finalStatementDocuments||[]).length)],
      ['وضعیت شواهد قرارداد',({verified_monthly_rate:'قرارداد و فاکتور همخوان',rate_or_document_mismatch:'اختلاف سند یا تعرفه؛ نیازمند حسابرسی',no_verified_contract:'قرارداد معتبر یافت نشد',multiple_contracts:'قراردادهای هم‌پوشان',not_applicable:'بدون اثر مستقیم بر مدت قرارداد'})[impact.contractImpact?.status]||impact.contractImpact?.status||'ثبت نشده'],
      ['ارزش صرفاً برآوردی روزهای خدمت ارائه‌نشده',impact.illustrativeUnservedValueIrr===null?'قابل برآورد معتبر نیست':number(impact.illustrativeUnservedValueIrr)+' ریال'],
      ['تعداد روزهای باقیمانده در سند',impact.contractImpact?.unservedDays===null?'نامشخص':number(impact.contractImpact?.unservedDays)],

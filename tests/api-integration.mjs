@@ -123,7 +123,22 @@ assert.equal(Number(studentFinance.totals.estimated_fee),9000);checks++;
 const financeExcel=await request(scoped('/api/v1/reports/service-finance.xlsx?'+serviceFinanceQuery),{raw:true});
 assert.equal(financeExcel.response.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 assert.equal(String.fromCharCode(...financeExcel.data.slice(0,2)),'PK');checks+=2;
-await request(scoped(`/api/v1/services/${service.id}/students?studentId=${student.id}`),{method:'DELETE'});
+const undocumentedEnd=await request(scoped(`/api/v1/services/${service.id}/students?studentId=${student.id}`),{
+ method:'DELETE',status:409});
+assert.equal(undocumentedEnd.error.code,'DATED_SERVICE_CHANGE_REQUIRED');checks++;
+const datedEndBody={type:'detach',serviceId:Number(service.id),studentId:Number(student.id),
+ from:actualServiceStart,reason:'پایان مستند آزمایشی سرویس در تست HTTP',
+ cause:'parent_request'};
+const datedEndPreview=(await request(scoped('/api/v1/operations/service-changes/preview'),{
+ method:'POST',body:datedEndBody})).data;
+const crypto=await import('node:crypto');
+const datedEndResult=(await request(scoped('/api/v1/operations/service-changes/apply'),{
+ method:'POST',body:{...datedEndBody,requestKey:crypto.randomBytes(32).toString('hex'),
+ previewFingerprint:datedEndPreview.previewFingerprint,confirmed:true}})).data;
+assert.equal(datedEndResult.status,'applied');checks++;
+const historicalMembers=(await request(scoped(`/api/v1/services/${service.id}/students`))).data;
+assert.equal(historicalMembers.length,1);
+assert.equal(Number(historicalMembers[0].current_membership),0);checks+=2;
 await request(scoped('/api/v1/operations/fees'),{method:'POST',body:{ids:[student.id],mode:'increase',value:50}});
 assert.equal(Number((await request(scoped(`/api/v1/students/${student.id}`))).data.monthly_fee),1050);checks++;
 await request(scoped('/api/v1/operations/messages'),{method:'POST',body:{recipientType:'student',ids:[student.id],body:'فقط صف آزمایشی؛ ارسال نمی‌شود'},status:201});

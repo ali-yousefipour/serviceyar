@@ -110,15 +110,27 @@ final class MonthlyStatements
         $pdo=Connection::get();
         $hasHistory=PayrollAssignmentDates::schemaReady($pdo);
         $membershipSource=$hasHistory?'
-            (SELECT service_id,student_id FROM service_students
-             UNION
-             SELECT service_id,student_id FROM service_assignment_effective_dates
-              WHERE agency_id=:histagency AND effective_from<=:histto
-                AND (effective_to IS NULL OR effective_to>=:histfrom))':'service_students';
-        $historicServices=$hasHistory?" OR EXISTS(
-             SELECT 1 FROM service_assignment_effective_dates sad
-              WHERE sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id
-                AND sad.effective_from<='$to' AND sad.effective_to>='$from')":'';
+             (SELECT DISTINCT ad.service_id,ad.student_id
+              FROM service_assignment_effective_dates ad
+              WHERE ad.agency_id=:histagency AND ad.effective_from<=:histto
+                AND (ad.effective_to IS NULL OR ad.effective_to>=:histfrom)
+              UNION
+              SELECT ss.service_id,ss.student_id FROM service_students ss
+              JOIN students legacy_student ON legacy_student.id=ss.student_id
+                AND legacy_student.is_active=1
+              WHERE NOT EXISTS (
+                 SELECT 1 FROM service_assignment_effective_dates ad2
+                 WHERE ad2.agency_id=:histagencyLegacy AND ad2.student_id=ss.student_id
+              ))':'service_students';
+        // Historic rows must survive later service/student deactivation.
+        // Date values come from the validated Jalali month range above.
+        $serviceVisibility=$hasHistory?"((sv.is_active=1 AND sv.status='active') OR EXISTS(
+             SELECT 1 FROM service_assignment_effective_dates ad3
+             WHERE ad3.agency_id=sv.agency_id AND ad3.service_id=sv.id AND ad3.student_id=st.id
+               AND ad3.effective_from<='$to'
+               AND (ad3.effective_to IS NULL OR ad3.effective_to>='$from')
+           ))":"sv.is_active=1 AND sv.status='active'";
+        $studentVisibility=$hasHistory?'1=1':'st.is_active=1';
         // A student moving schools must not retroactively relabel prior
         // service statement rows with the student's *current* school.
         // The optional 0190 migration is additive; keep legacy installs safe.
@@ -150,15 +162,15 @@ final class MonthlyStatements
           FROM $membershipSource ss
           JOIN students st ON st.id=ss.student_id AND st.agency_id=:a
           JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=:agency
-            AND sv.is_active=1 AND (sv.status='active' $historicServices)
+            AND $serviceVisibility
           LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
           $oldSchoolJoin
           LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
           LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=dr.agency_id
-          WHERE st.is_active=1 AND (REPLACE(st.academic_year,'/','-')=:academic OR st.academic_year IS NULL OR st.academic_year='')
+          WHERE $studentVisibility AND (REPLACE(st.academic_year,'/','-')=:academic OR st.academic_year IS NULL OR st.academic_year='')
           ORDER BY dr.last_name,dr.first_name,sc.name,st.last_name,st.first_name");
         $params=['a'=>$aid,'agency'=>$aid,'academic'=>$academic];
-        if($hasHistory)$params+=['histagency'=>$aid,'histto'=>$to,'histfrom'=>$from];
+        if($hasHistory)$params+=['histagency'=>$aid,'histto'=>$to,'histfrom'=>$from,'histagencyLegacy'=>$aid];
         $q->execute($params);
         $rates=DriverDeductionPolicy::rates($aid);
         $tariffCache=[];
@@ -210,7 +222,11 @@ final class MonthlyStatements
                     throw new AuthException(409,'بازه واقعی خدمت دانش‌آموز در دو سرویس هم‌پوشانی دارد.','DUPLICATE_STUDENT_ASSIGNMENT');
             }
             $seenStudents[$row['student_id']]=(int)$row['service_id'];
-            if(empty($row['driver_id'])){
+            // The currently assigned driver is not the historical payroll
+            // source. Historical segments are validated below by their own
+            // driver identities; a missing current pointer must not block
+            // a fully documented former-driver statement.
+            if(empty($row['driver_id'])&&!$hasHistory){
                 $missingDriver[]=[
                     'student_id'=>(int)$row['student_id'],
                     'student_name'=>$row['student_name'],
@@ -532,7 +548,7 @@ final class MonthlyStatements
           'reference_basis'=>['service_days'=>30,'certificate_on_positive_fee'=>true,
               'insured'=>true,'currency'=>'IRR','tariff_source'=>'taxi_organization_approved_quote_with_recorded_rate_reconciliation',
               'review_required'=>true,'tariff_verified'=>!$validationErrors],
-          'status'=>'preview','source'=>'current_active_service_assignments'];
+          'status'=>'preview','source'=>'dated_service_assignment_periods'];
         $data['approval_digest']=self::approvalDigest($data);
         return $data;
     }
@@ -581,6 +597,13 @@ final class MonthlyStatements
         $pdo=Connection::get();$pdo->beginTransaction();
         try{
             $agencyLock=$pdo->prepare('SELECT id FROM agencies WHERE id=:a FOR UPDATE');$agencyLock->execute(['a'=>$aid]);
+             // The first preview was outside the lock. Rebuild under the same
+             // agency lock used for dated transfers and driver changes; a
+             // concurrent change must invalidate the approved fingerprint.
+             $lockedPreview=self::preview($uid,$aid,$input);
+             if(!hash_equals($lockedPreview['approval_digest'],$acceptedDigest))
+                 throw new AuthException(409,'سرویس یا دوره حقوق پس از پیش‌نمایش تغییر کرده است. پیش‌نمایش جدید ضروری است.','STATEMENT_PREVIEW_CHANGED');
+             $data=$lockedPreview;
             $lock=$pdo->prepare("SELECT id FROM school_monthly_statements WHERE agency_id=:a AND jalali_year=:y AND jalali_month=:m AND status='final' LIMIT 1 FOR UPDATE");
             $lock->execute(['a'=>$aid,'y'=>$data['year'],'m'=>$data['month']]);
             if($lock->fetchColumn())throw new AuthException(409,'برای این ماه صورت‌وضعیت نهایی ثبت شده است.','STATEMENT_EXISTS');

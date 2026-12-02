@@ -611,6 +611,43 @@ try {
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceCalendarPolicy::save(
    (int)$s['id'],$aid,Request::json())]);
  }
+ if($method==='GET'&&$path==='/api/v1/operations/service-changes/agreed-driver-rates'){
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceAgreedDriverRates::history(
+   (int)$s['id'],$aid,(int)($_GET['serviceId']??0))]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/agreed-driver-rates/preview'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceAgreedDriverRates::preview(
+   (int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/agreed-driver-rates/apply'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceAgreedDriverRates::apply(
+   (int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='GET'&&$path==='/api/v1/operations/service-changes/agreed-driver-rates/corrections'){
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceAgreedDriverRates::corrections(
+   (int)$s['id'],$aid,(int)($_GET['serviceId']??0))]);
+ }
+ if($method==='POST'&&preg_match('#^/api/v1/operations/service-changes/agreed-driver-rates/corrections/(\d+)/review$#D',$path,$m)){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceAgreedDriverRates::reviewCorrection(
+   (int)$s['id'],$aid,(int)$m[1],Request::json())]);
+ }
+ if($method==='GET'&&$path==='/api/v1/operations/service-changes/vehicle-swaps'){
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceVehicleSwaps::history(
+   (int)$s['id'],$aid,(int)($_GET['driverId']??0))]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/vehicle-swaps/preview'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceVehicleSwaps::preview(
+   (int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/service-changes/vehicle-swaps/apply'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceVehicleSwaps::apply(
+   (int)$s['id'],$aid,Request::json())]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/service-changes/types'){
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::types()]);
  }
@@ -639,6 +676,15 @@ try {
   $auth->requireCsrf($s);
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceBatchTransfer::apply(
    (int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='GET'&&$path==='/api/v1/operations/service-changes/financial-cases'){
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceFinancialCases::list(
+   (int)$s['id'],$aid,(int)($_GET['studentId']??0),(int)($_GET['serviceId']??0))]);
+ }
+ if($method==='POST'&&preg_match('#^/api/v1/operations/service-changes/financial-cases/(\d+)/review$#D',$path,$m)){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceFinancialCases::review(
+   (int)$s['id'],$aid,(int)$m[1],(string)(Request::json()['reason']??''))]);
  }
  if($method==='GET'&&$path==='/api/v1/operations/service-changes/adjustments'){
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolServiceChangeCenter::adjustmentHistory(
