@@ -1,0 +1,35 @@
+{
+  "financial": [
+    "tests/payroll-gross-policy.php",
+    "tests/payroll-authorized-basis.php",
+    "tests/payroll-shadow-policy.php",
+    "tests/temporary-driver-segments.php",
+    "tests/effective-dated-financial-reconstruction.php",
+    "tests/vehicle-class-effective-dates.php",
+    "tests/service-finance-basis.php",
+    "tests/taxi-financial-integration.php",
+    "tests/school-service-contract-impact.php",
+    "tests/installments.php",
+    "tests/xlsx-writer.php",
+    "tests/sepand-xlsx.php",
+    "tests/excel-localization.php",
+    "backend/tests/student_discount_billing_quote_test.php",
+    "backend/tests/student_discount_input_test.php",
+    "backend/tests/student_discount_math_test.php",
+    "backend/tests/student_discount_periods_test.php",
+    "tests/invoice-detail-adjustments.cjs",
+    "tests/student-invoice-finance-consistency.cjs",
+    "tests/journal-balance.cjs",
+    "tests/student-discount-workflow-contract.cjs"
+  ],
+  "contracts": [
+    "tests/api-route-guard-contract.cjs",
+    "tests/tenant-identifier-contract.cjs",
+    "tests/portal-access-contract.cjs",
+    "tests/representative-access-contract.cjs",
+    "tests/service-member-driver-net-contract.cjs",
+    "tests/student-invoice-finance-consistency.cjs",
+    "tests/payroll-snapshot-display-contract.cjs",
+    "tests/vehicle-class-workflow-contract.cjs"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "serviceyar-devtools",
+  "private": true,
+  "scripts": {
+    "quality": "node scripts/check-quality",
+    "test:financial": "node scripts/test-financial",
+    "test:changed": "node scripts/test-changed",
+    "lint": "eslint scripts",
+    "format:check": "prettier --check scripts/*.cjs scripts/check-* scripts/test-* scripts/audit-sql scripts/verify-api-contracts"
+  },
+  "devDependencies": {
+    "eslint": "^10.16.0",
+    "prettier": "^3.7.0"
+  }
+}
