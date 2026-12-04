@@ -27,3 +27,8 @@ vendor/
 # Tests / coverage
 coverage/
 .phpunit.result.cache
+
+# Local development tools and reports
+.cache/
+.php-cs-fixer.cache
+__pycache__/

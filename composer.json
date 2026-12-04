@@ -1,0 +1,17 @@
+{
+  "name": "serviceyar/development-tools",
+  "description": "Development-only quality tools; runtime uses its existing autoloader",
+  "type": "project",
+  "require-dev": {
+    "phpstan/phpstan": "^2.1",
+    "friendsofphp/php-cs-fixer": "^3.90"
+  },
+  "config": {
+    "platform": {
+      "php": "8.2.0"
+    },
+    "allow-plugins": false,
+    "sort-packages": true
+  },
+  "license": "proprietary"
+}

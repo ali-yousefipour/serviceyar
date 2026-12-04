@@ -1,0 +1,8 @@
+parameters:
+    level: 5
+    paths:
+        - backend/src/Domain/Math
+        - backend/src/Domain/PayrollEngine.php
+        - backend/src/Domain/MoneyRoundingPolicy.php
+        - backend/src/Domain/GrossResolver.php
+    tmpDir: .cache/devtools/phpstan

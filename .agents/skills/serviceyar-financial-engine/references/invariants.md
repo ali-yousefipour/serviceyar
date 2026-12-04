@@ -1,0 +1,4 @@
+# Financial invariants
+Amounts are rials. Student contract rates and driver payroll basis are separate sources. Never rewrite finalized documents or registered payments: use traceable corrections and differences. Preserve dated driver/vehicle/class/rate history and company boundaries.
+Use approved deduction policies once; test gross, each deduction, total and net. No intermediate rounding in sensitive exact paths; round only at the policy boundary. Fraction uses cross-cancellation, chunked wide intermediates and fail-closed final integer bounds. It is not an unlimited-size output type. Extend representation explicitly if required; never fall back to float or overflowing scale multiplication.
+Read docs/audits/payroll-gross-policy-20261130.md and docs/FINANCE-PARENT-FARE-VS-DRIVER-SETTLEMENT-1405.md for authoritative context. Validate amount and effective date of each financial event. A development-tool change must not change domain code or migrate financial data.
