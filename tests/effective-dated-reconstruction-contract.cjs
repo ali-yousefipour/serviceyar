@@ -43,3 +43,15 @@ assert.match(migration,/UNIQUE KEY uq_reconstruction_invoice/);
 assert.match(migration,/UNIQUE KEY uq_reconstruction_payroll/);
 assert.match(migration,/CHECK \(effective_from < effective_to\)/);
 console.log('Reconstruction API, UI, permissions, append-only guarantees, PHP and JS parse OK');
+
+assert.match(wizard,/setTimeout\(\(\)=>void refresh\(\),350\)/);
+assert.match(wizard,/generation!==revision/);
+assert.match(wizard,/n===null\|\|n===undefined/);
+assert.match(wizard,/fields\.forEach\(field=>\{field\.disabled=value/);
+const distance=ui.slice(ui.indexOf('function studentDistanceWizard('),ui.indexOf('\nfunction closeDialog',ui.indexOf('function studentDistanceWizard(')));
+assert.match(distance,/setTimeout\(\(\)=>void refresh\(\),350\)/);
+assert.match(distance,/revision!==requestedRevision/);
+assert.match(distance,/revision===requestedRevision/);
+assert.match(distance,/schedule\(\);\s*\}/);
+assert.match(distance,/previewFingerprint:preview\.result\.previewFingerprint,requestKey/);
+console.log('Live preview structural checks passed');
