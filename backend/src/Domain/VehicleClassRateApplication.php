@@ -44,7 +44,8 @@ final class VehicleClassRateApplication
             // without requiring a second login or report request.
             while(true) {
                 $q=$pdo->prepare("SELECT p.id,p.change_id,p.subject_type,p.subject_id,p.service_id,
-                      p.old_monthly_irr,p.new_class,p.new_monthly_irr
+                      p.old_monthly_irr,p.new_class,p.new_monthly_irr,
+                      (SELECT ch.decision_snapshot FROM vehicle_class_changes ch WHERE ch.id=p.change_id AND ch.agency_id=p.agency_id) AS decision_snapshot
                       FROM vehicle_class_rate_periods p
                       WHERE p.agency_id=? AND p.applied_at IS NULL AND p.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)
                         AND $eligible
@@ -76,6 +77,11 @@ final class VehicleClassRateApplication
                         $pdo->prepare("UPDATE students SET monthly_fee=?,tariff_vehicle_class=?
                             WHERE id=? AND agency_id=?")
                             ->execute([$p['new_monthly_irr'],$p['new_class'],$p['subject_id'],$agencyId]);
+                        $decision=json_decode((string)$p['decision_snapshot'],true);
+                        if(($decision['source']??'')==='student_distance'){
+                            $pdo->prepare('UPDATE students SET tariff_distance_km=? WHERE id=? AND agency_id=?')
+                                ->execute([$decision['input']['distanceKm'],$p['subject_id'],$agencyId]);
+                        }
                     }else{
                         $pdo->prepare("UPDATE students SET driver_base_monthly=?
                             WHERE id=? AND agency_id=?")

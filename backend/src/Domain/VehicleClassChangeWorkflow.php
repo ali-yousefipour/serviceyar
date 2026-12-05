@@ -168,6 +168,23 @@ final class VehicleClassChangeWorkflow
         return self::recordFinancialChange($pdo,$uid,$aid,$vehicleId,$driverId,$old,$new,$class,$choices,$oldRates,$linked,$capacityWarnings);
     }
 
+    /** Reuse the signed rate ledger for a single student's distance boundary. */
+    public static function applyStudentDistance(PDO $pdo,int $uid,int $aid,array $plan,string $requestKey): array {
+        if(!$pdo->inTransaction())throw new \LogicException('Distance change must be transactional');
+        self::assertSchema($pdo);
+        $student=$plan['student'];$service=$plan['service'];$vehicle=$plan['vehicle'];
+        $date=$plan['input']['effectiveDate'];$class=(int)$student['tariff_vehicle_class'];
+        $choices=['updateContract'=>true,'contractEffectiveDate'=>$date,
+            'updateStudentDebt'=>true,'studentDebtEffectiveDate'=>$date,
+            'updateDriverPay'=>true,'driverPayEffectiveDate'=>$date,
+            'source'=>'student_distance','studentId'=>(int)$student['id'],
+            'oldDistanceKm'=>$plan['oldDistance'],'input'=>$plan['input'],
+            'requestKey'=>$requestKey,'approvedBy'=>$uid];
+        $snapshot=$vehicle;$snapshot['tariff_vehicle_class']=$class;
+        return self::recordFinancialChange($pdo,$uid,$aid,(int)$vehicle['id'],(int)$service['driver_id'],
+            $snapshot,$snapshot,$class,$choices,[(int)$student['id']=>$plan['rate']],[$service],[]);
+    }
+
     private static function collectRates(PDO $pdo,int $aid,array $linked,int $class,array $choices): array {
         $oldRates=[];
         $students=$pdo->prepare('SELECT st.*,ss.service_id FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=? AND st.is_active=1 WHERE ss.service_id=? ORDER BY st.id FOR UPDATE');
@@ -228,7 +245,7 @@ final class VehicleClassChangeWorkflow
             $append=$pdo->prepare("INSERT IGNORE INTO vehicle_class_contract_appendices
                 (agency_id,change_id,contract_id,effective_date,old_class,new_class,original_contract_snapshot)
                 VALUES(?,?,?,?,?,?,?)");
-            foreach(($choices['source']??'')==='driver_handover'?[]:$driverContracts->fetchAll(PDO::FETCH_ASSOC) as $driverContract){
+            foreach(in_array($choices['source']??'',['driver_handover','student_distance'],true)?[]:$driverContracts->fetchAll(PDO::FETCH_ASSOC) as $driverContract){
                 $append->execute([$aid,$changeId,$driverContract['id'],$choices['contractEffectiveDate'],
                     $old['tariff_vehicle_class'],(int)$class,self::json($driverContract)]);
             }
@@ -324,7 +341,9 @@ final class VehicleClassChangeWorkflow
                     if($start<=$bound['end_date']){
                         $newQuote=ContractBilling::quote($bound['academic_year'],$start,$bound['end_date'],$rate['newParent']);
                         $oldQuote=ContractBilling::quote($bound['academic_year'],$start,$bound['end_date'],$rate['oldParent']);
-                        $delta=$newQuote['amount']-$oldQuote['amount'];
+                        $delta=($choices['source']??'')==='student_distance'
+                            ?StudentDistanceChange::difference($rate['oldParent'],$rate['newParent'],$newQuote['days'])
+                            :$newQuote['amount']-$oldQuote['amount'];
                     }
                     $debt->execute([$aid,$changeId,$sid,$rate['serviceId'],$bound['academic_year'],
                         $choices['studentDebtEffectiveDate'],$delta,self::json(['rate'=>$rate,'contract'=>$bound])]);

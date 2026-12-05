@@ -53,6 +53,34 @@ final class VehicleClassEffectiveDates
     }
 
     /** Distribute historical vehicle classes over a calendar statement month. */
+    public static function tariffWeights(string $from,string $to,array $periods,int $fallbackClass,int $currentDistance): array
+    {
+        self::requireDate($from,'شروع دوره');self::requireDate($to,'پایان دوره');
+        $first=new DateTimeImmutable($from);$last=new DateTimeImmutable($to);
+        if($first>$last||$first->diff($last)->days>30)
+            throw new AuthException(422,'دوره تعرفه باید حداکثر یک ماه باشد.','INVALID_RATE_PERIOD');
+        usort($periods,static fn($a,$b)=>strcmp($a['effective_date'],$b['effective_date'])?:((int)$a['id']<=>(int)$b['id']));
+        $initialDistance=$currentDistance;
+        foreach($periods as $period){
+            $decision=json_decode((string)($period['decision_snapshot']??'{}'),true);
+            if(($decision['source']??'')==='student_distance'){$initialDistance=(int)$decision['oldDistanceKm'];break;}
+        }
+        $days=(int)$first->diff($last)->days+1;$weights=[];
+        for($day=$first;$day<=$last;$day=$day->modify('+1 day')){
+            $class=(int)($periods[0]['old_class']??$fallbackClass);$distance=$initialDistance;
+            foreach($periods as $period){
+                if($period['effective_date']>$day->format('Y-m-d'))break;
+                $class=(int)$period['new_class'];
+                $decision=json_decode((string)($period['decision_snapshot']??'{}'),true);
+                if(($decision['source']??'')==='student_distance')$distance=(int)$decision['input']['distanceKm'];
+            }
+            $key=$class.':'.$distance;
+            if(!isset($weights[$key]))$weights[$key]=['class'=>$class,'distance'=>$distance,'share'=>0];
+            $weights[$key]['share']+=1/$days;
+        }
+        return array_values($weights);
+    }
+
     public static function classWeights(string $from,string $to,array $periods,int $fallbackClass): array
     {
         self::requireDate($from,'شروع دوره');self::requireDate($to,'پایان دوره');

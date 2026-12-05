@@ -1,5 +1,6 @@
 {
   "financial": [
+    "tests/student-distance-change.php",
     "tests/payroll-gross-policy.php",
     "tests/payroll-authorized-basis.php",
     "tests/payroll-shadow-policy.php",
