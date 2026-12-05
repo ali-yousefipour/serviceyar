@@ -1,0 +1,14 @@
+{
+  "database/migrations/0194_restore_school_shift_plans.sql": {
+    "sha256": "20c1267606fdff1d7c50d01f838d8d00936ea9fc2bf333fb7d0e599225b972d6",
+    "review": "Additive/idempotent; preserves posted financial records and tenant guards.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47457384586/job/145474174394",
+    "validation": "Fresh MariaDB schema, migration twice, company-manager tenant isolation and transport integration passed in PR #69 CI (75369126)."
+  },
+  "database/migrations/0195_school_company_manager_operations.sql": {
+    "sha256": "3c6cadc9cb3d493afffac002341c941a23e298056899fcf806f5963decb5a5a8",
+    "review": "Additive/idempotent; preserves posted financial records and tenant guards.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47457384586/job/145474174394",
+    "validation": "Fresh MariaDB schema, migration twice, company-manager tenant isolation and transport integration passed in PR #69 CI (75369126)."
+  }
+}
