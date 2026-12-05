@@ -17,6 +17,14 @@ foreach(['2026-02-30','1405/09/14','2026-1-01'] as $bad){
 verify(Distance::difference(21064919,16577744,195)===-29166638,'Signed adjustment rounds once, half away from zero');
 verify(Distance::difference(1,2,15)===1&&Distance::difference(2,1,15)===-1,'Half rial symmetry');
 verify(Distance::difference(999999999999,999999999998,255)===-9,'Large money stays exact');
+$periods=[['effective_from'=>'2026-11-01','effective_to'=>'2026-11-10'],['effective_from'=>'2026-11-15','effective_to'=>null]];
+foreach(['2026-11-01','2026-11-10','2026-11-15','2026-12-01'] as $date)Distance::assertAssignmentDate($periods,$date,7);
+foreach(['2026-10-23','2026-11-11','2026-11-14'] as $date){
+    try{Distance::assertAssignmentDate($periods,$date,7);throw new RuntimeException('Unserved date accepted');}
+    catch(AuthException $e){verify($e->codeName==='DISTANCE_OUTSIDE_ASSIGNMENT'&&$e->context['serviceId']===7&&count($e->context['assignmentPeriods'])===2,'Range diagnostics must retain actual periods');}
+}
+try{Distance::assertAssignmentDate([],'2026-10-23',7);throw new RuntimeException('Missing history accepted');}
+catch(AuthException $e){verify($e->codeName==='DISTANCE_ASSIGNMENT_HISTORY_REQUIRED'&&$e->context['assignmentPeriods']===[],'Missing history must be distinct from invalid date');}
 $periods=[['id'=>1,'old_class'=>1,'new_class'=>1,'effective_date'=>'2026-11-16',
     'decision_snapshot'=>json_encode(['source'=>'student_distance','oldDistanceKm'=>5,'input'=>['distanceKm'=>3]])]];
 $weights=Dates::tariffWeights('2026-11-01','2026-11-30',$periods,1,3);

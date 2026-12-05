@@ -37,11 +37,7 @@ final class StudentDistanceChange
         $service=$services[0];
         $q=$pdo->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from DESC FOR UPDATE');
         $q->execute([$aid,$service['id'],$sid]);$assignmentPeriods=$q->fetchAll(PDO::FETCH_ASSOC);
-        $withinAssignment=false;
-        foreach($assignmentPeriods as $period){
-            if($period['effective_from']<=$input['effectiveDate']&&($period['effective_to']===null||$period['effective_to']>=$input['effectiveDate']))$withinAssignment=true;
-        }
-        if(!$withinAssignment)throw new AuthException(409,'تاریخ اثر باید داخل دوره مستند تخصیص دانش‌آموز به همین سرویس باشد.','DISTANCE_OUTSIDE_ASSIGNMENT');
+        self::assertAssignmentDate($assignmentPeriods,$input['effectiveDate'],(int)$service['id']);
         $q=$pdo->prepare('SELECT v.* FROM drivers d JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id WHERE d.id=? AND d.agency_id=? AND d.is_active=1 AND v.is_active=1 FOR UPDATE');
         $q->execute([$service['driver_id'],$aid]);$vehicle=$q->fetch(PDO::FETCH_ASSOC);
         if(!$vehicle||!in_array((int)$student['tariff_vehicle_class'],[1,2,3],true))
@@ -97,6 +93,21 @@ final class StudentDistanceChange
 
     public static function difference(int $old,int $new,int $days): int {
         return MoneyRoundingPolicy::roundFinal((new \ServiceYar\Domain\Math\Fraction($new-$old))->mul(new \ServiceYar\Domain\Math\Fraction($days,30)));
+    }
+
+    /** Explain missing evidence separately from an actual out-of-period date. */
+    public static function assertAssignmentDate(array $periods,string $date,int $serviceId): void {
+        foreach($periods as $period){
+            if($period['effective_from']<=$date&&($period['effective_to']===null||$period['effective_to']>=$date))return;
+        }
+        $context=['serviceId'=>$serviceId,'requestedDate'=>$date,
+            'assignmentPeriods'=>array_map(static fn($p)=>['from'=>$p['effective_from'],'to'=>$p['effective_to']],array_slice($periods,0,20))];
+        if(!$periods)throw new AuthException(409,
+            'تاریخ واقعی شروع خدمت این دانش‌آموز در سرویس ثبت نشده است؛ ابتدا با مستند معتبر تاریخ تخصیص را ثبت کنید. تاریخ صدور قرارداد جایگزین تاریخ شروع خدمت نیست.',
+            'DISTANCE_ASSIGNMENT_HISTORY_REQUIRED',$context);
+        throw new AuthException(409,
+            'تاریخ اثر انتخابی خارج از دوره مستند خدمت این دانش‌آموز در سرویس فعلی است. بازه‌های ثبت‌شده را بررسی کنید؛ اگر تاریخ شروع خدمت اشتباه ثبت شده، ابتدا آن را با مستند معتبر اصلاح کنید.',
+            'DISTANCE_OUTSIDE_ASSIGNMENT',$context);
     }
 
     private static function summary(array $p): array {
