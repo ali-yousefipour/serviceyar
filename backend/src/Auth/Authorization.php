@@ -23,7 +23,12 @@ final class Authorization
         // users only inside their own agency. The UserService scope enforces tenancy.
         $r=Connection::get()->prepare("SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN users u ON u.id=ur.user_id WHERE ur.user_id=? AND r.name IN ('agency_admin','school_company_manager') AND u.is_active=1 LIMIT 1");
         $r->execute([$userId]);
-        if($r->fetchColumn())$permissions=array_values(array_unique([...$permissions,'users.view','users.manage']));
+        if($r->fetchColumn()){
+            // Keep the equivalent company-manager role operational while an
+            // incremental hosting deployment awaits its permission migration.
+            $equivalent=Connection::get()->query("SELECT p.name FROM permissions p JOIN role_permissions rp ON rp.permission_id=p.id JOIN roles r ON r.id=rp.role_id WHERE r.name='agency_admin'")->fetchAll(\PDO::FETCH_COLUMN);
+            $permissions=array_values(array_unique([...$permissions,...$equivalent,'users.view','users.manage']));
+        }
         return $permissions;
     }
 
