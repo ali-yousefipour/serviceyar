@@ -1180,6 +1180,17 @@ try {
  if($method==='POST'&&$path==='/api/v1/operations/mehr-assignments/drafts'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MehrWorkbookAssignments::run($s['id'],$aid,true)]);}
  if($path==='/api/v1/school-catalog'&&$method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolCatalog::search($s['id'],$aid,$_GET)]);
  if($path==='/api/v1/school-catalog/select'&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolCatalog::select($s['id'],$aid,Request::json())]);}
+ if($method==='GET'&&preg_match('#^/api/v1/students/(\\d+)/distance-change/history$#',$path,$distanceMatch)){
+  header('Cache-Control: no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\StudentDistanceChange::history((int)$s['id'],$aid,(int)$distanceMatch[1])]);
+ }
+ if($method==='POST'&&preg_match('#^/api/v1/students/(\\d+)/distance-change/(preview|apply)$#',$path,$distanceMatch)){
+  $auth->requireCsrf($s);header('Cache-Control: no-store');$body=Request::json();
+  $data=$distanceMatch[2]==='preview'
+   ?\ServiceYar\Domain\StudentDistanceChange::preview((int)$s['id'],$aid,(int)$distanceMatch[1],$body)
+   :\ServiceYar\Domain\StudentDistanceChange::apply((int)$s['id'],$aid,(int)$distanceMatch[1],$body);
+  Response::json(['ok'=>true,'data'=>$data]);
+ }
  if($method==='PUT'&&preg_match('#^/api/v1/vehicles/(\\d+)/class-change$#',$path,$vehicleClassMatch)){
   $auth->requireCsrf($s);
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\VehicleClassChangeWorkflow::apply((int)$s['id'],$aid,(int)$vehicleClassMatch[1],Request::json())]);

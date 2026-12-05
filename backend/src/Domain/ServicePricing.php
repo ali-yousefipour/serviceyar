@@ -25,6 +25,7 @@ final class ServicePricing {
         $q=$pdo->prepare("SELECT new_vehicle_class,update_student_debt,student_debt_effective_date
             FROM vehicle_class_changes
             WHERE agency_id=? AND driver_id=?
+              AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(decision_snapshot,'$.source')),'')<>'student_distance'
             ORDER BY id DESC LIMIT 1");
         $q->execute([$aid,$driverId]);$change=$q->fetch(PDO::FETCH_ASSOC);
         return $change!==false&&(int)$change['new_vehicle_class']===$actualClass

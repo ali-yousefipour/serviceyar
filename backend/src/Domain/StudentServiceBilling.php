@@ -36,7 +36,10 @@ final class StudentServiceBilling {
    'payment_date'=>$row['payment_date'],'method'=>$row['method'],'reference_no'=>$row['reference_no'],'source'=>'ledger'];}
   $adjustments=[];
   if(VehicleClassSchema::exists($pdo)){
-  $adj=$pdo->prepare("SELECT a.id,a.change_id,a.academic_year,a.effective_date,a.amount_irr,vc.old_vehicle_class,vc.new_vehicle_class
+  $adj=$pdo->prepare("SELECT a.id,a.change_id,a.academic_year,a.effective_date,a.amount_irr,vc.old_vehicle_class,vc.new_vehicle_class,
+      JSON_UNQUOTE(JSON_EXTRACT(vc.decision_snapshot,'$.source')) AS change_source,
+      JSON_UNQUOTE(JSON_EXTRACT(vc.decision_snapshot,'$.oldDistanceKm')) AS old_distance_km,
+      JSON_UNQUOTE(JSON_EXTRACT(vc.decision_snapshot,'$.input.distanceKm')) AS new_distance_km
       FROM vehicle_class_debt_adjustments a JOIN vehicle_class_changes vc ON vc.id=a.change_id AND vc.agency_id=a.agency_id
       WHERE a.agency_id=? AND a.student_id=? ORDER BY a.effective_date DESC,a.id DESC");
   $adj->execute([$agencyId,$studentId]);

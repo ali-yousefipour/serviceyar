@@ -37,7 +37,7 @@ final class VehicleClassHistory
           LEFT JOIN drivers d ON d.id=ch.driver_id AND d.agency_id=ch.agency_id
           LEFT JOIN vehicles v ON v.id=ch.vehicle_id AND v.agency_id=ch.agency_id
           LEFT JOIN users u ON u.id=ch.created_by
-          WHERE ch.agency_id=?";
+          WHERE ch.agency_id=? AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(ch.decision_snapshot,'$.source')),'')<>'student_distance'";
         $params=[$agencyId];
         if($vehicleId!==null){$sql.=' AND ch.vehicle_id=?';$params[]=$vehicleId;}
         foreach(['oldClass'=>'old_vehicle_class','newClass'=>'new_vehicle_class'] as $key=>$column){

@@ -730,7 +730,7 @@ HTML;
        WHERE m.agency_id=c.agency_id AND m.contract_id=c.id AND m.student_id=c.party_id
          AND ".StudentBalance::yearSql('m.academic_year')."=".StudentBalance::yearSql('d.academic_year').")";
   $query=$pdo->prepare("SELECT a.change_id,a.effective_date,a.old_class,a.new_class,ch.old_vehicle_model,ch.new_vehicle_model,
-      ch.update_student_debt,ch.student_debt_effective_date,c.party_type,c.party_id,c.amount AS original_amount,
+      ch.update_student_debt,ch.student_debt_effective_date,ch.decision_snapshot,c.party_type,c.party_id,c.amount AS original_amount,
       (SELECT COALESCE(SUM(d.amount_irr),0) FROM vehicle_class_debt_adjustments d
        WHERE d.agency_id=a.agency_id AND d.change_id=a.change_id
          AND c.party_type='student' AND d.student_id=c.party_id AND $yearMatch) AS adjustment_amount,
@@ -743,14 +743,22 @@ HTML;
     WHERE a.agency_id=? AND a.contract_id=? ORDER BY a.effective_date,a.id");
   $query->execute([$aid,$id]);$rows=$query->fetchAll(\PDO::FETCH_ASSOC);
   if(!$rows)return $html;
-  $content='<section class="contract-sheet vehicle-class-contract-appendix" dir="rtl"><h2>الحاقیه تغییر کلاس خودرو</h2><p>سند اصلی صادرشده بدون تغییر باقی می‌ماند. مبالغ زیر صرفاً تعدیل‌های مستقل و تاریخ‌دار هستند.</p>';
+  $content='<section class="contract-sheet vehicle-class-contract-appendix" dir="rtl"><h2>الحاقیه تغییر تعرفه سرویس</h2><p>سند اصلی صادرشده بدون تغییر باقی می‌ماند. مبالغ زیر صرفاً تعدیل‌های مستقل و تاریخ‌دار هستند.</p>';
   foreach($rows as $entry){
    $old=htmlspecialchars((string)($entry['old_vehicle_model']??'نامشخص'),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
    $new=htmlspecialchars((string)($entry['new_vehicle_model']??'نامشخص'),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
    $date=htmlspecialchars(self::jalali((string)$entry['effective_date']),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+   $decision=json_decode((string)$entry['decision_snapshot'],true);
+   if(($decision['source']??'')==='student_distance'){
+    $content.='<div class="contract-appendix-record"><h3>اصلاح مسافت دانش‌آموز</h3><p>شماره اصلاحیه: '.self::persian((string)$entry['change_id']).' | تاریخ اثر: '.$date.'</p>'
+     .'<p>مسافت قبلی: '.self::persian((string)$decision['oldDistanceKm']).' کیلومتر | مسافت جدید: '.self::persian((string)$decision['input']['distanceKm']).' کیلومتر</p>'
+     .'<p>علت: '.htmlspecialchars($decision['input']['reason'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</p>';
+   }else{
+   $content.='<h3>الحاقیه تغییر کلاس خودرو</h3>';
    $content.='<div class="contract-appendix-record"><p><strong>شماره تغییر:</strong> '.self::persian((string)$entry['change_id']).' | <strong>تاریخ اعمال کلاس:</strong> '.$date.'</p>'
     .'<p>خودروی قبلی: '.$old.'، کلاس '.self::persian((string)($entry['old_class']??'—')).'</p>'
     .'<p>خودروی جدید: '.$new.'، کلاس '.self::persian((string)$entry['new_class']).'</p>';
+   }
    if($entry['party_type']==='student'){
     $original=(int)$entry['original_amount'];$adjust=(int)$entry['adjustment_amount'];
     $effective=(string)($entry['student_debt_effective_date']??'');

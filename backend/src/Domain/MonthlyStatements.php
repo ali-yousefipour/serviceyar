@@ -179,7 +179,8 @@ final class MonthlyStatements
         $rateHistory=[];$parentRateHistory=[];
         if(VehicleClassSchema::exists($pdo)){
         $rateRows=$pdo->prepare("SELECT p.id,p.subject_type,p.subject_id,p.service_id,p.effective_date,
-                    p.old_class,p.new_class,p.old_monthly_irr,p.new_monthly_irr
+                    p.old_class,p.new_class,p.old_monthly_irr,p.new_monthly_irr,
+                    (SELECT ch.decision_snapshot FROM vehicle_class_changes ch WHERE ch.id=p.change_id AND ch.agency_id=p.agency_id) AS decision_snapshot
                     FROM vehicle_class_rate_periods p
                     WHERE p.agency_id=? AND p.subject_type IN ('driver_pay','student_debt')
                     ORDER BY p.subject_id,p.service_id,p.effective_date,p.id");
@@ -268,16 +269,19 @@ final class MonthlyStatements
                 // the official workbook rate using actual effective-day shares.
                 $weights=VehicleClassEffectiveDates::classWeights(
                     $from,$to,$parentPeriods,(int)($row['tariff_vehicle_class']??0));
+                $tariffWeights=VehicleClassEffectiveDates::tariffWeights($from,$to,$parentPeriods,
+                    (int)($row['tariff_vehicle_class']??0),(int)($row['tariff_distance_km']??0));
                 $reference=[];
-                foreach($weights as $historicClass=>$share){
+                foreach($tariffWeights as $weight){
+                    $historicClass=$weight['class'];$share=$weight['share'];$historicDistance=$weight['distance'];
                     // Current approved organization quotes replace the obsolete
                     // embedded rate table. A historical parent rate must still
                     // reconcile with the frozen amount, otherwise finalization
                     // remains blocked pending documentary evidence.
                     $district=TaxiOrganizationTariffs::district($region);
-                    $cacheKey=$district.':'.$historicClass.':'.(string)$row['tariff_distance_km'];
+                    $cacheKey=$district.':'.$historicClass.':'.$historicDistance;
                     if(!isset($tariffCache[$cacheKey])){
-                        $official=TaxiOrganizationTariffs::quote($pdo,$district,$historicClass,$row['tariff_distance_km']??null);
+                        $official=TaxiOrganizationTariffs::quote($pdo,$district,$historicClass,$historicDistance);
                         $components=$official['parentComponents'];
                         $quote=SchoolServiceStatement::fromWorkbookRate((string)$official['driverMonthly'],30,true,true);
                         $quote['certificate_fee']=(float)$components['certificateParentShare'];

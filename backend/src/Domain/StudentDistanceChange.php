@@ -1,0 +1,155 @@
+<?php
+declare(strict_types=1);
+namespace ServiceYar\Domain;
+
+use PDO;
+use ServiceYar\Auth\AuthException;
+use ServiceYar\Auth\Authorization;
+
+/** A distance correction is a signed rate boundary, never an invoice rewrite. */
+final class StudentDistanceChange
+{
+    private static function scope(int $uid,int $aid): void {
+        Authorization::requireAgencyAccess($uid,$aid);
+        foreach(['students.manage','services.manage','finance.manage'] as $permission)
+            Authorization::requirePermission($uid,$permission);
+    }
+
+    public static function input(array $body): array {
+        $distance=$body['distanceKm']??null;
+        if((!is_int($distance)&&!is_string($distance))||!preg_match('/^[1-9][0-9]{0,2}$/D',(string)$distance))
+            throw new AuthException(422,'مسافت باید عدد صحیح بین ۱ تا ۹۹۹ کیلومتر باشد.','INVALID_STUDENT_DISTANCE');
+        $date=VehicleClassEffectiveDates::requireDate($body['effectiveDate']??null,'تاریخ اثر تغییر مسافت');
+        $reason=$body['reason']??null;
+        if(!is_string($reason)||mb_strlen(trim($reason))<5||mb_strlen(trim($reason))>500)
+            throw new AuthException(422,'علت تغییر مسافت را بین ۵ تا ۵۰۰ نویسه بنویسید.','DISTANCE_REASON_REQUIRED');
+        return ['distanceKm'=>(int)$distance,'effectiveDate'=>$date,'reason'=>trim($reason)];
+    }
+
+    private static function plan(PDO $pdo,int $aid,int $sid,array $input): array {
+        $q=$pdo->prepare('SELECT * FROM students WHERE agency_id=? AND id=? AND is_active=1 FOR UPDATE');
+        $q->execute([$aid,$sid]);$student=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$student)throw new AuthException(404,'دانش‌آموز فعال یافت نشد.','STUDENT_NOT_FOUND');
+        $q=$pdo->prepare("SELECT sv.* FROM service_students ss JOIN services sv ON sv.id=ss.service_id
+            WHERE ss.student_id=? AND sv.agency_id=? AND sv.is_active=1 AND sv.status='active' ORDER BY sv.id FOR UPDATE");
+        $q->execute([$sid,$aid]);$services=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($services)!==1)throw new AuthException(409,'برای اصلاح مالی مسافت، دانش‌آموز باید دقیقاً یک سرویس فعال داشته باشد؛ ابتدا تخصیص سرویس را بررسی کنید.','DISTANCE_ASSIGNMENT_REQUIRED');
+        $service=$services[0];
+        $q=$pdo->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from DESC FOR UPDATE');
+        $q->execute([$aid,$service['id'],$sid]);$assignmentPeriods=$q->fetchAll(PDO::FETCH_ASSOC);
+        $withinAssignment=false;
+        foreach($assignmentPeriods as $period){
+            if($period['effective_from']<=$input['effectiveDate']&&($period['effective_to']===null||$period['effective_to']>=$input['effectiveDate']))$withinAssignment=true;
+        }
+        if(!$withinAssignment)throw new AuthException(409,'تاریخ اثر باید داخل دوره مستند تخصیص دانش‌آموز به همین سرویس باشد.','DISTANCE_OUTSIDE_ASSIGNMENT');
+        $q=$pdo->prepare('SELECT v.* FROM drivers d JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id WHERE d.id=? AND d.agency_id=? AND d.is_active=1 AND v.is_active=1 FOR UPDATE');
+        $q->execute([$service['driver_id'],$aid]);$vehicle=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$vehicle||!in_array((int)$student['tariff_vehicle_class'],[1,2,3],true))
+            throw new AuthException(409,'راننده، خودرو و کلاس تعرفه معتبر برای اصلاح مسافت لازم است.','DISTANCE_VEHICLE_REQUIRED');
+        $source=ServicePricing::source($service['fee_source']);
+        $year=ContractBilling::year((string)$student['academic_year']);
+        $bounds=ContractBilling::defaults($year,false);
+        if($input['effectiveDate']<$bounds['startDate']||$input['effectiveDate']>$bounds['endDate'])
+            throw new AuthException(422,'تاریخ اثر باید در دوره خدمت سال تحصیلی دانش‌آموز باشد.','DISTANCE_OUTSIDE_YEAR');
+        if($student['driver_base_monthly']===null||$student['tariff_distance_km']===null)
+            throw new AuthException(409,'مسافت قبلی و مبنای حقوق راننده باید مستند باشند.','DISTANCE_OLD_BASIS_REQUIRED');
+        $next=$student;$next['tariff_distance_km']=$input['distanceKm'];
+        $rate=['student'=>$student,'serviceId'=>(int)$service['id'],'source'=>$source,
+            'oldParent'=>(int)$student['monthly_fee'],
+            'oldDriver'=>(int)$student['driver_base_monthly']];
+        $oldDistance=(int)$student['tariff_distance_km'];
+        $q=$pdo->prepare('SELECT p.subject_type,p.effective_date,p.new_monthly_irr,p.new_class,ch.decision_snapshot FROM vehicle_class_rate_periods p JOIN vehicle_class_changes ch ON ch.id=p.change_id AND ch.agency_id=p.agency_id WHERE p.agency_id=? AND p.subject_id=? AND p.service_id=? ORDER BY p.effective_date,p.id FOR UPDATE');
+        $q->execute([$aid,$sid,$service['id']]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
+        foreach($periods as $period){
+            if($period['effective_date']>=$input['effectiveDate'])
+                throw new AuthException(409,'تاریخ اثر با تغییر نرخ ثبت‌شده تداخل دارد؛ تاریخ باید پس از آخرین تغییر باشد.','DISTANCE_RATE_OVERLAP');
+            $rate[$period['subject_type']==='student_debt'?'oldParent':'oldDriver']=(int)$period['new_monthly_irr'];
+            if($period['subject_type']==='student_debt')$next['tariff_vehicle_class']=(int)$period['new_class'];
+            $decision=json_decode($period['decision_snapshot'],true);
+            if(($decision['source']??'')==='student_distance')$oldDistance=(int)$decision['input']['distanceKm'];
+        }
+        if($oldDistance===$input['distanceKm'])throw new AuthException(409,'مسافت جدید با آخرین مسافت مصوب یکسان است.','DISTANCE_NOT_CHANGED');
+        $quote=$source==='agreed'
+            ?['monthlyFee'=>$rate['oldParent'],'driverBaseMonthly'=>$rate['oldDriver']]
+            :ServicePricing::quote($pdo,$aid,$next,$source);
+        $rate['newParent']=(int)$quote['monthlyFee'];$rate['newDriver']=(int)$quote['driverBaseMonthly'];
+        $student['tariff_vehicle_class']=$next['tariff_vehicle_class'];
+        $q=$pdo->prepare("SELECT c.id,c.contract_no,c.start_date,c.end_date,c.amount,c.snapshot_json,c.rendered_html,m.invoice_id,i.amount AS invoice_amount,i.status AS invoice_status
+            FROM contracts c JOIN student_contract_invoices m ON m.contract_id=c.id AND m.agency_id=c.agency_id AND m.student_id=c.party_id
+            JOIN invoices i ON i.id=m.invoice_id AND i.agency_id=m.agency_id AND i.party_type='student' AND i.party_id=m.student_id
+            WHERE c.agency_id=? AND c.party_type='student' AND c.party_id=? AND c.status='active' AND i.status<>'cancelled'
+            AND ".StudentBalance::yearSql('m.academic_year')."=? ORDER BY c.id FOR UPDATE");
+        $q->execute([$aid,$sid,$year]);$contracts=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($contracts)!==1)throw new AuthException(409,'برای اصلاح مسافت باید یک قرارداد فعال با فاکتور یکتای همان سال وجود داشته باشد؛ ابتدا اسناد مالی را تطبیق دهید.','DISTANCE_CONTRACT_REQUIRED');
+        $contract=$contracts[0];
+        if($input['effectiveDate']<$contract['start_date']||$input['effectiveDate']>$contract['end_date'])
+            throw new AuthException(422,'تاریخ اثر باید داخل بازه قرارداد باشد.','DISTANCE_OUTSIDE_CONTRACT');
+        $days=ContractBilling::quote($year,$input['effectiveDate'],$contract['end_date'],0)['days'];
+        $delta=self::difference($rate['oldParent'],$rate['newParent'],$days);
+        $q=$pdo->prepare('SELECT COALESCE(SUM(amount),0) FROM payments WHERE agency_id=? AND invoice_id=?');
+        $q->execute([$aid,$contract['invoice_id']]);$paid=(int)$q->fetchColumn();
+        $q=$pdo->prepare('SELECT COALESCE(SUM(amount_irr),0) FROM vehicle_class_debt_adjustments WHERE agency_id=? AND student_id=? AND '.StudentBalance::yearSql('academic_year').'=?');
+        $q->execute([$aid,$sid,$year]);$adjustments=(int)$q->fetchColumn();
+        $data=compact('input','student','service','vehicle','rate','contract','periods','paid','adjustments','days','delta','oldDistance','assignmentPeriods');
+        $data['fingerprint']=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
+        return $data;
+    }
+
+    public static function difference(int $old,int $new,int $days): int {
+        return MoneyRoundingPolicy::roundFinal((new \ServiceYar\Domain\Math\Fraction($new-$old))->mul(new \ServiceYar\Domain\Math\Fraction($days,30)));
+    }
+
+    private static function summary(array $p): array {
+        return ['studentId'=>(int)$p['student']['id'],'studentName'=>trim($p['student']['first_name'].' '.$p['student']['last_name']),
+            'oldDistanceKm'=>$p['oldDistance'],'distanceKm'=>$p['input']['distanceKm'],
+            'effectiveDate'=>$p['input']['effectiveDate'],'reason'=>$p['input']['reason'],'rates'=>$p['rate']?array_intersect_key($p['rate'],array_flip(['oldParent','newParent','oldDriver','newDriver','source'])):[],
+            'contractNo'=>$p['contract']['contract_no'],'invoiceId'=>(int)$p['contract']['invoice_id'],
+            'originalAmountIrr'=>(int)$p['contract']['invoice_amount'],'existingAdjustmentsIrr'=>$p['adjustments'],
+            'adjustmentIrr'=>$p['delta'],'paidIrr'=>$p['paid'],
+            'projectedRemainingIrr'=>(int)$p['contract']['invoice_amount']+$p['adjustments']+$p['delta']-$p['paid'],
+            'remainingDays'=>$p['days'],'previewFingerprint'=>$p['fingerprint'],'readOnly'=>true];
+    }
+
+    public static function preview(int $uid,int $aid,int $sid,array $body): array {
+        self::scope($uid,$aid);$input=self::input($body);
+        return OperationsService::transaction(fn(PDO $pdo)=>self::summary(self::plan($pdo,$aid,$sid,$input)));
+    }
+
+    public static function history(int $uid,int $aid,int $sid): array {
+        self::scope($uid,$aid);
+        $pdo=\ServiceYar\Database\Connection::get();
+        $q=$pdo->prepare("SELECT ch.id,ch.created_at,ch.created_by,ch.decision_snapshot,
+            (SELECT SUM(d.amount_irr) FROM vehicle_class_debt_adjustments d WHERE d.change_id=ch.id AND d.agency_id=ch.agency_id) AS adjustment_irr,
+            (SELECT COUNT(*) FROM vehicle_class_rate_periods p WHERE p.change_id=ch.id AND p.agency_id=ch.agency_id AND p.applied_at IS NULL) AS pending_rates
+            FROM vehicle_class_changes ch WHERE ch.agency_id=?
+            AND JSON_UNQUOTE(JSON_EXTRACT(ch.decision_snapshot,'$.source'))='student_distance'
+            AND JSON_UNQUOTE(JSON_EXTRACT(ch.decision_snapshot,'$.studentId'))=? ORDER BY ch.id DESC LIMIT 100");
+        $q->execute([$aid,(string)$sid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        foreach($rows as &$row){$row['decision']=json_decode($row['decision_snapshot'],true,512,JSON_THROW_ON_ERROR);unset($row['decision_snapshot']);}
+        unset($row);return $rows;
+    }
+
+    public static function apply(int $uid,int $aid,int $sid,array $body): array {
+        self::scope($uid,$aid);$input=self::input($body);
+        $key=$body['requestKey']??null;
+        if(($body['confirmed']??null)!==true||!is_string($key)||!preg_match('/^[a-zA-Z0-9-]{16,80}$/D',$key)||!is_string($body['previewFingerprint']??null))
+            throw new AuthException(422,'پیش‌نمایش، شناسه درخواست و تأیید صریح الزامی است.','DISTANCE_CONFIRMATION_REQUIRED');
+        return OperationsService::transaction(function(PDO $pdo)use($uid,$aid,$sid,$body,$input,$key){
+            // Serialize requests for this student, including duplicate retries.
+            $q=$pdo->prepare('SELECT id FROM students WHERE id=? AND agency_id=? FOR UPDATE');$q->execute([$sid,$aid]);
+            if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');
+            $q=$pdo->prepare("SELECT id,decision_snapshot FROM vehicle_class_changes WHERE agency_id=? AND JSON_UNQUOTE(JSON_EXTRACT(decision_snapshot,'$.source'))='student_distance' AND JSON_UNQUOTE(JSON_EXTRACT(decision_snapshot,'$.requestKey'))=?");
+            $q->execute([$aid,$key]);$old=$q->fetch(PDO::FETCH_ASSOC);
+            if($old){
+                $decision=json_decode($old['decision_snapshot'],true,512,JSON_THROW_ON_ERROR);
+                if(($decision['studentId']??null)!==$sid||($decision['input']??null)!==$input)
+                    throw new AuthException(409,'شناسه درخواست قبلاً برای تغییر دیگری استفاده شده است.','DISTANCE_REQUEST_CONFLICT');
+                return ['changeId'=>(int)$old['id'],'alreadyApplied'=>true];
+            }
+            $p=self::plan($pdo,$aid,$sid,$input);
+            if(!hash_equals($p['fingerprint'],$body['previewFingerprint']))
+                throw new AuthException(409,'اطلاعات مالی تغییر کرده است؛ پیش‌نمایش جدید بگیرید.','DISTANCE_PREVIEW_STALE');
+            return VehicleClassChangeWorkflow::applyStudentDistance($pdo,$uid,$aid,$p,$key)+['preview'=>self::summary($p),'alreadyApplied'=>false];
+        });
+    }
+}

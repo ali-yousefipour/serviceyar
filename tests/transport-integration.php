@@ -1918,6 +1918,7 @@ try{
  $q->execute([$a,$request['id'],$partialStudents[0]]);
  check((int)$q->fetchColumn()>0,'Individual student transfer has an auditable central change event');
 
+ require __DIR__.'/fixtures/student-distance-db-scenarios.inc';
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
