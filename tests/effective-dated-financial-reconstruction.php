@@ -1,0 +1,82 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/../backend/src/bootstrap.php';
+use ServiceYar\Domain\EffectiveDatedFinancialTimeline as T;
+use ServiceYar\Domain\PayrollEngine;
+use ServiceYar\Auth\AuthException;
+
+function check(bool $value,string $message):void{
+    if(!$value)throw new RuntimeException($message);
+}
+$start='2026-11-01';$end='2026-12-01';
+$timeline=T::handover($start,$end,'2026-11-06','2026-11-10',10,20,1,2);
+check(count($timeline)===3,'Three exact half-open intervals required');
+check($timeline[0]['to']==='2026-11-07','Old driver inclusive last day');
+check($timeline[1]['from']==='2026-11-07'&&$timeline[1]['to']==='2026-11-10','Gap must have no driver');
+check($timeline[2]['from']==='2026-11-10','New driver inclusive first day');
+check(array_sum(array_map(static fn(array $r):int=>T::days($r['from'],$r['to']),$timeline))===30,'30-day coverage');
+check(T::days($timeline[1]['from'],$timeline[1]['to'])===3,'Exactly three no-driver days');
+
+$students=[
+    ['old'=>1200000,'new'=>1500000],['old'=>1700000,'new'=>2100000],
+    ['old'=>950000,'new'=>1150000],['old'=>2300000,'new'=>2600000],
+    ['old'=>1800000,'new'=>2200000]
+];
+$gross=[10=>0,20=>0];$parents=[10=>0,20=>0];
+foreach($students as $student){
+    foreach($timeline as $period){
+        $driver=$period['driverId'];$days=T::days($period['from'],$period['to']);
+        if($driver===0)continue;
+        $old=$driver===10;
+        $gross[$driver]+=T::prorate($old?$student['old']:$student['new'],$days,30);
+        $parents[$driver]+=T::prorate($old?$student['old']:$student['new'],$days,30);
+    }
+}
+check($gross[10]>0&&$gross[20]>0,'Both actual drivers should earn');
+check($gross[10]===T::prorate(array_sum(array_column($students,'old')),6,30),'Old driver six actual days');
+check($gross[20]===T::prorate(array_sum(array_column($students,'new')),21,30),'New driver 21 actual days');
+$deductions=PayrollEngine::finalize($gross);
+foreach($deductions as $id=>$row){
+    check($row['gross_earned']===$gross[$id],'Reported payroll must use gross');
+    check($row['net_earned']+$row['total_deductions']===$gross[$id],'18.8% deducted only once');
+}
+$next=T::handover('2026-12-01','2027-01-01','2026-11-06','2026-11-10',10,20,1,2);
+check(count($next)===1&&$next[0]['driverId']===20,'Later months use new driver');
+$noGap=T::handover('2026-11-01','2026-12-01','2026-11-06','2026-11-07',10,20,1,2);
+check(count($noGap)===2,'Contiguous handover must not manufacture a gap');
+check(T::prorate(999999999999,31,31)===999999999999,'Large-principal arithmetic');
+check(T::prorate(100,1,30)===3,'Whole-rial half-up once');
+check(T::prorate(100,15,30)===50,'Exact mid-month share');
+$invalid=0;
+foreach([
+  static fn()=>T::date('2026-02-31'),
+  static fn()=>T::handover($start,$end,'2026-11-10','2026-11-06',10,20,1,2),
+  static fn()=>T::handover($start,$end,'2026-11-06','2026-11-10',10,20,0,2),
+  static fn()=>T::prorate(200,40,30)
+] as $f){
+    try{$f();}catch(AuthException $e){$invalid++;}
+}
+check($invalid===4,'Invalid documents must fail closed');
+// Inclusive assignment ends: only the signed driver handover may introduce a gap.
+T::assertHandoverMembership([
+ ['effective_from'=>'2026-11-01','effective_to'=>'2026-11-06'],
+ ['effective_from'=>'2026-11-10','effective_to'=>null]
+],$start,'2026-11-30','2026-11-06','2026-11-10');
+$membershipFailures=0;
+foreach([
+ [['effective_from'=>'2026-11-01','effective_to'=>'2026-11-05'],['effective_from'=>'2026-11-10','effective_to'=>null]],
+ [['effective_from'=>'2026-11-01','effective_to'=>'2026-11-06'],['effective_from'=>'2026-11-11','effective_to'=>null]],
+ [['effective_from'=>'2026-11-01','effective_to'=>'2026-11-25']],
+ [['effective_from'=>'2026-11-01','effective_to'=>'2026-11-10'],['effective_from'=>'2026-11-10','effective_to'=>null]]
+] as $periods){
+ try{T::assertHandoverMembership($periods,$start,'2026-11-30','2026-11-06','2026-11-10');}
+ catch(AuthException $e){$membershipFailures++;}
+}
+check($membershipFailures===4,'Early termination, unrelated gaps and overlap must fail closed');
+$taxi=\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal('17500000','taxi');
+check($taxi['monthlyIrr']===14210000&&$taxi['deductionsMonthlyIrr']===3290000,'Taxi fallback uses already-net share');
+$agreed=\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(17500000,'agreed');
+check($agreed['monthlyIrr']===17500000&&$agreed['netMonthlyIrr']===14210000,'Agreed fallback remains gross for one withholding');
+check(\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(null,'taxi')===null,'Missing fee cannot generate a rate');
+check(\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(-1,'taxi')===null,'Invalid fee cannot generate a rate');
+echo "Effective-dated five-student handover and payroll policy tests passed\n";

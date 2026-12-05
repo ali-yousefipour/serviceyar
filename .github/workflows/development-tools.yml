@@ -1,0 +1,41 @@
+name: Development tools
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, chore/codex-financial-tooling]
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, zip, dom, mbstring, zlib, gd, exif, curl, soap
+          tools: composer:v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: composer install --no-interaction --prefer-dist --no-plugins --no-scripts
+      - run: npm ci --ignore-scripts
+      - run: composer validate --strict
+      - run: composer audit
+      - run: npm audit --audit-level=moderate
+      - run: node scripts/validate-skills.cjs
+      - name: Quality and changed migration gate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        shell: bash
+        run: |
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            node scripts/check-quality "$BASE_SHA"
+          else
+            node scripts/check-quality
+          fi
+      - run: node scripts/audit-sql

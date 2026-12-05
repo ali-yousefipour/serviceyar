@@ -59,6 +59,9 @@ jobs:
           node tests/portal-driver-admin-edit-contract.cjs
           node tests/api-route-guard-contract.cjs
           node tests/tenant-identifier-contract.cjs
+          php tests/effective-dated-financial-reconstruction.php
+          node tests/effective-dated-reconstruction-contract.cjs
+          node --check frontend/assets/financial-reconstruction.js
           php tests/payroll-gross-policy.php
           php tests/payroll-shadow-policy.php
           node tests/payroll-reconciliation-contract.cjs

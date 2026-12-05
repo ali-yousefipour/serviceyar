@@ -66,6 +66,24 @@ final class PayrollHistoricalAssignments
         return filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>$max]]);
     }
 
+    /** Operator-confirmed fallback from this pupil's service fee, never
+     * the aggregate service cache (which is already net). Taxi payroll
+     * stores a driver share; agency/agreed payroll stores deductible gross.
+     * Preserve the engine's basis contract so 18.8% is withheld once only.
+     */
+    public static function serviceFeeProposal(mixed $raw,string $source):?array
+    {
+        $gross=self::integer($raw,999999999999);
+        if($gross===false||$gross===0||!in_array($source,['taxi','agency','agreed'],true))return null;
+        $settlement=PayrollEngine::finalize([1=>$gross])[1];
+        $net=$settlement['net_earned'];
+        return ['monthlyIrr'=>$source==='taxi'?$net:$gross,
+            'grossMonthlyIrr'=>$gross,'netMonthlyIrr'=>$net,
+            'deductionsMonthlyIrr'=>$settlement['total_deductions'],
+            'source'=>'service_fee_less_deductions',
+            'reason'=>'پیشنهاد از مبلغ ماهانه همین دانش‌آموز و کسورات ۱۸٫۸ درصد؛ تطبیق مبلغ با دوره راننده قبلی الزامی است.'];
+    }
+
     /**
      * A reviewed transition is stronger evidence than an operator's estimated
      * allocation. A driver cannot receive salary for a known no-service gap
@@ -129,6 +147,58 @@ final class PayrollHistoricalAssignments
         if($rows[count($rows)-1]['to']!==$to)throw new AuthException(422,'تمام روزهای دوره را تعیین تکلیف کنید.','INVALID_HISTORICAL_ASSIGNMENT_COVERAGE');
         self::validateTimeline($rows,$transitions);
         return $rows;
+    }
+
+    /** Derive daily allocation only from complete handover, membership and rate evidence. */
+    public static function fromDatedRates(string $from,string $to,int $current,array $changes,array $timeline,array $membership,array $rates): ?array
+    {
+        if(!$timeline||!$membership||!$rates||count($timeline)!==count($changes))return null;
+        $ids=array_map('intval',array_column($changes,'id'));
+        $seen=array_map('intval',array_column($timeline,'driver_change_id'));
+        sort($ids);sort($seen);if($ids!==$seen)return null;
+        usort($timeline,static fn($a,$b)=>strcmp($a['new_first_service_date'],$b['new_first_service_date']));
+        if((int)$timeline[count($timeline)-1]['new_driver_id']!==$current)return null;
+        $previous=null;
+        foreach($timeline as $t){
+            if($t['old_last_service_date'] >= $t['new_first_service_date']||
+                ($previous!==null&&((int)$t['old_driver_id']!==(int)$previous['new_driver_id']||
+                $t['old_last_service_date']<$previous['new_first_service_date'])))return null;
+            $previous=$t;
+            // Each handover needs its own signed rate boundary, including the
+            // unchanged-rate case, not an inference from today's student rate.
+            $found=false;
+            foreach($rates as $r)if((int)$r['rate_driver_id']===(int)$t['new_driver_id']&&
+                $r['effective_date']===$t['new_first_service_date']){$found=true;break;}
+            if(!$found)return null;
+        }
+        usort($rates,static fn($a,$b)=>strcmp($a['effective_date'],$b['effective_date'])?:((int)$a['id']<=>(int)$b['id']));
+        $last=null;$lastDate=null;
+        foreach($rates as $r){
+            $old=self::integer($r['old_monthly_irr'],999999999999);
+            $new=self::integer($r['new_monthly_irr'],999999999999);
+            if($old===false||$new===false||($last!==null&&$old!==$last)||$lastDate===$r['effective_date'])return null;
+            $last=$new;$lastDate=$r['effective_date'];
+        }
+        $out=[];$end=new DateTimeImmutable($to);
+        for($d=new DateTimeImmutable($from);$d<=$end;$d=$d->modify('+1 day')){
+            $day=$d->format('Y-m-d');$driver=(int)$timeline[0]['old_driver_id'];$active=0;
+            foreach($membership as $m)if($day>=$m['effective_from']&&($m['effective_to']===null||$day<=$m['effective_to']))$active++;
+            if($active>1)return null;
+            foreach($timeline as $t){
+                if($day<=$t['old_last_service_date'])break;
+                if($day<$t['new_first_service_date']){$driver=0;break;}
+                $driver=(int)$t['new_driver_id'];
+            }
+            if($active===0)$driver=0;
+            $rate=(int)$rates[0]['old_monthly_irr'];
+            foreach($rates as $r){if($r['effective_date']>$day)break;$rate=(int)$r['new_monthly_irr'];}
+            if(!$driver)$rate=0;
+            $i=count($out)-1;
+            if($i>=0&&$out[$i]['driverId']===$driver&&$out[$i]['monthlyIrr']===$rate)$out[$i]['to']=$day;
+            else $out[]=['from'=>$day,'to'=>$day,'driverId'=>$driver,'monthlyIrr'=>$rate];
+        }
+        try{return self::normalize($from,$to,null,self::allowedDriverIds($current,$changes),$out,$current,$timeline);}
+        catch(AuthException $e){return null;}
     }
 
     public static function load(PDO $pdo,int $agency,string $from,string $to):array

@@ -725,6 +725,27 @@ final class OperationsService
                 }
                 catch(AuthException $e){if($e->status!==422)throw $e;}
             }
+            // Automatically allocate only handovers with both dated membership and
+            // signed, continuous rate evidence. Legacy undated changes still require review.
+            if($segments===null&&$estimateRequested&&$changes&&!$evidence&&!$substitutes&&$hasActualServiceDates){
+                $timeline=$transitionHistoryCache[$serviceId]??=ServiceDriverTransitions::history($p,$aid,$serviceId);
+                $allRates=$rateHistory[$studentId.':'.$serviceId]??[];
+                if($timeline&&count($timeline)===count($changes)&&$allRates){
+                    $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+                        WHERE agency_id=? AND service_id=? AND student_id=? AND effective_from<=?
+                        AND (effective_to IS NULL OR effective_to>=?) ORDER BY effective_from');
+                    $q->execute([$aid,$serviceId,$studentId,$to,$from]);
+                    $segments=PayrollHistoricalAssignments::fromDatedRates($from,$to,$currentDriver,$changes,$timeline,
+                        $q->fetchAll(PDO::FETCH_ASSOC),$allRates);
+                }
+            }
+            // Applied reconstructions are the authoritative historical day
+            // split. They replace only estimates, never posted payroll or work.
+            if($segments===null&&$estimateRequested&&!$substitutes
+                &&FinancialReconstructionService::schemaReady($p)){
+                $segments=FinancialReconstructionService::payrollSegments(
+                    $p,$aid,$serviceId,$studentId,$from,$to);
+            }
             if($segments!==null){
                 $discounts=[];
                 foreach($segments as $segment){
@@ -954,7 +975,16 @@ final class OperationsService
                 $driverChangesByService[(int)$conflict['serviceId']]??[]);
         unset($conflict);
         if($approvedBasis&&!$conflicts){
-            $rows=PayrollAuthorizedBasis::apply($rows,$approvedBasis);
+            // A proposed or newly documented assignment can invalidate an
+            // earlier authorization. Keep the authorization immutable and
+            // report a blocking conflict rather than aborting remediation.
+            try{
+                $rows=PayrollAuthorizedBasis::apply($rows,$approvedBasis);
+            }catch(AuthException $e){
+                if($e->codeName!=='AUTHORIZED_PAYROLL_BASIS_STALE')throw $e;
+                $conflicts=PayrollAuthorizedBasis::staleConflicts($rows,$approvedBasis);
+                if(!$conflicts)throw $e;
+            }
             if(!$requestedMembers)foreach($rows as &$row){
                 foreach($row['service_details'] as &$service)unset($service['members']);
                 unset($service);
@@ -1219,6 +1249,8 @@ final class OperationsService
                     $title=mb_substr(substr($title,0,-strlen($suffix)).' - '.trim((string)$identity['new_name']),0,200);
                 $p->prepare('UPDATE services SET driver_id=?,title=?,capacity=? WHERE id=? AND agency_id=?')
                     ->execute([$row['new_driver_id'],$title,$capacity,$serviceId,$aid]);
+                VehicleClassChangeWorkflow::applyDriverHandover($p,$uid,$aid,$serviceId,
+                    (int)$row['old_driver_id'],(int)$row['new_driver_id'],$effectiveStart,$id);
                 }
             }
             $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP
