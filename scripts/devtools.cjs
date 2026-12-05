@@ -38,6 +38,10 @@ function changed(base) {
   ];
 }
 function migrationReport(base) {
+  const crypto = require("node:crypto");
+  const reviews = JSON.parse(
+    fs.readFileSync("scripts/migration-reviews.json", "utf8"),
+  );
   const all = files("database/migrations", ".sql");
   const seen = new Set();
   for (const p of all) {
@@ -58,7 +62,15 @@ function migrationReport(base) {
         /\b(DROP|TRUNCATE|DELETE|UPDATE|ALTER|INSERT|REPLACE)\b/gi,
       ),
     ].map((m) => m[1].toUpperCase());
-    return { file: p, risks: [...new Set(risks)], reviewRequired: true };
+    const digest = crypto
+      .createHash("sha256")
+      .update(sql.replace(/\r\n/g, "\n"))
+      .digest("hex");
+    const review = reviews[p];
+    const reviewed =
+      review?.sha256 === digest &&
+      Boolean(review.review && review.evidence && review.validation);
+    return { file: p, risks: [...new Set(risks)], reviewRequired: !reviewed };
   });
   fs.mkdirSync(".cache/devtools", { recursive: true });
   fs.writeFileSync(
@@ -68,7 +80,7 @@ function migrationReport(base) {
   console.log(
     `${all.length} migration names checked; ${selected.length} changed. Offline only; no SQL executed.`,
   );
-  if (selected.length)
+  if (report.some((entry) => entry.reviewRequired))
     throw new Error(
       "Changed migrations require explicit isolated database review; see report.",
     );

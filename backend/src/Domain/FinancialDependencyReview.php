@@ -126,6 +126,9 @@ final class FinancialDependencyReview
                 }
             }
         }
+        // Server-derived tariff fields must not change the confirmation hash
+        // merely because they were appended in a different input order.
+        ksort($proposed);
         $changes=[];
         foreach($proposed as $field=>$value){
             $before=self::value($original[$field]??null,$field);

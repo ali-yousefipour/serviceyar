@@ -8,6 +8,16 @@ use ServiceYar\Database\Connection;
 
 final class ServiceFinanceReport
 {
+    public static function months(mixed $value): float
+    {
+        if((!is_string($value)&&!is_int($value)&&!is_float($value))||!is_numeric($value))
+            throw new AuthException(422,'تعداد ماه خدمت معتبر نیست.','VALIDATION_ERROR');
+        $months=(float)$value;
+        if(!is_finite($months)||$months<1||$months>12||floor($months*2)!==$months*2)
+            throw new AuthException(422,'تعداد ماه خدمت باید بین ۱ تا ۱۲ و مضربی از نیم ماه باشد.','VALIDATION_ERROR');
+        return $months;
+    }
+
     public static function report(int $uid, int $aid, array $filter, ?int $studentId = null): array
     {
         Authorization::requireAgencyAccess($uid, $aid);
@@ -17,13 +27,12 @@ final class ServiceFinanceReport
         $year = $filter['academicYear'] ?? '';
         $from = $filter['from'] ?? '';
         $to = $filter['to'] ?? '';
-        $months = filter_var($filter['months'] ?? null, FILTER_VALIDATE_INT,
-            ['options' => ['min_range' => 1, 'max_range' => 12]]);
+        $months = self::months($filter['months'] ?? null);
         if (!is_string($year) || !preg_match('/\A(1[34]\d{2})[-\/](1[34]\d{2})\z/', $year, $match)
             || (int)$match[1] + 1 !== (int)$match[2] || !is_string($from) || !is_string($to)
             || !OperationsService::validDate($from) || !OperationsService::validDate($to)
             || $from > $to || (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days > 365
-            || $months === false) {
+            ) {
             throw new AuthException(422, 'سال تحصیلی، بازه حداکثر یک‌ساله و تعداد ماه خدمت را بررسی کنید.', 'VALIDATION_ERROR');
         }
         $year = str_replace('/', '-', $year);
@@ -68,7 +77,7 @@ final class ServiceFinanceReport
                     sc.name school, s.title service, CONCAT_WS(' ',d.first_name,d.last_name) driver,
                     COALESCE(a.assignment_count,0) assignment_count,
                     NULLIF(st.monthly_fee,0) monthly_fee,
-                    NULLIF(st.monthly_fee,0)*:months estimated_fee,
+                    ROUND(NULLIF(st.monthly_fee,0)*CAST(:months AS DECIMAL(3,1)),0) estimated_fee,
                     COALESCE(f.invoiced,0) invoiced,
                     COALESCE(pr.received,0)+COALESCE(l.received,0) received,
                     COALESCE(f.invoiced,0)-COALESCE(pr.received,0)-COALESCE(l.received,0) balance

@@ -798,6 +798,10 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   if($id&&$resource==='payments'&&$existing['method']==='bale')throw new AuthException(409,'پرداخت استعلام‌شده بله قابل ویرایش نیست.','VERIFIED_PAYMENT_LOCKED');
   foreach($data as $f=>&$v){if($v==='')$v=null;}unset($v);
   if($resource==='vehicles'&&isset($data['owner_national_code'])&&$data['owner_national_code']!==null)$data['owner_national_code']=self::normalizeOwnerCode((string)$data['owner_national_code']);
+  if($resource==='drivers'&&isset($data['national_code'])){
+   try{$data['national_code']=self::normalizeOwnerCode((string)$data['national_code']);}
+   catch(AuthException $e){throw new AuthException(422,'کد ملی راننده باید ده‌رقمی و معتبر باشد.','INVALID_DRIVER_NATIONAL_CODE');}
+  }
 
   if($resource==='vehicles'){
    if(array_key_exists('owner_name',$data)&&$data['owner_name']===null){

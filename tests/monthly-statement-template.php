@@ -44,6 +44,9 @@ try{
         ['A'=>1,'B'=>'دانش‌آموز اول','K'=>1000.0],
         ['A'=>2,'B'=>'دانش‌آموز دوم','K'=>2000.0]
     ]);
+    // libzip need not expose replaced entries before the archive is committed.
+    $zip->close();
+    $zip=new ZipArchive();$zip->open($path);
     $table=$zip->getFromName('xl/tables/table4.xml');
     $sheet=$zip->getFromName('xl/worksheets/sheet6.xml');
     $zip->close();
