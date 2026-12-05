@@ -1829,9 +1829,11 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
   '<button type="submit" class="primary">بررسی و پیش‌نمایش مالی</button><button type="button" id="distanceHistory">سوابق تغییر مسافت</button>'+
   '<div id="distancePreview" aria-live="polite"></div><p id="distanceError" class="error" role="alert" hidden></p></form>');
  const form=$('studentDistanceForm'),target=$('distancePreview'),error=$('distanceError');
- let preview=null,busy=false,requestKey=null,revision=0;
- const invalidate=()=>{revision++;preview=null;target.innerHTML='';};
- form.addEventListener('input',invalidate);form.addEventListener('change',invalidate);
+ let preview=null,busy=false,requestKey=null,revision=0,timer=null,historyOpen=false;
+ const invalidate=()=>{revision++;preview=null;target.innerHTML='';clearTimeout(timer);};
+ const schedule=()=>{historyOpen=false;invalidate();error.hidden=true;if(!busy&&form.checkValidity())timer=setTimeout(()=>{if(form.isConnected&&!historyOpen)void refresh();},350);};
+ const onInput=e=>{if(['distanceKm','effectiveDate','reason'].includes(e.target.name))schedule();};
+ form.addEventListener('input',onInput);form.addEventListener('change',onInput);
  const fail=e=>{
   error.textContent=e.message;error.hidden=false;
   if(!['DISTANCE_OUTSIDE_ASSIGNMENT','DISTANCE_ASSIGNMENT_HISTORY_REQUIRED'].includes(e.code))return;
@@ -1849,7 +1851,7 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
    const back=()=>studentDistanceWizard(id,Number(values.distanceKm),onSaved,values);
    dialog('ثبت یا اصلاح مستند شروع خدمت',
     '<p>این تاریخ باید زمان واقعی آغاز خدمت همین دانش‌آموز در همین سرویس باشد. آن را از روی تأییدیه مدرسه یا صورت‌وضعیت وارد کنید؛ تاریخ قرارداد یا تاریخ اصلاح مسافت را خودکار جایگزین نکنید.</p>'+
-    '<p>ثبت تاریخ تخصیص به‌تنهایی مسافت یا بدهی را تغییر نمی‌دهد. پس از بازگشت، پیش‌نمایش اصلاح مسافت را دوباره بررسی کنید. اسناد قطعی بازنویسی نمی‌شوند؛ آثار کارکرد تاریخی نیازمند مغایرت‌گیری مستقل است.</p>'+
+    '<p>ثبت تاریخ تخصیص به‌تنهایی مسافت یا بدهی را تغییر نمی‌دهد. پس از بازگشت، پیش‌نمایش اصلاح مسافت خودکار به‌روز می‌شود. اسناد قطعی بازنویسی نمی‌شوند؛ آثار کارکرد تاریخی نیازمند مغایرت‌گیری مستقل است.</p>'+
     '<form id="distanceActualStartForm" class="form-grid"><label>تاریخ واقعی شروع خدمت<input type="date" name="actualServiceStart" max="'+esc(todayISO())+'" required></label>'+
     '<label>علت و مستند تعیین تاریخ<textarea name="startReason" minlength="10" maxlength="500" required></textarea></label>'+
     '<label><input type="checkbox" required> تاریخ شروع واقعی را با مستند معتبر بررسی کردم.</label>'+
@@ -1861,21 +1863,23 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
     const submit=repair.querySelector('[type="submit"]'),issue=$('distanceStartError');submit.disabled=true;issue.hidden=true;
     try{
      await write('/api/v1/services/'+serviceId+'/students/'+id+'/actual-start',Object.fromEntries(new FormData(repair)));
-     back();notify('تاریخ واقعی شروع خدمت و سابقه اصلاح ثبت شد؛ پیش‌نمایش مسافت را دوباره بررسی کنید.');
+     back();notify('تاریخ واقعی شروع خدمت و سابقه اصلاح ثبت شد؛ پیش‌نمایش به‌صورت خودکار به‌روز می‌شود.');
     }catch(err){issue.textContent=err.message;issue.hidden=false;submit.disabled=false;}
    };
   };
  };
  $('distanceHistory').onclick=async()=>{
-  if(busy)return;busy=true;error.hidden=true;invalidate();
+  if(busy)return;historyOpen=true;invalidate();const historyRevision=revision;error.hidden=true;
   try{const rows=await api(scoped('/api/v1/students/'+id+'/distance-change/history'));
+   if(!form.isConnected||revision!==historyRevision)return;
    target.innerHTML=rows.length?simpleTable(['شماره','مسافت قبلی','مسافت جدید','تاریخ اثر','علت','تعدیل · ریال','وضعیت نرخ'],rows.map(r=>[
     number(r.id),number(r.decision.oldDistanceKm),number(r.decision.input.distanceKm),solar(r.decision.input.effectiveDate),r.decision.input.reason,number(r.adjustment_irr),Number(r.pending_rates)?'زمان‌بندی‌شده / نیازمند بررسی تخصیص':'اعمال‌شده'])):'<p>تغییر مسافتی ثبت نشده است.</p>';
-  }catch(e){fail(e);}finally{busy=false;}
+  }catch(e){if(form.isConnected&&revision===historyRevision)fail(e);}
  };
- form.onsubmit=async e=>{
-  e.preventDefault();if(busy||!form.reportValidity())return;
-  busy=true;error.hidden=true;invalidate();const submit=form.querySelector('[type="submit"]');submit.disabled=true;
+ form.onsubmit=e=>{e.preventDefault();if(!busy&&form.reportValidity()){historyOpen=false;void refresh();}};
+ async function refresh(){
+  if(busy||!form.isConnected||!form.checkValidity())return;
+  error.hidden=true;invalidate();target.textContent='در حال محاسبه آثار مالی…';
   const body=Object.fromEntries(new FormData(form));body.distanceKm=Number(body.distanceKm);const requestedRevision=revision;
   try{
    const result=await write('/api/v1/students/'+id+'/distance-change/preview',body);
@@ -1894,14 +1898,16 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
     if(busy||!preview)return;
     if(!$('distanceConsent').checked){fail(new Error('تأیید آثار مالی الزامی است.'));return;}
     busy=true;const button=$('applyDistanceChange');button.disabled=true;error.hidden=true;
+    const inputs=[...form.querySelectorAll('input,textarea,button')];const disabled=inputs.map(x=>x.disabled);inputs.forEach(x=>x.disabled=true);
     try{
      const saved=await write('/api/v1/students/'+id+'/distance-change/apply',{...preview.body,previewFingerprint:preview.result.previewFingerprint,requestKey,confirmed:true});
      closeDialog();notify('اصلاح مسافت با شماره '+number(saved.changeId)+' ثبت شد.');
      if(onSaved)await onSaved();else await loadResource('students');
-    }catch(err){fail(err);}finally{busy=false;if(button.isConnected)button.disabled=false;}
+    }catch(err){if(form.isConnected)fail(err);}finally{busy=false;inputs.forEach((x,i)=>{if(x.isConnected)x.disabled=disabled[i];});if(button.isConnected)button.disabled=false;}
    };
-  }catch(err){fail(err);}finally{busy=false;submit.disabled=false;}
- };
+  }catch(err){if(form.isConnected&&revision===requestedRevision)fail(err);}
+ }
+ schedule();
 }
 
 function closeDialog(){
