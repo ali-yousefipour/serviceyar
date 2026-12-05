@@ -26,8 +26,9 @@
   const approve=el('reconstructionApprove');
   const apply=el('reconstructionApply');
   el('reconstructionClose').onclick=closeDialog;
-  let preview=null,scope=null;
-  const money=n=>number(n||0)+' ریال';
+  let preview=null,scope=null,revision=0,timer=null,mutating=false;
+  const fields=[...form.querySelectorAll('input,select,textarea')];
+  const money=n=>n===null||n===undefined||n===''?'نامشخص':number(n)+' ریال';
   const safe=v=>esc(String(v===undefined||v===null||v===''?'—':v));
   function showPlan(plan){
    const info=[
@@ -72,47 +73,74 @@
      ...(newValue?{newVehicleClass:Number(newValue)}:{}),
      historicalEvidence:form.elements.historicalEvidence.value.trim()};
   }
-  function busy(value){form.querySelector('[type=submit]').disabled=value;approve.disabled=value;apply.disabled=value;}
-  form.onsubmit=async event=>{
-   event.preventDefault();if(!form.reportValidity())return;
-   busy(true);approve.hidden=true;apply.hidden=true;status.textContent='بررسی مدارک تاریخی…';
+  function busy(value){mutating=value;fields.forEach(field=>{field.disabled=value;});form.querySelector('[type=submit]').disabled=value;approve.disabled=value||!preview;apply.disabled=value||!preview;}
+  function invalidate(){
+   clearTimeout(timer);revision++;preview=null;scope=null;
+   approve.hidden=true;apply.hidden=true;approve.disabled=true;apply.disabled=true;
+   panel.textContent='';
+  }
+  async function refresh(){
+   if(mutating||!form.isConnected)return;
+   invalidate();
+   if(!form.checkValidity()){status.textContent='اطلاعات لازم را کامل کنید.';return;}
+   const requested=scopeOf();
+   if((requested.historicalVehicleClass||requested.newVehicleClass)&&!requested.historicalEvidence){
+    status.textContent='مرجع مستند کلاس تاریخی را وارد کنید.';return;
+   }
+   const generation=revision;
+   status.textContent='بررسی مدارک تاریخی…';
    try{
-    scope=scopeOf();preview=await write(base+'preview',scope);
-    showPlan(preview);
-    status.textContent='وضعیت: '+preview.status+'؛ نسخه '+number(preview.version);
-    approve.hidden=preview.status!=='preview'||!can('finance','manage');
-    apply.hidden=preview.status!=='approved'||!can('finance','manage');
-    if(preview.status==='applied')status.textContent='بازسازی این نسخه قبلاً ثبت شده است و مجدداً ثبت نمی‌شود.';
-   }catch(error){preview=null;panel.textContent='';status.textContent=error.message;notify(error.message,true);}
-   finally{busy(false);}
-  };
+    const result=await write(base+'preview',requested);
+    if(!form.isConnected||generation!==revision)return;
+    preview=result;scope=requested;showPlan(result);
+    status.textContent='وضعیت: '+result.status+'؛ نسخه '+number(result.version);
+    approve.hidden=result.status!=='preview'||!can('finance','manage');
+    apply.hidden=result.status!=='approved'||!can('finance','manage');
+    approve.disabled=apply.disabled=false;
+    if(result.status==='applied')status.textContent='بازسازی این نسخه قبلاً ثبت شده است و مجدداً ثبت نمی‌شود.';
+   }catch(error){
+    if(!form.isConnected||generation!==revision)return;
+    status.textContent=error.message;
+   }
+  }
+  function schedule(){
+   if(mutating)return;
+   invalidate();status.textContent='در انتظار تکمیل اطلاعات…';
+   timer=setTimeout(()=>void refresh(),350);
+  }
+  form.addEventListener('input',schedule);
+  form.addEventListener('change',schedule);
+  form.onsubmit=event=>{event.preventDefault();if(!mutating&&form.reportValidity())void refresh();};
   approve.onclick=async()=>{
-   if(!preview||!scope||!confirm('مدارک نرخ و قرارداد بررسی و تأیید مالی شوند؟'))return;
+   if(mutating||!preview||!scope||!confirm('مدارک نرخ و قرارداد بررسی و تأیید مالی شوند؟'))return;
    busy(true);
    try{
     const response=await write(base+'approve',{...scope,evidenceHash:preview.evidenceHash,confirmed:true});
-    approve.hidden=true;apply.hidden=false;
+    approve.hidden=true;apply.hidden=response.status!=='approved';
     status.textContent='وضعیت: '+response.status+'. برای ایجاد اصلاحیه‌ها «اعمال نهایی» را بزنید.';
    }catch(error){status.textContent=error.message;notify(error.message,true);}finally{busy(false);}
   };
   apply.onclick=async()=>{
-   if(!preview||!scope||!confirm('اصلاحیه‌های مالی با حفظ اسناد اصلی به‌صورت قطعی ثبت شوند؟'))return;
+   if(mutating||!preview||!scope||!confirm('اصلاحیه‌های مالی با حفظ اسناد اصلی به‌صورت قطعی ثبت شوند؟'))return;
    busy(true);
    try{
     const response=await write(base+'apply',{...scope,evidenceHash:preview.evidenceHash,confirmed:true});
-    apply.hidden=true;approve.hidden=true;
+    apply.hidden=true;approve.hidden=true;preview=null;scope=null;
     status.textContent='وضعیت: '+response.status+'؛ شناسه اجرا: '+number(response.runId)+
      '؛ مانده تعدیل بدهی: '+money(response.studentDebtDeltaIrr);
     notify(response.alreadyApplied?'این بازسازی قبلاً اعمال شده است.':'اصلاحیه‌های مالی بازسازی ثبت شد.');
    }catch(error){status.textContent=error.message;notify(error.message,true);}finally{busy(false);}
   };
+  const initialRevision=revision;
   void api(scoped(base+'status')).then(history=>{
-   if(!form.isConnected)return;
-   if(history?.length){
-    form.elements.version.value=history[0].version||1;
-    status.textContent='آخرین وضعیت: '+history[0].status+'؛ برای بررسی دوباره پیش‌نمایش را بزنید.';
-   }
-  }).catch(error=>{if(form.isConnected)status.textContent=error.message;});
+   if(!form.isConnected||revision!==initialRevision)return;
+   if(history?.length)form.elements.version.value=history[0].version||1;
+   void refresh();
+  }).catch(error=>{
+   if(!form.isConnected||revision!==initialRevision)return;
+   status.textContent=error.message;
+   void refresh();
+  });
  }
  window.ServiceYarFinancialReconstruction={open};
 })();
