@@ -34,7 +34,7 @@ try {
  $p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$manager,$roleId]);
  foreach([[$agency,$manager],[$agency,$ownOperator],[$foreignAgency,$foreignOperator]] as [$aid,$uid])
   $p->prepare('INSERT INTO agency_users(agency_id,user_id) VALUES(?,?)')->execute([$aid,$uid]);
- foreach(['users.view','users.manage'] as $perm)
+ foreach(['users.view','users.manage','dashboard.view','schools.manage','students.manage','drivers.manage','services.manage','finance.manage','settings.manage','reports.view'] as $perm)
   if(!in_array($perm,Authorization::permissions($manager),true))
    throw new RuntimeException('Missing company manager permission: '.$perm);
  $own=UserService::list($manager,$agency);

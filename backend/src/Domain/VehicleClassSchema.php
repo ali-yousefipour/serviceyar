@@ -35,6 +35,7 @@ final class VehicleClassSchema
         $file=dirname(__DIR__,3).'/database/migrations/0168_vehicle_class_change_history.sql';
         $sql=@file_get_contents($file);
         if($sql===false)throw new AuthException(503,'فایل مهاجرت تاریخچه خودرو روی هاست موجود نیست.','VEHICLE_CLASS_MIGRATION_MISSING');
+        $sql=str_replace("\r\n","\n",$sql);
         $sql=preg_replace('/^\s*--[^\r\n]*$/m','',$sql)??$sql;
         foreach(explode(';',$sql) as $statement){
             $statement=trim($statement);

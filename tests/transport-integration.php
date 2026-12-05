@@ -95,6 +95,19 @@ try{
  rejected(fn()=>D::save($uid,$a,'students',['schoolId'=>$otherSchool['id'],'firstName'=>'x','lastName'=>'x','mobile'=>'09120000000']),'CROSS_SCOPE_REFERENCE');
  rejected(fn()=>D::save($viewer,$a,'students',['schoolId'=>$school['id'],'firstName'=>'x','lastName'=>'x','mobile'=>'09120000000']),'FORBIDDEN');
  rejected(fn()=>D::get($viewer,$b,'students',(int)$foreign['id']),'SCOPE_FORBIDDEN');
+ $p->exec('SAVEPOINT qa_student_school_distance');
+ $targetSchool=D::save($uid,$a,'schools',['name'=>'مدرسه مقصد ممیزی','schoolType'=>'ابتدایی','region'=>'1']);
+ $movingStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'انتقال','lastName'=>'ممیزی','mobile'=>'09000000000','grade'=>'1','academicYear'=>'1405/1406']);
+ $movingInput=['schoolId'=>$targetSchool['id'],'tariffDistanceKm'=>3,'tariffVehicleClass'=>1,'feeSource'=>'taxi','confirmDistanceReprice'=>true];
+ $movingReview=\ServiceYar\Domain\FinancialDependencyReview::preview($uid,$a,'students',(int)$movingStudent['id'],$movingInput,$p);
+ $movingInput+=['confirmDependencyImpact'=>true,'dependencyFingerprint'=>$movingReview['previewFingerprint'],'dependencyReason'=>'آزمون انتقال مدرسه و مسافت'];
+ $movedStudent=D::save($uid,$a,'students',$movingInput,(int)$movingStudent['id']);
+ check((int)$movedStudent['school_id']===(int)$targetSchool['id']&&(int)$movedStudent['monthly_fee']===12090569,'School and distance changes use the newly selected school tariff');
+ $movingFinance=\ServiceYar\Domain\ServiceFinanceReport::report($uid,$a,['academicYear'=>'1405/1406','months'=>8.5,'from'=>'2026-09-23','to'=>'2027-09-22'],(int)$movingStudent['id']);
+ check((int)$movingFinance['items'][0]['estimated_fee']===102769837,'Half-rial annual estimates round up using exact decimal SQL');
+ rejected(fn()=>D::save($uid,$a,'drivers',['firstName'=>'نامعتبر','lastName'=>'ممیزی','nationalCode'=>'123']),'INVALID_DRIVER_NATIONAL_CODE');
+ $p->exec('ROLLBACK TO SAVEPOINT qa_student_school_distance');
+ $p->exec('RELEASE SAVEPOINT qa_student_school_distance');
  $av=D::save($uid,$a,'vehicles',['plate'=>'QA-'.$tag,'capacity'=>4,'tariffVehicleClass'=>1]);$ad=D::save($uid,$a,'drivers',['firstName'=>'تخصیص','lastName'=>'آزمون','status'=>'active','vehicleId'=>$av['id']]);$as=D::save($uid,$a,'services',['title'=>'بدون راننده','schoolId'=>$school['id'],'capacity'=>4,'agreedAmount'=>'1250000','shift'=>'صبح']);
  $sharedPlate='42ط647-59';
  $sharedVehicle=D::save($uid,$b,'vehicles',['plate'=>$sharedPlate,'capacity'=>4,'tariffVehicleClass'=>2,'model'=>'ساینا']);
@@ -301,6 +314,8 @@ try{
  $feeReport=\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,$filter);
  $item=$feeReport['items'][0];
  check($feeReport['totals']['student_count']===1&&(float)$item['estimated_fee']===13500000.0,'Annual estimate uses saved rate and explicit service months');
+ $halfYear=\ServiceYar\Domain\ServiceFinanceReport::report($uid,$feeAgency,['months'=>8.5]+$filter,(int)$feeStudent['id']);
+ check($halfYear['months']===8.5&&(float)$halfYear['items'][0]['estimated_fee']===12750000.0,'Individual report accepts the primary 8.5-month period');
  $autoInvoice=$p->prepare('SELECT i.amount FROM student_service_debt_invoices m JOIN invoices i ON i.id=m.invoice_id WHERE m.agency_id=? AND m.student_id=?');
  $autoInvoice->execute([$feeAgency,$feeStudent['id']]);$automaticDebt=(float)$autoInvoice->fetchColumn();
  check($automaticDebt===0.0,'Assignment alone does not create a tuition invoice');

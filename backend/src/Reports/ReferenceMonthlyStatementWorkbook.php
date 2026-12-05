@@ -16,6 +16,7 @@ final class ReferenceMonthlyStatementWorkbook
     // libzip versions differ in whether newly replaced entries are readable
     // before close(). Keep the latest worksheet XML for subsequent passes.
     private static array $pendingSheets=[];
+    private static array $pendingTables=[];
     private static function saveSheet(\ZipArchive $zip,int $sheet,\DOMDocument $doc): void
     {
         $xml=$doc->saveXML();
@@ -133,7 +134,7 @@ final class ReferenceMonthlyStatementWorkbook
 
     private static function resizeTable(\ZipArchive $zip,string $file,int $lastRow,int $filterLastRow,string $lastColumn): void
     {
-        $raw=$zip->getFromName($file);
+        $raw=self::$pendingTables[$file]??$zip->getFromName($file);
         if(!is_string($raw))throw new \RuntimeException('Missing Excel table: '.$file);
         $doc=new \DOMDocument('1.0','UTF-8');
         if(!@$doc->loadXML($raw,LIBXML_NONET))throw new \RuntimeException('Invalid Excel table XML');
@@ -143,7 +144,9 @@ final class ReferenceMonthlyStatementWorkbook
         foreach($doc->getElementsByTagNameNS(self::NS,'autoFilter') as $filter){
             $filter->setAttribute('ref','A2:'.$lastColumn.$filterLastRow);
         }
-        $zip->addFromString($file,$doc->saveXML());
+        $xml=$doc->saveXML();
+        $zip->addFromString($file,$xml);
+        self::$pendingTables[$file]=$xml;
     }
 
     /**
@@ -201,7 +204,7 @@ final class ReferenceMonthlyStatementWorkbook
         foreach([2=>[4,2],3=>[5,2],4=>[6,2],5=>[12,4]] as $tableNo=>$parts){
             [$sheetNo,$headerRow]=$parts;
             $tableFile='xl/tables/table'.$tableNo.'.xml';
-            $xml=$zip->getFromName($tableFile);
+            $xml=self::$pendingTables[$tableFile]??$zip->getFromName($tableFile);
             if(!is_string($xml))continue;
             $table=new \DOMDocument('1.0','UTF-8');
             if(!@$table->loadXML($xml,LIBXML_NONET))throw new \RuntimeException('Invalid XLSX table');
@@ -223,7 +226,9 @@ final class ReferenceMonthlyStatementWorkbook
                 // setAttribute XML-escapes newlines as character references.
                 $columns->item($i)->setAttribute('name',$label);
             }
-            $zip->addFromString($tableFile,$table->saveXML());
+            $xml=$table->saveXML();
+            $zip->addFromString($tableFile,$xml);
+            self::$pendingTables[$tableFile]=$xml;
         }
     }
 
@@ -426,6 +431,7 @@ final class ReferenceMonthlyStatementWorkbook
     public static function downloadIfAvailable(array $d,string $agency,int $statementId,bool $preview=false,?callable $progress=null): bool
     {
         self::$pendingSheets=[];
+        self::$pendingTables=[];
         $progress??=static function(int $percent,string $stage): void {};
         $progress(8,'TEMPLATE_COPY');
         if(!self::available())return false;
@@ -664,7 +670,7 @@ final class ReferenceMonthlyStatementWorkbook
             $progress(98,'DOWNLOAD');
             header('Content-Length: '.filesize($temp));
             readfile($temp);
-        }finally{self::$pendingSheets=[];if(is_file($temp))@unlink($temp);}
+        }finally{self::$pendingSheets=[];self::$pendingTables=[];if(is_file($temp))@unlink($temp);}
         exit;
     }
 }

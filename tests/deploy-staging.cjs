@@ -6,7 +6,7 @@ assert.match(source,/GITHUB_RUN_ID/,'FTP staging must use a unique workflow run 
 assert.match(source,/\.serviceyar-staging-/,'Each workflow must use an independent staging folder');
 assert.match(source,/verify\(ftp, digests\[name\], live\)/,'Published files must be verified');
 assert.match(source,/3 if name == "index.html"/,'HTML index must publish last');
-const workflow=readFileSync('.github/workflows/deploy-serviceyar.yml','utf8');
+const workflow=readFileSync('.github/workflows/deploy-serviceyar.yml','utf8').replace(/\r\n/g,'\n');
 assert.ok(workflow.includes('RewriteRule ^api/?$ backend/public/index.php [QSA,END]'), 'API endpoint must use an Apache 2.4 terminating rewrite');
 assert.ok(workflow.includes('RewriteRule ^(?:backend|database|storage)(?:/|$) - [F,END,NC]'), 'Private folders must be denied even with percent-encoded URL paths');
 assert.ok(workflow.includes('RewriteRule ^(?:docs|frontend|tests)(?:/|$) - [F,END,NC]'), 'Legacy test scripts and internal source/docs folders must remain inaccessible on incremental FTP deployments');
