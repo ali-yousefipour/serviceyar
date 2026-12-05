@@ -22,6 +22,20 @@ $readDocuments=function()use($p,$a,$dc,$di,$payment){return [
     $p->query('SELECT amount,payment_date FROM payments WHERE id='.$payment)->fetch(PDO::FETCH_ASSOC)];};
 $before=$readDocuments();
 $input=['distanceKm'=>3,'effectiveDate'=>'2026-11-25','reason'=>'اصلاح مسافت با مدرک آزمایشی'];
+// Reproduce a legacy assignment whose recorded start is later than the
+// requested correction, then use the existing audited actual-start workflow.
+\ServiceYar\Domain\OperationsService::transaction(fn(PDO $pdo)=>\ServiceYar\Domain\PayrollAssignmentDates::record(
+    $pdo,$uid,$a,(int)$sv['id'],(int)$ds['id'],'2026-11-01','تاریخ نمونه برای بررسی خطای شروع خدمت'));
+$early=$input;$early['effectiveDate']='2026-10-23';
+try{DistanceChange::preview($uid,$a,(int)$ds['id'],$early);throw new RuntimeException('Out-of-period distance accepted');}
+catch(\ServiceYar\Auth\AuthException $e){
+    check($e->codeName==='DISTANCE_OUTSIDE_ASSIGNMENT'&&$e->context['assignmentPeriods'][0]['from']==='2026-11-01',
+        'Date rejection explains the recorded service start');
+}
+\ServiceYar\Domain\OperationsService::transaction(fn(PDO $pdo)=>\ServiceYar\Domain\PayrollAssignmentDates::record(
+    $pdo,$uid,$a,(int)$sv['id'],(int)$ds['id'],'2026-09-23','اصلاح تاریخ واقعی بر اساس مستند آزمایشی مدرسه'));
+check(DistanceChange::preview($uid,$a,(int)$ds['id'],$early)['readOnly'],'Documented start repair unblocks a valid distance preview');
+check($readDocuments()===$before,'Actual-start repair never rewrites contract invoice or payments');
 $preview=DistanceChange::preview($uid,$a,(int)$ds['id'],$input);
 check($preview['readOnly']&&$preview['adjustmentIrr']<0,'Distance preview produces signed credit');
 check($readDocuments()===$before&&D::get($uid,$a,'students',(int)$ds['id'])['tariff_distance_km']===$originalStudent['tariff_distance_km'],'Preview never mutates distance or documents');

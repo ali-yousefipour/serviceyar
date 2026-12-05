@@ -1818,21 +1818,54 @@ async function confirmFinancialDependencyReview(review){
  return output;
 }
 
-function studentDistanceWizard(id,initialDistance,onSaved){
+function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
  const solar=date=>persianDigits(ServiceYarDates.toSolar(date)||date);
  dialog('اصلاح مسافت و تعرفه دانش‌آموز',
   '<p>این فرایند فقط مسافت و آثار مالی آن را ثبت می‌کند. سایر ویرایش‌های فرم قبلی ذخیره نمی‌شوند؛ آن‌ها را جداگانه ثبت کنید.</p>'+
   '<p class="muted">اصل قرارداد، فاکتور، پرداخت‌ها و حقوق قطعی حفظ می‌شوند. اختلاف بدهی از تاریخ اثر تا پایان قرارداد، به‌صورت سند تعدیل و الحاقیه ثبت می‌شود. نرخ حقوق از تاریخ اثر در محاسبات استفاده می‌شود؛ پرداخت حقوق قبلی تغییر نمی‌کند.</p>'+
   '<form id="studentDistanceForm"><div class="form-grid"><label>مسافت جدید (کیلومتر)<input name="distanceKm" type="number" min="1" max="999" step="1" required value="'+esc(initialDistance||'')+'"></label>'+
-  '<label>تاریخ اثر تغییر<input name="effectiveDate" type="date" required value="'+esc(todayISO())+'"></label>'+
-  '<label>علت اصلاح مسافت<textarea name="reason" minlength="5" maxlength="500" required></textarea></label></div>'+
+  '<label>تاریخ اثر تغییر<input name="effectiveDate" type="date" required value="'+esc(restore.effectiveDate||todayISO())+'"></label>'+
+  '<label>علت اصلاح مسافت<textarea name="reason" minlength="5" maxlength="500" required>'+esc(restore.reason||'')+'</textarea></label></div>'+
   '<button type="submit" class="primary">بررسی و پیش‌نمایش مالی</button><button type="button" id="distanceHistory">سوابق تغییر مسافت</button>'+
   '<div id="distancePreview" aria-live="polite"></div><p id="distanceError" class="error" role="alert" hidden></p></form>');
  const form=$('studentDistanceForm'),target=$('distancePreview'),error=$('distanceError');
  let preview=null,busy=false,requestKey=null,revision=0;
  const invalidate=()=>{revision++;preview=null;target.innerHTML='';};
  form.addEventListener('input',invalidate);form.addEventListener('change',invalidate);
- const fail=e=>{error.textContent=e.message;error.hidden=false;};
+ const fail=e=>{
+  error.textContent=e.message;error.hidden=false;
+  if(!['DISTANCE_OUTSIDE_ASSIGNMENT','DISTANCE_ASSIGNMENT_HISTORY_REQUIRED'].includes(e.code))return;
+  const periods=e.details?.assignmentPeriods||[];
+  target.innerHTML='<h4>بازه مستند خدمت در سرویس فعلی</h4>'+
+   (periods.length?simpleTable(['شروع خدمت · شمسی','آخرین روز خدمت · شمسی'],periods.map(p=>[solar(p.from),p.to?solar(p.to):'ادامه دارد'])):'<p>هیچ تاریخ شروع خدمت مستندی برای این تخصیص ثبت نشده است.</p>')+
+   '<p>تاریخ اثر را صرفاً برای عبور از خطا تغییر ندهید. اگر شروع خدمت اشتباه یا ثبت‌نشده است، مسئول مجاز باید آن را با مدرک اصلاح کند؛ تاریخ قرارداد و تاریخ ورود اطلاعات، مدرک شروع واقعی خدمت نیستند.</p>'+
+   (Number(e.details?.serviceId)>0?'<button type="button" id="distanceAssignmentDetails">مشاهده دانش‌آموزان و تاریخ‌های سرویس</button> <button type="button" id="distanceRepairStart">ثبت یا اصلاح مستند شروع خدمت</button>':'');
+  if($('distanceAssignmentDetails'))$('distanceAssignmentDetails').onclick=()=>{
+   const values=Object.fromEntries(new FormData(form));
+   void serviceMembers(Number(e.details.serviceId),()=>studentDistanceWizard(id,Number(values.distanceKm),onSaved,values),'بازگشت به اصلاح مسافت');
+  };
+  if($('distanceRepairStart'))$('distanceRepairStart').onclick=()=>{
+   const values=Object.fromEntries(new FormData(form)),serviceId=Number(e.details.serviceId);
+   const back=()=>studentDistanceWizard(id,Number(values.distanceKm),onSaved,values);
+   dialog('ثبت یا اصلاح مستند شروع خدمت',
+    '<p>این تاریخ باید زمان واقعی آغاز خدمت همین دانش‌آموز در همین سرویس باشد. آن را از روی تأییدیه مدرسه یا صورت‌وضعیت وارد کنید؛ تاریخ قرارداد یا تاریخ اصلاح مسافت را خودکار جایگزین نکنید.</p>'+
+    '<p>ثبت تاریخ تخصیص به‌تنهایی مسافت یا بدهی را تغییر نمی‌دهد. پس از بازگشت، پیش‌نمایش اصلاح مسافت را دوباره بررسی کنید. اسناد قطعی بازنویسی نمی‌شوند؛ آثار کارکرد تاریخی نیازمند مغایرت‌گیری مستقل است.</p>'+
+    '<form id="distanceActualStartForm" class="form-grid"><label>تاریخ واقعی شروع خدمت<input type="date" name="actualServiceStart" max="'+esc(todayISO())+'" required></label>'+
+    '<label>علت و مستند تعیین تاریخ<textarea name="startReason" minlength="10" maxlength="500" required></textarea></label>'+
+    '<label><input type="checkbox" required> تاریخ شروع واقعی را با مستند معتبر بررسی کردم.</label>'+
+    '<p id="distanceStartError" class="error" role="alert" hidden></p><button type="button" id="distanceStartCancel">بازگشت بدون تغییر</button><button type="submit" class="primary">ثبت تاریخ تخصیص و بازگشت</button></form>');
+   $('distanceStartCancel').onclick=back;
+   const repair=$('distanceActualStartForm');
+   repair.onsubmit=async event=>{
+    event.preventDefault();if(!repair.reportValidity())return;
+    const submit=repair.querySelector('[type="submit"]'),issue=$('distanceStartError');submit.disabled=true;issue.hidden=true;
+    try{
+     await write('/api/v1/services/'+serviceId+'/students/'+id+'/actual-start',Object.fromEntries(new FormData(repair)));
+     back();notify('تاریخ واقعی شروع خدمت و سابقه اصلاح ثبت شد؛ پیش‌نمایش مسافت را دوباره بررسی کنید.');
+    }catch(err){issue.textContent=err.message;issue.hidden=false;submit.disabled=false;}
+   };
+  };
+ };
  $('distanceHistory').onclick=async()=>{
   if(busy)return;busy=true;error.hidden=true;invalidate();
   try{const rows=await api(scoped('/api/v1/students/'+id+'/distance-change/history'));
@@ -4876,6 +4909,7 @@ async function serviceChangesPage(token){
  const driversList=Array.isArray(drivers)?drivers:drivers.items||[];
  const schoolsList=Array.isArray(schools)?schools:schools.items||[];
  const schoolNames=new Map(schoolsList.map(r=>[String(r.id),r.name||'']));
+ const studentNames=new Map(studentsList.map(r=>[String(r.id),person(r)]));
  const labels={
   driver_resignation:'انصراف راننده',student_absence:'غیبت دانش‌آموز',
   vehicle_failure:'خرابی خودرو',official_school_closure:'تعطیلی رسمی',
@@ -4895,7 +4929,7 @@ async function serviceChangesPage(token){
  picker('serviceId','سرویس فعلی','جست‌وجوی نام یا کد سرویس',true)+
  picker('studentId','دانش‌آموز','جست‌وجوی نام، نام خانوادگی یا کد ملی',true)+
  '<label>نوع تغییر<select name="type" required><option value="">انتخاب نوع تغییر</option>'+Object.entries(types).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join('')+'</select></label>'+
- '<label>از تاریخ<input name="from" type="date" required></label>'+
+ '<label>تاریخ مبنای عملیات<input name="from" type="date" required></label>'+
  '<label>تا تاریخ (برای وقفه‌ها الزامی)<input name="to" type="date"></label>'+
  '<label>علت رخداد<select name="cause">'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join('')+'</select></label>'+
  picker('targetServiceId','سرویس مقصد','جست‌وجوی نام یا کد سرویس مقصد',false,'syServiceTransferTarget')+
@@ -4904,6 +4938,7 @@ async function serviceChangesPage(token){
  '<label id="syServiceTemporaryRate" hidden>حقوق ناخالص ماهانه مستند راننده موقت (ریال)<input name="temporaryMonthlyIrr" type="number" min="1" max="1000000000000" step="1"></label>'+
  '<label id="syServiceDirection" hidden>مسیر<select name="direction"><option value="">انتخاب کنید</option><option value="outbound">رفت</option><option value="inbound">برگشت</option></select></label>'+
  '<label>علت و مستند<textarea name="reason" minlength="5" maxlength="500" required></textarea></label>'+
+ '<p id="syServiceChangeDateHint" class="muted" role="status">نوع تغییر را انتخاب کنید تا معنای تاریخ مشخص شود.</p>'+
  '<div class="member-actions"><button type="submit" class="primary">بررسی و پیش‌نمایش آثار</button><button type="button" id="schoolServiceChangeHistory">تاریخچه سرویس</button><button type="button" id="schoolServiceChangeProcessDue">اعمال پایان‌های سررسیده</button></div></form>'+
  '<section id="syServiceChangePreview" aria-live="polite"></section><section id="syServiceChangeEvents"></section>'+
  '<section class="panel" id="syServiceFinancePanel"><h3>اصلاحیه مالی مستند</h3>'+
@@ -4992,8 +5027,17 @@ async function serviceChangesPage(token){
   $('syServiceTemporaryRate').hidden=type!=='temporary_driver';
   form.elements.temporaryDriverId.required=type==='temporary_driver';
   form.elements.temporaryMonthlyIrr.required=type==='temporary_driver';
-  form.elements.to.required=['absence','school_closure','direction_cancel','temporary_driver'].includes(type);
-  if(type==='schedule_end')form.elements.to.value='';
+  const interval=['absence','school_closure','direction_cancel','temporary_driver'].includes(type);
+  form.elements.to.required=interval;
+  form.elements.to.closest('label').hidden=!interval;
+  if(!interval)form.elements.to.value='';
+  $('syServiceChangeDateHint').textContent=type==='suspend'
+   ?'تاریخ مبنا آخرین روز ارائه خدمت است و همان روز در کارکرد محسوب می‌شود؛ تعلیق از روز بعد آغاز می‌شود. بازگشت فقط با ثبت «شروع مجدد خدمت» انجام می‌شود.'
+   :['terminate','detach','transfer','school_transfer','schedule_end'].includes(type)
+    ?'تاریخ مبنا آخرین روز خدمت سرویس فعلی است و همان روز محاسبه می‌شود. در انتقال، شروع سرویس مقصد روز بعد است.'
+    :type==='resume'?'تاریخ مبنا اولین روز شروع مجدد خدمت است و همان روز محاسبه می‌شود.'
+    :interval?'تاریخ مبنا اولین روز بازه است؛ تاریخ پایان نیز جزو بازه محاسبه می‌شود.'
+    :'نوع تغییر را انتخاب کنید تا معنای تاریخ مشخص شود.';
   preview.replaceChildren();
  };
  form.elements.type.onchange=sync;
@@ -5019,7 +5063,7 @@ async function serviceChangesPage(token){
        ...eligible.map(e=>new Option((types[e.event_type]||e.event_type)+' · '+dateText(e.effective_from)+' · #'+e.id,String(e.id))));
    $('syServiceChangeEvents').innerHTML='<h3>تاریخچه مستند تغییرات</h3>'+
     simpleTable(['شماره','نوع','دانش‌آموز','تاریخ مؤثر','وضعیت','علت'],
-      events.map(e=>[e.id,types[e.event_type]||e.event_type,e.student_id,dateText(e.effective_from),
+      events.map(e=>[number(e.id),types[e.event_type]||e.event_type,studentNames.get(String(e.student_id))||('شناسه '+number(e.student_id)),dateText(e.effective_from),
        e.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده',e.reason]));
   }catch(error){notify(error.message,true);}
  };
@@ -5206,7 +5250,13 @@ async function serviceChangesPage(token){
    if(token!==pageToken||!form.isConnected)return;
    const impact=result.impact;
    preview.innerHTML='<section class="panel"><h3>پیش‌نمایش تغییر</h3><dl class="detail-grid">'+
-    [['عملیات',result.label],['شروع',dateText(body.from)],['خاتمه',body.to?dateText(body.to):'—'],
+    [['عملیات',result.label],
+     [(['terminate','detach','suspend','transfer','school_transfer','schedule_end'].includes(body.type)?'آخرین روز خدمت فعلی':body.type==='resume'?'اولین روز شروع مجدد':'اولین روز بازه'),dateText(body.from)],
+     ...(body.to?[['آخرین روز بازه',dateText(body.to)]]:[]),
+     ...(body.type==='temporary_driver'?[
+       ['راننده جایگزین موقت',person(driversList.find(r=>Number(r.id)===Number(result.operation.temporaryDriverId))||{})||'ثبت نشده'],
+       ['مبنای ناخالص ماهانه راننده موقت',number(result.operation.temporaryMonthlyIrr)+' ریال']
+     ]:[]),
      ['مبنای ماهانه بدهی دانش‌آموز',number(impact.parentMonthlyBasisIrr)+' ریال'],
      ['مبنای ماهانه راننده',number(impact.driverMonthlyBasisIrr)+' ریال'],
      ['سیاست مالی تعطیلی و غیبت',impact.calendarImpact?.status==='financial_proposal_ready'?'پیشنهاد قابل بررسی':impact.calendarImpact?.status==='no_financial_change'?'بدون اصلاح مالی خودکار':'نیازمند مغایرت‌گیری مالی'],
@@ -5217,7 +5267,7 @@ async function serviceChangesPage(token){
      ['ارزش صرفاً برآوردی روزهای خدمت ارائه‌نشده',impact.illustrativeUnservedValueIrr===null?'قابل برآورد معتبر نیست':number(impact.illustrativeUnservedValueIrr)+' ریال'],
      ['تعداد روزهای باقیمانده در سند',impact.contractImpact?.unservedDays===null?'نامشخص':number(impact.contractImpact?.unservedDays)],
 
-     ['وضعیت بعد از تغییر',impact.serviceState],
+     ['وضعیت بعد از تغییر',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending:'در انتظار پایان زمان‌بندی‌شده'})[impact.serviceState]||statuses[impact.serviceState]||'نیازمند بررسی'],
      ['اصلاح قرارداد و فاکتور','نیازمند تأیید مالی مستقل'],
      ['استرداد یا اعتبار','مبلغ قطعی تعیین نشده است']].map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+
     '</dl><p>'+esc(impact.explanation)+'</p><label><input id="syServiceChangeConsent" type="checkbox"> با آثار عملیاتی و نیاز به بررسی مالی موافقم.</label>'+
