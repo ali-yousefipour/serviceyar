@@ -1822,7 +1822,9 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
  const parent=restore.parentForm;
  const overlay=parent?.isConnected?document.createElement('dialog'):null;
  if(overlay){overlay.className='sy-dependency-review';overlay.setAttribute('aria-label','اصلاح مسافت و تعرفه دانش‌آموز');document.body.append(overlay);}
- const show=(title,html)=>{if(!overlay){dialog(title,html);return;}overlay.innerHTML='<section class="sy-dependency-review-form" dir="rtl"><header><h3>'+esc(title)+'</h3><button type="button" data-distance-back>بازگشت به فرم</button></header><div class="sy-dependency-review-content">'+html+'</div></section>';overlay.querySelector('[data-distance-back]').onclick=()=>overlay.close();if(!overlay.open)overlay.showModal();};
+ let closingLocked=false;
+ if(overlay)overlay.addEventListener('cancel',e=>{if(closingLocked)e.preventDefault();});
+ const show=(title,html)=>{if(!overlay){dialog(title,html);return;}overlay.innerHTML='<section class="sy-dependency-review-form" dir="rtl"><header><h3>'+esc(title)+'</h3><button type="button" data-distance-back>بازگشت به فرم</button></header><div class="sy-dependency-review-content">'+html+'</div></section>';overlay.querySelector('[data-distance-back]').onclick=()=>{if(!closingLocked)overlay.close();};if(!overlay.open)overlay.showModal();};
  if(overlay)overlay.addEventListener('close',()=>{overlay.remove();restore.onReturn?.();},{once:true});
  const solar=date=>persianDigits(ServiceYarDates.toSolar(date)||date);
  show('اصلاح مسافت و تعرفه دانش‌آموز',
@@ -1857,7 +1859,7 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
   };
   if($('distanceRepairStart'))$('distanceRepairStart').onclick=()=>{
    const values=Object.fromEntries(new FormData(form)),serviceId=Number(e.details.serviceId);
-   const back=(autoPreview=false)=>{if(overlay)overlay.remove();studentDistanceWizard(id,Number(values.distanceKm),onSaved,{...restore,...values,autoPreview});};
+   const back=(autoPreview=false)=>{if(overlay){overlay.remove();}studentDistanceWizard(id,Number(values.distanceKm),onSaved,{...restore,...values,autoPreview});};
    show('ثبت یا اصلاح مستند شروع خدمت',
     '<p>این تاریخ باید زمان واقعی آغاز خدمت همین دانش‌آموز در همین سرویس باشد. آن را از روی تأییدیه مدرسه یا صورت‌وضعیت وارد کنید؛ تاریخ قرارداد یا تاریخ اصلاح مسافت را خودکار جایگزین نکنید.</p>'+
     '<p>ثبت تاریخ تخصیص به‌تنهایی مسافت یا بدهی را تغییر نمی‌دهد. پس از بازگشت، پیش‌نمایش اصلاح مسافت را دوباره بررسی کنید. اسناد قطعی بازنویسی نمی‌شوند؛ آثار کارکرد تاریخی نیازمند مغایرت‌گیری مستقل است.</p>'+
@@ -1865,15 +1867,15 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
     '<label>علت و مستند تعیین تاریخ<textarea name="startReason" minlength="10" maxlength="500" required></textarea></label>'+
     '<label><input type="checkbox" required> تاریخ شروع واقعی را با مستند معتبر بررسی کردم.</label>'+
     '<p id="distanceStartError" class="error" role="alert" hidden></p><button type="button" id="distanceStartCancel">بازگشت بدون تغییر</button><button type="submit" class="primary">ثبت تاریخ تخصیص و بازگشت</button></form>');
-   $('distanceStartCancel').onclick=()=>back();
+   $('distanceStartCancel').onclick=()=>{if(!closingLocked)back();};
    const repair=$('distanceActualStartForm');
    repair.onsubmit=async event=>{
     event.preventDefault();if(!repair.reportValidity())return;
-    const submit=repair.querySelector('[type="submit"]'),issue=$('distanceStartError');submit.disabled=true;issue.hidden=true;
+    const submit=repair.querySelector('[type="submit"]'),issue=$('distanceStartError');if(submit.disabled)return;closingLocked=true;submit.disabled=true;issue.hidden=true;
     try{
      await write('/api/v1/services/'+serviceId+'/students/'+id+'/actual-start',Object.fromEntries(new FormData(repair)));
-     back(true);notify('تاریخ واقعی شروع خدمت ثبت شد؛ محاسبه مسافت دوباره انجام می‌شود.');
-    }catch(err){issue.textContent=err.message;issue.hidden=false;submit.disabled=false;}
+     if(repair.isConnected)back(true);notify('تاریخ واقعی شروع خدمت ثبت شد؛ محاسبه مسافت دوباره انجام می‌شود.');
+    }catch(err){issue.textContent=err.message;issue.hidden=false;submit.disabled=false;}finally{closingLocked=false;}
    };
   };
  };
@@ -1906,12 +1908,12 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
    $('applyDistanceChange').onclick=async()=>{
     if(busy||!preview)return;
     if(!$('distanceConsent').checked){fail(new Error('تأیید آثار مالی الزامی است.'));return;}
-    busy=true;applying=true;clearTimeout(timer);const button=$('applyDistanceChange');const controls=[...form.querySelectorAll('input,textarea,button')];const disabled=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);error.hidden=true;
+    busy=true;applying=true;closingLocked=true;clearTimeout(timer);const button=$('applyDistanceChange');const controls=[...form.querySelectorAll('input,textarea,button')];const disabled=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);error.hidden=true;
     try{
      const saved=await write('/api/v1/students/'+id+'/distance-change/apply',{...preview.body,previewFingerprint:preview.result.previewFingerprint,requestKey,confirmed:true});
-     if(overlay){restore.onApplied?.(preview.body.distanceKm);overlay.close();}else if(form.isConnected)closeDialog();notify('اصلاح مسافت با شماره '+number(saved.changeId)+' ثبت شد.');
+     if(overlay){lookupCache={};restore.onApplied?.(preview.body.distanceKm);overlay.close();}else if(form.isConnected)closeDialog();notify('اصلاح مسافت با شماره '+number(saved.changeId)+' ثبت شد.');
      if(!overlay){if(onSaved)await onSaved();else await loadResource('students');}
-    }catch(err){if(form.isConnected){if(err.code==='DISTANCE_PREVIEW_STALE'){invalidate();queued=true;}fail(err);}}finally{controls.forEach((el,i)=>el.disabled=disabled[i]);applying=false;finish();}
+    }catch(err){if(form.isConnected){if(err.code==='DISTANCE_PREVIEW_STALE'){invalidate();queued=true;}fail(err);}}finally{controls.forEach((el,i)=>el.disabled=disabled[i]);applying=false;closingLocked=false;finish();}
    };
   }catch(err){if(form.isConnected&&revision===requestedRevision){target.innerHTML='';fail(err);}}finally{submit.disabled=false;finish();}
  };
@@ -1923,7 +1925,7 @@ function closeDialog(){
  disposeMaps();if($('modal'))$('modal').innerHTML='';restoreModalBackground();
  if(opener?.isConnected)opener.focus({preventScroll:true});
 }
-document.addEventListener('keydown',e=>{if(e.defaultPrevented)return;const modal=$('modal')?.querySelector('.modal[role="dialog"]');if(!modal)return;if(e.key==='Escape'){if(document.querySelector('.solar-calendar'))return;e.preventDefault();closeDialog();return;}if(e.key==='Tab'){const items=[...modal.querySelectorAll('button,input,select,textarea,a[href],[tabindex="0"]')].filter(x=>!x.disabled&&x.type!=='hidden'&&x.getClientRects().length&&!x.closest('[hidden]'));const first=items[0],last=items.at(-1);if(!first){e.preventDefault();modal.focus();}else if(e.shiftKey&&(document.activeElement===first||document.activeElement===modal)){e.preventDefault();last.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===modal)){e.preventDefault();first.focus();}}});
+document.addEventListener('keydown',e=>{if(e.defaultPrevented||document.querySelector('dialog[open]'))return;const modal=$('modal')?.querySelector('.modal[role="dialog"]');if(!modal)return;if(e.key==='Escape'){if(document.querySelector('.solar-calendar'))return;e.preventDefault();closeDialog();return;}if(e.key==='Tab'){const items=[...modal.querySelectorAll('button,input,select,textarea,a[href],[tabindex="0"]')].filter(x=>!x.disabled&&x.type!=='hidden'&&x.getClientRects().length&&!x.closest('[hidden]'));const first=items[0],last=items.at(-1);if(!first){e.preventDefault();modal.focus();}else if(e.shiftKey&&(document.activeElement===first||document.activeElement===modal)){e.preventDefault();last.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===modal)){e.preventDefault();first.focus();}}});
 function vehicleClassChangeWizard(id,row,body,onSaved){
  const today=()=>{const p=new Intl.DateTimeFormat('en-US',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Tehran'}).formatToParts(new Date());const f=t=>p.find(a=>a.type===t)?.value||'';return f('year')+'-'+f('month')+'-'+f('day');};
  const dateToday=today();
