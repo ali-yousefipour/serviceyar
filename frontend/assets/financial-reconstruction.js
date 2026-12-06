@@ -26,7 +26,11 @@
   const approve=el('reconstructionApprove');
   const apply=el('reconstructionApply');
   el('reconstructionClose').onclick=closeDialog;
-  let preview=null,scope=null;
+  let preview=null,scope=null,revision=0,locked=false,timer=0;
+  const invalidate=()=>{revision++;preview=null;scope=null;approve.hidden=true;apply.hidden=true;panel.textContent='';};
+  const schedule=()=>{clearTimeout(timer);timer=setTimeout(()=>{if(form.isConnected&&!locked&&form.checkValidity())form.requestSubmit();},400);};
+  form.addEventListener('input',()=>{invalidate();schedule();});
+  form.addEventListener('change',()=>{invalidate();schedule();});
   const money=n=>number(n||0)+' ریال';
   const safe=v=>esc(String(v===undefined||v===null||v===''?'—':v));
   function showPlan(plan){
@@ -72,13 +76,13 @@
      ...(newValue?{newVehicleClass:Number(newValue)}:{}),
      historicalEvidence:form.elements.historicalEvidence.value.trim()};
   }
-  function busy(value){form.querySelector('[type=submit]').disabled=value;approve.disabled=value;apply.disabled=value;}
+  function busy(value){locked=value;for(const field of form.elements)field.disabled=value;approve.disabled=value;apply.disabled=value;}
   form.onsubmit=async event=>{
-   event.preventDefault();if(!form.reportValidity())return;
-   busy(true);approve.hidden=true;apply.hidden=true;status.textContent='بررسی مدارک تاریخی…';
+   event.preventDefault();clearTimeout(timer);if(locked||!form.reportValidity())return;
+   invalidate();const current=revision;scope=scopeOf();busy(true);status.textContent='بررسی مدارک تاریخی…';
    try{
-    scope=scopeOf();preview=await write(base+'preview',scope);
-    showPlan(preview);
+    const result=await write(base+'preview',scope);
+    if(!form.isConnected||current!==revision)return;preview=result;showPlan(preview);
     status.textContent='وضعیت: '+preview.status+'؛ نسخه '+number(preview.version);
     approve.hidden=preview.status!=='preview'||!can('finance','manage');
     apply.hidden=preview.status!=='approved'||!can('finance','manage');
@@ -87,7 +91,7 @@
    finally{busy(false);}
   };
   approve.onclick=async()=>{
-   if(!preview||!scope||!confirm('مدارک نرخ و قرارداد بررسی و تأیید مالی شوند؟'))return;
+   if(locked||!preview||!scope||!confirm('مدارک نرخ و قرارداد بررسی و تأیید مالی شوند؟'))return;
    busy(true);
    try{
     const response=await write(base+'approve',{...scope,evidenceHash:preview.evidenceHash,confirmed:true});
@@ -96,7 +100,7 @@
    }catch(error){status.textContent=error.message;notify(error.message,true);}finally{busy(false);}
   };
   apply.onclick=async()=>{
-   if(!preview||!scope||!confirm('اصلاحیه‌های مالی با حفظ اسناد اصلی به‌صورت قطعی ثبت شوند؟'))return;
+   if(locked||!preview||!scope||!confirm('اصلاحیه‌های مالی با حفظ اسناد اصلی به‌صورت قطعی ثبت شوند؟'))return;
    busy(true);
    try{
     const response=await write(base+'apply',{...scope,evidenceHash:preview.evidenceHash,confirmed:true});
@@ -108,10 +112,11 @@
   };
   void api(scoped(base+'status')).then(history=>{
    if(!form.isConnected)return;
-   if(history?.length){
+   if(history?.length&&revision===0&&!locked){
     form.elements.version.value=history[0].version||1;
-    status.textContent='آخرین وضعیت: '+history[0].status+'؛ برای بررسی دوباره پیش‌نمایش را بزنید.';
+    status.textContent='آخرین وضعیت: '+history[0].status+'؛ در حال بررسی مجدد…';
    }
+   if(revision===0&&!locked)schedule();
   }).catch(error=>{if(form.isConnected)status.textContent=error.message;});
  }
  window.ServiceYarFinancialReconstruction={open};
