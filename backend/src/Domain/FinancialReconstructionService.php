@@ -234,10 +234,11 @@ final class FinancialReconstructionService
                 // during a no-driver gap; only driver entitlement must be zero.
                 $parent=$driver===(int)$change['old_driver_id']?$oldParent:($driver===0?$oldParent:$newParent);
                 $driverRate=$driver===(int)$change['old_driver_id']?$oldDriver:($driver===0?0:$newDriver);
-                $gross=$driver===0?0:ContractBilling::quote($year,$segment['from'],
-                    EffectiveDatedFinancialTimeline::date((new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')),
-                    $driverRate)['amount'];
-                if($driver>0)$grossByDriver[$driver]=($grossByDriver[$driver]??0)+$gross;
+                $billableDays=ContractBilling::quote($year,$segment['from'],
+                    EffectiveDatedFinancialTimeline::date((new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')),0)['days'];
+                $grossExact=(new Math\Fraction($driverRate))->mul(new Math\Fraction($billableDays,30));
+                $gross=$driver===0?0:MoneyRoundingPolicy::roundFinal($grossExact);
+                if($driver>0)$grossByDriver[$driver]=($grossByDriver[$driver]??new Math\Fraction(0))->add($grossExact);
                 $lineRows[]=$segment+[
                     'serviceId'=>$serviceId,'studentId'=>$studentId,'parentMonthlyIrr'=>$parent,
                     'driverMonthlyIrr'=>$driverRate,'grossIrr'=>$gross,
@@ -274,7 +275,7 @@ final class FinancialReconstructionService
             'previousEnd'=>$oldEnd,'effectiveStart'=>$newStart,
             'oldVehicleClass'=>$class['old'],'newVehicleClass'=>$class['new'],
             'vehicleClassEvidence'=>$class['source'],'students'=>$summaries,'adjustments'=>$adjustments,
-            'grossByDriver'=>$grossByDriver,'studentDebtDeltaIrr'=>$totalDelta,'lines'=>$rows,
+            'grossByDriver'=>array_map(static fn(Math\Fraction $amount):int=>MoneyRoundingPolicy::roundFinal($amount),$grossByDriver),'studentDebtDeltaIrr'=>$totalDelta,'lines'=>$rows,
             'originalDocumentsPreserved'=>true,'idempotencyVersion'=>$scope['version']];
         $plan['evidenceHash']=hash('sha256',self::json([$scope,$context,$students,$plan]));
         return $plan;
