@@ -23,7 +23,10 @@ final class StudentDistanceChange
         $reason=$body['reason']??null;
         if(!is_string($reason)||mb_strlen(trim($reason))<5||mb_strlen(trim($reason))>500)
             throw new AuthException(422,'علت تغییر مسافت را بین ۵ تا ۵۰۰ نویسه بنویسید.','DISTANCE_REASON_REQUIRED');
-        return ['distanceKm'=>(int)$distance,'effectiveDate'=>$date,'reason'=>trim($reason)];
+        $input=['distanceKm'=>(int)$distance,'effectiveDate'=>$date,'reason'=>trim($reason)];
+        if(array_key_exists('historicalEvidence',$body))
+            $input['historicalEvidence']=HistoricalStudentDistanceChange::evidence($body['historicalEvidence']);
+        return $input;
     }
 
     private static function plan(PDO $pdo,int $aid,int $sid,array $input): array {
@@ -69,33 +72,9 @@ final class StudentDistanceChange
             // The existing writer changes the current rate cache and charges
             // through contract end. It is safe only for the current open
             // assignment; historical selections need a bounded reconstruction.
-            if($dated['effective_to']!==null||count($services)!==1||(int)$services[0]['id']!==(int)$service['id']){
-                // Find the issued contract covering the requested day rather
-                // than deriving an earlier year's horizon from today's student.
-                $q=$pdo->prepare("SELECT c.id,c.start_date,c.end_date,m.academic_year
-                    FROM student_contract_invoices m
-                    JOIN contracts c ON c.id=m.contract_id AND c.agency_id=m.agency_id AND c.party_type='student' AND c.party_id=m.student_id
-                    JOIN invoices i ON i.id=m.invoice_id AND i.agency_id=m.agency_id AND i.party_type='student' AND i.party_id=m.student_id
-                    WHERE m.agency_id=? AND m.student_id=? AND c.status<>'cancelled' AND i.status<>'cancelled'
-                      AND c.start_date<=? AND c.end_date>=? ORDER BY c.id FOR UPDATE");
-                $q->execute([$aid,$sid,$input['effectiveDate'],$input['effectiveDate']]);
-                $historicalContracts=$q->fetchAll(PDO::FETCH_ASSOC);
-                $context=['serviceId'=>(int)$service['id'],'requestedDate'=>$input['effectiveDate'],'historicalAssignments'=>$history];
-                if(count($historicalContracts)===1){
-                    $historicalContract=$historicalContracts[0];
-                    $context['contractId']=(int)$historicalContract['id'];
-                    $context['assignmentTimeline']=EffectiveDatedFinancialTimeline::assignmentPartition(
-                        $history,$input['effectiveDate'],EffectiveDatedFinancialTimeline::next($historicalContract['end_date']));
-                    // These inputs still require verified evidence; do not
-                    // claim they are absent merely because the legacy writer
-                    // cannot consume them.
-                    $context['requiredEvidence']=['historical_parent_rate','historical_driver_rate','dated_vehicle_and_tariff_source'];
-                }else{
-                    $context['missingEvidence']=['unique_historical_contract_invoice'];
-                }
-                throw new AuthException(409,'تاریخ اثر در سابقه خدمت قرار دارد؛ ثبت اصلاحیه به بازسازی مستند نرخ‌های همان دوره نیاز دارد.',
-                    'DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
-            }
+            if($dated['effective_to']!==null||count($services)!==1||(int)$services[0]['id']!==(int)$service['id'])
+                return HistoricalStudentDistanceChange::plan($pdo,$aid,$student,$service,$dated,$history,$input);
+
         }
         // Closed historical assignments are valid evidence, but a second
         // assignment covering the effective day must never be priced twice.
@@ -109,6 +88,8 @@ final class StudentDistanceChange
             'تاریخ اثر با سابقه خدمت سرویس دیگری هم‌پوشانی دارد؛ اصلاح مستند بازه‌ها ضروری است.',
             'DISTANCE_ASSIGNMENT_OVERLAP',['serviceId'=>(int)$service['id'],
                 'requestedDate'=>$input['effectiveDate'],'historicalAssignments'=>$conflicts]);
+        if(isset($input['historicalEvidence']))
+            throw new AuthException(422,'مستند نرخ تاریخی فقط برای بازه خاتمه‌یافته قابل استفاده است.','DISTANCE_HISTORICAL_EVIDENCE_NOT_APPLICABLE');
         $q=$pdo->prepare('SELECT v.* FROM drivers d JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id WHERE d.id=? AND d.agency_id=? AND d.is_active=1 AND v.is_active=1 FOR UPDATE');
         $q->execute([$service['driver_id'],$aid]);$vehicle=$q->fetch(PDO::FETCH_ASSOC);
         if(!$vehicle||!in_array((int)$student['tariff_vehicle_class'],[1,2,3],true))
@@ -226,6 +207,8 @@ final class StudentDistanceChange
             'adjustmentIrr'=>$p['delta'],'paidIrr'=>$p['paid'],
             'projectedRemainingIrr'=>(int)$p['contract']['invoice_amount']+$p['adjustments']+$p['delta']-$p['paid'],
             'assignmentTimeline'=>$p['assignmentTimeline'],
+            'historical'=>!empty($p['historical']),'historicalEnd'=>$p['historicalEnd']??null,
+            'payrollReconciliationRequired'=>!empty($p['historical']),
             'remainingDays'=>$p['days'],'previewFingerprint'=>$p['fingerprint'],'readOnly'=>true];
     }
 
@@ -237,8 +220,12 @@ final class StudentDistanceChange
     public static function history(int $uid,int $aid,int $sid): array {
         self::scope($uid,$aid);
         $pdo=\ServiceYar\Database\Connection::get();
+        $reconstructionDebt=FinancialReconstructionService::schemaReady($pdo)?"+COALESCE((SELECT SUM(a.amount_irr)
+            FROM financial_reconstruction_student_debt_adjustments a JOIN financial_reconstruction_runs r ON r.id=a.run_id AND r.agency_id=a.agency_id
+            WHERE r.agency_id=ch.agency_id AND r.source_type='student_distance' AND r.source_id=ch.id
+              AND r.status='applied' AND a.student_id=JSON_UNQUOTE(JSON_EXTRACT(ch.decision_snapshot,'$.studentId'))),0)":"";
         $q=$pdo->prepare("SELECT ch.id,ch.created_at,ch.created_by,ch.decision_snapshot,
-            (SELECT SUM(d.amount_irr) FROM vehicle_class_debt_adjustments d WHERE d.change_id=ch.id AND d.agency_id=ch.agency_id) AS adjustment_irr,
+            (COALESCE((SELECT SUM(d.amount_irr) FROM vehicle_class_debt_adjustments d WHERE d.change_id=ch.id AND d.agency_id=ch.agency_id),0)$reconstructionDebt) AS adjustment_irr,
             (SELECT COUNT(*) FROM vehicle_class_rate_periods p WHERE p.change_id=ch.id AND p.agency_id=ch.agency_id AND p.applied_at IS NULL) AS pending_rates
             FROM vehicle_class_changes ch WHERE ch.agency_id=?
             AND JSON_UNQUOTE(JSON_EXTRACT(ch.decision_snapshot,'$.source'))='student_distance'
@@ -272,7 +259,10 @@ final class StudentDistanceChange
             $p=self::plan($pdo,$aid,$sid,$input);
             if(!hash_equals($p['fingerprint'],$body['previewFingerprint']))
                 throw new AuthException(409,'اطلاعات مالی تغییر کرده است؛ پیش‌نمایش جدید بگیرید.','DISTANCE_PREVIEW_STALE');
-            return VehicleClassChangeWorkflow::applyStudentDistance($pdo,$uid,$aid,$p,$key)+['preview'=>self::summary($p),'alreadyApplied'=>false];
+            $result=!empty($p['historical'])
+                ?FinancialReconstructionService::applyHistoricalDistance($pdo,$uid,$aid,$p,$key)
+                :VehicleClassChangeWorkflow::applyStudentDistance($pdo,$uid,$aid,$p,$key);
+            return $result+['preview'=>self::summary($p),'alreadyApplied'=>false];
         });
     }
 }
