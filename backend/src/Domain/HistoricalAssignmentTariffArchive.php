@@ -83,6 +83,24 @@ final class HistoricalAssignmentTariffArchive
             if(count($identity)!==1||!(int)$identity[0]['driver_id']||!(int)$identity[0]['vehicle_id'])
                 throw new AuthException(409,'راننده و خودروی تاریخی باید مستند باشند.','DISTANCE_HISTORICAL_IDENTITY_REQUIRED');
             $driver=(int)$identity[0]['driver_id'];$vehicle=(int)$identity[0]['vehicle_id'];
+            // Reject an inconsistent immutable archive before it can poison
+            // future previews. Signed streams are stronger than attestation.
+            $rates=self::rows($pdo,"SELECT p.*,ch.driver_id,ch.vehicle_id,ch.decision_snapshot FROM vehicle_class_rate_periods p
+                JOIN vehicle_class_changes ch ON ch.id=p.change_id AND ch.agency_id=p.agency_id
+                WHERE p.agency_id=? AND p.subject_id=? AND p.service_id=? ORDER BY p.effective_date,p.id FOR UPDATE",
+                [$agency,$student,$service]);
+            if($rates){
+                $original=HistoricalDistanceTimeline::original($rates,$driver,$vehicle,$from,$to);
+                $old=$sheet['rates'][$sheet['oldDistanceKm']];
+                foreach($original as $segment){
+                    if($segment['vehicleClass']!==$sheet['vehicleClass']||$segment['feeSource']!==$sheet['feeSource']
+                        ||$segment['oldParent']!==$old['parentMonthly']||$segment['oldDriver']!==$old['driverMonthly'])
+                        throw new AuthException(409,'نرخ‌نامه با نرخ یا کلاس ثبت‌شده همین بازه مغایرت دارد.','HISTORICAL_TARIFF_ARCHIVE_CONFLICT');
+                }
+                $basis=HistoricalDistanceEvidence::signedBasis($rates,$driver,$vehicle,$from,$to);
+                if($basis&&$basis['oldDistanceKm']!==$sheet['oldDistanceKm'])
+                    throw new AuthException(409,'مسافت قدیم با مستند ثبت‌شده مغایرت دارد.','HISTORICAL_TARIFF_ARCHIVE_CONFLICT');
+            }
             $hash=self::digest($agency,$student,$service,$start,$driver,$vehicle,$from,$to,$sheet);
             $overlap=self::rows($pdo,'SELECT id,evidence_hash FROM historical_assignment_tariff_archives
                 WHERE agency_id=? AND student_id=? AND service_id=? AND assignment_start=?

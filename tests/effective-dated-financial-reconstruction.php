@@ -149,7 +149,7 @@ check($first['netDeltaIrr']+$second['netDeltaIrr']===$direct['netDeltaIrr'],'Ind
 $weights=\ServiceYar\Domain\ContractBilling::partitionWeights('1405-1406','2026-09-23','2026-10-22',[
  ['from'=>'2026-09-23','to'=>'2026-10-01'],['from'=>'2026-10-01','to'=>'2026-10-23']
 ]);
-check((string)$weights[0]['parent']->add($weights[1]['parent'])==='1','Full contract month weights conserve 30 rated days');
+check((string)$weights[0]['parent']->add($weights[1]['parent'])==='1/1','Full contract month weights conserve 30 rated days');
 $overlay=\ServiceYar\Domain\HistoricalDistanceTimeline::overlayDriverRates(
  [['effective_date'=>'2026-10-30','old_monthly_irr'=>6,'new_monthly_irr'=>9,'fee_source'=>'agency']],
  [['from'=>'2026-10-23','to'=>'2026-10-30','oldDriver'=>6,'newDriver'=>8,'feeSource'=>'agency'],

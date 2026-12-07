@@ -1878,8 +1878,15 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
    archiveInterval=e.details?.historicalEnd?{from:form.elements.effectiveDate.value,to:e.details.historicalEnd,effect:form.elements.effectiveDate.value,distance:Number(form.elements.distanceKm.value),multi:false}:null;
    $('distanceArchiveInterval').textContent=archiveInterval?'اعتبار مستند موردنیاز: '+solar(archiveInterval.from)+' تا '+solar(archiveInterval.to):'';
    $('distanceArchiveConsent').checked=false;
+   const legacy=e.details?.legacyEvidence;
+   const old=legacy?.signedOldBasis;
+   if(old)for(const name of ['oldDistanceKm','vehicleClass','feeSource','oldParent','oldDriver'])form.elements[name].value=old[name];
+   const evidenceMarkup=legacy?'<h4>مستندات بازیابی‌شده از سوابق</h4>'+
+    (legacy.originalContract?.monthlyFee!=null?'<p>نرخ درج‌شده در اصل قرارداد: '+number(legacy.originalContract.monthlyFee)+' ریال (این نرخ به‌تنهایی تمام بازه‌های تاریخی را اثبات نمی‌کند).</p>':'')+
+    (legacy.approvedPayroll?.length?simpleTable(['سند حقوق قطعی','از','تا','ناخالص ثبت‌شده دوره','روز خدمت'],legacy.approvedPayroll.map(r=>[r.documentNo,solar(r.from),solar(r.to),number(r.earnedGrossIrr),number(r.activeDays)])):'')+
+    '<p>نرخ جایگزین از تعرفه امروز استخراج نشده است؛ فقط با نرخ‌نامه معتبر همان بازه تکمیل شود.</p>':'';
    const rows=Array.isArray(e.details?.assignmentTimeline)?e.details.assignmentTimeline:[];
-   target.innerHTML='<h4>بازه‌های مستند خدمت</h4>'+simpleTable(['سرویس','شروع','پایان غیرشامل'],rows.map(p=>[p.serviceId?number(p.serviceId):'وقفه',solar(p.from),solar(p.to)]))+
+   target.innerHTML=evidenceMarkup+'<h4>بازه‌های مستند خدمت</h4>'+simpleTable(['سرویس','شروع','پایان غیرشامل'],rows.map(p=>[p.serviceId?number(p.serviceId):'وقفه',solar(p.from),solar(p.to)]))+
     '<p>اصلاح فعلی فقط بازه خاتمه‌یافته مبدأ را تغییر می‌دهد؛ نرخ سرویس مقصد و اسناد قطعی حفظ می‌شوند. مستند بالا را تکمیل کنید.</p>';
    return;
   }

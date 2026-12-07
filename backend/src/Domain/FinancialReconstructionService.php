@@ -434,7 +434,8 @@ final class FinancialReconstructionService
         $date=$p['input']['effectiveDate'];$end=$p['historicalEnd'];$e=$p['historicalEvidence'];$class=$e['vehicleClass'];
         $decision=['source'=>'student_distance','studentId'=>$sid,'input'=>$p['input'],'oldDistanceKm'=>$p['oldDistance'],
             'requestKey'=>$key,'approvedBy'=>$user,'historical'=>true,'historicalEnd'=>$end,
-            'evidenceKind'=>$p['tariffArchive']?'archived_operator_attested_rate':'operator_documented_historical_rate',
+            'evidenceKind'=>$p['tariffArchive']?'archived_operator_attested_rate':(!empty($p['legacyEvidence'])?'signed_unchanged_agreement':'operator_documented_historical_rate'),
+            'legacyEvidence'=>$p['legacyEvidence']??null,
             'resolvedHistoricalEvidence'=>$e,'tariffArchive'=>$p['tariffArchive'],
             'multiSegment'=>$p['multiSegment']??false,'historicalSegments'=>$p['historicalSegments']??[],
             'payrollReconciliationRequired'=>true];

@@ -25,6 +25,10 @@ for(const [from,to,vehicleClass,oldRate,newRate] of expected){
  assert.equal(blocked.details.reasonCode,'MISSING_ARCHIVE');
  assert.equal(blocked.details.from,from);assert.equal(blocked.details.last,to);
  assert.equal(blocked.details.vehicleClass,vehicleClass);assert.equal(blocked.details.oldDriver,oldRate);
+ const wrong={effectiveFrom:from,effectiveTo:to,oldDistanceKm:6,vehicleClass,
+  feeSource:'agency',reference:'مستند مصنوعی نامعتبر کلاس '+vehicleClass,confirmed:true,
+  rates:[{distanceKm:6,parentMonthly:1,driverMonthly:1},{distanceKm:7,parentMonthly:newRate,driverMonthly:newRate}]};
+ assert.equal((await call(path+'archive-evidence'+suffix,'POST',wrong,409)).error.code,'HISTORICAL_TARIFF_ARCHIVE_CONFLICT');
  await call(path+'archive-evidence'+suffix,'POST',{effectiveFrom:from,effectiveTo:to,oldDistanceKm:6,vehicleClass,
   feeSource:'agency',reference:'مستند مصنوعی نرخ تاریخی کلاس '+vehicleClass,confirmed:true,
   rates:[{distanceKm:6,parentMonthly:oldRate,driverMonthly:oldRate},{distanceKm:7,parentMonthly:newRate,driverMonthly:newRate}]});

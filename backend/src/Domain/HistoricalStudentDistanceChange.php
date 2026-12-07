@@ -110,9 +110,22 @@ final class HistoricalStudentDistanceChange
                 throw new AuthException(409,'مبالغ واردشده با نرخ‌نامه بایگانی‌شده مغایرت دارد.','HISTORICAL_TARIFF_ARCHIVE_CONFLICT',$context);
             $e=$archive['evidence'];
         }
-        if($e===null)
-            throw new AuthException(409,'نرخ‌نامه یا توافق مستند مسافت قبلی و جدید در این بازه را وارد کنید. نرخ امروز جایگزین سند گذشته نیست.',
-                'DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED',$context+['historicalEnd'=>$historicalEnd,'historicalStart'=>$assignment['effective_from']]);
+        $legacyEvidence=null;
+        if($e===null){
+            $legacyEvidence=HistoricalDistanceEvidence::collect($pdo,$aid,$sid,$sv,$driver,$vehicleId,
+                $contract,$periods,$date,EffectiveDatedFinancialTimeline::next($historicalEnd));
+            $old=$legacyEvidence['signedOldBasis'];
+            if($old&&$old['feeSource']==='agreed'){
+                // An unchanged documented agreement has no distance tariff.
+                $e=self::evidence($old+['newParent'=>$old['oldParent'],'newDriver'=>$old['oldDriver'],
+                    'reference'=>'مبنای توافقی مستند: '.implode(',',$old['signedRateIds'])]);
+                $legacyEvidence['alternateRateRequired']=false;
+            }else{
+                throw new AuthException(409,'نرخ‌نامه یا توافق مستند مسافت قبلی و جدید در این بازه را وارد کنید. نرخ امروز جایگزین سند گذشته نیست.',
+                    'DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED',$context+['historicalEnd'=>$historicalEnd,'historicalStart'=>$assignment['effective_from'],
+                        'legacyEvidence'=>$legacyEvidence]);
+            }
+        }
         if($e['oldDistanceKm']===$input['distanceKm'])
             throw new AuthException(409,'مسافت جدید با مسافت تاریخی یکسان است.','INVALID_HISTORICAL_DISTANCE_INTERVAL',$context);
         if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??(getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION')?:'0')),FILTER_VALIDATE_BOOLEAN)
@@ -201,6 +214,7 @@ final class HistoricalStudentDistanceChange
         $data['historicalEvidence']=$e;
         $data['tariffArchive']=$archive;
         $data['multiSegment']=$multiSegment;$data['historicalSegments']=$segments;
+        $data['legacyEvidence']=$legacyEvidence;
         $data['fingerprint']=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
         return $data;
     }
