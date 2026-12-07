@@ -159,7 +159,7 @@ jobs:
           php tests/payroll-basis-db-integration.php
       - name: HTTP contracts and CSRF
         run: |
-          php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-http.log 2>&1 &
+          SERVICEYAR_FINANCIAL_RECONSTRUCTION=1 php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-http.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
           for attempt in $(seq 1 20); do
@@ -167,3 +167,6 @@ jobs:
             sleep 1
           done
           node tests/api-integration.mjs
+          php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-historical-distance.json
+          SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-historical-distance.json node tests/historical-distance-http.mjs
+          php tests/historical-distance-http-fixture.php verify /tmp/serviceyar-historical-distance.json

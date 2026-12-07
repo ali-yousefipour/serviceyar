@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const base=process.env.SERVICEYAR_TEST_URL||'http://127.0.0.1:8080';
+if(process.env.SERVICEYAR_TEST_DATABASE!=='1'||!['localhost','127.0.0.1'].includes(new URL(base).hostname))
+ throw new Error('Loopback test environment required');
+const fixture=JSON.parse(readFileSync(process.env.SERVICEYAR_HISTORICAL_FIXTURE,'utf8'));
+let cookie='',csrf='';
+async function call(path,method='GET',body,status=200,token=true){
+ const headers={Accept:'application/json'};
+ if(cookie)headers.Cookie=cookie;
+ if(csrf&&token)headers['X-CSRF-Token']=csrf;
+ if(body!==undefined)headers['Content-Type']='application/json';
+ const response=await fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+ if(response.headers.get('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
+ const json=await response.json();assert.equal(response.status,status,JSON.stringify(json));return json;
+}
+await call('/api/v1/auth/login','POST',{username:'preview',password:'Preview-Only-2026!'});
+csrf=(await call('/api/v1/auth/me')).data.csrfToken;
+const path='/api/v1/students/'+fixture.student+'/distance-change/';
+const scoped=(action)=>path+action+'?agencyId='+fixture.agency;
+const input={distanceKm:7,effectiveDate:'2026-10-23',reason:'اصلاح تاریخ‌دار بر اساس مستند آزمایشی'};
+await call(scoped('preview'),'POST',input,419,false);
+assert.equal((await call(scoped('preview'),'POST',input,409)).error.code,'DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED');
+input.historicalEvidence={oldDistanceKm:6,vehicleClass:1,feeSource:'taxi',oldParent:9000000,newParent:12000000,
+ oldDriver:6000000,newDriver:8000000,reference:'نرخ‌نامه مصنوعی مستقل شماره ۱'};
+const preview=(await call(scoped('preview'),'POST',input)).data;
+assert.equal(preview.historical,true);
+assert.equal(preview.historicalEnd,'2026-11-06');
+assert.equal(preview.remainingDays,15);
+assert.equal(preview.adjustmentIrr,1500000);
+assert.deepEqual(preview.assignmentTimeline.map(x=>x.serviceId),[fixture.source,fixture.target]);
+const apply={...input,confirmed:true,requestKey:fixture.key,previewFingerprint:preview.previewFingerprint};
+assert.equal((await call(scoped('apply'),'POST',{...apply,previewFingerprint:'0'.repeat(64)},409)).error.code,'DISTANCE_PREVIEW_STALE');
+const saved=(await call(scoped('apply'),'POST',apply)).data;
+assert.equal(saved.historical,true);assert.ok(saved.runId>0);
+assert.equal(saved.payrollReconciliationRequired,true);
+assert.equal((await call(scoped('apply'),'POST',apply)).data.alreadyApplied,true);
+assert.equal((await call(scoped('apply'),'POST',{...apply,distanceKm:8},409)).error.code,'DISTANCE_REQUEST_CONFLICT');
+const history=(await call(scoped('history'))).data;
+assert.equal(history.length,1);assert.equal(Number(history[0].adjustment_irr),1500000);
+console.log('Historical distance HTTP preview, CSRF, stale apply, signed posting and retry passed');
