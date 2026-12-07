@@ -54,6 +54,18 @@ final class StudentDistanceChange
                 'currentDriverId'=>(int)$service['driver_id']
             ]);
         }
+        // Closed historical assignments are valid evidence, but a second
+        // assignment covering the effective day must never be priced twice.
+        $cross=$pdo->prepare('SELECT service_id,effective_from,effective_to FROM service_assignment_effective_dates
+            WHERE agency_id=? AND student_id=? AND service_id<>?
+              AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)
+            ORDER BY effective_from,id FOR UPDATE');
+        $cross->execute([$aid,$sid,$service['id'],$input['effectiveDate'],$input['effectiveDate']]);
+        $conflicts=$cross->fetchAll(PDO::FETCH_ASSOC);
+        if($conflicts)throw new AuthException(409,
+            'تاریخ اثر با سابقه خدمت سرویس دیگری هم‌پوشانی دارد؛ اصلاح مستند بازه‌ها ضروری است.',
+            'DISTANCE_ASSIGNMENT_OVERLAP',['serviceId'=>(int)$service['id'],
+                'requestedDate'=>$input['effectiveDate'],'historicalAssignments'=>$conflicts]);
         $q=$pdo->prepare('SELECT v.* FROM drivers d JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id WHERE d.id=? AND d.agency_id=? AND d.is_active=1 AND v.is_active=1 FOR UPDATE');
         $q->execute([$service['driver_id'],$aid]);$vehicle=$q->fetch(PDO::FETCH_ASSOC);
         if(!$vehicle||!in_array((int)$student['tariff_vehicle_class'],[1,2,3],true))
@@ -113,9 +125,14 @@ final class StudentDistanceChange
 
     /** Explain missing evidence separately from an actual out-of-period date. */
     public static function assertAssignmentDate(array $periods,string $date,int $serviceId): void {
+        $matching=0;
         foreach($periods as $period){
-            if($period['effective_from']<=$date&&($period['effective_to']===null||$period['effective_to']>=$date))return;
+            if($period['effective_from']<=$date&&($period['effective_to']===null||$period['effective_to']>=$date))$matching++;
         }
+        if($matching>1)throw new AuthException(409,
+            'برای تاریخ انتخابی چند دوره خدمت هم‌پوشان ثبت شده است؛ ابتدا سوابق را با مستند معتبر اصلاح کنید.',
+            'DISTANCE_ASSIGNMENT_OVERLAP',['serviceId'=>$serviceId,'requestedDate'=>$date]);
+        if($matching===1)return;
         $context=['serviceId'=>$serviceId,'requestedDate'=>$date,
             'assignmentPeriods'=>array_map(static fn($p)=>['from'=>$p['effective_from'],'to'=>$p['effective_to']],array_slice($periods,0,20))];
         if(!$periods)throw new AuthException(409,
