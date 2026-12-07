@@ -37,7 +37,23 @@ final class StudentDistanceChange
         $service=$services[0];
         $q=$pdo->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from DESC FOR UPDATE');
         $q->execute([$aid,$service['id'],$sid]);$assignmentPeriods=$q->fetchAll(PDO::FETCH_ASSOC);
-        self::assertAssignmentDate($assignmentPeriods,$input['effectiveDate'],(int)$service['id']);
+        try {
+            self::assertAssignmentDate($assignmentPeriods,$input['effectiveDate'],(int)$service['id']);
+        } catch (AuthException $e) {
+            // A transfer is not a new school-year start. Expose historical
+            // membership, but do not silently backdate the current service.
+            $h=$pdo->prepare("SELECT ad.service_id,ad.effective_from,ad.effective_to,sv.driver_id,sv.title,sv.status,sv.is_active
+                FROM service_assignment_effective_dates ad
+                JOIN services sv ON sv.id=ad.service_id AND sv.agency_id=ad.agency_id
+                WHERE ad.agency_id=? AND ad.student_id=? AND ad.service_id<>?
+                ORDER BY ad.effective_from DESC,ad.id DESC LIMIT 50 FOR UPDATE");
+            $h->execute([$aid,$sid,$service['id']]);
+            $history=$h->fetchAll(PDO::FETCH_ASSOC);
+            throw new AuthException(409,$e->getMessage(),$e->codeName,$e->context+[
+                'historicalAssignments'=>$history,
+                'currentDriverId'=>(int)$service['driver_id']
+            ]);
+        }
         $q=$pdo->prepare('SELECT v.* FROM drivers d JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id WHERE d.id=? AND d.agency_id=? AND d.is_active=1 AND v.is_active=1 FOR UPDATE');
         $q->execute([$service['driver_id'],$aid]);$vehicle=$q->fetch(PDO::FETCH_ASSOC);
         if(!$vehicle||!in_array((int)$student['tariff_vehicle_class'],[1,2,3],true))
