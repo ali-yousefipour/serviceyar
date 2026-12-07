@@ -174,7 +174,27 @@ final class OperationsService
             if(!$student)throw new AuthException(404,'دانش‌آموز پیدا نشد.','NOT_FOUND');
             $q=$p->prepare('SELECT school_id FROM service_schools WHERE service_id=:s');$q->execute(['s'=>$serviceId]);$allowed=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));if($service['school_id'])$allowed[]=(int)$service['school_id'];
             if(!$allowed||!in_array((int)$student['school_id'],$allowed,true))throw new AuthException(422,'مدرسه دانش‌آموز در مدارس سرویس نیست.','SCHOOL_MISMATCH');
-            $q=$p->prepare('SELECT ss.service_id FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.student_id=:id AND s.agency_id=:a AND s.is_active=1 AND s.status<>\'cancelled\'');$q->execute(['id'=>$studentId,'a'=>$aid]);$assigned=$q->fetchAll(PDO::FETCH_COLUMN);
+            // An explicitly ended membership is not a current assignment.
+            // Missing dates remain blocking: never infer an end from status.
+            $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+            $assignmentDate=$effectiveFrom??$today;
+            if(PayrollAssignmentDates::schemaReady($p)){
+                $q=$p->prepare("SELECT ss.service_id FROM service_students ss JOIN services s ON s.id=ss.service_id
+                    WHERE ss.student_id=? AND s.agency_id=? AND s.is_active=1 AND s.status<>'cancelled'
+                    AND (ss.service_id=? OR NOT EXISTS (
+                        SELECT 1 FROM service_assignment_effective_dates ad
+                        WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=ss.student_id
+                    ) OR EXISTS (
+                        SELECT 1 FROM service_assignment_effective_dates ad
+                        WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=ss.student_id
+                          AND (ad.effective_to IS NULL OR ad.effective_to>=?)
+                    )) FOR UPDATE");
+                $q->execute([$studentId,$aid,$serviceId,$assignmentDate]);
+            }else{
+                $q=$p->prepare("SELECT ss.service_id FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.student_id=? AND s.agency_id=? AND s.is_active=1 AND s.status<>'cancelled' FOR UPDATE");
+                $q->execute([$studentId,$aid]);
+            }
+            $assigned=$q->fetchAll(PDO::FETCH_COLUMN);
             foreach($assigned as $id)if((int)$id!==$serviceId)throw new AuthException(409,'دانش‌آموز سرویس فعال دیگری دارد. ابتدا تخصیص قبلی را حذف کنید.','ALREADY_ASSIGNED');
             if(!$assigned){$q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=:s');$q->execute(['s'=>$serviceId]);if((int)$q->fetchColumn()>=(int)$service['capacity'])throw new AuthException(409,'ظرفیت سرویس تکمیل است.','CAPACITY_EXCEEDED');}
             if($restorePeriodId!==null){
