@@ -51,7 +51,7 @@ final class ContractBilling {
    if($lo>$hi)continue;
    $days+=($lo===$from&&$hi===$to)?30:min(30,(int)(new \DateTimeImmutable($lo))->diff(new \DateTimeImmutable($hi))->days+1);
   }
-  return ['days'=>$days,'months'=>$days/30,'amount'=>(int)round($monthly*$days/30),'startDate'=>$start,'endDate'=>$end];
+  return ['days'=>$days,'months'=>$days/30,'amount'=>MoneyRoundingPolicy::roundFinal((new Math\Fraction($monthly))->mul(new Math\Fraction($days,30))),'startDate'=>$start,'endDate'=>$end];
  }
  public static function lockStudent(PDO $pdo,int $aid,int $student): array {
   $q=$pdo->prepare('SELECT id,academic_year,monthly_fee FROM students WHERE id=? AND agency_id=? AND is_active=1 FOR UPDATE');
