@@ -21,7 +21,9 @@ final class HistoricalStudentDistanceChange
                 throw new AuthException(422,'مبالغ مستند و کلاس و مسافت قبلی باید اعداد صحیح معتبر باشند.','INVALID_HISTORICAL_DISTANCE_EVIDENCE',['field'=>$name]);
             $out[$name]=(int)$v;
         }
-        $out['feeSource']=ServicePricing::source($raw['feeSource']??'');
+        if(!is_string($raw['feeSource']??null)||!in_array($raw['feeSource'],ServicePricing::SOURCES,true))
+            throw new AuthException(422,'منبع نرخ تاریخی معتبر نیست.','INVALID_HISTORICAL_DISTANCE_EVIDENCE');
+        $out['feeSource']=$raw['feeSource'];
         $ref=$raw['reference']??null;
         if(!is_string($ref)||mb_strlen(trim($ref))<10||mb_strlen(trim($ref))>500)
             throw new AuthException(422,'شماره یا شرح سند معتبر نرخ قبلی و جدید را وارد کنید.','HISTORICAL_DISTANCE_REFERENCE_REQUIRED');
@@ -110,9 +112,12 @@ final class HistoricalStudentDistanceChange
         // Independent calendar, discount, substitution and prior reconstruction
         // effects require their own net difference calculation; never double post.
         $endExclusive=EffectiveDatedFinancialTimeline::next($historicalEnd);
-        if(StudentDiscountSchema::exists($pdo)&&StudentDiscountRepository::overlapping($pdo,$aid,$sid,$date,$endExclusive))
+        StudentDiscountSchema::requireReady($pdo);
+        if(StudentDiscountRepository::overlapping($pdo,$aid,$sid,$date,$endExclusive))
             throw new AuthException(409,'تخفیف مؤثر در بازه باید هم‌زمان بازسازی شود.','DISTANCE_HISTORICAL_DISCOUNT_REVIEW_REQUIRED',$context);
-        if(ServiceTemporaryDrivers::schemaReady($pdo)&&self::rows($pdo,'SELECT id FROM service_student_temporary_drivers
+        if(!ServiceTemporaryDrivers::schemaReady($pdo))
+            throw new AuthException(503,'میگریشن راننده موقت لازم است.','TEMPORARY_DRIVER_SCHEMA_REQUIRED');
+        if(self::rows($pdo,'SELECT id FROM service_student_temporary_drivers
             WHERE agency_id=? AND service_id=? AND student_id=? AND effective_from<=? AND effective_to>=? FOR UPDATE',[$aid,$sv,$sid,$historicalEnd,$date]))
             throw new AuthException(409,'راننده موقت در این بازه نیازمند بازسازی هم‌زمان است.','DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
         if(self::rows($pdo,"SELECT id FROM school_service_change_events WHERE agency_id=? AND service_id=? AND student_id=?
@@ -135,6 +140,8 @@ final class HistoricalStudentDistanceChange
             JOIN financial_reconstruction_runs r ON r.id=a.run_id AND r.agency_id=a.agency_id AND r.status='applied'
             WHERE a.agency_id=? AND a.student_id=? AND a.academic_year=?");
         $q->execute([$aid,$sid,$year]);$adjustments+=(int)$q->fetchColumn();
+        $discounts=StudentInvoiceAdjustments::forInvoices($pdo,$aid,[(int)$contract['invoice_id']]);
+        $adjustments-=$discounts[(int)$contract['invoice_id']]??0;
         $oldDistance=$e['oldDistanceKm'];$vehicle=$vehicle[0];$historical=true;
         $data=compact('historical','historicalEnd','student','service','input','contract','year','assignment','assignmentTimeline',
             'identity','driver','vehicle','rate','periods','paid','adjustments','days','delta','oldDistance');

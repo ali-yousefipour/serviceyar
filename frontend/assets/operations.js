@@ -1833,9 +1833,20 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
   '<form id="studentDistanceForm"><div class="form-grid"><label>مسافت جدید (کیلومتر)<input name="distanceKm" type="number" min="1" max="999" step="1" required value="'+esc(initialDistance||'')+'"></label>'+
   '<label>تغییر از چه تاریخی اعمال شود؟<input name="effectiveDate" type="date" required value="'+esc(restore.effectiveDate||todayISO())+'"></label>'+
   '<label>علت اصلاح مسافت<textarea name="reason" minlength="5" maxlength="500" required>'+esc(restore.reason||'')+'</textarea></label></div>'+
+  '<fieldset id="distanceHistoricalEvidence" hidden disabled><legend>مستند نرخ سرویس قبلی</legend><p>مبلغ‌های ریالی را از روی نرخ‌نامه یا توافق معتبر همان بازه وارد کنید؛ مبلغ فعلی دانش‌آموز ملاک نیست.</p><div class="form-grid">'+
+  '<label>مسافت قبلی (کیلومتر)<input type="number" name="oldDistanceKm" min="1" max="999" step="1" required></label>'+
+  '<label>کلاس تعرفه قبلی<input type="number" name="vehicleClass" min="1" max="3" step="1" required></label>'+
+  '<label>منبع نرخ تاریخی<select name="feeSource" required><option value="">انتخاب کنید</option><option value="taxi">تاکسیرانی</option><option value="agency">تعرفه شرکت</option><option value="agreed">توافقی</option></select></label>'+
+  '<label>شهریه ماهانه قبلی (ریال)<input type="number" name="oldParent" min="0" max="999999999999" step="1" required></label>'+
+  '<label>شهریه ماهانه جدید (ریال)<input type="number" name="newParent" min="0" max="999999999999" step="1" required></label>'+
+  '<label>مبنای ماهانه راننده قبلی (ریال)<input type="number" name="oldDriver" min="0" max="999999999999" step="1" required></label>'+
+  '<label>مبنای ماهانه راننده پس از اصلاح (ریال)<input type="number" name="newDriver" min="0" max="999999999999" step="1" required></label>'+
+  '<label>شماره یا شرح سند نرخ تاریخی<textarea name="reference" minlength="10" maxlength="500" required></textarea></label></div>'+
+  '<button type="button" id="distanceClearEvidence">انصراف از مستند تاریخی</button></fieldset>'+
   '<button type="submit" class="primary">محاسبه دوباره</button><button type="button" id="distanceHistory">سوابق تغییر مسافت</button>'+
   '<div id="distancePreview" aria-live="polite"></div><p id="distanceError" class="error" role="alert" hidden></p></form>');
- const form=$('studentDistanceForm'),target=$('distancePreview'),error=$('distanceError');
+ const form=$('studentDistanceForm'),target=$('distancePreview'),error=$('distanceError'),historicalEvidence=$('distanceHistoricalEvidence');
+ $('distanceClearEvidence').onclick=()=>{historicalEvidence.disabled=true;historicalEvidence.hidden=true;changed();};
  let preview=null,busy=false,requestKey=null,revision=0;
  let timer=0,queued=false,applying=false;
  const invalidate=()=>{revision++;preview=null;target.innerHTML='';error.hidden=true;};
@@ -1846,6 +1857,13 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
  const finish=()=>{busy=false;if(queued){queued=false;schedule();}};
  const fail=e=>{
   error.textContent=e.message;error.hidden=false;
+  if(e.code==='DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED'){
+   historicalEvidence.disabled=false;historicalEvidence.hidden=false;
+   const rows=Array.isArray(e.details?.assignmentTimeline)?e.details.assignmentTimeline:[];
+   target.innerHTML='<h4>بازه‌های مستند خدمت</h4>'+simpleTable(['سرویس','شروع','پایان غیرشامل'],rows.map(p=>[p.serviceId?number(p.serviceId):'وقفه',solar(p.from),solar(p.to)]))+
+    '<p>اصلاح فعلی فقط بازه خاتمه‌یافته مبدأ را تغییر می‌دهد؛ نرخ سرویس مقصد و اسناد قطعی حفظ می‌شوند. مستند بالا را تکمیل کنید.</p>';
+   return;
+  }
   if(!['DISTANCE_OUTSIDE_ASSIGNMENT','DISTANCE_ASSIGNMENT_HISTORY_REQUIRED'].includes(e.code))return;
   const periods=e.details?.assignmentPeriods||[];
   const history=Array.isArray(e.details?.historicalAssignments)?e.details.historicalAssignments:[];
@@ -1892,7 +1910,14 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
  form.onsubmit=async e=>{
   e.preventDefault();clearTimeout(timer);if(busy||!form.reportValidity())return;
   busy=true;error.hidden=true;invalidate();const submit=form.querySelector('[type="submit"]');submit.disabled=true;
-  const body=Object.fromEntries(new FormData(form));body.distanceKm=Number(body.distanceKm);const requestedRevision=revision;
+  const body=Object.fromEntries(new FormData(form));body.distanceKm=Number(body.distanceKm);
+  if(!historicalEvidence.disabled){
+   body.historicalEvidence={};
+   for(const name of ['oldDistanceKm','vehicleClass','feeSource','oldParent','newParent','oldDriver','newDriver','reference']){
+    body.historicalEvidence[name]=['feeSource','reference'].includes(name)?body[name]:Number(body[name]);delete body[name];
+   }
+  }
+  const requestedRevision=revision;
   target.textContent='در حال محاسبه آثار تغییر…';
   try{
    const result=await write('/api/v1/students/'+id+'/distance-change/preview',body);
@@ -1903,17 +1928,17 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
     ['مبنای حقوق ماهانه راننده · ریال',number(result.rates.oldDriver),number(result.rates.newDriver)]])+
     '<p>تاریخ اثر: '+esc(solar(result.effectiveDate))+' | قرارداد: '+esc(result.contractNo)+' | فاکتور: '+number(result.invoiceId)+'</p>'+
     '<p>تعدیل بدهی: <strong>'+number(result.adjustmentIrr)+' ریال</strong> (منفی: کاهش بدهی) | پرداخت ثبت‌شده: '+number(result.paidIrr)+' ریال | مانده پیش‌بینی‌شده با احتساب تعدیل‌ها: '+number(result.projectedRemainingIrr)+' ریال</p>'+
-    '<p>تعدیل آینده تا رسیدن تاریخ اثر در مانده امروز اعمال نمی‌شود. مبنای حقوق، مبلغ خالص پرداختی نیست؛ کسورات طبق سیاست مصوب محاسبه می‌شوند.</p>'+
+    (result.historical?'<p>آخرین روز مشمول این اصلاح: '+esc(solar(result.historicalEnd))+'؛ سرویس مقصد تغییر نمی‌کند. حقوق قطعی نیازمند تطبیق و تعدیل جداگانه است.</p>':'<p>تعدیل آینده تا رسیدن تاریخ اثر در مانده امروز اعمال نمی‌شود. مبنای حقوق بر اساس منبع نرخ و سیاست کسورات محاسبه می‌شود.</p>')+
     '<label><input id="distanceConsent" type="checkbox"> مسافت، تاریخ اثر و آثار مالی را بررسی و تأیید کردم.</label><button type="button" id="applyDistanceChange" class="primary">تأیید و ثبت اصلاحیه</button>';
    // Consent is not a pricing input; changing it must not discard the preview.
    $('distanceConsent').oninput=e=>e.stopPropagation();$('distanceConsent').onchange=e=>e.stopPropagation();
    $('applyDistanceChange').onclick=async()=>{
     if(busy||!preview)return;
     if(!$('distanceConsent').checked){fail(new Error('تأیید آثار مالی الزامی است.'));return;}
-    busy=true;applying=true;closingLocked=true;clearTimeout(timer);const button=$('applyDistanceChange');const controls=[...form.querySelectorAll('input,textarea,button')];const disabled=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);error.hidden=true;
+    busy=true;applying=true;closingLocked=true;clearTimeout(timer);const button=$('applyDistanceChange');const controls=[...form.querySelectorAll('input,textarea,select,button')];const disabled=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);error.hidden=true;
     try{
      const saved=await write('/api/v1/students/'+id+'/distance-change/apply',{...preview.body,previewFingerprint:preview.result.previewFingerprint,requestKey,confirmed:true});
-     if(overlay){lookupCache={};restore.onApplied?.(preview.body.distanceKm);overlay.close();}else if(form.isConnected)closeDialog();notify('اصلاح مسافت با شماره '+number(saved.changeId)+' ثبت شد.');
+     if(overlay){lookupCache={};if(!saved.historical)restore.onApplied?.(preview.body.distanceKm);overlay.close();}else if(form.isConnected)closeDialog();notify('اصلاح مسافت با شماره '+number(saved.changeId)+' ثبت شد.');
      if(!overlay){if(onSaved)await onSaved();else await loadResource('students');}
     }catch(err){if(form.isConnected){if(err.code==='DISTANCE_PREVIEW_STALE'){invalidate();queued=true;}fail(err);}}finally{controls.forEach((el,i)=>el.disabled=disabled[i]);applying=false;closingLocked=false;finish();}
    };

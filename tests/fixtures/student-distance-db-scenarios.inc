@@ -108,3 +108,64 @@ if((new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d
          $p->exec('RELEASE SAVEPOINT historical_distance_reactivation');
      }
  }
+
+
+// Closed-source historical distance 6 -> 7, with separate destination service.
+// Explicit synthetic documentary rates; expected adjustment is independently
+// 3,000,000 * 15/30 = 1,500,000 IRR, not the remaining contract term.
+$historicStudent=D::save($uid,$a,'students',['schoolId'=>$distanceSchool['id'],'firstName'=>'آزمون','lastName'=>'مسافت تاریخی',
+    'mobile'=>'09000000001','academicYear'=>'1405-1406','tariffDistanceKm'=>6,'tariffVehicleClass'=>1,'feeSource'=>'taxi']);
+$hsid=(int)$historicStudent['id'];
+$hs=D::save($uid,$a,'services',['title'=>'مبدأ مسافت تاریخی','schoolId'=>$distanceSchool['id'],'capacity'=>4,'driverId'=>$dd['id'],'status'=>'active','feeSource'=>'taxi']);
+$ht=D::save($uid,$a,'services',['title'=>'مقصد مسافت تاریخی','schoolId'=>$distanceSchool['id'],'capacity'=>4,'driverId'=>$dd['id'],'status'=>'active','feeSource'=>'taxi']);
+D::assignStudent($uid,$a,(int)$hs['id'],$hsid,null,null,'2026-09-23','شروع واقعی خدمت در مهر');
+$hc=D::save($uid,$a,'contracts',['title'=>'قرارداد تاریخی','partyType'=>'student','partyId'=>$hsid,
+    'startDate'=>'2026-09-23','endDate'=>'2027-06-22','amount'=>90000000,'status'=>'active']);
+$hi=insertFixture('invoices',['agency_id'=>$a,'party_type'=>'student','party_id'=>$hsid,'title'=>'فاکتور تاریخی','amount'=>90000000,'status'=>'partial','issue_date'=>'2026-09-23','due_date'=>'2027-06-22']);
+insertFixture('student_contract_invoices',['agency_id'=>$a,'student_id'=>$hsid,'academic_year'=>'1405-1406','contract_id'=>$hc['id'],'invoice_id'=>$hi]);
+$hp=insertFixture('payments',['agency_id'=>$a,'invoice_id'=>$hi,'amount'=>1000000,'payment_date'=>'2026-10-01']);
+$transfer=['type'=>'transfer','serviceId'=>(int)$hs['id'],'studentId'=>$hsid,'targetServiceId'=>(int)$ht['id'],
+    'from'=>'2026-11-06','targetStart'=>'2026-11-07','cause'=>'parent_request','reason'=>'انتقال مستند آزمایشی'];
+$tp=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$transfer);
+\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$transfer+['confirmed'=>true,'previewFingerprint'=>$tp['previewFingerprint'],'requestKey'=>hash('sha256','distance-transfer-'.$tag)]);
+$p->prepare('UPDATE services SET is_active=0 WHERE id=? AND agency_id=?')->execute([$hs['id'],$a]);
+$q=$p->prepare('SELECT monthly_fee,driver_base_monthly,tariff_distance_km FROM students WHERE agency_id=? AND id=?');
+$q->execute([$a,$hsid]);$targetCache=$q->fetch(PDO::FETCH_ASSOC);
+$docSnapshot=function()use($p,$hc,$hi,$hp,$ht){return [
+    $p->query('SELECT amount,rendered_html,snapshot_json FROM contracts WHERE id='.(int)$hc['id'])->fetch(PDO::FETCH_ASSOC),
+    $p->query('SELECT amount,status FROM invoices WHERE id='.$hi)->fetch(PDO::FETCH_ASSOC),
+    $p->query('SELECT amount,payment_date FROM payments WHERE id='.$hp)->fetch(PDO::FETCH_ASSOC),
+    $p->query('SELECT monthly_fee,driver_id FROM services WHERE id='.(int)$ht['id'])->fetch(PDO::FETCH_ASSOC)];};
+$sourceDocs=$docSnapshot();
+$hInput=['distanceKm'=>7,'effectiveDate'=>'2026-10-23','reason'=>'اصلاح مسافت تاریخی از روی نرخ‌نامه آزمایشی'];
+rejected(fn()=>DistanceChange::preview($uid,$a,$hsid,$hInput),'DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED');
+$hInput['historicalEvidence']=['oldDistanceKm'=>6,'vehicleClass'=>1,'oldParent'=>9000000,'newParent'=>12000000,
+    'oldDriver'=>6000000,'newDriver'=>8000000,'feeSource'=>'taxi','reference'=>'نرخ‌نامه مصنوعی مستقل شماره ۱'];
+$oldFlag=$_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??null;
+$_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='1';
+try{
+    $hPreview=DistanceChange::preview($uid,$a,$hsid,$hInput);
+    check($hPreview['historical']===true&&$hPreview['historicalEnd']==='2026-11-06'
+        &&$hPreview['remainingDays']===15&&$hPreview['adjustmentIrr']===1500000,'Historical six-to-seven correction is bounded to former service');
+    $hApply=$hInput+['confirmed'=>true,'previewFingerprint'=>$hPreview['previewFingerprint'],'requestKey'=>'history-distance-'.$tag];
+    rejected(fn()=>DistanceChange::apply($uid,$a,$hsid,array_replace($hApply,['previewFingerprint'=>str_repeat('0',64)])),'DISTANCE_PREVIEW_STALE');
+    check($docSnapshot()===$sourceDocs,'Historical preview and stale apply preserve documents');
+    $hSaved=DistanceChange::apply($uid,$a,$hsid,$hApply);
+    check($hSaved['historical']&&$hSaved['runId']>0&&$hSaved['payrollReconciliationRequired'],'Historical correction posts reconstruction, not settled payroll');
+    check(DistanceChange::apply($uid,$a,$hsid,$hApply)['alreadyApplied'],'Historical request retry returns existing correction');
+    $q->execute([$a,$hsid]);check($q->fetch(PDO::FETCH_ASSOC)===$targetCache,'Destination student cache unchanged');
+    check($docSnapshot()===$sourceDocs,'Original contract invoice payment and destination service immutable');
+    $rq=$p->prepare('SELECT SUM(amount_irr) FROM financial_reconstruction_student_debt_adjustments WHERE agency_id=? AND run_id=?');
+    $rq->execute([$a,$hSaved['runId']]);check((int)$rq->fetchColumn()===1500000,'Exactly one historical debt adjustment');
+    $rq=$p->prepare('SELECT SUM(amount_irr) FROM financial_reconstruction_invoice_adjustments WHERE agency_id=? AND run_id=?');
+    $rq->execute([$a,$hSaved['runId']]);check((int)$rq->fetchColumn()===1500000,'Matching invoice adjustment, not an additional debt');
+    $rq=$p->prepare('SELECT COUNT(*) FROM vehicle_class_debt_adjustments WHERE agency_id=? AND change_id=?');
+    $rq->execute([$a,$hSaved['changeId']]);check((int)$rq->fetchColumn()===0,'No duplicate legacy debt posting');
+    $historicalRows=DistanceChange::history($uid,$a,$hsid);
+    check(count($historicalRows)===1&&(int)$historicalRows[0]['adjustment_irr']===1500000,'History shows reconstruction adjustment');
+    $printed=\ServiceYar\Domain\ContractDocuments::printable($uid,$a,(int)$hc['id']);
+    check(str_contains($printed['html'],'اصلاح مسافت تاریخی'),'Printed contract includes bounded correction');
+    rejected(fn()=>DistanceChange::preview($uid,$b,$hsid,$hInput),'STUDENT_NOT_FOUND');
+}finally{
+    if($oldFlag===null)unset($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']);else $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']=$oldFlag;
+}

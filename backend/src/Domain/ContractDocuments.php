@@ -838,6 +838,10 @@ HTML;
    $content.='<div style="border:1px solid #c0d6cc;padding:12px;margin:12px 0">'
      .'<p>شماره اصلاحیه: <strong>'.self::persian((string)$row['run_id']).'</strong> | نسخه: '.self::persian((string)$row['version'])
      .' | تاریخ اثر: '.$esc(self::jalali((string)$row['effective_from'])).'</p>';
+   if(isset($snapshot['oldDistanceKm'],$snapshot['newDistanceKm'],$snapshot['effectiveToInclusive'])){
+    $content.='<p>اصلاح مسافت تاریخی: '.self::persian((string)$snapshot['oldDistanceKm']).' به '.self::persian((string)$snapshot['newDistanceKm']).' کیلومتر | تا '.$esc(self::jalali((string)$snapshot['effectiveToInclusive'])).'</p>';
+    $content.='<p>مستند: '.$esc((string)($snapshot['reference']??'')).'</p>';
+   }
    if(isset($snapshot['oldParentMonthlyIrr'],$snapshot['newParentMonthlyIrr']))
     $content.='<p>نرخ ماهانه قبل: '.$irr((int)$snapshot['oldParentMonthlyIrr']).' | نرخ ماهانه بعد: '.$irr((int)$snapshot['newParentMonthlyIrr']).'</p>';
    $content.='<p>تعدیل ثبت‌شده بدهی: <strong>'.$irr((int)$row['residual_irr']).'</strong></p></div>';

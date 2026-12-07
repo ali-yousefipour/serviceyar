@@ -223,7 +223,7 @@ final class StudentDistanceChange
         $reconstructionDebt=FinancialReconstructionService::schemaReady($pdo)?"+COALESCE((SELECT SUM(a.amount_irr)
             FROM financial_reconstruction_student_debt_adjustments a JOIN financial_reconstruction_runs r ON r.id=a.run_id AND r.agency_id=a.agency_id
             WHERE r.agency_id=ch.agency_id AND r.source_type='student_distance' AND r.source_id=ch.id
-              AND r.status='applied' AND a.student_id=JSON_UNQUOTE(JSON_EXTRACT(ch.decision_snapshot,'$.studentId'))),0)":"";
+              AND r.status='applied' AND a.student_id=CAST(JSON_UNQUOTE(JSON_EXTRACT(ch.decision_snapshot,'$.studentId')) AS UNSIGNED)),0)":"";
         $q=$pdo->prepare("SELECT ch.id,ch.created_at,ch.created_by,ch.decision_snapshot,
             (COALESCE((SELECT SUM(d.amount_irr) FROM vehicle_class_debt_adjustments d WHERE d.change_id=ch.id AND d.agency_id=ch.agency_id),0)$reconstructionDebt) AS adjustment_irr,
             (SELECT COUNT(*) FROM vehicle_class_rate_periods p WHERE p.change_id=ch.id AND p.agency_id=ch.agency_id AND p.applied_at IS NULL) AS pending_rates

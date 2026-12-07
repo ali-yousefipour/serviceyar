@@ -20,3 +20,8 @@ Baseline CI evidence: https://github.com/ali-yousefipour/serviceyar/actions/runs
 
 - SHA 71a1b2de336724380367934ae62c673e15c671f5: full assignment partition, overlap/gap detection, tenant-scoped retry serialization, and due-rate membership guard. CI 47841189978 (PHP/JS checks, migration/transport integration and HTTP contracts) and 47841189961 completed successfully. This is not an inactive-assignment apply acceptance result.
 - Transfer records now retain observed source/destination rates and identifiers in the event impact. Observed cache values are explicitly not documentary proof of rates on past days. No historical rate writer or final payroll adjustment is claimed by this change.
+
+## Bounded historical distance implementation (staged)
+
+- Historical correction of a single closed assignment now accepts operator-confirmed historical rate evidence, uses dated source driver/vehicle identity, and posts one bounded reconstruction debt/invoice/contract amendment plus signed rate evidence. Current destination rates are not changed. The existing financial reconstruction flag remains required.
+- Unsupported compound cases (later same-service rates, repeated membership, discount or temporary driver overlap, different current deduction source) remain blocked rather than silently repriced. A reference entered by an authorized operator is an assertion, not independent verification of an external document. Finalized payroll adjustment, automatic historic tariff retrieval, full event replay, report/export parity and real browser acceptance remain open. No FIN gate is promoted solely by this change.
