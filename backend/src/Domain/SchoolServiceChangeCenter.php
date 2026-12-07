@@ -512,6 +512,12 @@ final class SchoolServiceChangeCenter
                     $newStart=$b['targetStart']??(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
                     OperationsService::assign($user,$agency,$b['targetServiceId'],$b['studentId'],null,null,
                         $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason']);
+                    // Refresh both service snapshots after the membership move.
+                    // The destination assignment refreshes its own total; the
+                    // source must not retain the departed student's entitlement.
+                    $sourceNet=ServiceFinancialBasis::payableOfService($pdo,$agency,$b['serviceId'])['net_earned'];
+                    $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
+                        ->execute([$sourceNet,$b['serviceId'],$agency]);
                     if($b['type']==='school_transfer'){
                         $pdo->prepare('INSERT INTO school_service_school_transfers
                            (agency_id,student_id,source_service_id,target_service_id,
