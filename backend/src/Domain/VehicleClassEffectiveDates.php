@@ -154,6 +154,8 @@ final class VehicleClassEffectiveDates
      */
     public static function blendedRate(string $from,string $to,int $currentMonthly,array $periods): int
     {
+        self::requireDate($from,'شروع دوره');self::requireDate($to,'پایان دوره');
+        if($from>$to)throw new AuthException(422,'بازه محاسبه نامعتبر است.','INVALID_RATE_PERIOD');
         $days=EffectiveDatedFinancialTimeline::days($from,EffectiveDatedFinancialTimeline::next($to));
         return MoneyRoundingPolicy::roundFinal(self::exactPeriodRate($from,$to,$currentMonthly,$periods,$days));
     }
@@ -163,8 +165,10 @@ final class VehicleClassEffectiveDates
     public static function exactPeriodRate(string $from,string $to,int $currentMonthly,array $periods,int $denominator):Math\Fraction
     {
         self::requireDate($from,'شروع دوره');self::requireDate($to,'پایان دوره');
+        if($from>$to||$currentMonthly<0||$denominator<1||$denominator>31)
+            throw new AuthException(422,'بازه یا مبلغ محاسبه نامعتبر است.','INVALID_RATE_PERIOD');
         $days=EffectiveDatedFinancialTimeline::days($from,EffectiveDatedFinancialTimeline::next($to));
-        if($from>$to||$currentMonthly<0||$denominator<1||$denominator>31||$days>$denominator)
+        if($days>$denominator)
             throw new AuthException(422,'بازه یا مبلغ محاسبه نامعتبر است.','INVALID_RATE_PERIOD');
         if(!$periods)return (new Math\Fraction($currentMonthly))->mul(new Math\Fraction($days,$denominator));
         usort($periods,static fn($a,$b)=>strcmp((string)$a['effective_date'],(string)$b['effective_date'])
