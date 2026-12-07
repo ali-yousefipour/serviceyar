@@ -54,11 +54,33 @@ assert.deepEqual(preview.finalizedPayrollAdjustments.map(r=>[r.documentId,r.oldM
 assert.deepEqual(preview.assignmentTimeline.map(x=>x.serviceId),[fixture.source,fixture.target]);
 const apply={...input,confirmed:true,requestKey:fixture.key,previewFingerprint:preview.previewFingerprint};
 assert.equal((await call(scoped('apply'),'POST',{...apply,previewFingerprint:'0'.repeat(64)},409)).error.code,'DISTANCE_PREVIEW_STALE');
-const saved=(await call(scoped('apply'),'POST',apply)).data;
+let saved;
+if(agencyFee&&!negative){
+ const batchPath='/api/v1/students/distance-change-batch/';
+ const batchAction=action=>batchPath+action+'?agencyId='+fixture.agency;
+ const items=[{studentId:fixture.student,...input}];
+ await call(batchAction('preview'),'POST',{items},419,false);
+ await call(batchAction('preview'),'POST',{items:[...items,...items]},422);
+ const blocked=(await call(batchAction('preview'),'POST',{items:[...items,{...items[0],studentId:2147483647}]})).data;
+ assert.equal(blocked.ready,1);assert.equal(blocked.blocked,1);
+ assert.equal((await call(batchAction('apply'),'POST',{items:[...items,{...items[0],studentId:2147483647}],confirmed:true,
+  requestKey:fixture.key+'-blocked',previewFingerprint:blocked.previewFingerprint},409)).error.code,'DISTANCE_BATCH_PREVIEW_STALE');
+ assert.equal((await call(scoped('history'))).data.length,0);
+ const batch=(await call(batchAction('preview'),'POST',{items})).data;
+ assert.equal(batch.ready,1);assert.equal(batch.blocked,0);assert.equal(batch.netDeltaIrr,812000);
+ const req={items,confirmed:true,requestKey:fixture.key,previewFingerprint:batch.previewFingerprint};
+ assert.equal((await call(batchAction('apply'),'POST',{...req,previewFingerprint:'0'.repeat(64)},409)).error.code,'DISTANCE_BATCH_PREVIEW_STALE');
+ const result=(await call(batchAction('apply'),'POST',req)).data;
+ assert.equal(result.applied,1);saved=result.items[0];
+ assert.equal((await call(batchAction('apply'),'POST',req)).data.alreadyApplied,true);
+ assert.equal((await call(batchAction('apply'),'POST',{...req,items:[{...items[0],distanceKm:8}]},409)).error.code,'DISTANCE_BATCH_REQUEST_CONFLICT');
+}else{
+ saved=(await call(scoped('apply'),'POST',apply)).data;
+ assert.equal((await call(scoped('apply'),'POST',apply)).data.alreadyApplied,true);
+ assert.equal((await call(scoped('apply'),'POST',{...apply,distanceKm:8},409)).error.code,'DISTANCE_REQUEST_CONFLICT');
+}
 assert.equal(saved.historical,true);assert.ok(saved.runId>0);
 assert.equal(saved.payrollReconciliationRequired,true);
-assert.equal((await call(scoped('apply'),'POST',apply)).data.alreadyApplied,true);
-assert.equal((await call(scoped('apply'),'POST',{...apply,distanceKm:8},409)).error.code,'DISTANCE_REQUEST_CONFLICT');
 const history=(await call(scoped('history'))).data;
 assert.equal(history.length,1);assert.equal(Number(history[0].adjustment_irr),fixture.parentDelta);
 const estimate=(await call('/api/v1/operations/payroll?agencyId='+fixture.agency+

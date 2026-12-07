@@ -35,6 +35,13 @@ if(($argv[1]??'')==='verify'){
         eq(count($run),1,'Single browser-created reconstruction');
         $s['key']=json_decode($run[0]['options_json'],true,512,JSON_THROW_ON_ERROR)['requestKey'];
     }
+    if($s['feeSource']==='agency'&&$s['grossDelta']>0&&!isset($s['browserUser'])){
+        $batch=rows($p,'SELECT result_json FROM historical_distance_batches WHERE agency_id=? AND request_key=?',[$s['agency'],$s['key']]);
+        eq(count($batch),1,'One atomic batch receipt');
+        $saved=json_decode($batch[0]['result_json'],true,512,JSON_THROW_ON_ERROR);
+        eq($saved['applied'],1,'Exactly one ready correction applied');
+        $s['key']='batch-'.hash('sha256',$s['agency'].'|'.$s['key'].'|'.$s['student']);
+    }
     eq(snapshot($p,$s),$s['before'],'Current destination and original financial records immutable');
     $parentDelta=$s['parentDelta'];$deductionDelta=$s['deductionDelta'];$netDelta=$s['grossDelta']-$deductionDelta;
     $runs=rows($p,"SELECT id FROM financial_reconstruction_runs WHERE agency_id=? AND source_type='student_distance'
