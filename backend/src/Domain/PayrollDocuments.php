@@ -510,6 +510,7 @@ final class PayrollDocuments
             }
             $p->prepare("UPDATE payroll_documents SET status='approved' WHERE id=:id AND agency_id=:a")
               ->execute(['id'=>$id,'a'=>$aid]);
+            ApprovedPayrollDeductionPolicy::capture($p,$aid,$id,$uid);
             OperationsService::audit($uid,$aid,'approve_payroll','payroll_documents',$id);
             return ['status'=>'approved'];
         });

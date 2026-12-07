@@ -58,8 +58,7 @@ final class FinalizedPayrollDistanceAdjustment
 
     /** Only approved, matching per-member snapshots justify an automatic
      * difference. Taxi driver shares are exempt from a second deduction.
-     * Other sources require an immutable deduction-policy rate snapshot;
-     * they deliberately fail closed until such a historical policy is verified. */
+     * Other sources require an immutable, matching approval-time policy vector. */
     public static function plan(PDO $pdo,int $agency,int $student,int $service,int $driver,array $assignment,
         string $date,string $end,array $e,array $periods):array
     {
@@ -67,7 +66,8 @@ final class FinalizedPayrollDistanceAdjustment
             throw new AuthException(503,'میگریشن ۰۱۹۶ تعدیلات حقوق قطعی را اجرا کنید.','FINALIZED_PAYROLL_DELTA_SCHEMA_REQUIRED');
         if($e['oldDriver']===$e['newDriver'])return [];
         $docs=self::rows($pdo,"SELECT d.id,d.document_no,d.date_from,d.date_to,d.status,l.earned,l.net_earned,l.deductible_gross,
-            l.exempt_gross,l.total_deductions,l.policy_version,r.source_mode,r.details_json
+            l.exempt_gross,l.total_deductions,l.policy_version,l.supervision_deduction,l.coordination_deduction,
+            l.overhead_deduction,l.insurance_deduction,r.source_mode,r.details_json
             FROM payroll_documents d JOIN payroll_document_lines l ON l.document_id=d.id AND l.driver_id=?
             LEFT JOIN payroll_report_detail_snapshots r ON r.document_id=d.id AND r.driver_id=l.driver_id
             WHERE d.agency_id=? AND d.status='approved' AND d.date_from<=? AND d.date_to>=?
@@ -80,7 +80,11 @@ final class FinalizedPayrollDistanceAdjustment
             $previousEnd=$hi;
             if($doc['source_mode']!=='assignment_estimate'||!is_string($doc['details_json']))
                 self::blocked($id,'MISSING_APPROVED_ASSIGNMENT_SNAPSHOT');
-            if($e['feeSource']!=='taxi')self::blocked($id,'HISTORICAL_DEDUCTION_POLICY_REQUIRED');
+            $taxi=$e['feeSource']==='taxi';
+            // Authorized aggregate payroll is not the standard per-member fee-source policy.
+            if($doc['policy_version']===PayrollAuthorizedBasis::VERSION)self::blocked($id,'AUTHORIZED_GROSS_RECONCILIATION_REQUIRED');
+            $policy=$taxi?null:ApprovedPayrollDeductionPolicy::load($pdo,$agency,$id,$driver,$doc);
+            if(!$taxi&&$policy===null)self::blocked($id,'HISTORICAL_DEDUCTION_POLICY_REQUIRED');
             $earned=self::amount($doc['earned']);$net=self::amount($doc['net_earned']);
             $deductible=self::amount($doc['deductible_gross']);$exempt=self::amount($doc['exempt_gross']);$deductions=self::amount($doc['total_deductions']);
             if($earned===null||$net===null||$deductible===null||$exempt===null||$deductions===null
@@ -97,21 +101,43 @@ final class FinalizedPayrollDistanceAdjustment
             try{$amount=self::memberAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$assignment['effective_to'],
                 $date,$e['oldDriver'],$e['newDriver'],$prior);}
             catch(\InvalidArgumentException $x){self::blocked($id,'INVALID_ACCOUNTING_PERIOD');}
-            if(($m['feeSource']??null)!=='taxi'||(int)($m['serviceDays']??0)!==30
+            if(($m['feeSource']??null)!==$e['feeSource']||!empty($m['grossBasisType'])||(int)($m['serviceDays']??0)!==30
                 ||!isset($m['activeDays'],$m['periodDiscount'],$m['periodGross'],$m['earnedGross'],$m['deductibleGross'])
                 ||(int)$m['activeDays']!==$amount['days']||self::amount($m['periodDiscount'])!==0
                 ||self::amount($m['periodGross'])!==$amount['before']||self::amount($m['earnedGross'])!==$amount['before']
-                ||self::amount($m['deductibleGross'])!==0||$amount['before']>$exempt)
+                ||self::amount($m['deductibleGross'])!==($taxi?0:$amount['before'])||$amount['before']>($taxi?$exempt:$deductible))
                 self::blocked($id,'APPROVED_MEMBER_AMOUNT_MISMATCH');
             $delta=$amount['after']-$amount['before'];
             $priorDeltas=self::rows($pdo,'SELECT id,gross_delta_irr,net_delta_irr FROM financial_reconstruction_finalized_payroll_deltas
                 WHERE agency_id=? AND document_id=? AND driver_id=? AND service_id=? AND student_id=? FOR UPDATE',
                 [$agency,$id,$driver,$service,$student]);
             if($priorDeltas)self::blocked($id,'PRIOR_FINALIZED_MEMBER_ADJUSTMENT');
+            $deductionsDelta=0;$netDelta=$delta;$policyEvidence=null;
+            if(!$taxi){
+                // Other students' deltas on the same approved driver line
+                // affect its aggregate rounding. Never deduct each delta alone.
+                $posted=self::rows($pdo,"SELECT a.gross_delta_irr,a.deductions_delta_irr,a.evidence_json
+                    FROM financial_reconstruction_finalized_payroll_deltas a JOIN financial_reconstruction_runs r
+                      ON r.id=a.run_id AND r.agency_id=a.agency_id AND r.status='applied'
+                    WHERE a.agency_id=? AND a.document_id=? AND a.driver_id=? ORDER BY a.id FOR UPDATE",
+                    [$agency,$id,$driver]);
+                $priorAmounts=[];
+                foreach($posted as $a){
+                    $proof=json_decode($a['evidence_json'],true,512,JSON_THROW_ON_ERROR);
+                    $basisDelta=$proof['deductibleDeltaIrr']??(($proof['source']??'')==='approved_assignment_taxi_driver_share'?0:null);
+                    if(!is_int($basisDelta))self::blocked($id,'PRIOR_DEDUCTION_EVIDENCE_REQUIRED');
+                    $priorAmounts[]=['gross'=>(int)$a['gross_delta_irr'],'deductible'=>$basisDelta,'deductions'=>(int)$a['deductions_delta_irr']];
+                }
+                try{$change=ApprovedPayrollDeductionPolicy::difference($doc,$policy['rates'],$priorAmounts,$delta,$delta);}
+                catch(\InvalidArgumentException|\OverflowException $x){self::blocked($id,'HISTORICAL_DEDUCTION_POLICY_CONFLICT');}
+                $deductionsDelta=$change['deductionsDeltaIrr'];$netDelta=$change['netDeltaIrr'];
+                $policyEvidence=$policy+['settlement'=>$change,'prior'=>$priorAmounts];
+            }
             $out[]=['documentId'=>$id,'documentNo'=>$doc['document_no'],'serviceId'=>$service,'studentId'=>$student,'driverId'=>$driver,
                 'from'=>$lo,'to'=>EffectiveDatedFinancialTimeline::next($hi),'oldMemberGrossIrr'=>$amount['before'],'newMemberGrossIrr'=>$amount['after'],
-                'grossDeltaIrr'=>$delta,'deductionsDeltaIrr'=>0,'netDeltaIrr'=>$delta,'evidence'=>$amount,
-                'originalDocumentEarnedIrr'=>$earned,'originalDocumentNetIrr'=>$net,'source'=>'approved_assignment_taxi_driver_share',
+                'grossDeltaIrr'=>$delta,'deductibleDeltaIrr'=>$taxi?0:$delta,'deductionsDeltaIrr'=>$deductionsDelta,'netDeltaIrr'=>$netDelta,'evidence'=>$amount,
+                'deductionPolicyEvidence'=>$policyEvidence,
+                'originalDocumentEarnedIrr'=>$earned,'originalDocumentNetIrr'=>$net,'source'=>$taxi?'approved_assignment_taxi_driver_share':'approved_assignment_deductible_gross',
                 'memberSnapshot'=>$m,'policyVersion'=>$doc['policy_version']];
         }
         return $out;
