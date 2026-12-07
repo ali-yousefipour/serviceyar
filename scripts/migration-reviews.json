@@ -16,5 +16,17 @@
     "review": "Additive append-only ledger. No existing payroll, invoice or payment rows changed. Restrictive FKs, signed-delta conservation, unique posting key and agency-scoped lookups.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47855500874/job/146755231913",
     "validation": "Disposable MariaDB migrations executed twice; 631 transport checks and 262 HTTP contract checks; dedicated historical-distance API, approved payroll immutability and XLSX numeric readback passed at SHA 2b182ffb130d2e88ede7941281c5ea83f22ad543."
+  },
+  "database/migrations/0197_approved_payroll_deduction_policies.sql": {
+    "sha256": "46899cba208ee05955931e90f60b223575821e5bfb40383ff8efb75fbc61d8df",
+    "review": "Additive approval-time policy snapshots, no backfill; only vectors reproducing posted components are accepted.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47889407797/job/146875222270",
+    "validation": "Disposable MariaDB migrations executed twice; 631 transport checks, 262 HTTP contract checks and both historical taxi and agency scenarios with XLSX readback passed at SHA 1e89945f62537adec2d962ce788fc7ac998431cf."
+  },
+  "database/migrations/0198_historical_assignment_tariff_archives.sql": {
+    "sha256": "1b6ba09c9d4c86b8df91cb19634e151ad6af71e1f069f9d55e88541d4f5eedc3",
+    "review": "Additive immutable documentary rate sheets, tenant/membership/date/identity validation, unique digest, no current-tariff backfill.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47889407797/job/146875222270",
+    "validation": "Same MariaDB/HTTP run passed explicit confirmation, CSRF, duplicate archive retry, overlap rejection, conflicting rate rejection, missing distance rejection and automatic historical apply from archive."
   }
 }
