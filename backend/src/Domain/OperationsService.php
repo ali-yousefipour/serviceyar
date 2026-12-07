@@ -585,7 +585,7 @@ final class OperationsService
               WHERE agency_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)
           ) ss ON ss.service_id=sv.id'
           :' JOIN service_students ss ON ss.service_id=sv.id';
-        $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
+        $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,sv.is_active AS service_current_active,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
@@ -595,12 +595,16 @@ final class OperationsService
             JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id AND st.is_active=1
             LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
-            WHERE sv.agency_id=? AND sv.is_active=1 AND
-              (sv.status='active' OR ".($hasActualServiceDates?"
+            WHERE sv.agency_id=? AND
+              ((sv.is_active=1 AND sv.status='active') OR ".($hasActualServiceDates&&$estimateRequested?"
                 EXISTS(SELECT 1 FROM service_assignment_effective_dates hist
                   WHERE hist.agency_id=sv.agency_id AND hist.service_id=sv.id
                     AND hist.student_id=st.id AND hist.effective_from<='$to'
-                    AND hist.effective_to>='$from')":"0").")
+                    AND hist.effective_to>='$from')":($hasActualServiceDates?"
+                (sv.is_active=1 AND EXISTS(SELECT 1 FROM service_assignment_effective_dates hist
+                  WHERE hist.agency_id=sv.agency_id AND hist.service_id=sv.id
+                    AND hist.student_id=st.id AND hist.effective_from<='$to'
+                    AND hist.effective_to>='$from'))":"0")).")
             ORDER BY sv.id,st.id");
         $details->execute($hasActualServiceDates?[$aid,$to,$from,$aid]:[$aid]);$tariffEvidenceCache=[];$transitionHistoryCache=[];$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
@@ -821,6 +825,19 @@ final class OperationsService
             }
             if(isset($startPreview['basis'][$previewKey])&&$currentDriver===$startPreview['driverId']&&!$history){
                 $member['driver_base_monthly']=$startPreview['basis'][$previewKey];$previewMatched['basis:'.$previewKey]=true;
+            }
+            // A disabled service must not inherit a later service's cached
+            // student rate. A signed historical rate or reconstruction is required.
+            if($estimateRequested && (int)$member['service_current_active']!==1 && !$history){
+                $conflicts[]=[
+                    'studentId'=>$studentId,'driverId'=>$currentDriver,'serviceId'=>$serviceId,
+                    'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+                    'serviceName'=>$member['title'],'reasonCode'=>'HISTORICAL_SERVICE_RATE_UNVERIFIED',
+                    'reason'=>'خدمت سرویس غیرفعال مستند است اما نرخ تاریخی آن ثبت نشده است.',
+                    'severity'=>'blocking','effectiveDate'=>$from,
+                    'suggestedAction'=>'نرخ تاریخی سرویس را با اسناد معتبر بازسازی کنید.'
+                ];
+                continue;
             }
             $currentBasisValid=$member['driver_base_monthly']!==null
                 && $member['driver_base_monthly']!==''
