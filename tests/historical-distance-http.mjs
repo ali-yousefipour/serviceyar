@@ -25,7 +25,25 @@ assert.equal((await call(scoped('preview'),'POST',input,409)).error.code,'DISTAN
 const agencyFee=fixture.feeSource==='agency';
 input.historicalEvidence={oldDistanceKm:6,vehicleClass:1,feeSource:fixture.feeSource,oldParent:agencyFee?6000000:9000000,newParent:agencyFee?8000000:12000000,
  oldDriver:6000000,newDriver:8000000,reference:'نرخ‌نامه مصنوعی مستقل شماره ۱'};
+let archiveId=null;
+if(agencyFee){
+ const e=input.historicalEvidence;
+ const archive={effectiveFrom:'2026-10-23',effectiveTo:'2026-11-06',oldDistanceKm:6,vehicleClass:1,
+  feeSource:e.feeSource,reference:e.reference,confirmed:true,
+  rates:[{distanceKm:6,parentMonthly:e.oldParent,driverMonthly:e.oldDriver},
+         {distanceKm:7,parentMonthly:e.newParent,driverMonthly:e.newDriver}]};
+ await call(scoped('archive-evidence'),'POST',archive,419,false);
+ await call(scoped('archive-evidence'),'POST',{...archive,confirmed:false},422);
+ const saved=(await call(scoped('archive-evidence'),'POST',archive)).data;archiveId=saved.archiveId;
+ assert.ok(archiveId>0);assert.equal(saved.alreadyArchived,false);
+ assert.equal((await call(scoped('archive-evidence'),'POST',archive)).data.alreadyArchived,true);
+ assert.equal((await call(scoped('archive-evidence'),'POST',{...archive,reference:'مستند متعارض شماره دیگر'},409)).error.code,'HISTORICAL_TARIFF_ARCHIVE_OVERLAP');
+ assert.equal((await call(scoped('preview'),'POST',{...input,historicalEvidence:{...e,newParent:1}},409)).error.code,'HISTORICAL_TARIFF_ARCHIVE_CONFLICT');
+ delete input.historicalEvidence;
+ assert.equal((await call(scoped('preview'),'POST',{...input,distanceKm:8},409)).error.code,'HISTORICAL_TARIFF_ARCHIVE_RATE_MISSING');
+}
 const preview=(await call(scoped('preview'),'POST',input)).data;
+assert.equal(preview.historicalTariffArchiveId,archiveId);
 assert.equal(preview.historical,true);
 assert.equal(preview.historicalEnd,'2026-11-06');
 assert.equal(preview.remainingDays,15);

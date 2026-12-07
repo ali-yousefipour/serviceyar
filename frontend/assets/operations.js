@@ -1842,12 +1842,13 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
   '<label>مبنای ماهانه راننده قبلی (ریال)<input type="number" name="oldDriver" min="0" max="999999999999" step="1" required></label>'+
   '<label>مبنای ماهانه راننده پس از اصلاح (ریال)<input type="number" name="newDriver" min="0" max="999999999999" step="1" required></label>'+
   '<label>شماره یا شرح سند نرخ تاریخی<textarea name="reference" minlength="10" maxlength="500" required></textarea></label></div>'+
-  '<button type="button" id="distanceClearEvidence">انصراف از مستند تاریخی</button></fieldset>'+
+  '<p id="distanceArchiveInterval" class="muted"></p><p><label><input id="distanceArchiveConsent" type="checkbox"> اعتبار این نرخ‌نامه برای تمام بازه اعلام‌شده را با سند بررسی کرده‌ام.</label></p>'+
+  '<button type="button" id="distanceArchiveEvidence">بایگانی مستند و محاسبه خودکار</button> <button type="button" id="distanceClearEvidence">انصراف از مستند تاریخی</button></fieldset>'+
   '<button type="submit" class="primary">محاسبه دوباره</button><button type="button" id="distanceHistory">سوابق تغییر مسافت</button>'+
   '<div id="distancePreview" aria-live="polite"></div><p id="distanceError" class="error" role="alert" hidden></p></form>');
  const form=$('studentDistanceForm'),target=$('distancePreview'),error=$('distanceError'),historicalEvidence=$('distanceHistoricalEvidence');
  $('distanceClearEvidence').onclick=()=>{historicalEvidence.disabled=true;historicalEvidence.hidden=true;changed();};
- let preview=null,busy=false,requestKey=null,revision=0;
+ let preview=null,busy=false,requestKey=null,revision=0,archiveInterval=null;
  let timer=0,queued=false,applying=false;
  const invalidate=()=>{revision++;preview=null;target.innerHTML='';error.hidden=true;};
  const ready=()=>form.checkValidity()&&form.elements.reason.value.trim().length>=5;
@@ -1859,6 +1860,9 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
   error.textContent=e.message;error.hidden=false;
   if(e.code==='DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED'){
    historicalEvidence.disabled=false;historicalEvidence.hidden=false;
+   archiveInterval=e.details?.historicalEnd?{from:form.elements.effectiveDate.value,to:e.details.historicalEnd}:null;
+   $('distanceArchiveInterval').textContent=archiveInterval?'اعتبار مستند موردنیاز: '+solar(archiveInterval.from)+' تا '+solar(archiveInterval.to):'';
+   $('distanceArchiveConsent').checked=false;
    const rows=Array.isArray(e.details?.assignmentTimeline)?e.details.assignmentTimeline:[];
    target.innerHTML='<h4>بازه‌های مستند خدمت</h4>'+simpleTable(['سرویس','شروع','پایان غیرشامل'],rows.map(p=>[p.serviceId?number(p.serviceId):'وقفه',solar(p.from),solar(p.to)]))+
     '<p>اصلاح فعلی فقط بازه خاتمه‌یافته مبدأ را تغییر می‌دهد؛ نرخ سرویس مقصد و اسناد قطعی حفظ می‌شوند. مستند بالا را تکمیل کنید.</p>';
@@ -1899,6 +1903,24 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
    };
   };
  };
+ $('distanceArchiveConsent').oninput=e=>e.stopPropagation();$('distanceArchiveConsent').onchange=e=>e.stopPropagation();
+ $('distanceArchiveEvidence').onclick=async()=>{
+  if(busy||!form.reportValidity())return;
+  if(!archiveInterval||archiveInterval.from!==form.elements.effectiveDate.value||!$('distanceArchiveConsent').checked){
+   fail(new Error('تاریخ اثر و اعتبار مستند را برای بازه انتخابی تأیید کنید.'));return;
+  }
+  clearTimeout(timer);busy=true;closingLocked=true;const values=Object.fromEntries(new FormData(form));
+  const controls=[...form.querySelectorAll('input,textarea,select,button')];const disabled=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
+  try{
+   await write('/api/v1/students/'+id+'/distance-change/archive-evidence',{
+    effectiveFrom:archiveInterval.from,effectiveTo:archiveInterval.to,oldDistanceKm:Number(values.oldDistanceKm),
+    vehicleClass:Number(values.vehicleClass),feeSource:values.feeSource,reference:values.reference,confirmed:true,
+    rates:[{distanceKm:Number(values.oldDistanceKm),parentMonthly:Number(values.oldParent),driverMonthly:Number(values.oldDriver)},
+      {distanceKm:Number(values.distanceKm),parentMonthly:Number(values.newParent),driverMonthly:Number(values.newDriver)}]});
+   historicalEvidence.disabled=true;historicalEvidence.hidden=true;invalidate();queued=true;
+   notify('مستند نرخ بایگانی شد؛ پیش‌نمایش از روی بایگانی محاسبه می‌شود.');
+  }catch(err){fail(err);}finally{controls.forEach((el,i)=>el.disabled=disabled[i]);closingLocked=false;finish();}
+ };
  $('distanceHistory').onclick=async()=>{
   if(busy)return;clearTimeout(timer);busy=true;error.hidden=true;invalidate();const requestedRevision=revision;
   try{const rows=await api(scoped('/api/v1/students/'+id+'/distance-change/history'));
@@ -1929,6 +1951,7 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
     '<p>تاریخ اثر: '+esc(solar(result.effectiveDate))+' | قرارداد: '+esc(result.contractNo)+' | فاکتور: '+number(result.invoiceId)+'</p>'+
     '<p>تعدیل بدهی: <strong>'+number(result.adjustmentIrr)+' ریال</strong> (منفی: کاهش بدهی) | پرداخت ثبت‌شده: '+number(result.paidIrr)+' ریال | مانده پیش‌بینی‌شده با احتساب تعدیل‌ها: '+number(result.projectedRemainingIrr)+' ریال</p>'+
     (result.historical?'<p>آخرین روز مشمول این اصلاح: '+esc(solar(result.historicalEnd))+'؛ سرویس مقصد تغییر نمی‌کند.</p>':'<p>تعدیل آینده تا رسیدن تاریخ اثر در مانده امروز اعمال نمی‌شود. مبنای حقوق بر اساس منبع نرخ و سیاست کسورات محاسبه می‌شود.</p>')+
+    (result.historicalTariffArchiveId?'<p>منبع محاسبه: نرخ‌نامه مستند بایگانی‌شده شماره '+number(result.historicalTariffArchiveId)+' · '+esc(result.historicalEvidenceReference||'')+'</p>':'')+
     (result.finalizedPayrollAdjustments?.length?'<h4>تعدیل مستقل سند قطعی حقوق</h4>'+simpleTable(['شماره سند','راننده','ناخالص قبلی','ناخالص جدید','اختلاف کسورات','اختلاف خالص'],result.finalizedPayrollAdjustments.map(r=>[esc(r.documentNo),number(r.driverId),number(r.oldMemberGrossIrr),number(r.newMemberGrossIrr),number(r.deductionsDeltaIrr),number(r.netDeltaIrr)]))+'<p>اصل سند حقوق و مبلغ پرداختی بانک بدون تغییر می‌ماند؛ تعدیل استحقاق جداگانه ثبت می‌شود.</p>':'')+
     '<label><input id="distanceConsent" type="checkbox"> مسافت، تاریخ اثر و آثار مالی را بررسی و تأیید کردم.</label><button type="button" id="applyDistanceChange" class="primary">تأیید و ثبت اصلاحیه</button>';
    // Consent is not a pricing input; changing it must not discard the preview.

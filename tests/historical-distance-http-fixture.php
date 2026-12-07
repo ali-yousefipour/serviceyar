@@ -40,6 +40,15 @@ if(($argv[1]??'')==='verify'){
         $r=rows($p,"SELECT amount_irr FROM $table WHERE agency_id=? AND run_id=?",[$s['agency'],$id]);
         eq(count($r),1,'One posting in '.$table);eq((int)$r[0]['amount_irr'],$parentDelta,'Independent signed delta in '.$table);
     }
+    if($s['feeSource']==='agency'){
+        $archives=rows($p,'SELECT id,evidence_hash FROM historical_assignment_tariff_archives WHERE agency_id=? AND student_id=?',[$s['agency'],$s['student']]);
+        eq(count($archives),1,'Immutable tariff archive, no duplicate record');
+        $audit=rows($p,'SELECT options_json FROM financial_reconstruction_runs WHERE agency_id=? AND id=?',[$s['agency'],$id]);
+        $decision=json_decode($audit[0]['options_json'],true,512,JSON_THROW_ON_ERROR);
+        eq($decision['tariffArchive']['archiveId'],(int)$archives[0]['id'],'Posted reconstruction linked to exact archive');
+        eq($decision['tariffArchive']['hash'],$archives[0]['evidence_hash'],'Archive digest preserved');
+        eq(isset($decision['input']['historicalEvidence']),false,'Original request has no client supplied rate');
+    }
     $lines=rows($p,'SELECT service_id,driver_id,effective_from,effective_to,distance_km,parent_delta_irr FROM financial_reconstruction_lines WHERE agency_id=? AND run_id=?',[$s['agency'],$id]);
     eq(count($lines),1,'Bounded reconstruction line');
     eq((int)$lines[0]['service_id'],$s['source'],'Historical source service');

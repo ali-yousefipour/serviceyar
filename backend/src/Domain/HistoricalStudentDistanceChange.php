@@ -67,6 +67,8 @@ final class HistoricalStudentDistanceChange
         $same=array_values(array_filter($history,static fn($r)=>(int)$r['service_id']===$sv));
         if(count($same)!==1)
             throw new AuthException(409,'عضویت مجدد در همین سرویس نیازمند بازسازی چندبازه‌ای است.','DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
+        if(!SchoolServiceChangeCenter::schemaReady($pdo))
+            throw new AuthException(503,'مهاجرت هویت تاریخی سرویس لازم است.','FINANCIAL_RECONSTRUCTION_SCHEMA_REQUIRED');
         $identity=self::rows($pdo,'SELECT id,driver_id,vehicle_id,effective_from,effective_to,change_event_id
             FROM school_service_identity_periods WHERE agency_id=? AND service_id=? AND student_id=?
             AND effective_from<=? AND effective_to>=? ORDER BY id FOR UPDATE',
