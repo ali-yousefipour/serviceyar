@@ -65,11 +65,49 @@ try{
  const historyText=(await page.locator('#distancePreview').innerText()).replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[,٬]/g,'');
  assert.ok(historyText.includes('1000000'),'History shows the exact parent adjustment');
  await page.screenshot({path:join(out,'02-posted-history.png'),fullPage:true});
+ // Create synthetic but real database cash evidence using the manager's scoped API.
+ const suffix='?agencyId='+fixture.agency;
+ const csrf=await page.evaluate(()=>session.csrfToken);
+ async function apiCall(path,body,expected=200){
+  const r=body===undefined?await context.request.get(base+path):await context.request.post(base+path,{data:body,headers:{'X-CSRF-Token':csrf}});
+  const json=await r.json();assert.equal(r.status(),expected,JSON.stringify(json));return json.data;
+ }
+ const docPath='/api/v1/operations/payroll-documents/'+fixture.payroll;
+ const doc=await apiCall(docPath+suffix);
+ const adj=doc.finalized_adjustments[0];const net=Number(adj.net_delta_irr);
+ const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const debit=await apiCall('/api/v1/accounts'+suffix,{code:'BR-HIST-DR',title:'حساب راننده آزمون'},201);
+ const credit=await apiCall('/api/v1/accounts'+suffix,{code:'BR-HIST-BANK',title:'بانک آزمون'},201);
+ for(const amount of [Math.floor(net/2),net-Math.floor(net/2)]){
+  const cash=await apiCall('/api/v1/driver-payments'+suffix,{driverId:fixture.oldDriver,paymentDate:date,amount,
+   referenceNo:'BR-HIST-'+fixture.key+'-'+Math.random().toString(36).slice(2),note:'پرداخت اختصاصی تعدیل تاریخی'},201);
+  await apiCall('/api/v1/accounting/post/driver-payments/'+cash.id+suffix,{debitAccountId:Number(debit.id),creditAccountId:Number(credit.id)});
+ }
+ await page.evaluate(id=>payrollDocument(id),fixture.payroll);
+ const button=page.locator('[data-settle-historical="'+adj.id+'"]');
+ for(let i=0;i<2;i++){
+  await button.click();
+  const settle=page.locator('#historicalSettlementForm');
+  await settle.locator('[name=source]').selectOption('0');
+  await settle.locator('[name=reference]').fill('تطبیق وجه ثبت شده با تعدیل حقوق تاریخی');
+  await settle.locator('button[type=submit]').click();
+  await page.locator('#historicalSettlementConsent').check();
+  await page.screenshot({path:join(out,'03-settlement-preview-'+i+'.png'),fullPage:true});
+  const response=page.waitForResponse(r=>r.url().includes('/settlement/apply')&&r.request().method()==='POST');
+  await page.locator('#historicalSettlementApply').click();
+  assert.equal((await response).status(),200);
+  await settle.waitFor({state:'detached'});
+ }
+ await button.waitFor({state:'detached'});
+ const reconciled=await apiCall(docPath+suffix);
+ assert.equal(Number(reconciled.finalized_adjustments[0].remaining_irr),0);
+ assert.equal(Number(reconciled.finalized_adjustments[0].settled_irr),net);
+ await page.screenshot({path:join(out,'04-settlement-completed.png'),fullPage:true});
  const xlsx=await context.request.get(base+'/api/v1/operations/payroll-documents/'+fixture.payroll+'/xlsx?workbookFormat=standard&agencyId='+fixture.agency);
  assert.equal(xlsx.status(),200);
  writeFileSync(join(dirname(process.env.SERVICEYAR_HISTORICAL_FIXTURE),'serviceyar-historical-payroll.xlsx'),await xlsx.body());
  assert.deepEqual(errors,[],'No uncaught browser errors');
- console.log('Real Chromium browser: manager login, RTL/Jalali wizard, archive, preview, confirm, apply, history and XLSX passed');
+ console.log('Real Chromium browser: manager login, RTL/Jalali wizard, archive, preview, confirm, apply, history, settlement and XLSX passed');
 }catch(error){
  await page.screenshot({path:join(out,'failure.png'),fullPage:true}).catch(()=>{});
  writeFileSync(join(out,'failure.txt'),String(error)+'\n'+errors.join('\n'));

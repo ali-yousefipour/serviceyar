@@ -67,7 +67,7 @@ if(($argv[1]??'')==='verify'){
     eq(array_map('intval',$adjustments[0]),['document_id'=>$s['payroll'],'driver_id'=>$s['oldDriver'],'old_member_gross_irr'=>3000000,
         'new_member_gross_irr'=>4000000,'gross_delta_irr'=>1000000,'deductions_delta_irr'=>$deductionDelta,'net_delta_irr'=>$netDelta],
         'Independent finalized adjustment under original approved deduction policy');
-    if(!isset($s['browserUser'])){
+    {
         $settlements=rows($p,'SELECT s.amount_irr,s.source_id,s.accounting_document_id FROM finalized_payroll_adjustment_settlements s
             JOIN financial_reconstruction_finalized_payroll_deltas a ON a.id=s.adjustment_id AND a.agency_id=s.agency_id
             WHERE s.agency_id=? AND a.run_id=? ORDER BY s.id',[$s['agency'],$id]);
@@ -88,7 +88,7 @@ if(($argv[1]??'')==='verify'){
     eq(count($workbook->xpath('//x:sheet')),2,'Separate immutable document and adjustment worksheets');
     $sheet=simplexml_load_string($zip->getFromName('xl/worksheets/sheet2.xml'));
     $sheet->registerXPathNamespace('x','http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-    foreach(['G2'=>3000000,'H2'=>4000000,'I2'=>1000000,'J2'=>$deductionDelta,'K2'=>$netDelta,'K3'=>$netDelta,'L2'=>isset($s['browserUser'])?0:$netDelta,'M2'=>isset($s['browserUser'])?$netDelta:0] as $cell=>$expected){
+    foreach(['G2'=>3000000,'H2'=>4000000,'I2'=>1000000,'J2'=>$deductionDelta,'K2'=>$netDelta,'K3'=>$netDelta,'L2'=>$netDelta,'M2'=>0] as $cell=>$expected){
         $value=$sheet->xpath('//x:c[@r="'.$cell.'"]/x:v');
         eq(count($value),1,'Numeric workbook cell '.$cell);
         eq((int)(string)$value[0],$expected,'Workbook parity '.$cell);
