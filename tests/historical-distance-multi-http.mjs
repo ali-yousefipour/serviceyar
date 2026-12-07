@@ -22,9 +22,9 @@ const expected=[
 for(const [from,to,vehicleClass,oldRate,newRate] of expected){
  const blocked=(await call(path+'preview'+suffix,'POST',request,409)).error;
  assert.equal(blocked.code,'DISTANCE_MULTI_TARIFF_ARCHIVES_REQUIRED');
- assert.equal(blocked.details.reasonCode,'MISSING_ARCHIVE');
- assert.equal(blocked.details.from,from);assert.equal(blocked.details.last,to);
- assert.equal(blocked.details.vehicleClass,vehicleClass);assert.equal(blocked.details.oldDriver,oldRate);
+ assert.equal(blocked.reasonCode,'MISSING_ARCHIVE');
+ assert.equal(blocked.from,from);assert.equal(blocked.last,to);
+ assert.equal(blocked.vehicleClass,vehicleClass);assert.equal(blocked.oldDriver,oldRate);
  const wrong={effectiveFrom:from,effectiveTo:to,oldDistanceKm:6,vehicleClass,
   feeSource:'agency',reference:'مستند مصنوعی نامعتبر کلاس '+vehicleClass,confirmed:true,
   rates:[{distanceKm:6,parentMonthly:1,driverMonthly:1},{distanceKm:7,parentMonthly:newRate,driverMonthly:newRate}]};
