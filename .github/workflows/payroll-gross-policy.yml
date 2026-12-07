@@ -28,6 +28,7 @@ jobs:
           php -l backend/src/Domain/GrossResolver.php
           php -l backend/src/Domain/MoneyRoundingPolicy.php
           php -l backend/src/Domain/PayrollEngine.php
+          php tests/money-rounding-policy.php
           php tests/payroll-gross-policy.php
           php tests/payroll-authorized-basis.php
           php tests/payroll-shadow-policy.php
