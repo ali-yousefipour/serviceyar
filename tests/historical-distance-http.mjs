@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {dirname,join} from 'node:path';
 const base=process.env.SERVICEYAR_TEST_URL||'http://127.0.0.1:8080';
 if(process.env.SERVICEYAR_TEST_DATABASE!=='1'||!['localhost','127.0.0.1'].includes(new URL(base).hostname))
  throw new Error('Loopback test environment required');
@@ -28,6 +29,8 @@ assert.equal(preview.historical,true);
 assert.equal(preview.historicalEnd,'2026-11-06');
 assert.equal(preview.remainingDays,15);
 assert.equal(preview.adjustmentIrr,1500000);
+assert.deepEqual(preview.finalizedPayrollAdjustments.map(r=>[r.documentId,r.oldMemberGrossIrr,r.newMemberGrossIrr,r.grossDeltaIrr,r.deductionsDeltaIrr,r.netDeltaIrr]),
+ [[fixture.payroll,3000000,4000000,1000000,0,1000000]]);
 assert.deepEqual(preview.assignmentTimeline.map(x=>x.serviceId),[fixture.source,fixture.target]);
 const apply={...input,confirmed:true,requestKey:fixture.key,previewFingerprint:preview.previewFingerprint};
 assert.equal((await call(scoped('apply'),'POST',{...apply,previewFingerprint:'0'.repeat(64)},409)).error.code,'DISTANCE_PREVIEW_STALE');
@@ -38,4 +41,13 @@ assert.equal((await call(scoped('apply'),'POST',apply)).data.alreadyApplied,true
 assert.equal((await call(scoped('apply'),'POST',{...apply,distanceKm:8},409)).error.code,'DISTANCE_REQUEST_CONFLICT');
 const history=(await call(scoped('history'))).data;
 assert.equal(history.length,1);assert.equal(Number(history[0].adjustment_irr),1500000);
-console.log('Historical distance HTTP preview, CSRF, stale apply, signed posting and retry passed');
+const payrollPath='/api/v1/operations/payroll-documents/'+fixture.payroll;
+const payroll=(await call(payrollPath+'?agencyId='+fixture.agency)).data;
+assert.equal(Number(payroll.lines[0].salary),3000000,'Original approved salary unchanged');
+assert.equal(payroll.finalized_adjustments.length,1);
+assert.equal(Number(payroll.finalized_adjustments_net_irr),1000000);
+assert.equal((await call(payrollPath+'/reopen?agencyId='+fixture.agency,'POST',{},409)).error.code,'PAYROLL_HAS_FINALIZED_ADJUSTMENTS');
+const xlsx=await fetch(base+payrollPath+'/xlsx?workbookFormat=standard&agencyId='+fixture.agency,{headers:{Cookie:cookie}});
+assert.equal(xlsx.status,200);assert.equal(xlsx.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+writeFileSync(join(dirname(process.env.SERVICEYAR_HISTORICAL_FIXTURE),'serviceyar-historical-payroll.xlsx'),new Uint8Array(await xlsx.arrayBuffer()));
+console.log('Historical distance HTTP preview, CSRF, stale apply, signed posting, retry, finalized payroll and XLSX passed');

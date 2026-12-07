@@ -121,3 +121,12 @@ echo "Effective-dated five-student handover and payroll policy tests passed\n";
   ['from'=>'2026-11-01','to'=>'2026-11-30','driverId'=>10,'monthlyIrr'=>999999999999]
  ],30,[10=>[['effective_from'=>'2026-11-01','effective_to'=>'2026-12-01','rate_milli_percent'=>20000]]]);
  check($large[10]['amount']===799999999999&&$large[10]['discount']===200000000000,'Large exact discount preserves gross');
+
+
+$finalized=\ServiceYar\Domain\FinalizedPayrollDistanceAdjustment::class;
+$amount=$finalized::memberAmounts('2026-10-23','2026-11-21','2026-09-23','2026-11-06','2026-10-23',6000000,8000000,[]);
+check($amount['before']===3000000&&$amount['after']===4000000&&$amount['days']===15,'Approved payroll fixture has one million signed positive delta');
+$amount=$finalized::memberAmounts('2026-10-23','2026-11-21','2026-09-23','2026-11-06','2026-10-23',8000000,6000000,[]);
+check($amount['after']-$amount['before']===-1000000,'Negative finalized adjustment is preserved');
+$amount=$finalized::memberAmounts('2026-10-23','2026-11-21','2026-09-23','2026-11-06','2026-10-23',1,2,[]);
+check($amount['before']===1&&$amount['after']===1,'Difference of final posted rounded amounts, not separately rounded delta');
