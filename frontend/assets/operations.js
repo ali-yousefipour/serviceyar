@@ -1848,9 +1848,11 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
   error.textContent=e.message;error.hidden=false;
   if(!['DISTANCE_OUTSIDE_ASSIGNMENT','DISTANCE_ASSIGNMENT_HISTORY_REQUIRED'].includes(e.code))return;
   const periods=e.details?.assignmentPeriods||[];
+  const history=Array.isArray(e.details?.historicalAssignments)?e.details.historicalAssignments:[];
+  const historicalMarkup=history.length?'<h4>سوابق خدمت در سرویس‌های قبلی</h4>'+simpleTable(['سرویس','شروع خدمت','پایان خدمت','راننده','وضعیت سرویس'],history.map(p=>[p.title||number(p.service_id),solar(p.effective_from),p.effective_to?solar(p.effective_to):'پایان ثبت نشده',Number(p.driver_id)===Number(e.details.currentDriverId)?'همان راننده فعلی':'راننده دیگر',Number(p.is_active)===1&&p.status==='active'?'فعال':'غیرفعال / لغوشده']))+'<p>جابجایی به سرویس دیگر به معنی شروع مجدد خدمت نیست. برای جلوگیری از دوباره‌شماری حقوق، تاریخ شروع سرویس فعلی را روی بازه سرویس قبلی قرار ندهید.</p>':'';
   target.innerHTML='<h4>بازه مستند خدمت در سرویس فعلی</h4>'+
    (periods.length?simpleTable(['شروع خدمت · شمسی','آخرین روز خدمت · شمسی'],periods.map(p=>[solar(p.from),p.to?solar(p.to):'ادامه دارد'])):'<p>هیچ تاریخ شروع خدمت مستندی برای این تخصیص ثبت نشده است.</p>')+
-   '<p>تاریخ اثر را صرفاً برای عبور از خطا تغییر ندهید. اگر شروع خدمت اشتباه یا ثبت‌نشده است، مسئول مجاز باید آن را با مدرک اصلاح کند؛ تاریخ قرارداد و تاریخ ورود اطلاعات، مدرک شروع واقعی خدمت نیستند.</p>'+
+   historicalMarkup+'<p>تاریخ اثر را صرفاً برای عبور از خطا تغییر ندهید. اگر شروع خدمت اشتباه یا ثبت‌نشده است، مسئول مجاز باید آن را با مدرک اصلاح کند؛ تاریخ قرارداد و تاریخ ورود اطلاعات، مدرک شروع واقعی خدمت نیستند.</p>'+
    (Number(e.details?.serviceId)>0?'<button type="button" id="distanceAssignmentDetails">مشاهده دانش‌آموزان و تاریخ‌های سرویس</button> <button type="button" id="distanceRepairStart">ثبت یا اصلاح مستند شروع خدمت</button>':'');
   if($('distanceAssignmentDetails'))$('distanceAssignmentDetails').onclick=()=>{
    const values=Object.fromEntries(new FormData(form));
