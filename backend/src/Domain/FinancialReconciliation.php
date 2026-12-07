@@ -42,6 +42,7 @@ final class FinancialReconciliation {
    // Do not retain all agency invoices/contracts until the entire report ends.
    $contractsByStudent=[];$invoicesByStudent=[];$adjustments=[];$periods=[];
    $studentDiscountContract=[];$studentDiscountInvoice=[];$studentDiscountStudent=[];
+   $historicalStudents=[];$reconDebt=[];$reconInvoice=[];$assignmentCount=[];
    $ids=array_map('intval',array_column($studentBatch,'id'));
    $marks=implode(',',array_fill(0,count($ids),'?'));
    if(VehicleClassSchema::exists($pdo)){
@@ -56,6 +57,28 @@ final class FinancialReconciliation {
       AND p.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE) ORDER BY p.effective_date,p.id");
     $q->execute([$aid,...$ids]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$periods[(int)$r['subject_id']][]=$r;
+   }
+   if(PayrollAssignmentDates::schemaReady($pdo)){
+    $q=$pdo->prepare("SELECT student_id,COUNT(*) AS n FROM service_assignment_effective_dates
+      WHERE agency_id=? AND student_id IN ($marks) AND effective_from<=?
+        AND (effective_to IS NULL OR effective_to>=?) GROUP BY student_id");
+    $q->execute([$aid,...$ids,$bounds['endDate'],$bounds['startDate']]);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$assignmentCount[(int)$r['student_id']]=(int)$r['n'];
+   }
+   if(FinancialReconstructionService::schemaReady($pdo)){
+    $q=$pdo->prepare("SELECT a.student_id,SUM(a.amount_irr) AS delta FROM financial_reconstruction_student_debt_adjustments a
+      JOIN financial_reconstruction_runs r ON r.id=a.run_id AND r.agency_id=a.agency_id AND r.status='applied'
+      WHERE a.agency_id=? AND a.student_id IN ($marks) AND ".StudentBalance::yearSql('a.academic_year')."=?
+        AND a.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE) GROUP BY a.student_id");
+    $q->execute([$aid,...$ids,$year]);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$reconDebt[(int)$r['student_id']]=(int)$r['delta'];$historicalStudents[(int)$r['student_id']]=true;}
+    $q=$pdo->prepare("SELECT a.invoice_id,SUM(a.amount_irr) AS delta FROM financial_reconstruction_invoice_adjustments a
+      JOIN financial_reconstruction_runs r ON r.id=a.run_id AND r.agency_id=a.agency_id AND r.status='applied'
+      JOIN student_contract_invoices m ON m.invoice_id=a.invoice_id AND m.agency_id=a.agency_id AND m.student_id=a.student_id
+      WHERE a.agency_id=? AND a.student_id IN ($marks) AND ".StudentBalance::yearSql('m.academic_year')."=?
+        AND a.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE) GROUP BY a.invoice_id");
+    $q->execute([$aid,...$ids,$year]);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$reconInvoice[(int)$r['invoice_id']]=(int)$r['delta'];
    }
    if(StudentDiscountSchema::exists($pdo)){
     $dq=$pdo->prepare("SELECT student_id,contract_id,invoice_id,
@@ -81,7 +104,8 @@ final class FinancialReconciliation {
     $contract['class_adjustment_amount']=0;
     try{if(ContractBilling::year((string)($contract['academic_year']??''))===$year)$contract['class_adjustment_amount']=$adjustments[$sid]??0;}catch(AuthException $e){}
     $contract['student_discount_amount']=$studentDiscountContract[(int)$contract['id']]??0;
-    $contract['effective_amount']=(int)$contract['amount']+$contract['class_adjustment_amount']-$contract['student_discount_amount'];
+    $contract['reconstruction_adjustment_amount']=$reconInvoice[(int)($contract['invoice_id']??0)]??0;
+    $contract['effective_amount']=(int)$contract['amount']+$contract['class_adjustment_amount']+$contract['reconstruction_adjustment_amount']-$contract['student_discount_amount'];
     $contractsByStudent[$sid][]=$contract;
    }
    $i=$pdo->prepare("SELECT i.party_id,i.id,i.amount,i.status,i.title,i.issue_date,m.academic_year contract_year,l.academic_year legacy_year FROM invoices i LEFT JOIN student_contract_invoices m ON m.invoice_id=i.id AND m.agency_id=i.agency_id AND m.student_id=i.party_id LEFT JOIN student_service_debt_invoices l ON l.invoice_id=i.id AND l.agency_id=i.agency_id AND l.student_id=i.party_id WHERE i.agency_id=? AND i.party_type='student' AND i.party_id IN ($marks) ORDER BY i.id");
@@ -91,14 +115,19 @@ final class FinancialReconciliation {
     $invoice['class_adjustment_amount']=0;
     try{if(ContractBilling::year((string)($invoice['contract_year']??''))===$year)$invoice['class_adjustment_amount']=$adjustments[$sid]??0;}catch(AuthException $e){}
     $invoice['student_discount_amount']=$studentDiscountInvoice[(int)$invoice['id']]??0;
-    $invoice['effective_amount']=(int)$invoice['amount']+$invoice['class_adjustment_amount']-$invoice['student_discount_amount'];
+    $invoice['reconstruction_adjustment_amount']=$reconInvoice[(int)$invoice['id']]??0;
+    $invoice['effective_amount']=(int)$invoice['amount']+$invoice['class_adjustment_amount']+$invoice['reconstruction_adjustment_amount']-$invoice['student_discount_amount'];
     $invoicesByStudent[$sid][]=$invoice;
    }
    foreach($studentBatch as $st){
    $flags=[];$expected=null;$months=null;
    $sid=(int)$st['id'];
 
-   try{$months=ServiceFinancialBasis::monthsOfStudent($st);$expected=VehicleClassEffectiveDates::annualEntitlement($year,$months===8.5,(int)$st['monthly_fee'],$periods[$sid]??[]);}catch(AuthException $e){$flags[]='مقطع یا تاریخچه نرخ نامعتبر';}
+   try{$months=ServiceFinancialBasis::monthsOfStudent($st);
+    if(($assignmentCount[$sid]??0)>1||isset($historicalStudents[$sid])){
+     $flags[]='برآورد کل سال از نرخ فعلی معتبر نیست؛ بازسازی تاریخ‌دار تمام دوره لازم است';
+    }else $expected=VehicleClassEffectiveDates::annualEntitlement($year,$months===8.5,(int)$st['monthly_fee'],$periods[$sid]??[]);
+   }catch(AuthException $e){$flags[]='مقطع یا تاریخچه نرخ نامعتبر';}
    if($expected!==null)$expected-=$studentDiscountStudent[$sid]??0;
    $contracts=$contractsByStudent[$sid]??[];
    $invoices=$invoicesByStudent[$sid]??[];
@@ -109,6 +138,7 @@ final class FinancialReconciliation {
     if($linked===null){$unknown[]=$inv;continue;}
     try{if(ContractBilling::year($linked)===$year)$valid[]=$inv;}catch(AuthException $e){$unknown[]=$inv;}
    }
+   if(array_sum(array_column($valid,'reconstruction_adjustment_amount'))!==($reconDebt[$sid]??0))$flags[]='مغایرت دفتر تعدیلات بدهی و فاکتور';
    if($unknown)$flags[]='فاکتور فاقد تخصیص معتبر سال یا قرارداد';
    if(count($contracts)>1)$flags[]='قراردادهای متعدد در بازه';
    if(count($valid)>1)$flags[]='فاکتورهای متعدد؛ بررسی اقساط';
@@ -120,7 +150,7 @@ final class FinancialReconciliation {
     if($months!==null){
      $defaults=ContractBilling::defaults($year,$months===8.5);
      if($contract['start_date']===$defaults['startDate']&&$contract['end_date']!==$defaults['endDate'])$flags[]='مدت متفاوت از دوره کامل؛ بررسی توافق';
-     if($expected!==(int)$contract['effective_amount'])$flags[]='اختلاف تعرفه و مبلغ قرارداد؛ بررسی توافق';
+     if($expected!==null&&$expected!==(int)$contract['effective_amount'])$flags[]='اختلاف تعرفه و مبلغ قرارداد؛ بررسی توافق';
     }
    }
    if(!$flags)continue;

@@ -460,13 +460,17 @@ final class DomainService {
     foreach($qAdjust->fetchAll(\PDO::FETCH_ASSOC) as $adj)$adjustments[(int)$adj['invoice_id']]=(int)$adj['delta'];
    }
    $discounts=StudentInvoiceAdjustments::forInvoices($pdo,$aid,array_column($items,'id'));
+   $recon=StudentInvoiceAdjustments::reconstructionForInvoices($pdo,$aid,array_column($items,'id'));
    foreach($items as &$item){
     $delta=($item['party_type']==='student'&&$item['status']!=='cancelled')?($adjustments[(int)$item['id']]??0):0;
     $discount=($item['party_type']==='student'&&$item['status']!=='cancelled')?($discounts[(int)$item['id']]??0):0;
-    $effective=(float)$item['amount']+$delta-$discount;
+    $historical=$recon[(int)$item['id']]??0;
+    $effective=(float)$item['amount']+$delta+$historical-$discount;
     $paid=(float)($item['paid_amount']??0);
     $item['student_discount_amount']=$discount;
-    $item['class_adjustment_amount']=$delta;
+    $item['vehicle_class_adjustment_amount']=$delta;
+    $item['reconstruction_adjustment_amount']=$historical;
+    $item['class_adjustment_amount']=$delta+$historical;
     $item['effective_amount']=$effective;
     $item['effective_remaining_amount']=$item['status']==='cancelled'?0:max(0,$effective-$paid);
     $item['effective_display_status']=$item['status']==='cancelled'?'cancelled':
@@ -480,7 +484,8 @@ final class DomainService {
        ON a.agency_id=m.agency_id AND a.student_id=m.student_id AND ".StudentBalance::yearSql('a.academic_year')."=".StudentBalance::yearSql('m.academic_year')."
        WHERE m.invoice_id=invoices.id AND m.agency_id=invoices.agency_id AND a.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE))":"0";
    $discountSql=StudentInvoiceAdjustments::discountSql('invoices',$pdo);
-   $effective="(invoices.amount + (CASE WHEN invoices.party_type='student' AND invoices.status<>'cancelled' THEN $adjustSql - $discountSql ELSE 0 END))";
+   $reconSql=StudentInvoiceAdjustments::reconstructionSql('invoices',$pdo);
+   $effective="(invoices.amount + (CASE WHEN invoices.party_type='student' AND invoices.status<>'cancelled' THEN $adjustSql + $reconSql - $discountSql ELSE 0 END))";
    $summary=$pdo->prepare("SELECT COUNT(*) records,COALESCE(SUM(CASE WHEN invoices.status<>'cancelled' THEN $effective ELSE 0 END),0) amount,COALESCE(SUM((SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.invoice_id=invoices.id AND p.agency_id=invoices.agency_id)),0) paid,COALESCE(SUM(CASE WHEN invoices.status='cancelled' THEN 0 ELSE GREATEST(0,$effective-(SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.invoice_id=invoices.id AND p.agency_id=invoices.agency_id)) END),0) remaining FROM invoices WHERE $where");$summary->execute($params);$result['summary']=$summary->fetch();
   }
   return $result;
@@ -626,9 +631,12 @@ final class DomainService {
    $discounts=StudentInvoiceAdjustments::forInvoices(Connection::get(),$aid,[$id]);
    $studentDiscount=($row['party_type']==='student'&&$row['status']!=='cancelled')?($discounts[$id]??0):0;
    $row['original_amount']=$row['amount'];
-   $row['class_adjustment_amount']=$delta;
+   $historical=StudentInvoiceAdjustments::reconstructionForInvoices(Connection::get(),$aid,[$id])[$id]??0;
+   $row['vehicle_class_adjustment_amount']=$delta;
+   $row['reconstruction_adjustment_amount']=$historical;
+   $row['class_adjustment_amount']=$delta+$historical;
    $row['student_discount_amount']=$studentDiscount;
-   $row['effective_amount']=(int)$row['amount']+$delta-$studentDiscount;
+   $row['effective_amount']=(int)$row['amount']+$delta+$historical-$studentDiscount;
    $row['effective_remaining_amount']=$row['status']==='cancelled'?0:max(0,(float)$row['effective_amount']-(float)$row['paid_amount']);
    $row['effective_display_status']=$row['status']==='cancelled'?'cancelled':
       ((float)$row['paid_amount']>=(float)$row['effective_amount']?'paid':

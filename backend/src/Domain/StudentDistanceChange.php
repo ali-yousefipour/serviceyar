@@ -169,6 +169,8 @@ final class StudentDistanceChange
         $q->execute([$aid,$contract['invoice_id']]);$paid=(int)$q->fetchColumn();
         $q=$pdo->prepare('SELECT COALESCE(SUM(amount_irr),0) FROM vehicle_class_debt_adjustments WHERE agency_id=? AND student_id=? AND '.StudentBalance::yearSql('academic_year').'=?');
         $q->execute([$aid,$sid,$year]);$adjustments=(int)$q->fetchColumn();
+        $adjustments+=StudentInvoiceAdjustments::reconstructionForInvoices($pdo,$aid,[(int)$contract['invoice_id']])[(int)$contract['invoice_id']]??0;
+        $adjustments-=StudentInvoiceAdjustments::forInvoices($pdo,$aid,[(int)$contract['invoice_id']])[(int)$contract['invoice_id']]??0;
         $data=compact('input','student','service','vehicle','rate','contract','periods','paid','adjustments','days','delta','oldDistance','assignmentPeriods','assignmentTimeline');
         $data['fingerprint']=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
         return $data;
