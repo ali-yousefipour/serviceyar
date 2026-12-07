@@ -122,9 +122,8 @@ final class HistoricalStudentDistanceChange
         // existing report reader, never to derive the historical price.
         $vehicle=self::rows($pdo,'SELECT id,model FROM vehicles WHERE agency_id=? AND id=? FOR UPDATE',[$aid,$vehicleId]);
         $drivers=self::rows($pdo,'SELECT id FROM drivers WHERE agency_id=? AND id=? FOR UPDATE',[$aid,$driver]);
-        if(count($vehicle)!==1||count($drivers)!==1||(int)$service['driver_id']!==$driver
-            ||$e['feeSource']!==$student['fee_source'])
-            throw new AuthException(409,'تغییر هویت راننده یا نوع مبنای کسورات به بازسازی چندبازه‌ای نیاز دارد.','DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
+        if(count($vehicle)!==1||count($drivers)!==1||(int)$service['driver_id']!==$driver)
+            throw new AuthException(409,'تغییر هویت راننده به بازسازی مستقل نیاز دارد.','DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
         $last=[];
         foreach($multiSegment?[]:$periods as $p){
             if($p['effective_date']>=$date)

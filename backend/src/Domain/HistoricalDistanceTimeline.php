@@ -102,12 +102,21 @@ final class HistoricalDistanceTimeline
         foreach($segments as &$segment){
             $archive=HistoricalAssignmentTariffArchive::resolve($pdo,$agency,$student,$service,$assignment,$driver,$vehicle,
                 $segment['from'],$segment['to'],$newDistance);
-            if(!$archive)self::conflict('MISSING_ARCHIVE',$segment);
+            if(!$archive)self::conflict('MISSING_ARCHIVE',$segment+['last'=>(new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')]);
             $e=$archive['evidence'];
             if($e['vehicleClass']!==$segment['vehicleClass']||$e['feeSource']!==$segment['feeSource']||
                 $e['oldParent']!==$segment['oldParent']||$e['oldDriver']!==$segment['oldDriver']||
                 ($originalDistance!==null&&$originalDistance!==$e['oldDistanceKm']))
                 self::conflict('ARCHIVE_SIGNED_RATE_MISMATCH',$segment);
+            // If the original signed event carries a recorded distance,
+            // it must agree with the archived old-distance basis.
+            foreach($periods as $p){
+                if($p['effective_date']<$segment['from']||$p['effective_date']>=$segment['to'])continue;
+                $decision=json_decode((string)($p['decision_snapshot']??'{}'),true,512,JSON_THROW_ON_ERROR);
+                $snapshot=json_decode((string)($p['calculation_snapshot']??'{}'),true,512,JSON_THROW_ON_ERROR);
+                $km=($decision['source']??'')==='student_distance'?($decision['input']['distanceKm']??null):($snapshot['student']['tariff_distance_km']??null);
+                if($km!==null&&(int)$km!==$e['oldDistanceKm'])self::conflict('ARCHIVE_DISTANCE_MISMATCH',$segment);
+            }
             $originalDistance=$e['oldDistanceKm'];$segment['archive']=$archive;
         }unset($segment);
         return $segments;

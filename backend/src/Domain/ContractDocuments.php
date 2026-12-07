@@ -842,7 +842,14 @@ HTML;
     $content.='<p>اصلاح مسافت تاریخی: '.self::persian((string)$snapshot['oldDistanceKm']).' به '.self::persian((string)$snapshot['newDistanceKm']).' کیلومتر | تا '.$esc(self::jalali((string)$snapshot['effectiveToInclusive'])).'</p>';
     $content.='<p>مستند: '.$esc((string)($snapshot['reference']??'')).'</p>';
    }
-   if(isset($snapshot['oldParentMonthlyIrr'],$snapshot['newParentMonthlyIrr']))
+   if(!empty($snapshot['historicalSegments'])){
+    foreach($snapshot['historicalSegments'] as $segment){
+     $e=$segment['archive']['evidence'];
+     $content.='<p>از '.$esc(self::jalali($segment['from'])).' تا '.$esc(self::jalali((new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d'))).
+       ' | کلاس '.self::persian((string)$e['vehicleClass']).' | شهریه قبل '.$irr((int)$e['oldParent']).' | شهریه بعد '.$irr((int)$e['newParent']).
+       ' | تعدیل '.$irr((int)$segment['parentDeltaIrr']).' | مستند '.$esc($e['reference']).'</p>';
+    }
+   }elseif(isset($snapshot['oldParentMonthlyIrr'],$snapshot['newParentMonthlyIrr']))
     $content.='<p>نرخ ماهانه قبل: '.$irr((int)$snapshot['oldParentMonthlyIrr']).' | نرخ ماهانه بعد: '.$irr((int)$snapshot['newParentMonthlyIrr']).'</p>';
    $content.='<p>تعدیل ثبت‌شده بدهی: <strong>'.$irr((int)$row['residual_irr']).'</strong></p></div>';
   }

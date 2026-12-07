@@ -1852,15 +1852,30 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
  let timer=0,queued=false,applying=false;
  const invalidate=()=>{revision++;preview=null;target.innerHTML='';error.hidden=true;};
  const ready=()=>form.checkValidity()&&form.elements.reason.value.trim().length>=5;
- const schedule=()=>{clearTimeout(timer);if(!form.isConnected||applying)return;timer=setTimeout(()=>{if(!form.isConnected||!ready())return;if(busy){queued=true;return;}form.requestSubmit();},350);};
- const changed=()=>{if(!historicalEvidence.disabled)$('distanceArchiveConsent').checked=false;invalidate();schedule();};
+ const schedule=()=>{clearTimeout(timer);if(!form.isConnected||applying||(!historicalEvidence.disabled&&archiveInterval?.multi))return;timer=setTimeout(()=>{if(!form.isConnected||!ready())return;if(busy){queued=true;return;}form.requestSubmit();},350);};
+ const changed=()=>{if(!historicalEvidence.disabled){
+  $('distanceArchiveConsent').checked=false;
+  if(archiveInterval&&(archiveInterval.effect!==form.elements.effectiveDate.value||archiveInterval.distance!==Number(form.elements.distanceKm.value))){
+   historicalEvidence.disabled=true;historicalEvidence.hidden=true;archiveInterval=null;
+  }
+ }invalidate();schedule();};
  form.addEventListener('input',changed);form.addEventListener('change',changed);
  const finish=()=>{busy=false;if(queued){queued=false;schedule();}};
  const fail=e=>{
   error.textContent=e.message;error.hidden=false;
+  if(e.code==='DISTANCE_MULTI_TARIFF_ARCHIVES_REQUIRED'&&e.details?.reasonCode==='MISSING_ARCHIVE'){
+   historicalEvidence.disabled=false;historicalEvidence.hidden=false;
+   archiveInterval={from:e.details.from,to:e.details.last,effect:form.elements.effectiveDate.value,distance:Number(form.elements.distanceKm.value),multi:true};
+   $('distanceArchiveInterval').textContent='مستند لازم برای این بخش: '+solar(archiveInterval.from)+' تا '+solar(archiveInterval.to);
+   for(const name of ['vehicleClass','feeSource','oldParent','oldDriver'])form.elements[name].value=e.details[name];
+   for(const name of ['newParent','newDriver','reference'])form.elements[name].value='';
+   $('distanceArchiveConsent').checked=false;
+   target.innerHTML='<p>در این دوره تغییر نرخ یا کلاس ثبت شده است. نرخ قبلی از سوابق ثبت‌شده استخراج شده؛ نرخ مسافت جدید و مستند مربوط به همین بخش را وارد و بایگانی کنید. بخش‌های بعدی به ترتیب بررسی می‌شوند.</p>';
+   return;
+  }
   if(e.code==='DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED'){
    historicalEvidence.disabled=false;historicalEvidence.hidden=false;
-   archiveInterval=e.details?.historicalEnd?{from:form.elements.effectiveDate.value,to:e.details.historicalEnd}:null;
+   archiveInterval=e.details?.historicalEnd?{from:form.elements.effectiveDate.value,to:e.details.historicalEnd,effect:form.elements.effectiveDate.value,distance:Number(form.elements.distanceKm.value),multi:false}:null;
    $('distanceArchiveInterval').textContent=archiveInterval?'اعتبار مستند موردنیاز: '+solar(archiveInterval.from)+' تا '+solar(archiveInterval.to):'';
    $('distanceArchiveConsent').checked=false;
    const rows=Array.isArray(e.details?.assignmentTimeline)?e.details.assignmentTimeline:[];
@@ -1906,7 +1921,7 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
  $('distanceArchiveConsent').oninput=e=>e.stopPropagation();$('distanceArchiveConsent').onchange=e=>e.stopPropagation();
  $('distanceArchiveEvidence').onclick=async()=>{
   if(busy||!form.reportValidity())return;
-  if(!archiveInterval||archiveInterval.from!==form.elements.effectiveDate.value||!$('distanceArchiveConsent').checked){
+  if(!archiveInterval||archiveInterval.effect!==form.elements.effectiveDate.value||archiveInterval.distance!==Number(form.elements.distanceKm.value)||!$('distanceArchiveConsent').checked){
    fail(new Error('تاریخ اثر و اعتبار مستند را برای بازه انتخابی تأیید کنید.'));return;
   }
   clearTimeout(timer);busy=true;closingLocked=true;const values=Object.fromEntries(new FormData(form));
@@ -1933,7 +1948,7 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
   e.preventDefault();clearTimeout(timer);if(busy||!form.reportValidity())return;
   busy=true;error.hidden=true;invalidate();const submit=form.querySelector('[type="submit"]');submit.disabled=true;
   const body=Object.fromEntries(new FormData(form));body.distanceKm=Number(body.distanceKm);
-  if(!historicalEvidence.disabled){
+  if(!historicalEvidence.disabled&&!archiveInterval?.multi){
    body.historicalEvidence={};
    for(const name of ['oldDistanceKm','vehicleClass','feeSource','oldParent','newParent','oldDriver','newDriver','reference']){
     body.historicalEvidence[name]=['feeSource','reference'].includes(name)?body[name]:Number(body[name]);delete body[name];
@@ -1946,8 +1961,9 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
    if(!form.isConnected||revision!==requestedRevision)return;preview={body,result};requestKey=crypto.randomUUID();
    target.innerHTML='<h4>پیش‌نمایش اصلاح مالی · '+esc(result.studentName)+'</h4>'+simpleTable(['مورد','قبل','بعد'],[
     ['مسافت · کیلومتر',number(result.oldDistanceKm),number(result.distanceKm)],
-    ['شهریه ماهانه · ریال',number(result.rates.oldParent),number(result.rates.newParent)],
-    ['مبنای حقوق ماهانه راننده · ریال',number(result.rates.oldDriver),number(result.rates.newDriver)]])+
+    ...(result.historicalSegments?.length?[]:[['شهریه ماهانه · ریال',number(result.rates.oldParent),number(result.rates.newParent)],
+    ['مبنای حقوق ماهانه راننده · ریال',number(result.rates.oldDriver),number(result.rates.newDriver)]])])+
+    (result.historicalSegments?.length?'<h4>محاسبه تفکیکی نرخ و کلاس</h4>'+simpleTable(['از تاریخ','تا (غیرشامل)','کلاس','شهریه قبل','شهریه بعد','حقوق ماهانه قبل','حقوق ماهانه بعد','تعدیل بدهی','مستند'],result.historicalSegments.map(r=>[solar(r.from),solar(r.to),number(r.vehicleClass),number(r.oldParent),number(r.newParent),number(r.oldDriver),number(r.newDriver),number(r.parentDeltaIrr),number(r.archiveId)])):'')+
     '<p>تاریخ اثر: '+esc(solar(result.effectiveDate))+' | قرارداد: '+esc(result.contractNo)+' | فاکتور: '+number(result.invoiceId)+'</p>'+
     '<p>تعدیل بدهی: <strong>'+number(result.adjustmentIrr)+' ریال</strong> (منفی: کاهش بدهی) | پرداخت ثبت‌شده: '+number(result.paidIrr)+' ریال | مانده پیش‌بینی‌شده با احتساب تعدیل‌ها: '+number(result.projectedRemainingIrr)+' ریال</p>'+
     (result.historical?'<p>آخرین روز مشمول این اصلاح: '+esc(solar(result.historicalEnd))+'؛ سرویس مقصد تغییر نمی‌کند.</p>':'<p>تعدیل آینده تا رسیدن تاریخ اثر در مانده امروز اعمال نمی‌شود. مبنای حقوق بر اساس منبع نرخ و سیاست کسورات محاسبه می‌شود.</p>')+
