@@ -155,3 +155,8 @@ $overlay=\ServiceYar\Domain\HistoricalDistanceTimeline::overlayDriverRates(
  [['from'=>'2026-10-23','to'=>'2026-10-30','oldDriver'=>6,'newDriver'=>8,'feeSource'=>'agency'],
   ['from'=>'2026-10-30','to'=>'2026-11-07','oldDriver'=>9,'newDriver'=>12,'feeSource'=>'agency']]);
 check(array_column($overlay,'new_monthly_irr')===[8,12,9],'Later original signed rate resumes after bounded overlay');
+
+
+$bounded=\ServiceYar\Domain\FinalizedPayrollDistanceAdjustment::memberAmounts(
+ '2026-10-23','2026-11-21','2026-10-23','2026-11-21','2026-10-23',6000000,8000000,[],[],'2026-11-06');
+check($bounded['before']===6000000&&$bounded['after']===7000000&&$bounded['days']===30,'Finalized correction must not extend past its bounded end');

@@ -1868,6 +1868,7 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
    archiveInterval={from:e.details.from,to:e.details.last,effect:form.elements.effectiveDate.value,distance:Number(form.elements.distanceKm.value),multi:true};
    $('distanceArchiveInterval').textContent='مستند لازم برای این بخش: '+solar(archiveInterval.from)+' تا '+solar(archiveInterval.to);
    for(const name of ['vehicleClass','feeSource','oldParent','oldDriver'])form.elements[name].value=e.details[name];
+   if(e.details.oldDistanceKm!=null)form.elements.oldDistanceKm.value=e.details.oldDistanceKm;
    for(const name of ['newParent','newDriver','reference'])form.elements[name].value='';
    $('distanceArchiveConsent').checked=false;
    target.innerHTML='<p>در این دوره تغییر نرخ یا کلاس ثبت شده است. نرخ قبلی از سوابق ثبت‌شده استخراج شده؛ نرخ مسافت جدید و مستند مربوط به همین بخش را وارد و بایگانی کنید. بخش‌های بعدی به ترتیب بررسی می‌شوند.</p>';

@@ -21,6 +21,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  complete-financial-ci:
+    name: Full financial regression before publication
+    uses: ./.github/workflows/ci.yml
   validate:
     name: Validate PHP and smoke tests
     runs-on: ubuntu-latest
@@ -166,7 +169,7 @@ jobs:
 
   deploy:
     name: Upload ServiceYar to service-yar.ir
-    needs: [validate, finance-mysql]
+    needs: [validate, finance-mysql, complete-financial-ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

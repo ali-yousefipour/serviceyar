@@ -37,7 +37,7 @@ final class FinalizedPayrollDistanceAdjustment
      * within a complete accounting month. The correction never crosses the
      * assigned end date. Prior signed rates remain authoritative before it. */
     public static function memberAmounts(string $periodFrom,string $periodTo,string $assignedFrom,string $assignedTo,
-        string $changeDate,int $old,int $new,array $prior,array $corrections=[]):array
+        string $changeDate,int $old,int $new,array $prior,array $corrections=[],?string $changeEnd=null):array
     {
         $den=EffectiveDatedFinancialTimeline::days($periodFrom,EffectiveDatedFinancialTimeline::next($periodTo));
         if($den<28||$den>31||min($old,$new)<0)throw new \InvalidArgumentException('Invalid finalized period');
@@ -49,7 +49,7 @@ final class FinalizedPayrollDistanceAdjustment
             $rate=$prior?(int)$prior[0]['old_monthly_irr']:$old;
             foreach($prior as $p){if($p['effective_date']>$day)break;$rate=(int)$p['new_monthly_irr'];}
             $before=$before->add(new Fraction($rate,$den));
-            $corrected=$corrections?$rate:($day>=$changeDate?$new:$rate);
+            $corrected=$corrections?$rate:($day>=$changeDate&&($changeEnd===null||$day<=$changeEnd)?$new:$rate);
             foreach($corrections as $segment){
                 if($segment['from']<=$day&&$segment['to']>$day){
                     $corrected=$segment['archive']['evidence']['newDriver'];break;
@@ -105,7 +105,7 @@ final class FinalizedPayrollDistanceAdjustment
             $m=$members[0];
             $prior=array_values(array_filter($periods,static fn($p)=>$p['subject_type']==='driver_pay'));
             try{$amount=self::memberAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$assignment['effective_to'],
-                $date,$e['oldDriver'],$e['newDriver'],$prior,$corrections);}
+                $date,$e['oldDriver'],$e['newDriver'],$prior,$corrections,$end);}
             catch(\InvalidArgumentException $x){self::blocked($id,'INVALID_ACCOUNTING_PERIOD');}
             if(($m['feeSource']??null)!==$e['feeSource']||!empty($m['grossBasisType'])||(int)($m['serviceDays']??0)!==30
                 ||!isset($m['activeDays'],$m['periodDiscount'],$m['periodGross'],$m['earnedGross'],$m['deductibleGross'])

@@ -102,7 +102,11 @@ final class HistoricalDistanceTimeline
         foreach($segments as &$segment){
             $archive=HistoricalAssignmentTariffArchive::resolve($pdo,$agency,$student,$service,$assignment,$driver,$vehicle,
                 $segment['from'],$segment['to'],$newDistance);
-            if(!$archive)self::conflict('MISSING_ARCHIVE',$segment+['last'=>(new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')]);
+            if(!$archive){
+                $basis=HistoricalDistanceEvidence::signedBasis($periods,$driver,$vehicle,$segment['from'],$segment['to']);
+                self::conflict('MISSING_ARCHIVE',$segment+['last'=>(new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d'),
+                    'oldDistanceKm'=>$basis['oldDistanceKm']??null]);
+            }
             $e=$archive['evidence'];
             if($e['vehicleClass']!==$segment['vehicleClass']||$e['feeSource']!==$segment['feeSource']||
                 $e['oldParent']!==$segment['oldParent']||$e['oldDriver']!==$segment['oldDriver']||

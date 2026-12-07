@@ -97,6 +97,11 @@ final class HistoricalStudentDistanceChange
                 }
             }
         }
+        // A single signed rate has no independent end marker. Do not let
+        // a correction bounded by an earlier contract end leak into later
+        // service days; a dated multi-rate overlay can represent that bound.
+        if(!$multiSegment&&$historicalEnd!==$assignment['effective_to'])
+            throw new AuthException(409,'پایان قرارداد پیش از پایان خدمت است؛ نرخ مستقل بازه بعدی باید مستند شود.','DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
         $segments=[];
         if($multiSegment){
             if($e!==null)throw new AuthException(409,'برای تغییرات چندبازه‌ای نرخ‌نامه هر بازه را جداگانه بایگانی کنید.','DISTANCE_MULTI_TARIFF_ARCHIVES_REQUIRED',$context);

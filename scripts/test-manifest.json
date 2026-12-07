@@ -21,7 +21,8 @@
     "tests/invoice-detail-adjustments.cjs",
     "tests/student-invoice-finance-consistency.cjs",
     "tests/journal-balance.cjs",
-    "tests/student-discount-workflow-contract.cjs"
+    "tests/student-discount-workflow-contract.cjs",
+    "tests/payroll-period-audit.php"
   ],
   "contracts": [
     "tests/api-route-guard-contract.cjs",

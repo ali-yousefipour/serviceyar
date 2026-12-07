@@ -520,8 +520,8 @@ final class FinancialReconstructionService
      * source's independent signed rate stream supplies all unaffected days. */
     public static function distanceRateOverlays(PDO $pdo,int $agency,string $from,string $to):array
     {
-        if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??(getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION')?:'0')),FILTER_VALIDATE_BOOLEAN)
-            ||!self::schemaReady($pdo))return [];
+        // A write feature flag must never hide already posted entitlements.
+        if(!self::schemaReady($pdo))return [];
         $q=$pdo->prepare("SELECT l.service_id,l.student_id,l.driver_id,l.effective_from,l.effective_to,l.driver_monthly_irr,l.evidence_json
             FROM financial_reconstruction_lines l JOIN financial_reconstruction_runs r ON r.id=l.run_id AND r.agency_id=l.agency_id
             WHERE l.agency_id=? AND r.status='applied' AND r.source_type='student_distance'
@@ -541,7 +541,7 @@ final class FinancialReconstructionService
     /** Applied daily evidence for the payroll engine. Never mutate posted payroll. */
     public static function payrollSegments(PDO $pdo,int $agency,int $service,int $student,string $from,string $to):?array
     {
-        if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION'] ?? (getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION') ?: '0')), FILTER_VALIDATE_BOOLEAN))return null;
+        // Already applied evidence remains authoritative with writes disabled.
         if(!self::schemaReady($pdo))return null;
         $q=$pdo->prepare("SELECT l.driver_id,l.driver_monthly_irr,l.effective_from,l.effective_to,
             r.applied_at,l.id
