@@ -5589,6 +5589,46 @@ function showDriverPayslip(doc,line){
  };
  $('payslipBack').onclick=()=>{if(isPreview){closeDialog();return;}payrollDocument(Number(doc.id));};
 }
+async function historicalPayrollSettlement(docId,adjustmentId){
+ try{
+  const path='/api/v1/operations/payroll-adjustments/'+adjustmentId;
+  const candidates=await api(scoped(path+'/settlement-candidates'));
+  if(!candidates.length){
+   dialog('تسویه تعدیل حقوق','<p>هیچ دریافت یا پرداخت مستند قابل تخصیص یافت نشد. ابتدا دریافت یا پرداخت واقعی راننده را با شماره مرجع ثبت و سند حسابداری آن را تأیید کنید. وجه لحاظ‌شده در سند حقوق دیگر قابل استفاده مجدد نیست.</p><button id="settlementBack" type="button">بازگشت به سند حقوق</button>');
+   $('settlementBack').onclick=()=>payrollDocument(docId);return;
+  }
+  dialog('تسویه مستقل تعدیل حقوق','<p>تنها وجه واقعی با سند حسابداری تأییدشده قابل تخصیص است. این عملیات پرداخت جدید ایجاد نمی‌کند.</p><form id="historicalSettlementForm" class="form-grid">'+
+   '<label>سابقه مالی<select name="source" required><option value="">انتخاب دریافت یا پرداخت ثبت‌شده</option>'+candidates.map((r,i)=>'<option value="'+i+'">'+esc((r.amountIrr>0?'پرداخت':'دریافت')+' · '+number(Math.abs(r.amountIrr))+' ریال · '+dateText(r.paymentDate)+' · مرجع '+r.referenceNo+' · سند '+r.journalNo)+'</option>').join('')+'</select></label>'+
+   '<label>شرح اختصاص وجه به این تعدیل<textarea name="reference" minlength="10" maxlength="500" required></textarea></label><div id="historicalSettlementPreview" aria-live="polite"></div><p id="historicalSettlementError" class="error" hidden role="alert"></p>'+
+   '<button type="submit" class="primary">پیش‌نمایش تسویه</button><button type="button" id="settlementBack">بازگشت</button></form>');
+  const form=$('historicalSettlementForm'),target=$('historicalSettlementPreview'),error=$('historicalSettlementError');
+  let revision=0,busy=false;
+  const invalidate=()=>{revision++;target.innerHTML='';error.hidden=true;};
+  form.addEventListener('input',invalidate);form.addEventListener('change',invalidate);
+  $('settlementBack').onclick=()=>{if(!busy)payrollDocument(docId);};
+  form.onsubmit=async e=>{
+   e.preventDefault();if(busy||!form.reportValidity())return;invalidate();const rev=revision;busy=true;
+   const source=candidates[Number(form.elements.source.value)];
+   const body={sourceResource:source.sourceResource,sourceId:source.sourceId,reference:form.elements.reference.value.trim()};
+   try{
+    const p=await write(path+'/settlement/preview',body);if(!form.isConnected||rev!==revision)return;
+    target.innerHTML=simpleTable(['مانده قبل','وجه اختصاصی','مانده بعد'],[[number(p.beforeIrr),number(p.amountIrr),number(p.afterIrr)]])+
+     '<label><input id="historicalSettlementConsent" type="checkbox"> تعلق وجه واقعی به این تعدیل را بررسی و تأیید کردم.</label><button type="button" id="historicalSettlementApply" class="primary">ثبت تسویه</button>';
+    $('historicalSettlementConsent').oninput=e=>e.stopPropagation();$('historicalSettlementConsent').onchange=e=>e.stopPropagation();
+    const key=crypto.randomUUID();
+    $('historicalSettlementApply').onclick=async()=>{
+     if(busy||rev!==revision)return;
+     if(!$('historicalSettlementConsent').checked){error.textContent='تأیید تعلق وجه لازم است.';error.hidden=false;return;}
+     busy=true;const controls=[...form.querySelectorAll('input,textarea,select,button')];const disabled=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
+     try{await write(path+'/settlement/apply',{...body,requestKey:key,previewFingerprint:p.previewFingerprint,confirmed:true});notify('تسویه مستقل ثبت شد.');await payrollDocument(docId);}
+     catch(err){error.textContent=err.message;error.hidden=false;if(err.code==='SETTLEMENT_PREVIEW_STALE'){target.innerHTML='';revision++;}controls.forEach((el,i)=>el.disabled=disabled[i]);}
+     finally{busy=false;}
+    };
+   }catch(err){if(form.isConnected&&rev===revision){error.textContent=err.message;error.hidden=false;}}
+   finally{busy=false;}
+  };
+ }catch(e){notify(e.message,true);}
+}
 async function payrollDocument(id){
  try{
   const doc=await api(scoped('/api/v1/operations/payroll-documents/'+id));
@@ -5624,10 +5664,11 @@ async function payrollDocument(id){
   (editable&&doc.has_estimated_lines?'<div class="member-actions"><button type="button" id="reviewDuplicateDeductions">بررسی و اصلاح کسورات</button><span id="deductionCorrectionStatus" role="status"></span></div>':'')+
   '<p class="sy-payroll-doc-guide">برای چاپ فیش هر راننده، گزینه «فیش انفرادی / PDF» را انتخاب کنید. در صورت وجود مستندات، سهم‌های نرخ‌نامه در مبالغ ناخالص و کسورات نمایش داده می‌شوند و دوباره از حقوق کسر نمی‌شوند.</p>'+
   (doc.lines.some(r=>r.salary_differs_from_calculated_net)?'<p class="sy-payroll-legacy-warning">مبلغ برخی ردیف‌ها با خالص محاسباتی تفاوت دارد؛ قبل از تأیید بررسی کنید.</p>':'')+
-  (doc.finalized_adjustments?.length?'<section><h4>تعدیلات مستقل حقوق تاریخی</h4><p>این مبالغ جدا از سند قطعی و فایل بانکی هستند و به معنای انجام پرداخت نیستند.</p>'+simpleTable(['شناسه تعدیل','راننده','دانش‌آموز','ناخالص قبل','ناخالص بعد','اختلاف کسورات','اختلاف خالص'],doc.finalized_adjustments.map(r=>[number(r.id),esc(person(doc.lines.find(l=>Number(l.driver_id)===Number(r.driver_id))||{})),number(r.student_id),number(r.old_member_gross_irr),number(r.new_member_gross_irr),number(r.deductions_delta_irr),number(r.net_delta_irr)]))+'<p>جمع خالص تعدیلات: <strong>'+number(doc.finalized_adjustments_net_irr)+' ریال</strong></p><button type="button" id="historicalPayrollWorkbook">اکسل سند و تعدیلات</button></section>':'')+
+  (doc.finalized_adjustments?.length?'<section><h4>تعدیلات مستقل حقوق تاریخی</h4><p>این مبالغ جدا از سند قطعی و فایل بانکی هستند و به معنای انجام پرداخت نیستند.</p>'+simpleTable(['شناسه تعدیل','راننده','دانش‌آموز','ناخالص قبل','ناخالص بعد','اختلاف کسورات','اختلاف خالص','تسویه‌شده','مانده'],doc.finalized_adjustments.map(r=>[number(r.id),esc(person(doc.lines.find(l=>Number(l.driver_id)===Number(r.driver_id))||{})),number(r.student_id),number(r.old_member_gross_irr),number(r.new_member_gross_irr),number(r.deductions_delta_irr),number(r.net_delta_irr),number(r.settled_irr),number(r.remaining_irr)]))+'<p>جمع خالص تعدیلات: <strong>'+number(doc.finalized_adjustments_net_irr)+' ریال</strong></p>'+ (can('finance','manage')?doc.finalized_adjustments.filter(r=>Number(r.remaining_irr)!==0).map(r=>'<button type="button" data-settle-historical="'+Number(r.id)+'">تسویه تعدیل '+number(r.id)+'</button>').join(' '):'')+'<button type="button" id="historicalPayrollWorkbook">اکسل سند و تعدیلات</button></section>':'')+
   '<label class="sy-payroll-doc-search">جست‌وجوی راننده<input id="payrollDocumentDriverSearch" type="search" placeholder="نام راننده" autocomplete="off"></label>'+
   '<form id="payrollDocumentForm"><div class="table-wrap sy-payroll-detail-table-wrap" role="region" aria-label="فیش‌های رانندگان سند" tabindex="0"><table class="sy-payroll-detail-table"><thead><tr><th scope="col">راننده</th><th scope="col">ناخالص</th><th scope="col">کسورات</th><th scope="col">خالص</th><th scope="col">حقوق سند</th><th scope="col">عملیات</th></tr></thead><tbody>'+lineHtml+'</tbody></table></div>'+
   '<p id="payrollDocumentDriversEmpty" class="sy-payroll-empty" hidden>راننده‌ای مطابق جست‌وجو پیدا نشد.</p>'+(editable?'<footer class="sy-payroll-doc-save"><button class="primary" type="submit">ذخیره مبالغ سند</button></footer>':'')+'</form></section>');
+  document.querySelectorAll('[data-settle-historical]').forEach(button=>button.onclick=()=>historicalPayrollSettlement(id,Number(button.dataset.settleHistorical)));
   if($('historicalPayrollWorkbook'))$('historicalPayrollWorkbook').onclick=()=>downloadFile('/api/v1/operations/payroll-documents/'+id+'/xlsx?workbookFormat=standard','payroll-adjustments.xlsx');
   $('payrollDocumentDriverSearch').oninput=e=>{
    const q=e.target.value.trim().toLocaleLowerCase('fa');let visible=0;
