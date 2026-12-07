@@ -119,7 +119,8 @@ jobs:
       - name: Financial quote integration (read-only fixture)
         run: php tests/taxi-financial-integration.php
   transport-integration:
-    runs-on: ubuntu-latest
+    # Playwright's pinned Chromium build supports Noble; ubuntu-latest moved to 26.04.
+    runs-on: ubuntu-24.04
     services:
       mariadb:
         image: mariadb:11.4
