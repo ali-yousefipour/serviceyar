@@ -113,7 +113,7 @@ try{
         'monthlyGross'=>3000000,'days'=>30,'earnedGross'=>3000000,'deductibleGross'=>0,'historicalAssignment'=>true,'members'=>[$member]];
     ins($p,'payroll_report_detail_snapshots',['document_id'=>$payroll,'driver_id'=>$drivers[0],'source_mode'=>'assignment_estimate',
         'details_json'=>json_encode([$detail],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
-    $s=['agency'=>$aid,'student'=>$student,'source'=>$source,'target'=>$target,'oldDriver'=>$drivers[0],'payroll'=>$payroll,
+    $s=['agency'=>$aid,'student'=>$student,'source'=>$source,'target'=>$target,'oldDriver'=>$drivers[0],'payroll'=>$payroll,'newDriver'=>$drivers[1],
         'contract'=>$contract,'invoice'=>$invoice,'payment'=>$payment,'key'=>'historical-http-'.$tag];
     $s['before']=snapshot($p,$s);
     $p->commit();echo json_encode($s,JSON_THROW_ON_ERROR);

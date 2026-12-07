@@ -512,7 +512,7 @@ final class OperationsService
         $rateHistory=[];$ratePreviewMatched=[];
         if(VehicleClassSchema::exists($p)){
             $rateQuery=$p->prepare("SELECT rp.subject_id,rp.service_id,rp.id,rp.effective_date,
-                    rp.old_monthly_irr,rp.new_monthly_irr,ch.driver_id AS rate_driver_id
+                    rp.old_monthly_irr,rp.new_monthly_irr,rp.fee_source,ch.decision_snapshot,ch.driver_id AS rate_driver_id
                 FROM vehicle_class_rate_periods rp
                 JOIN vehicle_class_changes ch ON ch.id=rp.change_id
                     AND ch.agency_id=rp.agency_id AND ch.update_driver_pay=1
@@ -738,6 +738,20 @@ final class OperationsService
                 ];
                 continue;
             }
+            // A signed historical distance correction is service-scoped.
+            // Retain its documented withholding source even if the current
+            // destination later changes its fee source.
+            if($estimateRequested&&$actualEnd!==null&&$history){
+                foreach($history as $signed){
+                    $decision=json_decode((string)($signed['decision_snapshot']??'{}'),true);
+                    if(($decision['source']??'')==='student_distance'&&!empty($decision['historical'])){
+                        $member['student_fee_source']=$signed['fee_source'];
+                        $lo=max($from,(string)$actualStart);$hi=min($to,$actualEnd);
+                        $member['tariff_distance_km']=$hi<$signed['effective_date']?(int)$decision['oldDistanceKm']:
+                            ($lo>=$signed['effective_date']?(int)$decision['input']['distanceKm']:null);
+                    }
+                }
+            }
             // Approval timestamp is evidence of a reassignment, not an
             // authoritative effective date for daily salary apportionment.
             // An exact-period documentary split may supersede ambiguous historic
@@ -921,16 +935,16 @@ final class OperationsService
             $activeDays=$periodDays;
             $effectiveRateStart=$actualStart!==null&&$actualStart!==''?max($from,(string)$actualStart):$from;
             $effectiveRateEnd=$actualEnd===null?$to:min($to,$actualEnd);
-            $monthly=$estimateRequested && $history && $effectiveRateStart<=$effectiveRateEnd
-                ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$effectiveRateEnd,$base,$history)
-                :$base;
+            $monthly=$base;
             // A proven actual start replaces the record creation timestamp.
-            // For part-month service, apportion the original monthly basis once.
-            if($estimateRequested && $actualStart!==null && $actualStart!==''){
-                if((string)$actualStart>$effectiveRateEnd || $effectiveRateEnd<$from)continue;
-                $activeFrom=max($from,(string)$actualStart);
-                $activeDays=(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($effectiveRateEnd))->days+1;
-                $monthly=intdiv($monthly*$activeDays+intdiv($periodDays,2),$periodDays);
+            // Sum signed daily fractions over the full accounting denominator,
+            // not a rounded average multiplied by the number of served days.
+            if($estimateRequested){
+                if($effectiveRateStart>$effectiveRateEnd)continue;
+                $activeDays=EffectiveDatedFinancialTimeline::days($effectiveRateStart,
+                    EffectiveDatedFinancialTimeline::next($effectiveRateEnd));
+                $monthly=MoneyRoundingPolicy::roundFinal(VehicleClassEffectiveDates::exactPeriodRate(
+                    $effectiveRateStart,$effectiveRateEnd,$base,$history,$periodDays));
             }
             $individualDiscount=0;
             if($estimateRequested){

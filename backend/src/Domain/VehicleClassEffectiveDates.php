@@ -117,26 +117,26 @@ final class VehicleClassEffectiveDates
         $bounds=ContractBilling::defaults($year,$primary);
         $start=$bounds['startDate'];$end=$bounds['endDate'];
         if(!$periods){
-            $months=ContractBilling::quote($year,$start,$end,0)['months'];
-            return (int)round($currentMonthly*$months);
+            $days=ContractBilling::quote($year,$start,$end,0)['days'];
+            return MoneyRoundingPolicy::roundFinal((new Math\Fraction($currentMonthly))->mul(new Math\Fraction($days,30)));
         }
         usort($periods,static fn($a,$b)=>strcmp((string)$a['effective_date'],(string)$b['effective_date'])
             ?:((int)($a['id']??0)<=>(int)($b['id']??0)));
         $rate=(int)$periods[0]['old_monthly_irr'];
-        $cursor=$start;$total=0.0;
+        $cursor=$start;$total=new Math\Fraction(0);
         foreach($periods as $period){
             $effective=self::requireDate($period['effective_date'],'تاریخ دوره');
             if($effective>$cursor){
                 $last=min($end,(new DateTimeImmutable($effective))->modify('-1 day')->format('Y-m-d'));
                 if($cursor<=$last)
-                    $total+=$rate*ContractBilling::quote($year,$cursor,$last,0)['months'];
+                    $total=$total->add((new Math\Fraction($rate))->mul(new Math\Fraction(ContractBilling::quote($year,$cursor,$last,0)['days'],30)));
             }
             $cursor=max($cursor,$effective);
             $rate=(int)$period['new_monthly_irr'];
             if($cursor>$end)break;
         }
-        if($cursor<=$end)$total+=$rate*ContractBilling::quote($year,$cursor,$end,0)['months'];
-        return (int)round($total);
+        if($cursor<=$end)$total=$total->add((new Math\Fraction($rate))->mul(new Math\Fraction(ContractBilling::quote($year,$cursor,$end,0)['days'],30)));
+        return MoneyRoundingPolicy::roundFinal($total);
     }
 
     /**
@@ -154,28 +154,32 @@ final class VehicleClassEffectiveDates
      */
     public static function blendedRate(string $from,string $to,int $currentMonthly,array $periods): int
     {
-        self::requireDate($from,'شروع دوره');
-        self::requireDate($to,'پایان دوره');
-        if($from>$to||$currentMonthly<0)
+        $days=EffectiveDatedFinancialTimeline::days($from,EffectiveDatedFinancialTimeline::next($to));
+        return MoneyRoundingPolicy::roundFinal(self::exactPeriodRate($from,$to,$currentMonthly,$periods,$days));
+    }
+
+    /** Sum exact day fractions over the actual served subset of a full
+     * accounting month. No monthly-average rounding before part-month pay. */
+    public static function exactPeriodRate(string $from,string $to,int $currentMonthly,array $periods,int $denominator):Math\Fraction
+    {
+        self::requireDate($from,'شروع دوره');self::requireDate($to,'پایان دوره');
+        $days=EffectiveDatedFinancialTimeline::days($from,EffectiveDatedFinancialTimeline::next($to));
+        if($from>$to||$currentMonthly<0||$denominator<1||$denominator>31||$days>$denominator)
             throw new AuthException(422,'بازه یا مبلغ محاسبه نامعتبر است.','INVALID_RATE_PERIOD');
-        if(!$periods)return $currentMonthly;
+        if(!$periods)return (new Math\Fraction($currentMonthly))->mul(new Math\Fraction($days,$denominator));
         usort($periods,static fn($a,$b)=>strcmp((string)$a['effective_date'],(string)$b['effective_date'])
             ?: ((int)($a['id']??0)<=>(int)($b['id']??0)));
-        $first=new DateTimeImmutable($from.'T12:00:00+00:00');
-        $last=new DateTimeImmutable($to.'T12:00:00+00:00');
-        $days=(int)$first->diff($last)->days+1;
-        if($days>31)throw new AuthException(422,'محاسبه دوره‌ای باید برای یک ماه انجام شود.','INVALID_RATE_PERIOD');
-        $sum=0.0;
-        for($date=$first;$date<=$last;$date=$date->modify('+1 day')){
-            $day=$date->format('Y-m-d');
+        $total=new Math\Fraction(0);
+        for($day=$from;$day<=$to;$day=EffectiveDatedFinancialTimeline::next($day)){
             $rate=(int)$periods[0]['old_monthly_irr'];
             foreach($periods as $period){
                 if((string)$period['effective_date']>$day)break;
                 $rate=(int)$period['new_monthly_irr'];
             }
-            $sum+=$rate/$days;
+            if($rate<0)throw new AuthException(409,'نرخ مستند منفی است.','INVALID_HISTORIC_DRIVER_RATE');
+            $total=$total->add(new Math\Fraction($rate,$denominator));
         }
-        return (int)round($sum);
+        return $total;
     }
 
     public static function splitRates(string $start,string $end,string $effectiveDate,
@@ -187,21 +191,22 @@ final class VehicleClassEffectiveDates
             throw new AuthException(422,'بازه یا مبلغ دوره نامعتبر است.','INVALID_RATE_PERIOD');
         $cursor=new DateTimeImmutable($start.'T12:00:00+00:00');
         $last=new DateTimeImmutable($end.'T12:00:00+00:00');
-        $oldDays=0;$newDays=0;$weighted=0.0;
+        $oldDays=0;$newDays=0;
         $totalDays=(int)$cursor->diff($last)->days+1;
         if($totalDays>31)throw new AuthException(422,'دوره محاسبه باید حداکثر یک ماه باشد.','INVALID_RATE_PERIOD');
         while($cursor<=$last){
             $day=$cursor->format('Y-m-d');
-            $denominator=$totalDays;
-            if($day<$effectiveDate){$oldDays++;$weighted+=$oldMonthly/$denominator;}
-            else{$newDays++;$weighted+=$newMonthly/$denominator;}
+            if($day<$effectiveDate)$oldDays++;
+            else $newDays++;
             $cursor=$cursor->modify('+1 day');
         }
         return [
             'startDate'=>$start,'endDate'=>$end,'effectiveDate'=>$effectiveDate,
             'oldDays'=>$oldDays,'newDays'=>$newDays,'totalDays'=>$totalDays,
             'oldMonthlyIrr'=>$oldMonthly,'newMonthlyIrr'=>$newMonthly,
-            'amountIrr'=>(int)round($weighted),
+            'amountIrr'=>MoneyRoundingPolicy::roundFinal(
+                (new Math\Fraction($oldMonthly))->mul(new Math\Fraction($oldDays,$totalDays))
+                    ->add((new Math\Fraction($newMonthly))->mul(new Math\Fraction($newDays,$totalDays)))),
         ];
     }
 }

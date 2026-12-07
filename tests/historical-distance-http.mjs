@@ -41,6 +41,14 @@ assert.equal((await call(scoped('apply'),'POST',apply)).data.alreadyApplied,true
 assert.equal((await call(scoped('apply'),'POST',{...apply,distanceKm:8},409)).error.code,'DISTANCE_REQUEST_CONFLICT');
 const history=(await call(scoped('history'))).data;
 assert.equal(history.length,1);assert.equal(Number(history[0].adjustment_irr),1500000);
+const estimate=(await call('/api/v1/operations/payroll?agencyId='+fixture.agency+
+ '&from=2026-10-23&to=2026-11-21&calculationMode=assignment_estimate')).data;
+const oldDriver=estimate.items.find(r=>Number(r.id)===fixture.oldDriver);
+const newDriver=estimate.items.find(r=>Number(r.id)===fixture.newDriver);
+assert.ok(oldDriver&&newDriver);
+assert.equal(Number(oldDriver.gross_earned),4000000,'Historical estimate matches corrected former driver');
+assert.equal(Number(oldDriver.total_deductions),0,'Historical taxi share is not deducted twice');
+assert.equal(Number(newDriver.gross_earned),Math.round(Number(fixture.before.student[0].driver_base_monthly)/2),'Destination uses its unchanged independent rate');
 const payrollPath='/api/v1/operations/payroll-documents/'+fixture.payroll;
 const payroll=(await call(payrollPath+'?agencyId='+fixture.agency)).data;
 assert.equal(Number(payroll.lines[0].salary),3000000,'Original approved salary unchanged');
