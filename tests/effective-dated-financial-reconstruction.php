@@ -130,3 +130,17 @@ $amount=$finalized::memberAmounts('2026-10-23','2026-11-21','2026-09-23','2026-1
 check($amount['after']-$amount['before']===-1000000,'Negative finalized adjustment is preserved');
 $amount=$finalized::memberAmounts('2026-10-23','2026-11-21','2026-09-23','2026-11-06','2026-10-23',1,2,[]);
 check($amount['before']===1&&$amount['after']===1,'Difference of final posted rounded amounts, not separately rounded delta');
+
+
+// Aggregate rounding across independent entitlement adjustments telescopes.
+$policyLine=['policy_version'=>'source_aware_rational_v3','earned'=>3,'deductible_gross'=>3,
+    'exempt_gross'=>0,'net_earned'=>2,'total_deductions'=>1,
+    'supervision_deduction'=>0,'coordination_deduction'=>0,'overhead_deduction'=>0,'insurance_deduction'=>1];
+$policyRates=['supervision'=>3000,'coordination'=>1000,'overhead'=>7000,'insurance'=>7800];
+$policy=\ServiceYar\Domain\ApprovedPayrollDeductionPolicy::class;
+check($policy::verify($policyLine,$policyRates),'Approved rate vector reproduces posted component rounding');
+$first=$policy::difference($policyLine,$policyRates,[],1,1);
+$second=$policy::difference($policyLine,$policyRates,[['gross'=>1,'deductible'=>1,'deductions'=>$first['deductionsDeltaIrr']]],4,4);
+$direct=$policy::difference($policyLine,$policyRates,[],5,5);
+check($first['deductionsDeltaIrr']+$second['deductionsDeltaIrr']===$direct['deductionsDeltaIrr'],'Independent deltas conserve aggregate deductions');
+check($first['netDeltaIrr']+$second['netDeltaIrr']===$direct['netDeltaIrr'],'Independent deltas conserve aggregate net');

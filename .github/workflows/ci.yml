@@ -170,3 +170,6 @@ jobs:
           php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-historical-distance.json
           SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-historical-distance.json node tests/historical-distance-http.mjs
           php tests/historical-distance-http-fixture.php verify /tmp/serviceyar-historical-distance.json
+          SERVICEYAR_HISTORICAL_SOURCE=agency php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-agency-distance.json
+          SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-agency-distance.json node tests/historical-distance-http.mjs
+          php tests/historical-distance-http-fixture.php verify /tmp/serviceyar-agency-distance.json

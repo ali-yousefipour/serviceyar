@@ -31,13 +31,14 @@ function eq(mixed $actual,mixed $expected,string $message):void{
 if(($argv[1]??'')==='verify'){
     $s=json_decode(file_get_contents($argv[2]),true,512,JSON_THROW_ON_ERROR);
     eq(snapshot($p,$s),$s['before'],'Current destination and original financial records immutable');
+    $parentDelta=$s['parentDelta'];$deductionDelta=$s['deductionDelta'];$netDelta=1000000-$deductionDelta;
     $runs=rows($p,"SELECT id FROM financial_reconstruction_runs WHERE agency_id=? AND source_type='student_distance'
         AND JSON_UNQUOTE(JSON_EXTRACT(options_json,'$.requestKey'))=?",[$s['agency'],$s['key']]);
     eq(count($runs),1,'Exactly one applied reconstruction');
     $id=(int)$runs[0]['id'];
     foreach(['financial_reconstruction_student_debt_adjustments','financial_reconstruction_invoice_adjustments'] as $table){
         $r=rows($p,"SELECT amount_irr FROM $table WHERE agency_id=? AND run_id=?",[$s['agency'],$id]);
-        eq(count($r),1,'One posting in '.$table);eq((int)$r[0]['amount_irr'],1500000,'Independent signed delta in '.$table);
+        eq(count($r),1,'One posting in '.$table);eq((int)$r[0]['amount_irr'],$parentDelta,'Independent signed delta in '.$table);
     }
     $lines=rows($p,'SELECT service_id,driver_id,effective_from,effective_to,distance_km,parent_delta_irr FROM financial_reconstruction_lines WHERE agency_id=? AND run_id=?',[$s['agency'],$id]);
     eq(count($lines),1,'Bounded reconstruction line');
@@ -45,13 +46,13 @@ if(($argv[1]??'')==='verify'){
     eq((int)$lines[0]['driver_id'],$s['oldDriver'],'Actual historical driver');
     eq($lines[0]['effective_from'],'2026-10-23','First corrected day');eq($lines[0]['effective_to'],'2026-11-07','Exclusive end');
     eq((int)$lines[0]['distance_km'],7,'Corrected historic distance');
-    eq((int)$lines[0]['parent_delta_irr'],1500000,'Line delta');
+    eq((int)$lines[0]['parent_delta_irr'],$parentDelta,'Line delta');
     $adjustments=rows($p,'SELECT document_id,driver_id,old_member_gross_irr,new_member_gross_irr,gross_delta_irr,deductions_delta_irr,net_delta_irr
         FROM financial_reconstruction_finalized_payroll_deltas WHERE agency_id=? AND run_id=?',[$s['agency'],$id]);
     eq(count($adjustments),1,'Single finalized payroll adjustment');
     eq(array_map('intval',$adjustments[0]),['document_id'=>$s['payroll'],'driver_id'=>$s['oldDriver'],'old_member_gross_irr'=>3000000,
-        'new_member_gross_irr'=>4000000,'gross_delta_irr'=>1000000,'deductions_delta_irr'=>0,'net_delta_irr'=>1000000],
-        'Independent finalized taxi share, no second deduction');
+        'new_member_gross_irr'=>4000000,'gross_delta_irr'=>1000000,'deductions_delta_irr'=>$deductionDelta,'net_delta_irr'=>$netDelta],
+        'Independent finalized adjustment under original approved deduction policy');
     $zip=new ZipArchive();
     $file=dirname($argv[2]).'/serviceyar-historical-payroll.xlsx';
     if($zip->open($file)!==true)throw new RuntimeException('Workbook cannot be reopened');
@@ -60,7 +61,7 @@ if(($argv[1]??'')==='verify'){
     eq(count($workbook->xpath('//x:sheet')),2,'Separate immutable document and adjustment worksheets');
     $sheet=simplexml_load_string($zip->getFromName('xl/worksheets/sheet2.xml'));
     $sheet->registerXPathNamespace('x','http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-    foreach(['G2'=>3000000,'H2'=>4000000,'I2'=>1000000,'J2'=>0,'K2'=>1000000,'K3'=>1000000] as $cell=>$expected){
+    foreach(['G2'=>3000000,'H2'=>4000000,'I2'=>1000000,'J2'=>$deductionDelta,'K2'=>$netDelta,'K3'=>$netDelta] as $cell=>$expected){
         $value=$sheet->xpath('//x:c[@r="'.$cell.'"]/x:v');
         eq(count($value),1,'Numeric workbook cell '.$cell);
         eq((int)(string)$value[0],$expected,'Workbook parity '.$cell);
@@ -73,19 +74,25 @@ $u=rows($p,"SELECT id FROM users WHERE username='preview'",[]);$uid=(int)$u[0]['
 $p->beginTransaction();
 try{
     $tag=bin2hex(random_bytes(5));
+    $feeSource=getenv('SERVICEYAR_HISTORICAL_SOURCE')==='agency'?'agency':'taxi';
+    $agencyFee=$feeSource==='agency';$parentDelta=$agencyFee?1000000:1500000;$deductionDelta=$agencyFee?188000:0;
+    $salary=$agencyFee?2436000:3000000;
     $aid=ins($p,'agencies',['uuid'=>\ServiceYar\Support\Uuid::v4(),'name'=>'شرکت مستقل آزمون مسافت '.$tag]);
     ins($p,'agency_users',['agency_id'=>$aid,'user_id'=>$uid]);
     $school=D::save($uid,$aid,'schools',['name'=>'مدرسه آزمون مسافت تاریخی '.$tag,'region'=>'1','schoolType'=>'متوسطه اول']);
+    if($agencyFee){
+        foreach([6=>6000000,7=>8000000] as $km=>$fee)ins($p,'agency_school_tariffs',['agency_id'=>$aid,'academic_year'=>'1405-1406','region'=>'','vehicle_class'=>1,'distance_km'=>$km,'amount_irr'=>$fee]);
+    }
     $drivers=[];
     foreach(['Old','New'] as $name){
         $vehicle=D::save($uid,$aid,'vehicles',['plate'=>$name.'-'.$tag,'model'=>'سواری','capacity'=>4,'tariffVehicleClass'=>1]);
         $drivers[]=(int)D::save($uid,$aid,'drivers',['firstName'=>$name,'lastName'=>'Historical','status'=>'active','vehicleId'=>$vehicle['id']])['id'];
     }
     $student=(int)D::save($uid,$aid,'students',['schoolId'=>$school['id'],'firstName'=>'آزمون','lastName'=>'مسافت تاریخ‌دار HTTP',
-        'mobile'=>'09000000002','academicYear'=>'1405-1406','tariffDistanceKm'=>6,'tariffVehicleClass'=>1,'feeSource'=>'taxi'])['id'];
+        'mobile'=>'09000000002','academicYear'=>'1405-1406','tariffDistanceKm'=>6,'tariffVehicleClass'=>1,'feeSource'=>$feeSource])['id'];
     $services=[];
     foreach($drivers as $i=>$driver)$services[]=(int)D::save($uid,$aid,'services',['title'=>'سرویس تاریخی '.$tag.' '.$i,'schoolId'=>$school['id'],
-        'driverId'=>$driver,'capacity'=>4,'status'=>'active','feeSource'=>'taxi'])['id'];
+        'driverId'=>$driver,'capacity'=>4,'status'=>'active','feeSource'=>$feeSource])['id'];
     [$source,$target]=$services;
     D::assignStudent($uid,$aid,$source,$student,null,null,'2026-09-23','شروع واقعی مهر آزمایشی');
     $contract=(int)D::save($uid,$aid,'contracts',['title'=>'قرارداد تاریخ‌دار HTTP','partyType'=>'student','partyId'=>$student,
@@ -102,18 +109,23 @@ try{
     // Synthetic approved November document: 15/30 service days at
     // 6,000,000 monthly taxi share = 3,000,000 posted, no deductions.
     $payroll=ins($p,'payroll_documents',['agency_id'=>$aid,'document_no'=>'EST-HIST-'.$tag,'date_from'=>'2026-10-23',
-        'date_to'=>'2026-11-21','status'=>'approved','total_amount'=>3000000,'created_by'=>$uid]);
+        'date_to'=>'2026-11-21','status'=>'approved','total_amount'=>$salary,'created_by'=>$uid]);
     ins($p,'payroll_document_lines',['document_id'=>$payroll,'driver_id'=>$drivers[0],'earned'=>3000000,'agreed'=>0,
-        'paid'=>0,'salary'=>3000000,'supervision_deduction'=>0,'coordination_deduction'=>0,'overhead_deduction'=>0,
-        'insurance_deduction'=>0,'total_deductions'=>0,'net_earned'=>3000000,'deductible_gross'=>0,
-        'exempt_gross'=>3000000,'policy_version'=>'source_aware_rational_v3']);
-    $member=['id'=>$student,'name'=>'آزمون مسافت تاریخی','distanceKm'=>6,'feeSource'=>'taxi','activeDays'=>15,
-        'periodGross'=>3000000,'periodDiscount'=>0,'earnedGross'=>3000000,'deductibleGross'=>0,'serviceDays'=>30];
-    $detail=['serviceId'=>$source,'title'=>'مبدأ تاریخی','code'=>'HIST','studentCount'=>1,'feeSource'=>'taxi',
-        'monthlyGross'=>3000000,'days'=>30,'earnedGross'=>3000000,'deductibleGross'=>0,'historicalAssignment'=>true,'members'=>[$member]];
+        'paid'=>0,'salary'=>$salary,'supervision_deduction'=>$agencyFee?90000:0,'coordination_deduction'=>$agencyFee?30000:0,'overhead_deduction'=>$agencyFee?210000:0,
+        'insurance_deduction'=>$agencyFee?234000:0,'total_deductions'=>$agencyFee?564000:0,'net_earned'=>$salary,'deductible_gross'=>$agencyFee?3000000:0,
+        'exempt_gross'=>$agencyFee?0:3000000,'policy_version'=>'source_aware_rational_v3']);
+    $member=['id'=>$student,'name'=>'آزمون مسافت تاریخی','distanceKm'=>6,'feeSource'=>$feeSource,'activeDays'=>15,
+        'periodGross'=>3000000,'periodDiscount'=>0,'earnedGross'=>3000000,'deductibleGross'=>$agencyFee?3000000:0,'serviceDays'=>30];
+    $detail=['serviceId'=>$source,'title'=>'مبدأ تاریخی','code'=>'HIST','studentCount'=>1,'feeSource'=>$feeSource,
+        'monthlyGross'=>3000000,'days'=>30,'earnedGross'=>3000000,'deductibleGross'=>$agencyFee?3000000:0,'historicalAssignment'=>true,'members'=>[$member]];
     ins($p,'payroll_report_detail_snapshots',['document_id'=>$payroll,'driver_id'=>$drivers[0],'source_mode'=>'assignment_estimate',
         'details_json'=>json_encode([$detail],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
-    $s=['agency'=>$aid,'student'=>$student,'source'=>$source,'target'=>$target,'oldDriver'=>$drivers[0],'payroll'=>$payroll,'newDriver'=>$drivers[1],
+    if($agencyFee){
+        \ServiceYar\Domain\ApprovedPayrollDeductionPolicy::capture($p,$aid,$payroll,$uid);
+        // Current company settings deliberately differ from the approved vector.
+        ins($p,'agency_settings',['agency_id'=>$aid,'setting_key'=>'driver_deduction_rates','setting_value'=>'{"supervision":1,"coordination":1,"overhead":1,"insurance":1}']);
+    }
+    $s=['feeSource'=>$feeSource,'parentDelta'=>$parentDelta,'deductionDelta'=>$deductionDelta,'salary'=>$salary,'agency'=>$aid,'student'=>$student,'source'=>$source,'target'=>$target,'oldDriver'=>$drivers[0],'payroll'=>$payroll,'newDriver'=>$drivers[1],
         'contract'=>$contract,'invoice'=>$invoice,'payment'=>$payment,'key'=>'historical-http-'.$tag];
     $s['before']=snapshot($p,$s);
     $p->commit();echo json_encode($s,JSON_THROW_ON_ERROR);
