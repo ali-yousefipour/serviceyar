@@ -31,8 +31,17 @@ final class StudentDistanceChange
         $q->execute([$aid,$sid]);$student=$q->fetch(PDO::FETCH_ASSOC);
         if(!$student)throw new AuthException(404,'دانش‌آموز فعال یافت نشد.','STUDENT_NOT_FOUND');
         $q=$pdo->prepare("SELECT sv.* FROM service_students ss JOIN services sv ON sv.id=ss.service_id
-            WHERE ss.student_id=? AND sv.agency_id=? AND sv.is_active=1 AND sv.status='active' ORDER BY sv.id FOR UPDATE");
-        $q->execute([$sid,$aid]);$services=$q->fetchAll(PDO::FETCH_ASSOC);
+            WHERE ss.student_id=? AND sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
+            AND (NOT EXISTS (
+                SELECT 1 FROM service_assignment_effective_dates ad
+                WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=ss.student_id
+            ) OR EXISTS (
+                SELECT 1 FROM service_assignment_effective_dates ad
+                WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=ss.student_id
+                  AND (ad.effective_to IS NULL OR ad.effective_to>=?)
+            )) ORDER BY sv.id FOR UPDATE");
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+        $q->execute([$sid,$aid,$today]);$services=$q->fetchAll(PDO::FETCH_ASSOC);
         if(count($services)!==1)throw new AuthException(409,'برای اصلاح مالی مسافت، دانش‌آموز باید دقیقاً یک سرویس فعال داشته باشد؛ ابتدا تخصیص سرویس را بررسی کنید.','DISTANCE_ASSIGNMENT_REQUIRED');
         $service=$services[0];
         $q=$pdo->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from DESC FOR UPDATE');
