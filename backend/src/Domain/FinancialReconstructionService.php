@@ -475,10 +475,12 @@ final class FinancialReconstructionService
             vehicle_class,distance_km,rate_source,parent_monthly_irr,driver_monthly_irr,parent_delta_irr,payroll_gross_irr,evidence_json)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$run,$agency,$service,$sid,$driver,$date,EffectiveDatedFinancialTimeline::next($end),
                 $class,$p['input']['distanceKm'],'documented_'.$e['feeSource'],$e['newParent'],$e['newDriver'],$p['delta'],$gross,self::json($line)]);
+        FinalizedPayrollDistanceAdjustment::post($pdo,$agency,$run,$user,$p['finalizedPayrollAdjustments']);
         $pdo->prepare('INSERT INTO financial_reconstruction_audit(run_id,agency_id,source_type,source_id,action,user_id,evidence_hash,detail_json)
             VALUES(?,?,?,?,?,?,?,?)')->execute([$run,$agency,'student_distance',$change,'apply',$user,$p['fingerprint'],self::json($amend)]);
         OperationsService::audit($user,$agency,'historical_student_distance_applied','students',$sid);
-        return ['changeId'=>$change,'runId'=>$run,'affectedStudents'=>1,'historical'=>true,'payrollReconciliationRequired'=>true];
+        return ['changeId'=>$change,'runId'=>$run,'affectedStudents'=>1,'historical'=>true,'payrollReconciliationRequired'=>true,
+            'finalizedPayrollAdjustments'=>$p['finalizedPayrollAdjustments']];
     }
 
     public static function status(int $user,int $agency,int $changeId):array

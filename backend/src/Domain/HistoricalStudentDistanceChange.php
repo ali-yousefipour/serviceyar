@@ -142,9 +142,11 @@ final class HistoricalStudentDistanceChange
         $q->execute([$aid,$sid,$year]);$adjustments+=(int)$q->fetchColumn();
         $discounts=StudentInvoiceAdjustments::forInvoices($pdo,$aid,[(int)$contract['invoice_id']]);
         $adjustments-=$discounts[(int)$contract['invoice_id']]??0;
+        $finalizedPayrollAdjustments=FinalizedPayrollDistanceAdjustment::plan(
+            $pdo,$aid,$sid,$sv,$driver,$assignment,$date,$historicalEnd,$e,$periods);
         $oldDistance=$e['oldDistanceKm'];$vehicle=$vehicle[0];$historical=true;
         $data=compact('historical','historicalEnd','student','service','input','contract','year','assignment','assignmentTimeline',
-            'identity','driver','vehicle','rate','periods','paid','adjustments','days','delta','oldDistance');
+            'identity','driver','vehicle','rate','periods','paid','adjustments','days','delta','oldDistance','finalizedPayrollAdjustments');
         $data['fingerprint']=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
         return $data;
     }

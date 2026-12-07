@@ -110,6 +110,8 @@ final class PayrollDocuments
             if($status===false)throw new AuthException(404,'سند حقوق پیدا نشد.','NOT_FOUND');
             if($status!==($delete?'draft':'approved'))
                 throw new AuthException(409,$delete?'سند ابتدا باید به پیش‌نویس برگردد.':'فقط سند تأییدشده قابل بازگشایی است.','PAYROLL_LOCKED');
+            if(FinalizedPayrollDistanceAdjustment::forDocument($pdo,$aid,$id))
+                throw new AuthException(409,'این سند دارای تعدیل قطعی مستقل است و بازگشایی یا حذف آن مجاز نیست.','PAYROLL_HAS_FINALIZED_ADJUSTMENTS');
             OperationsService::audit($uid,$aid,$delete?'delete_payroll':'reopen_payroll','payroll_documents',$id);
             $sql=$delete?'DELETE FROM payroll_documents':"UPDATE payroll_documents SET status='draft'";
             $pdo->prepare($sql.' WHERE id=:id AND agency_id=:agency')->execute($params);
@@ -192,6 +194,8 @@ final class PayrollDocuments
                 }catch(AuthException $e){if(!in_array($e->status,[409,422],true))throw $e;}
             }
         }
+        $doc['finalized_adjustments']=FinalizedPayrollDistanceAdjustment::forDocument($p,$aid,$id);
+        $doc['finalized_adjustments_net_irr']=array_sum(array_map(static fn($r)=>(int)$r['net_delta_irr'],$doc['finalized_adjustments']));
         $doc['deduction_policy']='کسورات اسناد جدید هنگام ثبت ثابت می‌شوند. کسورات اسناد قدیمی که نسخه تاریخی ندارند صرفاً برآورد با نرخ فعلی هستند.';
         return $doc;
     }
