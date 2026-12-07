@@ -23,6 +23,14 @@ foreach(['2026-10-23','2026-11-11','2026-11-14'] as $date){
     try{Distance::assertAssignmentDate($periods,$date,7);throw new RuntimeException('Unserved date accepted');}
     catch(AuthException $e){verify($e->codeName==='DISTANCE_OUTSIDE_ASSIGNMENT'&&$e->context['serviceId']===7&&count($e->context['assignmentPeriods'])===2,'Range diagnostics must retain actual periods');}
 }
+// A duplicate inclusive service day must fail even when both rows are documented.
+$overlap=[['effective_from'=>'2026-09-23','effective_to'=>'2026-10-23'],
+    ['effective_from'=>'2026-10-23','effective_to'=>null]];
+try{Distance::assertAssignmentDate($overlap,'2026-10-23',7);throw new RuntimeException('Overlapping service day accepted');}
+catch(AuthException $e){verify($e->codeName==='DISTANCE_ASSIGNMENT_OVERLAP','Overlap requires independent reconciliation');}
+$overlap[0]['effective_to']='2026-10-22';
+Distance::assertAssignmentDate($overlap,'2026-10-22',7);
+Distance::assertAssignmentDate($overlap,'2026-10-23',7);
 try{Distance::assertAssignmentDate([],'2026-10-23',7);throw new RuntimeException('Missing history accepted');}
 catch(AuthException $e){verify($e->codeName==='DISTANCE_ASSIGNMENT_HISTORY_REQUIRED'&&$e->context['assignmentPeriods']===[],'Missing history must be distinct from invalid date');}
 $periods=[['id'=>1,'old_class'=>1,'new_class'=>1,'effective_date'=>'2026-11-16',
