@@ -336,14 +336,15 @@ final class SchoolServiceChangeCenter
                     JOIN service_students ss ON ss.service_id=ad.service_id AND ss.student_id=ad.student_id
                     WHERE ad.agency_id=? AND ad.service_id=? AND ad.student_id=?
                       AND ad.effective_to IS NULL FOR UPDATE');
-                $q->execute([$agency,$service,$student]);$open=$q->fetch(PDO::FETCH_ASSOC);
+                $q->execute([$agency,$service,$student]);$openRows=$q->fetchAll(PDO::FETCH_ASSOC);
+                $open=$openRows[0]??null;
                 $end=(string)$event['effective_from'];
-                if(!$open || $open['effective_from']>$end){
+                if(count($openRows)!==1 || $open['effective_from']>$end){
                     $conflicts[]=(int)$event['id'];continue;
                 }
                 $q=$pdo->prepare("SELECT id FROM school_service_change_events
                     WHERE agency_id=? AND service_id=? AND student_id=? AND id>?
-                      AND event_type IN ('resume','transfer','detach','suspend','terminate')
+                      AND event_type IN ('resume','transfer','school_transfer','detach','suspend','terminate')
                       AND status='applied' LIMIT 1");
                 $q->execute([$agency,$service,$student,(int)$event['id']]);
                 if($q->fetchColumn()){
@@ -362,6 +363,9 @@ final class SchoolServiceChangeCenter
                     $end,(int)$event['id'],$user,'terminated',
                     empty($identity['driver_id'])?null:(int)$identity['driver_id'],
                     empty($identity['vehicle_id'])?null:(int)$identity['vehicle_id']);
+                $net=ServiceFinancialBasis::payableOfService($pdo,$agency,$service)['net_earned'];
+                $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
+                    ->execute([$net,$service,$agency]);
                 OperationsService::audit($user,$agency,'school_service_scheduled_end','services',$service);
                 $applied++;
             }
