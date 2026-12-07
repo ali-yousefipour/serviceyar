@@ -86,6 +86,26 @@ final class StudentDistanceChange
             throw new AuthException(422,'تاریخ اثر باید در دوره خدمت سال تحصیلی دانش‌آموز باشد.','DISTANCE_OUTSIDE_YEAR');
         if($student['driver_base_monthly']===null||$student['tariff_distance_km']===null)
             throw new AuthException(409,'مسافت قبلی و مبنای حقوق راننده باید مستند باشند.','DISTANCE_OLD_BASIS_REQUIRED');
+        // A student's current cached rate is not historical evidence when
+        // a different service already has a recorded financial boundary.
+        // Refuse to price across that boundary until it is reconciled.
+        $prior=$pdo->prepare("SELECT p.service_id,p.subject_type,p.effective_date
+            FROM vehicle_class_rate_periods p JOIN services sv ON sv.id=p.service_id AND sv.agency_id=p.agency_id
+            WHERE p.agency_id=? AND p.subject_id=? AND p.service_id<>?
+              AND p.subject_type IN ('student_debt','driver_pay')
+              AND EXISTS (SELECT 1 FROM service_assignment_effective_dates ad
+                WHERE ad.agency_id=p.agency_id AND ad.student_id=p.subject_id
+                  AND ad.service_id=p.service_id
+                  AND ad.effective_from<=p.effective_date
+                  AND (ad.effective_to IS NULL OR ad.effective_to>=p.effective_date))
+            ORDER BY p.effective_date,p.id FOR UPDATE");
+        $prior->execute([$aid,$sid,$service['id']]);
+        $priorBoundaries=$prior->fetchAll(PDO::FETCH_ASSOC);
+        foreach($priorBoundaries as $boundary){
+            if($boundary['effective_date'] >= $input['effectiveDate'])
+                throw new AuthException(409,'تغییر نرخ در سرویس قبلی با تاریخ اثر انتخابی تداخل دارد؛ ابتدا بازسازی مستند نرخ انجام شود.',
+                    'DISTANCE_RATE_OVERLAP',['historicalRatePeriods'=>$priorBoundaries]);
+        }
         $next=$student;$next['tariff_distance_km']=$input['distanceKm'];
         $rate=['student'=>$student,'serviceId'=>(int)$service['id'],'source'=>$source,
             'oldParent'=>(int)$student['monthly_fee'],
