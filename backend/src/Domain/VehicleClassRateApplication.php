@@ -29,6 +29,7 @@ final class VehicleClassRateApplication
         ) OR EXISTS (
             SELECT 1 FROM service_assignment_effective_dates ad
             WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=st.id
+              AND ad.effective_from<=p.effective_date
               AND ad.effective_from<=DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE)
               AND (ad.effective_to IS NULL OR ad.effective_to>=DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE))
         ))":"";
@@ -70,6 +71,8 @@ final class VehicleClassRateApplication
                     JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=?
                     JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
                     JOIN vehicle_class_changes ch ON ch.id=? AND ch.agency_id=sv.agency_id
+                    JOIN vehicle_class_rate_periods p ON p.id=? AND p.agency_id=sv.agency_id
+                      AND p.change_id=ch.id AND p.service_id=ss.service_id AND p.subject_id=st.id
                     WHERE ss.service_id=? AND ss.student_id=?
                       AND sv.driver_id=ch.driver_id
                       AND st.is_active=1 AND sv.is_active=1 AND sv.status='active'".$membership."
@@ -77,7 +80,7 @@ final class VehicleClassRateApplication
                 foreach($pending as $p){
                     // A future-dated adjustment must never overwrite a student
                     // who has since moved to an unrelated service or company.
-                    $assignment->execute([$agencyId,$p['change_id'],$p['service_id'],$p['subject_id']]);
+                    $assignment->execute([$agencyId,$p['change_id'],$p['id'],$p['service_id'],$p['subject_id']]);
                     $source=$assignment->fetch(PDO::FETCH_ASSOC);
                     if(!$source)
                         continue; // A concurrent transfer is reconciled, never repriced here.

@@ -69,10 +69,30 @@ final class StudentDistanceChange
             // The existing writer changes the current rate cache and charges
             // through contract end. It is safe only for the current open
             // assignment; historical selections need a bounded reconstruction.
-            if($dated['effective_to']!==null||count($services)!==1||(int)$services[0]['id']!==(int)$service['id'])
-                throw new AuthException(409,'تاریخ اثر در سابقه سرویس دیگری قرار دارد؛ بازسازی نرخ مستند این بازه لازم است.',
-                    'DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',['serviceId'=>(int)$service['id'],
-                    'requestedDate'=>$input['effectiveDate'],'historicalAssignments'=>$history]);
+            if($dated['effective_to']!==null||count($services)!==1||(int)$services[0]['id']!==(int)$service['id']){
+                // Find the issued contract covering the requested day rather
+                // than deriving an earlier year's horizon from today's student.
+                $q=$pdo->prepare("SELECT c.id,c.start_date,c.end_date,m.academic_year
+                    FROM student_contract_invoices m
+                    JOIN contracts c ON c.id=m.contract_id AND c.agency_id=m.agency_id AND c.party_type='student' AND c.party_id=m.student_id
+                    JOIN invoices i ON i.id=m.invoice_id AND i.agency_id=m.agency_id AND i.party_type='student' AND i.party_id=m.student_id
+                    WHERE m.agency_id=? AND m.student_id=? AND c.status<>'cancelled' AND i.status<>'cancelled'
+                      AND c.start_date<=? AND c.end_date>=? ORDER BY c.id FOR UPDATE");
+                $q->execute([$aid,$sid,$input['effectiveDate'],$input['effectiveDate']]);
+                $historicalContracts=$q->fetchAll(PDO::FETCH_ASSOC);
+                $context=['serviceId'=>(int)$service['id'],'requestedDate'=>$input['effectiveDate'],'historicalAssignments'=>$history];
+                if(count($historicalContracts)===1){
+                    $historicalContract=$historicalContracts[0];
+                    $context['contractId']=(int)$historicalContract['id'];
+                    $context['assignmentTimeline']=EffectiveDatedFinancialTimeline::assignmentPartition(
+                        $history,$input['effectiveDate'],EffectiveDatedFinancialTimeline::next($historicalContract['end_date']));
+                    $context['missingEvidence']=['historical_parent_rate','historical_driver_rate','dated_vehicle_and_tariff_source'];
+                }else{
+                    $context['missingEvidence']=['unique_historical_contract_invoice'];
+                }
+                throw new AuthException(409,'تاریخ اثر در سابقه خدمت قرار دارد؛ ثبت اصلاحیه به بازسازی مستند نرخ‌های همان دوره نیاز دارد.',
+                    'DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
+            }
         }
         // Closed historical assignments are valid evidence, but a second
         // assignment covering the effective day must never be priced twice.
@@ -148,13 +168,24 @@ final class StudentDistanceChange
         $contract=$contracts[0];
         if($input['effectiveDate']<$contract['start_date']||$input['effectiveDate']>$contract['end_date'])
             throw new AuthException(422,'تاریخ اثر باید داخل بازه قرارداد باشد.','DISTANCE_OUTSIDE_CONTRACT');
+        // The legacy writer posts one rate through the end of the contract.
+        // Do not let a later assignment or a real service gap turn that
+        // single-rate correction into an undocumented cross-service charge.
+        $assignmentTimeline=EffectiveDatedFinancialTimeline::assignmentPartition(
+            $history,$input['effectiveDate'],EffectiveDatedFinancialTimeline::next($contract['end_date']));
+        foreach($assignmentTimeline as $segment){
+            if($segment['serviceId']!==(int)$service['id'])
+                throw new AuthException(409,'بازه اصلاح شامل انتقال یا وقفه خدمت است؛ بازسازی مالی تاریخ‌دار لازم است.',
+                    'DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',['serviceId'=>(int)$service['id'],
+                    'requestedDate'=>$input['effectiveDate'],'assignmentTimeline'=>$assignmentTimeline]);
+        }
         $days=ContractBilling::quote($year,$input['effectiveDate'],$contract['end_date'],0)['days'];
         $delta=self::difference($rate['oldParent'],$rate['newParent'],$days);
         $q=$pdo->prepare('SELECT COALESCE(SUM(amount),0) FROM payments WHERE agency_id=? AND invoice_id=?');
         $q->execute([$aid,$contract['invoice_id']]);$paid=(int)$q->fetchColumn();
         $q=$pdo->prepare('SELECT COALESCE(SUM(amount_irr),0) FROM vehicle_class_debt_adjustments WHERE agency_id=? AND student_id=? AND '.StudentBalance::yearSql('academic_year').'=?');
         $q->execute([$aid,$sid,$year]);$adjustments=(int)$q->fetchColumn();
-        $data=compact('input','student','service','vehicle','rate','contract','periods','paid','adjustments','days','delta','oldDistance','assignmentPeriods');
+        $data=compact('input','student','service','vehicle','rate','contract','periods','paid','adjustments','days','delta','oldDistance','assignmentPeriods','assignmentTimeline');
         $data['fingerprint']=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
         return $data;
     }
@@ -191,6 +222,7 @@ final class StudentDistanceChange
             'originalAmountIrr'=>(int)$p['contract']['invoice_amount'],'existingAdjustmentsIrr'=>$p['adjustments'],
             'adjustmentIrr'=>$p['delta'],'paidIrr'=>$p['paid'],
             'projectedRemainingIrr'=>(int)$p['contract']['invoice_amount']+$p['adjustments']+$p['delta']-$p['paid'],
+            'assignmentTimeline'=>$p['assignmentTimeline'],
             'remainingDays'=>$p['days'],'previewFingerprint'=>$p['fingerprint'],'readOnly'=>true];
     }
 
@@ -219,6 +251,10 @@ final class StudentDistanceChange
         if(($body['confirmed']??null)!==true||!is_string($key)||!preg_match('/^[a-zA-Z0-9-]{16,80}$/D',$key)||!is_string($body['previewFingerprint']??null))
             throw new AuthException(422,'پیش‌نمایش، شناسه درخواست و تأیید صریح الزامی است.','DISTANCE_CONFIRMATION_REQUIRED');
         return OperationsService::transaction(function(PDO $pdo)use($uid,$aid,$sid,$body,$input,$key){
+            // The request key is agency-scoped, not student-scoped. Lock the
+            // tenant before the student so concurrent cross-student retries
+            // cannot both pass the JSON-ledger lookup.
+            $pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
             // Serialize requests for this student, including duplicate retries.
             $q=$pdo->prepare('SELECT id FROM students WHERE id=? AND agency_id=? FOR UPDATE');$q->execute([$sid,$aid]);
             if(!$q->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','STUDENT_NOT_FOUND');

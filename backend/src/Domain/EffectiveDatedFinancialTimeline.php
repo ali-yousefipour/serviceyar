@@ -118,6 +118,39 @@ final class EffectiveDatedFinancialTimeline
     }
 
     /**
+     * Partition dated assignments into half-open service intervals and explicit
+     * gaps. A closed/inactive service remains evidence; service status is not
+     * an input. A gap describes missing membership, not permission to assume
+     * a zero parent charge or zero driver entitlement without further evidence.
+     */
+    public static function assignmentPartition(array $periods,string $from,string $to):array
+    {
+        self::date($from);self::date($to);
+        if($from>=$to)throw new AuthException(422,'بازه مالی نامعتبر است.','INVALID_FINANCIAL_INTERVAL');
+        $rows=[];
+        foreach($periods as $period){
+            $start=self::date((string)$period['effective_from']);
+            $end=$period['effective_to']===null?null:self::date((string)$period['effective_to']);
+            $service=(int)$period['service_id'];
+            if($service<1||($end!==null&&$end<$start))
+                throw new AuthException(409,'بازه مستند خدمت نامعتبر است.','INVALID_FINANCIAL_INTERVAL');
+            $lo=max($from,$start);$hi=$end===null?$to:min($to,self::next($end));
+            if($lo<$hi)$rows[]=['from'=>$lo,'to'=>$hi,'serviceId'=>$service,'kind'=>'assignment'];
+        }
+        usort($rows,static fn(array $a,array $b):int=>[$a['from'],$a['to'],$a['serviceId']]<=>[$b['from'],$b['to'],$b['serviceId']]);
+        $cursor=$from;$result=[];
+        foreach($rows as $row){
+            if($row['from']<$cursor)
+                throw new AuthException(409,'بازه‌های مستند خدمت در دوره اصلاح هم‌پوشانی دارند.','DISTANCE_ASSIGNMENT_OVERLAP',
+                    ['overlapFrom'=>$row['from'],'overlapTo'=>min($cursor,$row['to']),'serviceId'=>$row['serviceId']]);
+            if($row['from']>$cursor)$result[]=['from'=>$cursor,'to'=>$row['from'],'serviceId'=>0,'kind'=>'unassigned'];
+            $result[]=$row;$cursor=$row['to'];
+        }
+        if($cursor<$to)$result[]=['from'=>$cursor,'to'=>$to,'serviceId'=>0,'kind'=>'unassigned'];
+        return $result;
+    }
+
+    /**
      * Price a complete documentary partition for one accounting period.
      * Each row supplies independent, already resolved parent and driver
      * monthly rates (after applicable discounts), and the approved day basis.

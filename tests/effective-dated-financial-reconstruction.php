@@ -79,4 +79,33 @@ $agreed=\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(1750
 check($agreed['monthlyIrr']===17500000&&$agreed['netMonthlyIrr']===14210000,'Agreed fallback remains gross for one withholding');
 check(\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(null,'taxi')===null,'Missing fee cannot generate a rate');
 check(\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(-1,'taxi')===null,'Invalid fee cannot generate a rate');
+// Historical service is independent of its current active flag. Inclusive
+// assignment ends become half-open boundaries; preserve later assignments.
+$historical=[
+ ['service_id'=>52,'effective_from'=>'2026-11-10','effective_to'=>null],
+ ['service_id'=>41,'effective_from'=>'2026-09-23','effective_to'=>'2026-11-06']
+];
+$partition=T::assignmentPartition($historical,'2026-10-23','2026-12-01');
+check($partition===[
+ ['from'=>'2026-10-23','to'=>'2026-11-07','serviceId'=>41,'kind'=>'assignment'],
+ ['from'=>'2026-11-07','to'=>'2026-11-10','serviceId'=>0,'kind'=>'unassigned'],
+ ['from'=>'2026-11-10','to'=>'2026-12-01','serviceId'=>52,'kind'=>'assignment']
+],'Historical transfer preserves both service IDs and the explicit gap');
+check(T::assignmentPartition([],'2026-10-23','2026-10-24')===[
+ ['from'=>'2026-10-23','to'=>'2026-10-24','serviceId'=>0,'kind'=>'unassigned']
+],'Missing membership is not silently assigned');
+$adjacent=$historical;$adjacent[0]['effective_from']='2026-11-07';
+check(count(T::assignmentPartition($adjacent,'2026-10-23','2026-12-01'))===2,'Adjacent inclusive records do not overlap');
+$overlap=$historical;$overlap[0]['effective_from']='2026-11-06';
+try{
+ T::assignmentPartition($overlap,'2026-10-23','2026-12-01');
+ throw new RuntimeException('Later overlap was accepted');
+}catch(AuthException $e){
+ check($e->codeName==='DISTANCE_ASSIGNMENT_OVERLAP'&&$e->context['overlapFrom']==='2026-11-06','Later real overlap is detected');
+}
+$duplicate=$historical;$duplicate[]=$historical[1];
+try{
+ T::assignmentPartition($duplicate,'2026-10-23','2026-12-01');
+ throw new RuntimeException('Same-service duplicate was accepted');
+}catch(AuthException $e){check($e->codeName==='DISTANCE_ASSIGNMENT_OVERLAP','Same-service overlap is rejected');}
 echo "Effective-dated five-student handover and payroll policy tests passed\n";
