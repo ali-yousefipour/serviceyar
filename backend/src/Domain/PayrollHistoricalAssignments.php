@@ -220,27 +220,36 @@ final class PayrollHistoricalAssignments
      */
     public static function amounts(array $segments,int $periodDays,array $discountsByDriver):array
     {
-        $numerators=[];
+        if($periodDays<1||$periodDays>366)throw new \InvalidArgumentException('Invalid payroll accounting period');
+        $totals=[];
         foreach($segments as $s){
             $driver=$s['driverId'];if(!$driver)continue;
-            $days=(new DateTimeImmutable($s['from']))->diff(new DateTimeImmutable($s['to']))->days+1;
-            if(!isset($numerators[$driver]))$numerators[$driver]=['gross'=>0,'discount'=>0,'days'=>0];
-            $numerators[$driver]['gross']+=$s['monthlyIrr']*$days;
-            $numerators[$driver]['days']+=$days;
+            $days=EffectiveDatedFinancialTimeline::days($s['from'],EffectiveDatedFinancialTimeline::next($s['to']));
+            if($days<1||$days>$periodDays||!is_int($s['monthlyIrr'])||$s['monthlyIrr']<0)
+                throw new AuthException(409,'مبنای دوره حقوق تاریخی نامعتبر است.','INVALID_HISTORICAL_ASSIGNMENT');
+            if(!isset($totals[$driver]))$totals[$driver]=['gross'=>new Math\Fraction(0),'discount'=>new Math\Fraction(0),'days'=>0];
+            $monthly=new Math\Fraction($s['monthlyIrr']);
+            $totals[$driver]['gross']=$totals[$driver]['gross']->add($monthly->mul(new Math\Fraction($days,$periodDays)));
+            $totals[$driver]['days']+=$days;
             foreach($discountsByDriver[$driver]??[] as $discount){
                 $lo=max($s['from'],(string)$discount['effective_from']);
                 $hi=min($s['to'],(new DateTimeImmutable((string)$discount['effective_to']))->modify('-1 day')->format('Y-m-d'));
                 if($lo>$hi)continue;
-                $overlap=(new DateTimeImmutable($lo))->diff(new DateTimeImmutable($hi))->days+1;
-                $monthly=StudentDiscountMath::calculate(0,$s['monthlyIrr'],(int)$discount['rate_milli_percent'],false,true)['driverDiscount'];
-                $numerators[$driver]['discount']+=$monthly*$overlap;
+                $overlap=EffectiveDatedFinancialTimeline::days($lo,EffectiveDatedFinancialTimeline::next($hi));
+                $rate=(int)$discount['rate_milli_percent'];
+                if($rate<1||$rate>100000)throw new AuthException(409,'نرخ تخفیف مستند نامعتبر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
+                $exact=$monthly->mul(new Math\Fraction($rate,100000))->mul(new Math\Fraction($overlap,$periodDays));
+                $totals[$driver]['discount']=$totals[$driver]['discount']->add($exact);
             }
         }
         $result=[];
-        foreach($numerators as $driver=>$n){
-            $gross=intdiv($n['gross']+intdiv($periodDays,2),$periodDays);
-            $discount=intdiv($n['discount']+intdiv($periodDays,2),$periodDays);
-            if($discount>$gross)throw new AuthException(409,'تخفیف راننده از مبنای مستند بیشتر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
+        foreach($totals as $driver=>$n){
+            if($n['discount']->compare($n['gross'])>0)
+                throw new AuthException(409,'تخفیف راننده از مبنای مستند بیشتر است.','DISCOUNT_FINANCIAL_RECONCILIATION_REQUIRED');
+            // These are the final whole-rial student/driver posting components.
+            // Preserve the existing gross-minus-discount accounting identity.
+            $gross=MoneyRoundingPolicy::roundFinal($n['gross']);
+            $discount=MoneyRoundingPolicy::roundFinal($n['discount']);
             $result[$driver]=['amount'=>$gross-$discount,'discount'=>$discount,'days'=>$n['days']];
         }
         return $result;

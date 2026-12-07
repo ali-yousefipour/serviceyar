@@ -20,6 +20,19 @@ final class VehicleClassRateApplication
         // Only active, still-linked assignments may update current student
         // caches. Orphaned periods remain pending for explicit reconciliation,
         // but must never take the whole company's API offline.
+        // Only the currently served membership can mutate the current cache.
+        // Legacy undated memberships retain compatibility; historical rates
+        // remain available for estimates even when cache activation is blocked.
+        $membership=PayrollAssignmentDates::schemaReady($pdo)?" AND (NOT EXISTS (
+            SELECT 1 FROM service_assignment_effective_dates ad
+            WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=st.id
+        ) OR EXISTS (
+            SELECT 1 FROM service_assignment_effective_dates ad
+            WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=st.id
+              AND ad.effective_from<=p.effective_date
+              AND ad.effective_from<=DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE)
+              AND (ad.effective_to IS NULL OR ad.effective_to>=DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE))
+        ))":"";
         $eligible="EXISTS(SELECT 1 FROM service_students ss
               JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=p.agency_id
               JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
@@ -30,14 +43,14 @@ final class VehicleClassRateApplication
                       AND st.monthly_fee=p.old_monthly_irr)
                   OR (p.subject_type='driver_pay' AND ch.update_driver_pay=1
                       AND st.driver_base_monthly=p.old_monthly_irr))
-                AND st.is_active=1 AND sv.is_active=1 AND sv.status='active')";
+                AND st.is_active=1 AND sv.is_active=1 AND sv.status='active'".$membership.")";
         $probe=$pdo->prepare("SELECT p.id FROM vehicle_class_rate_periods p
           WHERE p.agency_id=? AND p.applied_at IS NULL
             AND p.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)
             AND $eligible LIMIT 1");
         $probe->execute([$agencyId]);
         if(!$probe->fetchColumn())return 0;
-        return OperationsService::transaction(function(PDO $pdo)use($agencyId,$eligible){
+        return OperationsService::transaction(function(PDO $pdo)use($agencyId,$eligible,$membership){
             $count=0;$services=[];
             // Requery until no eligible due periods remain. This also
             // activates multiple successive approved changes in date order,
@@ -58,14 +71,16 @@ final class VehicleClassRateApplication
                     JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=?
                     JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
                     JOIN vehicle_class_changes ch ON ch.id=? AND ch.agency_id=sv.agency_id
+                    JOIN vehicle_class_rate_periods p ON p.id=? AND p.agency_id=sv.agency_id
+                      AND p.change_id=ch.id AND p.service_id=ss.service_id AND p.subject_id=st.id
                     WHERE ss.service_id=? AND ss.student_id=?
                       AND sv.driver_id=ch.driver_id
-                      AND st.is_active=1 AND sv.is_active=1 AND sv.status='active'
+                      AND st.is_active=1 AND sv.is_active=1 AND sv.status='active'".$membership."
                       LIMIT 1 FOR UPDATE");
                 foreach($pending as $p){
                     // A future-dated adjustment must never overwrite a student
                     // who has since moved to an unrelated service or company.
-                    $assignment->execute([$agencyId,$p['change_id'],$p['service_id'],$p['subject_id']]);
+                    $assignment->execute([$agencyId,$p['change_id'],$p['id'],$p['service_id'],$p['subject_id']]);
                     $source=$assignment->fetch(PDO::FETCH_ASSOC);
                     if(!$source)
                         continue; // A concurrent transfer is reconciled, never repriced here.
@@ -98,16 +113,8 @@ final class VehicleClassRateApplication
                 if($appliedThisBatch===0)break;
             }
             foreach(array_keys($services) as $serviceId){
-                $q=$pdo->prepare("SELECT COALESCE(SUM(st.driver_base_monthly),0) AS gross,
-                     SUM(CASE WHEN st.driver_base_monthly IS NULL OR st.driver_base_monthly<0 THEN 1 ELSE 0 END) AS invalid_driver_rates
-                     FROM service_students ss
-                     JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=?
-                     JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id AND st.is_active=1
-                     WHERE ss.service_id=?");
-                $q->execute([$agencyId,$serviceId]);$result=$q->fetch(PDO::FETCH_ASSOC);
-                if((int)($result['invalid_driver_rates']??0)>0)
-                    throw new AuthException(409,'مبنای حقوق برخی دانش‌آموزان ثبت نشده است؛ بدون اصلاح داده‌های پایه، مبلغ سرویس به‌روزرسانی نمی‌شود.','DRIVER_BASE_MONTHLY_REQUIRED');
-                $gross=(float)($result['gross']??0);
+                // Central basis validation fails closed with DRIVER_BASE_MONTHLY_REQUIRED
+                // for missing or negative rates of currently served members.
                 $net=ServiceFinancialBasis::payableOfService($pdo,$agencyId,(int)$serviceId)['net_earned'];
                 $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
                     ->execute([$net,$serviceId,$agencyId]);

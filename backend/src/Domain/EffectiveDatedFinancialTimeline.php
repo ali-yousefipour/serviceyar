@@ -95,6 +95,107 @@ final class EffectiveDatedFinancialTimeline
             throw new AuthException(409,'عضویت تا پایان قرارداد ادامه ندارد.','COMPLEX_MEMBERSHIP_REQUIRES_TIMELINE');
     }
 
+
+    /**
+     * Resolve an inclusive assignment date using documentary rows, regardless
+     * of current membership or service status. Duplicate days are invalid.
+     */
+    public static function assignmentOn(array $periods,string $date):?array
+    {
+        self::date($date);
+        $match=null;
+        foreach($periods as $row){
+            $from=self::date((string)$row['effective_from']);
+            $end=$row['effective_to']===null?null:self::date((string)$row['effective_to']);
+            if($end!==null&&$end<$from)
+                throw new AuthException(409,'بازه مستند خدمت نامعتبر است.','INVALID_FINANCIAL_INTERVAL');
+            if($from>$date||($end!==null&&$end<$date))continue;
+            if($match!==null)
+                throw new AuthException(409,'دوره‌های مستند خدمت هم‌پوشانی دارند.','DISTANCE_ASSIGNMENT_OVERLAP');
+            $match=$row;
+        }
+        return $match;
+    }
+
+    /**
+     * Partition dated assignments into half-open service intervals and explicit
+     * gaps. A closed/inactive service remains evidence; service status is not
+     * an input. A gap describes missing membership, not permission to assume
+     * a zero parent charge or zero driver entitlement without further evidence.
+     */
+    public static function assignmentPartition(array $periods,string $from,string $to):array
+    {
+        self::date($from);self::date($to);
+        if($from>=$to)throw new AuthException(422,'بازه مالی نامعتبر است.','INVALID_FINANCIAL_INTERVAL');
+        $rows=[];
+        foreach($periods as $period){
+            $start=self::date((string)$period['effective_from']);
+            $end=$period['effective_to']===null?null:self::date((string)$period['effective_to']);
+            $service=(int)$period['service_id'];
+            if($service<1||($end!==null&&$end<$start))
+                throw new AuthException(409,'بازه مستند خدمت نامعتبر است.','INVALID_FINANCIAL_INTERVAL');
+            $lo=max($from,$start);$hi=$end===null?$to:min($to,self::next($end));
+            if($lo<$hi)$rows[]=['from'=>$lo,'to'=>$hi,'serviceId'=>$service,'kind'=>'assignment'];
+        }
+        usort($rows,static fn(array $a,array $b):int=>[$a['from'],$a['to'],$a['serviceId']]<=>[$b['from'],$b['to'],$b['serviceId']]);
+        $cursor=$from;$result=[];
+        foreach($rows as $row){
+            if($row['from']<$cursor)
+                throw new AuthException(409,'بازه‌های مستند خدمت در دوره اصلاح هم‌پوشانی دارند.','DISTANCE_ASSIGNMENT_OVERLAP',
+                    ['overlapFrom'=>$row['from'],'overlapTo'=>min($cursor,$row['to']),'serviceId'=>$row['serviceId']]);
+            if($row['from']>$cursor)$result[]=['from'=>$cursor,'to'=>$row['from'],'serviceId'=>0,'kind'=>'unassigned'];
+            $result[]=$row;$cursor=$row['to'];
+        }
+        if($cursor<$to)$result[]=['from'=>$cursor,'to'=>$to,'serviceId'=>0,'kind'=>'unassigned'];
+        return $result;
+    }
+
+    /**
+     * Price a complete documentary partition for one accounting period.
+     * Each row supplies independent, already resolved parent and driver
+     * monthly rates (after applicable discounts), and the approved day basis.
+     * Gaps require explicit no-service rows with zero rates.
+     * Aggregate exact fractions before final rounding.
+     */
+    public static function pricePartition(string $from,string $to,array $segments):array
+    {
+        self::date($from);self::date($to);
+        if($from>=$to)throw new AuthException(422,'بازه مالی نامعتبر است.','INVALID_FINANCIAL_INTERVAL');
+        usort($segments,static fn(array $a,array $b):int=>strcmp($a['from'],$b['from']));
+        $cursor=$from;$parent=new Math\Fraction(0);$drivers=[];$served=0;$unserved=0;
+        foreach($segments as $row){
+            $start=self::date($row['from']);$end=self::date($row['to']);
+            if($start!==$cursor||$end<=$start||$end>$to)
+                throw new AuthException(409,'خط زمانی دارای تداخل یا وقفه نامستند است.','INCOMPLETE_FINANCIAL_PARTITION');
+            foreach(['serviceId','driverId','parentMonthly','driverMonthly','denominator'] as $key){
+                if(!isset($row[$key])||!is_int($row[$key])||$row[$key]<0)
+                    throw new AuthException(422,'مبنای مالی مستند نامعتبر است.','INVALID_FINANCIAL_BASIS');
+            }
+            $days=self::days($start,$end);$basis=$row['denominator'];
+            if($basis<1||$basis>366||$days>$basis||!is_string($row['evidence']??null)||trim($row['evidence'])==='')
+                throw new AuthException(422,'مبنای روز یا مستند نرخ معتبر نیست.','INVALID_FINANCIAL_BASIS');
+            $driver=$row['driverId'];
+            if($driver===0){
+                if($row['serviceId']!==0||$row['parentMonthly']!==0||$row['driverMonthly']!==0)
+                    throw new AuthException(409,'وقفه خدمت باید مبنای مالی مصوب داشته باشد.','INVALID_NO_SERVICE_BASIS');
+                $unserved+=$days;
+            }else{
+                if($row['serviceId']===0)throw new AuthException(422,'شناسه سرویس لازم است.','INVALID_FINANCIAL_BASIS');
+                $weight=new Math\Fraction($days,$basis);
+                $parent=$parent->add((new Math\Fraction($row['parentMonthly']))->mul($weight));
+                $drivers[$driver]=($drivers[$driver]??new Math\Fraction(0))->add((new Math\Fraction($row['driverMonthly']))->mul($weight));
+                $served+=$days;
+            }
+            $cursor=$end;
+        }
+        if($cursor!==$to)throw new AuthException(409,'خط زمانی کامل نیست.','INCOMPLETE_FINANCIAL_PARTITION');
+        ksort($drivers);
+        return ['servedDays'=>$served,'unservedDays'=>$unserved,'parentExact'=>(string)$parent,
+            'parentIrr'=>MoneyRoundingPolicy::roundFinal($parent),
+            'driverExact'=>array_map(static fn(Math\Fraction $f):string=>(string)$f,$drivers),
+            'driverGrossIrr'=>array_map(static fn(Math\Fraction $f):int=>MoneyRoundingPolicy::roundFinal($f),$drivers)];
+    }
+
     public static function aggregate(array $segments):array
     {
         $totals=[];

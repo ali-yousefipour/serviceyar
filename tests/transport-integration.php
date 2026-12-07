@@ -1796,6 +1796,21 @@ try{
    'previewFingerprint'=>$schoolPreview['previewFingerprint']
  ]);
  check($schoolApplied['status']==='applied','School transfer is applied transactionally');
+ $observed=$schoolApplied['impact'];
+ check($observed['observedSourceBasis']['schoolId']===(int)$school['id']&&
+   $observed['observedTargetBasis']['schoolId']===(int)$newSchool['id']&&
+   $observed['observedSourceBasis']['serviceId']===(int)$schoolSource['id']&&
+   $observed['observedTargetBasis']['serviceId']===(int)$schoolTarget['id']&&
+   $observed['observedSourceBasis']['assignmentEnds']==='2026-11-18'&&
+   $observed['observedTargetBasis']['assignmentStarts']==='2026-11-19',
+   'Transfer records both observed financial identities and exact assignment boundaries');
+ $q=$p->prepare('SELECT impact_json FROM school_service_change_events WHERE agency_id=? AND id=?');
+ $q->execute([$a,$schoolApplied['id']]);$storedImpact=json_decode($q->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+ check($storedImpact['observedSourceBasis']['evidenceKind']==='observed_cache_not_dated_rate'&&
+   $storedImpact['observedTargetBasis']['parentMonthlyIrr']===1000000&&
+   $storedImpact['observedSourceBasis']===$observed['observedSourceBasis']&&
+   $storedImpact['observedTargetBasis']===$observed['observedTargetBasis'],
+   'Observed financial evidence persists atomically and cannot be confused with dated rate proof');
  $q=$p->prepare('SELECT school_id FROM students WHERE agency_id=? AND id=?');
  $q->execute([$a,$schoolStudent['id']]);
  check((int)$q->fetchColumn()===(int)$newSchool['id'],

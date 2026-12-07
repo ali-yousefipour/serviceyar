@@ -12,9 +12,14 @@ assert.match(invoice,/e\.effective_date<=DATE\(UTC_TIMESTAMP\(\) \+ INTERVAL 210
 assert.match(invoice,/i\.status<>'cancelled'/);
 assert.match(invoice,/e\.agency_id=\?/);
 assert.match(domain,/StudentInvoiceAdjustments::forInvoices\(\$pdo,\$aid,array_column\(\$items,'id'\)\)/);
-assert.match(domain,/\$effective=\(float\)\$item\['amount'\]\+\$delta-\$discount/);
+assert.match(domain,/\$effective=\(float\)\$item\['amount'\]\+\$delta\+\$historical-\$discount/);
+assert.match(domain,/StudentInvoiceAdjustments::reconstructionForInvoices\(\$pdo,\$aid,array_column\(\$items,'id'\)\)/);
+assert.match(domain,/\$adjustSql \+ \$reconSql - \$discountSql/);
+assert.match(invoice,/financial_reconstruction_invoice_adjustments a/);
+assert.match(invoice,/r\.status='applied'/);
+assert.match(invoice,/a\.student_id=\$alias\.party_id/);
 assert.match(domain,/\$discountSql=StudentInvoiceAdjustments::discountSql\('invoices',\$pdo\)/);
-assert.match(domain,/\$row\['effective_amount'\]=\(int\)\$row\['amount'\]\+\$delta-\$studentDiscount/);
+assert.match(domain,/\$row\['effective_amount'\]=\(int\)\$row\['amount'\]\+\$delta\+\$historical-\$studentDiscount/);
 assert.match(service,/ServiceFinancialBasis::grossOfService\(\$pdo,\$agencyId,\(int\)\$service\['id'\]\)/);
 assert.match(service,/ServiceFinancialBasis::payableOfService\(\$pdo,\$agencyId,\(int\)\$service\['id'\]\)/);
 assert.doesNotMatch(service,/\$monthly=\(float\)array_sum\(array_column\(\$services,'monthly_fee'\)\)/);

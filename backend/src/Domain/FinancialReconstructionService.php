@@ -177,7 +177,7 @@ final class FinancialReconstructionService
         $laterHandover=$pdo->prepare("SELECT 1 FROM service_driver_transitions
             WHERE agency_id=? AND service_id=? AND driver_change_id<>?
               AND new_first_service_date>? AND old_last_service_date<? LIMIT 1");
-        $rows=[];$adjustments=[];$summaries=[];$grossByDriver=[];$totalDelta=0;
+        $rows=[];$adjustments=[];$summaries=[];$grossByDriver=[];$grossParts=[];$totalDelta=0;
         foreach($students as $student){
             $studentId=(int)$student['id'];
             $contracts->execute([$agency,$studentId]);
@@ -234,13 +234,16 @@ final class FinancialReconstructionService
                 // during a no-driver gap; only driver entitlement must be zero.
                 $parent=$driver===(int)$change['old_driver_id']?$oldParent:($driver===0?$oldParent:$newParent);
                 $driverRate=$driver===(int)$change['old_driver_id']?$oldDriver:($driver===0?0:$newDriver);
-                $gross=$driver===0?0:ContractBilling::quote($year,$segment['from'],
-                    EffectiveDatedFinancialTimeline::date((new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')),
-                    $driverRate)['amount'];
-                if($driver>0)$grossByDriver[$driver]=($grossByDriver[$driver]??0)+$gross;
+                $billableDays=ContractBilling::quote($year,$segment['from'],
+                    EffectiveDatedFinancialTimeline::date((new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')),0)['days'];
+                $grossExact=(new Math\Fraction($driverRate))->mul(new Math\Fraction($billableDays,30));
+                if($driver>0){
+                    $grossByDriver[$driver]=($grossByDriver[$driver]??new Math\Fraction(0))->add($grossExact);
+                    $grossParts[$driver][count($rows)+count($lineRows)]=$grossExact;
+                }
                 $lineRows[]=$segment+[
                     'serviceId'=>$serviceId,'studentId'=>$studentId,'parentMonthlyIrr'=>$parent,
-                    'driverMonthlyIrr'=>$driverRate,'grossIrr'=>$gross,
+                    'driverMonthlyIrr'=>$driverRate,'grossIrr'=>0,'grossExact'=>(string)$grossExact,
                     'distanceKm'=>$student['tariff_distance_km'],
                     'rateSource'=>$signed?'signed_vehicle_class_rate_period':'documented_'. $class['source']];
             }
@@ -267,6 +270,16 @@ final class FinancialReconstructionService
             $summaries[]=['studentId'=>$studentId,'daysWithoutDriver'=>EffectiveDatedFinancialTimeline::days(
                 EffectiveDatedFinancialTimeline::next($oldEnd),$newStart),'segments'=>$lineRows];
         }
+        // Allocate only after the exact driver total is known. Both persisted
+        // lines and student summaries must use the same allocated rials.
+        foreach($grossParts as $driver=>$parts){
+            foreach(MoneyRoundingPolicy::allocateRemainder($parts,$grossByDriver[$driver]) as $index=>$amount)
+                $rows[$index]['grossIrr']=$amount;
+        }
+        $byStudent=[];
+        foreach($rows as $row)$byStudent[$row['studentId']][]=$row;
+        foreach($summaries as &$summary)$summary['segments']=$byStudent[$summary['studentId']];
+        unset($summary);
         $plan=['sourceType'=>'driver_change','sourceId'=>(int)$change['id'],'version'=>$scope['version'],
             'serviceId'=>$serviceId,'oldDriverId'=>(int)$change['old_driver_id'],'newDriverId'=>(int)$change['new_driver_id'],
             'oldDriverName'=>trim($service['old_first'].' '.$service['old_last']),
@@ -274,7 +287,7 @@ final class FinancialReconstructionService
             'previousEnd'=>$oldEnd,'effectiveStart'=>$newStart,
             'oldVehicleClass'=>$class['old'],'newVehicleClass'=>$class['new'],
             'vehicleClassEvidence'=>$class['source'],'students'=>$summaries,'adjustments'=>$adjustments,
-            'grossByDriver'=>$grossByDriver,'studentDebtDeltaIrr'=>$totalDelta,'lines'=>$rows,
+            'grossByDriver'=>array_map(static fn(Math\Fraction $amount):int=>MoneyRoundingPolicy::roundFinal($amount),$grossByDriver),'studentDebtDeltaIrr'=>$totalDelta,'lines'=>$rows,
             'originalDocumentsPreserved'=>true,'idempotencyVersion'=>$scope['version']];
         $plan['evidenceHash']=hash('sha256',self::json([$scope,$context,$students,$plan]));
         return $plan;
@@ -410,6 +423,88 @@ final class FinancialReconstructionService
         });
     }
 
+    /** Historical distance correction: all writes belong to the caller's locked
+     * transaction. The signed rate stream supplies historical estimates; the
+     * reconstruction ledger alone posts the debt, invoice link and appendix.
+     * Finalized payroll documents are not changed by this operation. */
+    public static function applyHistoricalDistance(PDO $pdo,int $user,int $agency,array $p,string $key):array
+    {
+        if(!$pdo->inTransaction()||empty($p['historical']))throw new \LogicException('Historical distance transaction required');
+        $sid=(int)$p['student']['id'];$service=(int)$p['service']['id'];$driver=$p['driver'];
+        $date=$p['input']['effectiveDate'];$end=$p['historicalEnd'];$e=$p['historicalEvidence'];$class=$e['vehicleClass'];
+        $decision=['source'=>'student_distance','studentId'=>$sid,'input'=>$p['input'],'oldDistanceKm'=>$p['oldDistance'],
+            'requestKey'=>$key,'approvedBy'=>$user,'historical'=>true,'historicalEnd'=>$end,
+            'evidenceKind'=>$p['tariffArchive']?'archived_operator_attested_rate':(!empty($p['legacyEvidence'])?'signed_unchanged_agreement':'operator_documented_historical_rate'),
+            'legacyEvidence'=>$p['legacyEvidence']??null,
+            'resolvedHistoricalEvidence'=>$e,'tariffArchive'=>$p['tariffArchive'],
+            'multiSegment'=>$p['multiSegment']??false,'historicalSegments'=>$p['historicalSegments']??[],
+            'payrollReconciliationRequired'=>true];
+        $vehicle=$p['vehicle']+['tariff_vehicle_class'=>$class];
+        $q=$pdo->prepare("INSERT INTO vehicle_class_changes(agency_id,driver_id,vehicle_id,old_vehicle_model,new_vehicle_model,
+            old_vehicle_class,new_vehicle_class,contract_effective_date,update_student_debt,student_debt_effective_date,
+            update_driver_pay,driver_pay_effective_date,old_vehicle_snapshot,new_vehicle_snapshot,decision_snapshot,created_by)
+            VALUES(?,?,?,?,?,?,?,?,1,?,1,?,?,?,?,?)");
+        $q->execute([$agency,$driver,$vehicle['id'],$vehicle['model'],$vehicle['model'],$class,$class,$date,$date,$date,
+            self::json($vehicle),self::json($vehicle),self::json($decision),$user]);
+        $change=(int)$pdo->lastInsertId();
+        $q=$pdo->prepare("INSERT INTO financial_reconstruction_runs(agency_id,source_type,source_id,version,request_key,status,evidence_hash,
+            options_json,preview_json,created_by,approved_by,applied_by,approved_at,applied_at)
+            VALUES(?,'student_distance',?,1,?,'applied',?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        $q->execute([$agency,$change,hash('sha256','student_distance|'.$agency.'|'.$key),$p['fingerprint'],
+            self::json($decision),self::json($p),$user,$user,$user]);
+        $run=(int)$pdo->lastInsertId();
+        $rate=$pdo->prepare("INSERT INTO vehicle_class_rate_periods(agency_id,change_id,subject_type,subject_id,service_id,effective_date,
+            old_class,new_class,old_monthly_irr,new_monthly_irr,fee_source,calculation_snapshot,applied_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())");
+        if(empty($p['multiSegment']))foreach(['student_debt'=>['oldParent','newParent'],'driver_pay'=>['oldDriver','newDriver']] as $type=>[$old,$new])
+            $rate->execute([$agency,$change,$type,$sid,$service,$date,$class,$class,$e[$old],$e[$new],$e['feeSource'],self::json($decision)]);
+        $amend=['studentId'=>$sid,'serviceId'=>$service,'effectiveFrom'=>$date,'effectiveToInclusive'=>$end,
+            'oldDistanceKm'=>$p['oldDistance'],'newDistanceKm'=>$p['input']['distanceKm'],
+            'oldParentMonthlyIrr'=>$e['oldParent'],'newParentMonthlyIrr'=>$e['newParent'],
+            'oldDriverMonthlyIrr'=>$e['oldDriver'],'newDriverMonthlyIrr'=>$e['newDriver'],
+            'reference'=>$e['reference'],'residualDeltaIrr'=>$p['delta'],
+            'historicalSegments'=>$p['historicalSegments']??[]];
+        $pdo->prepare('INSERT INTO financial_reconstruction_contract_amendments(run_id,agency_id,contract_id,student_id,effective_from,change_snapshot)
+            VALUES(?,?,?,?,?,?)')->execute([$run,$agency,$p['contract']['id'],$sid,$date,self::json($amend)]);
+        if($p['delta']!==0){
+            $pdo->prepare('INSERT INTO financial_reconstruction_student_debt_adjustments(run_id,agency_id,student_id,academic_year,effective_from,amount_irr,evidence_json)
+                VALUES(?,?,?,?,?,?,?)')->execute([$run,$agency,$sid,$p['year'],$date,$p['delta'],self::json($amend)]);
+            $pdo->prepare('INSERT INTO financial_reconstruction_invoice_adjustments(run_id,agency_id,invoice_id,student_id,effective_from,amount_irr)
+                VALUES(?,?,?,?,?,?)')->execute([$run,$agency,$p['contract']['invoice_id'],$sid,$date,$p['delta']]);
+        }
+        $insert=$pdo->prepare('INSERT INTO financial_reconstruction_lines(run_id,agency_id,service_id,student_id,driver_id,effective_from,effective_to,
+            vehicle_class,distance_km,rate_source,parent_monthly_irr,driver_monthly_irr,parent_delta_irr,payroll_gross_irr,evidence_json)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        if(!empty($p['multiSegment'])){
+            foreach($p['historicalSegments'] as $segment){
+                $rates=$segment['archive']['evidence'];
+                $line=['studentId'=>$sid,'serviceId'=>$service,'effectiveFrom'=>$segment['from'],'effectiveToExclusive'=>$segment['to'],
+                    'oldDistanceKm'=>$rates['oldDistanceKm'],'newDistanceKm'=>$p['input']['distanceKm'],
+                    'oldParentMonthlyIrr'=>$rates['oldParent'],'newParentMonthlyIrr'=>$rates['newParent'],
+                    'oldDriverMonthlyIrr'=>$rates['oldDriver'],'newDriverMonthlyIrr'=>$rates['newDriver'],
+                    'driverId'=>$driver,'vehicleId'=>$vehicle['id'],'vehicleClass'=>$rates['vehicleClass'],
+                    'feeSource'=>$rates['feeSource'],'archive'=>$segment['archive'],'grossExact'=>$segment['grossExact'],
+                    'parentExact'=>$segment['parentExact'],'multiSegment'=>true,'payrollReconciliationRequired'=>true];
+                $insert->execute([$run,$agency,$service,$sid,$driver,$segment['from'],$segment['to'],$rates['vehicleClass'],
+                    $p['input']['distanceKm'],'documented_'.$rates['feeSource'],$rates['newParent'],$rates['newDriver'],
+                    $segment['parentDeltaIrr'],$segment['grossIrr'],self::json($line)]);
+            }
+        }else{
+            $grossExact=(new Math\Fraction($e['newDriver']))->mul(new Math\Fraction($p['days'],30));
+            $gross=MoneyRoundingPolicy::roundFinal($grossExact);
+            $line=$amend+['driverId'=>$driver,'vehicleId'=>$vehicle['id'],'vehicleClass'=>$class,'feeSource'=>$e['feeSource'],
+                'grossExact'=>(string)$grossExact,'payrollReconciliationRequired'=>true];
+            $insert->execute([$run,$agency,$service,$sid,$driver,$date,EffectiveDatedFinancialTimeline::next($end),
+                $class,$p['input']['distanceKm'],'documented_'.$e['feeSource'],$e['newParent'],$e['newDriver'],$p['delta'],$gross,self::json($line)]);
+        }
+        FinalizedPayrollDistanceAdjustment::post($pdo,$agency,$run,$user,$p['finalizedPayrollAdjustments']);
+        $pdo->prepare('INSERT INTO financial_reconstruction_audit(run_id,agency_id,source_type,source_id,action,user_id,evidence_hash,detail_json)
+            VALUES(?,?,?,?,?,?,?,?)')->execute([$run,$agency,'student_distance',$change,'apply',$user,$p['fingerprint'],self::json($amend)]);
+        OperationsService::audit($user,$agency,'historical_student_distance_applied','students',$sid);
+        return ['changeId'=>$change,'runId'=>$run,'affectedStudents'=>1,'historical'=>true,'payrollReconciliationRequired'=>true,
+            'finalizedPayrollAdjustments'=>$p['finalizedPayrollAdjustments']];
+    }
+
     public static function status(int $user,int $agency,int $changeId):array
     {
         $pdo=self::access($user,$agency,false);
@@ -421,10 +516,32 @@ final class FinancialReconstructionService
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /** Read only immutable, applied multi-rate distance overlays. A closed
+     * source's independent signed rate stream supplies all unaffected days. */
+    public static function distanceRateOverlays(PDO $pdo,int $agency,string $from,string $to):array
+    {
+        // A write feature flag must never hide already posted entitlements.
+        if(!self::schemaReady($pdo))return [];
+        $q=$pdo->prepare("SELECT l.service_id,l.student_id,l.driver_id,l.effective_from,l.effective_to,l.driver_monthly_irr,l.evidence_json
+            FROM financial_reconstruction_lines l JOIN financial_reconstruction_runs r ON r.id=l.run_id AND r.agency_id=l.agency_id
+            WHERE l.agency_id=? AND r.status='applied' AND r.source_type='student_distance'
+              AND JSON_UNQUOTE(JSON_EXTRACT(r.options_json,'$.multiSegment'))='true'
+              AND l.effective_from<=? AND l.effective_to>? ORDER BY l.effective_from,l.id");
+        $q->execute([$agency,$to,$from]);$out=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+            $e=json_decode($r['evidence_json'],true,512,JSON_THROW_ON_ERROR);
+            $key=(int)$r['student_id'].':'.(int)$r['service_id'].':'.(int)$r['driver_id'];
+            $out[$key][]=['from'=>$r['effective_from'],'to'=>$r['effective_to'],'oldDriver'=>(int)$e['oldDriverMonthlyIrr'],
+                'newDriver'=>(int)$r['driver_monthly_irr'],'feeSource'=>$e['feeSource'],
+                'oldDistanceKm'=>(int)$e['oldDistanceKm'],'newDistanceKm'=>(int)$e['newDistanceKm']];
+        }
+        return $out;
+    }
+
     /** Applied daily evidence for the payroll engine. Never mutate posted payroll. */
     public static function payrollSegments(PDO $pdo,int $agency,int $service,int $student,string $from,string $to):?array
     {
-        if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION'] ?? (getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION') ?: '0')), FILTER_VALIDATE_BOOLEAN))return null;
+        // Already applied evidence remains authoritative with writes disabled.
         if(!self::schemaReady($pdo))return null;
         $q=$pdo->prepare("SELECT l.driver_id,l.driver_monthly_irr,l.effective_from,l.effective_to,
             r.applied_at,l.id
@@ -432,6 +549,7 @@ final class FinancialReconstructionService
             JOIN financial_reconstruction_runs r ON r.id=l.run_id AND r.agency_id=l.agency_id
             WHERE l.agency_id=? AND l.service_id=? AND l.student_id=?
               AND r.status='applied' AND l.effective_from<=? AND l.effective_to>?
+              AND NOT (r.source_type='student_distance' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.options_json,'$.multiSegment')),'false')='true')
             ORDER BY r.applied_at DESC,l.id DESC");
         $q->execute([$agency,$service,$student,$to,$from]);
         $rows=$q->fetchAll(PDO::FETCH_ASSOC);if(!$rows)return null;

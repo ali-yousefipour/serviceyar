@@ -4,6 +4,9 @@ on:
     branches: [main, feature/student-discounts-20261126, feature/payroll-gross-policy-20261130]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_call:
+  workflow_dispatch:
 jobs:
   php-lint:
     runs-on: ubuntu-latest
@@ -62,6 +65,7 @@ jobs:
           php tests/effective-dated-financial-reconstruction.php
           node tests/effective-dated-reconstruction-contract.cjs
           node --check frontend/assets/financial-reconstruction.js
+          php tests/payroll-period-audit.php
           php tests/payroll-gross-policy.php
           php tests/payroll-shadow-policy.php
           node tests/payroll-reconciliation-contract.cjs
@@ -119,7 +123,8 @@ jobs:
       - name: Financial quote integration (read-only fixture)
         run: php tests/taxi-financial-integration.php
   transport-integration:
-    runs-on: ubuntu-latest
+    # Playwright's pinned Chromium build supports Noble; ubuntu-latest moved to 26.04.
+    runs-on: ubuntu-24.04
     services:
       mariadb:
         image: mariadb:11.4
@@ -159,7 +164,7 @@ jobs:
           php tests/payroll-basis-db-integration.php
       - name: HTTP contracts and CSRF
         run: |
-          php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-http.log 2>&1 &
+          SERVICEYAR_FINANCIAL_RECONSTRUCTION=1 php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-http.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
           for attempt in $(seq 1 20); do
@@ -167,3 +172,45 @@ jobs:
             sleep 1
           done
           node tests/api-integration.mjs
+          php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-historical-distance.json
+          SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-historical-distance.json node tests/historical-distance-http.mjs
+          php tests/historical-distance-http-fixture.php verify /tmp/serviceyar-historical-distance.json
+          SERVICEYAR_HISTORICAL_SOURCE=agency php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-agency-distance.json
+          SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-agency-distance.json node tests/historical-distance-http.mjs
+          php tests/historical-distance-http-fixture.php verify /tmp/serviceyar-agency-distance.json
+          SERVICEYAR_HISTORICAL_SOURCE=agency SERVICEYAR_HISTORICAL_NEGATIVE=1 php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-recovery-distance.json
+          SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-recovery-distance.json node tests/historical-distance-http.mjs
+          php tests/historical-distance-http-fixture.php verify /tmp/serviceyar-recovery-distance.json
+          SERVICEYAR_HISTORICAL_SOURCE=agency SERVICEYAR_HISTORICAL_MULTI=1 php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-multi-distance.json
+          SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-multi-distance.json node tests/historical-distance-multi-http.mjs
+          php tests/historical-distance-http-fixture.php verify-multi /tmp/serviceyar-multi-distance.json
+          SERVICEYAR_HISTORICAL_SOURCE=agency SERVICEYAR_HISTORICAL_BATCH=1 php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-batch-distance.json
+          SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-batch-distance.json node tests/historical-distance-batch-http.mjs
+          php tests/historical-distance-http-fixture.php verify-batch /tmp/serviceyar-batch-distance.json
+
+      - name: Real browser historical distance wizard
+        env:
+          SERVICEYAR_HISTORICAL_SOURCE: agency
+          SERVICEYAR_HISTORICAL_BROWSER: '1'
+          SERVICEYAR_HISTORICAL_FIXTURE: /tmp/serviceyar-browser-distance.json
+          SERVICEYAR_BROWSER_NODE_MODULES: /tmp/serviceyar-browser/node_modules
+        run: |
+          npm install --prefix /tmp/serviceyar-browser --ignore-scripts --no-audit --no-fund playwright@1.58.2
+          /tmp/serviceyar-browser/node_modules/.bin/playwright install --with-deps chromium
+          php tests/historical-distance-http-fixture.php seed > "$SERVICEYAR_HISTORICAL_FIXTURE"
+          SERVICEYAR_FINANCIAL_RECONSTRUCTION=1 php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-browser-http.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" || true' EXIT
+          for attempt in $(seq 1 20); do
+            if curl --silent --fail http://127.0.0.1:8080/api/v1/health > /dev/null; then break; fi
+            sleep 1
+          done
+          node tests/historical-distance-browser.mjs
+          php tests/historical-distance-http-fixture.php verify "$SERVICEYAR_HISTORICAL_FIXTURE"
+      - name: Browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-distance-browser-evidence
+          path: /tmp/serviceyar-browser-evidence/
+          if-no-files-found: ignore

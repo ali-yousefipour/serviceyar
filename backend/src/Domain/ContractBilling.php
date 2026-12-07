@@ -51,8 +51,43 @@ final class ContractBilling {
    if($lo>$hi)continue;
    $days+=($lo===$from&&$hi===$to)?30:min(30,(int)(new \DateTimeImmutable($lo))->diff(new \DateTimeImmutable($hi))->days+1);
   }
-  return ['days'=>$days,'months'=>$days/30,'amount'=>(int)round($monthly*$days/30),'startDate'=>$start,'endDate'=>$end];
+  return ['days'=>$days,'months'=>$days/30,'amount'=>MoneyRoundingPolicy::roundFinal((new Math\Fraction($monthly))->mul(new Math\Fraction($days,30))),'startDate'=>$start,'endDate'=>$end];
  }
+ /**
+  * Allocate one contract billing interval across exact dated pieces without
+  * billing 31 days for a full 30-day-rated Jalali month. Payroll weights
+  * independently use the actual calendar month's denominator.
+  */
+ public static function partitionWeights(string $year,string $start,string $end,array $segments):array {
+  self::quote($year,$start,$end,0);
+  $limit=EffectiveDatedFinancialTimeline::next($end);$cursor=$start;$result=[];
+  foreach($segments as $i=>$segment){
+   if($segment['from']!==$cursor||$segment['to']<=$cursor||$segment['to']>$limit)
+    throw new AuthException(409,'بازه‌های نرخ پیوسته نیستند.','INCOMPLETE_FINANCIAL_PARTITION');
+   $cursor=$segment['to'];$result[$i]=['parent'=>new Math\Fraction(0),'driver'=>new Math\Fraction(0)];
+  }
+  if($cursor!==$limit)throw new AuthException(409,'بازه‌های نرخ کامل نیستند.','INCOMPLETE_FINANCIAL_PARTITION');
+  $y=(int)substr(self::year($year),0,4);
+  for($i=0;$i<12;$i++){
+   $offset=6+$i;$jy=$y+intdiv($offset,12);$jm=$offset%12+1;
+   $from=self::jalaliToGregorian($jy,$jm,1);
+   $to=self::jalaliToGregorian($jm===12?$jy+1:$jy,$jm===12?1:$jm+1,1);
+   $lo=max($from,$start);$hi=min($to,$limit);
+   if($lo>=$hi)continue;
+   $served=EffectiveDatedFinancialTimeline::days($lo,$hi);
+   $monthDays=EffectiveDatedFinancialTimeline::days($from,$to);
+   $chargeDays=$lo===$from&&$hi===$to?30:min(30,$served);
+   foreach($segments as $j=>$segment){
+    $a=max($lo,$segment['from']);$b=min($hi,$segment['to']);if($a>=$b)continue;
+    $days=EffectiveDatedFinancialTimeline::days($a,$b);
+    $parent=(new Math\Fraction($days,$served))->mul(new Math\Fraction($chargeDays,30));
+    $result[$j]['parent']=$result[$j]['parent']->add($parent);
+    $result[$j]['driver']=$result[$j]['driver']->add(new Math\Fraction($days,$monthDays));
+   }
+  }
+  return $result;
+ }
+
  public static function lockStudent(PDO $pdo,int $aid,int $student): array {
   $q=$pdo->prepare('SELECT id,academic_year,monthly_fee FROM students WHERE id=? AND agency_id=? AND is_active=1 FOR UPDATE');
   $q->execute([$student,$aid]);$row=$q->fetch(PDO::FETCH_ASSOC);

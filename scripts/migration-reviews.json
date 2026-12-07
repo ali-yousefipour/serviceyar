@@ -10,5 +10,35 @@
     "review": "Additive/idempotent; preserves posted financial records and tenant guards.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47457384586/job/145474174394",
     "validation": "Fresh MariaDB schema, migration twice, company-manager tenant isolation and transport integration passed in PR #69 CI (75369126)."
+  },
+  "database/migrations/0196_finalized_payroll_reconstruction_deltas.sql": {
+    "sha256": "9345306ceab47f19ae31cca7639e2eddc297317f78f0b4895292095c8c98dc3d",
+    "review": "Additive append-only ledger. No existing payroll, invoice or payment rows changed. Restrictive FKs, signed-delta conservation, unique posting key and agency-scoped lookups.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47855500874/job/146755231913",
+    "validation": "Disposable MariaDB migrations executed twice; 631 transport checks and 262 HTTP contract checks; dedicated historical-distance API, approved payroll immutability and XLSX numeric readback passed at SHA 2b182ffb130d2e88ede7941281c5ea83f22ad543."
+  },
+  "database/migrations/0197_approved_payroll_deduction_policies.sql": {
+    "sha256": "46899cba208ee05955931e90f60b223575821e5bfb40383ff8efb75fbc61d8df",
+    "review": "Additive approval-time policy snapshots, no backfill; only vectors reproducing posted components are accepted.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47889407797/job/146875222270",
+    "validation": "Disposable MariaDB migrations executed twice; 631 transport checks, 262 HTTP contract checks and both historical taxi and agency scenarios with XLSX readback passed at SHA 1e89945f62537adec2d962ce788fc7ac998431cf."
+  },
+  "database/migrations/0198_historical_assignment_tariff_archives.sql": {
+    "sha256": "1b6ba09c9d4c86b8df91cb19634e151ad6af71e1f069f9d55e88541d4f5eedc3",
+    "review": "Additive immutable documentary rate sheets, tenant/membership/date/identity validation, unique digest, no current-tariff backfill.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47889407797/job/146875222270",
+    "validation": "Same MariaDB/HTTP run passed explicit confirmation, CSRF, duplicate archive retry, overlap rejection, conflicting rate rejection, missing distance rejection and automatic historical apply from archive."
+  },
+  "database/migrations/0199_finalized_payroll_adjustment_settlements.sql": {
+    "sha256": "65cb2a98408f9ceba3b9c0c0ccedb538060299fbabd181bf6b57c083985aa56f",
+    "review": "Additive append-only settlement allocations to existing approved cash evidence, restrictive adjustment/journal FKs and unique cash, journal and request keys; no production data backfill.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47891861334/job/146883953271",
+    "validation": "Disposable MariaDB migration applied and rerun skipped; 631 transport checks, 262 HTTP checks, both historical distance scenarios with two real approved cash allocations, ordinary payroll cash separation, immutable originals, and XLSX numeric readback passed at ae284750f497d40feac5e32e9e9eb3b35cfc835b."
+  },
+  "database/migrations/0200_historical_distance_batches.sql": {
+    "sha256": "413250e7908dc47bfb241b7147f3099e3aac5c9ce3c4780d0f62f50d4d4ed0cb",
+    "review": "Additive immutable group receipt; unique tenant/request key. No original financial records rewritten.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47898955342/job/146909001516",
+    "validation": "Disposable migration applied and rerun skipped; historical HTTP scenarios, batch blocked/stale apply and retry, finalized payroll and workbook verified at 32956b1a71e767924790173d68d3a7a0cbe971ae."
   }
 }

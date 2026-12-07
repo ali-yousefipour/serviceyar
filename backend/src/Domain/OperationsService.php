@@ -174,9 +174,45 @@ final class OperationsService
             if(!$student)throw new AuthException(404,'دانش‌آموز پیدا نشد.','NOT_FOUND');
             $q=$p->prepare('SELECT school_id FROM service_schools WHERE service_id=:s');$q->execute(['s'=>$serviceId]);$allowed=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));if($service['school_id'])$allowed[]=(int)$service['school_id'];
             if(!$allowed||!in_array((int)$student['school_id'],$allowed,true))throw new AuthException(422,'مدرسه دانش‌آموز در مدارس سرویس نیست.','SCHOOL_MISMATCH');
-            $q=$p->prepare('SELECT ss.service_id FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.student_id=:id AND s.agency_id=:a AND s.is_active=1');$q->execute(['id'=>$studentId,'a'=>$aid]);$assigned=$q->fetchAll(PDO::FETCH_COLUMN);
+            // An explicitly ended membership is not a current assignment.
+            // Missing dates remain blocking: never infer an end from status.
+            $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+            $assignmentDate=$effectiveFrom??$today;
+            if(PayrollAssignmentDates::schemaReady($p)){
+                $q=$p->prepare("SELECT ss.service_id FROM service_students ss JOIN services s ON s.id=ss.service_id
+                    WHERE ss.student_id=? AND s.agency_id=? AND s.is_active=1 AND s.status<>'cancelled'
+                    AND (ss.service_id=? OR NOT EXISTS (
+                        SELECT 1 FROM service_assignment_effective_dates ad
+                        WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=ss.student_id
+                    ) OR EXISTS (
+                        SELECT 1 FROM service_assignment_effective_dates ad
+                        WHERE ad.agency_id=s.agency_id AND ad.service_id=s.id AND ad.student_id=ss.student_id
+                          AND (ad.effective_to IS NULL OR ad.effective_to>=?)
+                    )) FOR UPDATE");
+                $q->execute([$studentId,$aid,$serviceId,$assignmentDate]);
+            }else{
+                $q=$p->prepare("SELECT ss.service_id FROM service_students ss JOIN services s ON s.id=ss.service_id WHERE ss.student_id=? AND s.agency_id=? AND s.is_active=1 AND s.status<>'cancelled' FOR UPDATE");
+                $q->execute([$studentId,$aid]);
+            }
+            $assigned=$q->fetchAll(PDO::FETCH_COLUMN);
             foreach($assigned as $id)if((int)$id!==$serviceId)throw new AuthException(409,'دانش‌آموز سرویس فعال دیگری دارد. ابتدا تخصیص قبلی را حذف کنید.','ALREADY_ASSIGNED');
-            if(!$assigned){$q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=:s');$q->execute(['s'=>$serviceId]);if((int)$q->fetchColumn()>=(int)$service['capacity'])throw new AuthException(409,'ظرفیت سرویس تکمیل است.','CAPACITY_EXCEEDED');}
+            if(!$assigned){
+                $capacitySql='SELECT COUNT(*) FROM service_students ss WHERE ss.service_id=?';
+                $capacityArgs=[$serviceId];
+                if(PayrollAssignmentDates::schemaReady($p)){
+                    $capacitySql.=" AND (NOT EXISTS (
+                        SELECT 1 FROM service_assignment_effective_dates ad
+                        WHERE ad.agency_id=? AND ad.service_id=ss.service_id AND ad.student_id=ss.student_id
+                    ) OR EXISTS (
+                        SELECT 1 FROM service_assignment_effective_dates ad
+                        WHERE ad.agency_id=? AND ad.service_id=ss.service_id AND ad.student_id=ss.student_id
+                          AND (ad.effective_to IS NULL OR ad.effective_to>=?)
+                    ))";
+                    $capacityArgs=[$serviceId,$aid,$aid,$assignmentDate];
+                }
+                $q=$p->prepare($capacitySql);$q->execute($capacityArgs);
+                if((int)$q->fetchColumn()>=(int)$service['capacity'])throw new AuthException(409,'ظرفیت سرویس تکمیل است.','CAPACITY_EXCEEDED');
+            }
             if($restorePeriodId!==null){
                 if($assigned || $service['status']!=='active' || $effectiveFrom===null || $restoreExpectedEnd===null)
                     throw new AuthException(409,'بازیابی فقط برای عضویت حذف‌شده در سرویس فعال مجاز است.','RESTORE_ASSIGNMENT_NOT_ELIGIBLE');
@@ -461,6 +497,7 @@ final class OperationsService
              WHERE s.driver_id=d.id AND s.agency_id=d.agency_id AND s.is_active=1 AND s.status=\'active\' AND st.is_active=1) assigned_student_count
           FROM drivers d WHERE d.agency_id=:a AND (d.is_active=1'.$extraDriverSql.') ORDER BY d.last_name,d.first_name');
         $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to]);$rows=$q->fetchAll();
+        $adjustmentCash=FinalizedPayrollSettlement::period($p,$aid,$from,$to);
         $knownDrivers=array_fill_keys(array_map('intval',array_column($rows,'id')),true);
         $recordedBases=[];
         $workBasisReady=DriverDeductionPolicy::workBasisSchemaReady($p);
@@ -476,7 +513,7 @@ final class OperationsService
         $rateHistory=[];$ratePreviewMatched=[];
         if(VehicleClassSchema::exists($p)){
             $rateQuery=$p->prepare("SELECT rp.subject_id,rp.service_id,rp.id,rp.effective_date,
-                    rp.old_monthly_irr,rp.new_monthly_irr,ch.driver_id AS rate_driver_id
+                    rp.old_monthly_irr,rp.new_monthly_irr,rp.fee_source,ch.decision_snapshot,ch.driver_id AS rate_driver_id
                 FROM vehicle_class_rate_periods rp
                 JOIN vehicle_class_changes ch ON ch.id=rp.change_id
                     AND ch.agency_id=rp.agency_id AND ch.update_driver_pay=1
@@ -498,6 +535,7 @@ final class OperationsService
         }
         // Signed individual discounts affect estimates only; recorded work and
         // approved payroll remain immutable. Driver and parent bases are separate.
+        $distanceOverlays=$estimateRequested?FinancialReconstructionService::distanceRateOverlays($p,$aid,$from,$to):[];
         $discountHistory=[];
         if($estimateRequested&&StudentDiscountSchema::exists($p)){
             $dq=$p->prepare("SELECT d.student_id,e.service_id,e.driver_id,d.rate_milli_percent,
@@ -530,18 +568,41 @@ final class OperationsService
                 $driverChangesByService[(int)$change['service_id']][]=$change;
             }
         }
+        $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
         $multiplyAssigned=[];
         if($estimateRequested){
+            // Detect real day overlap even when either historical service was
+            // disabled or detached. Undated current memberships remain unsafe.
+            if($hasActualServiceDates){
+                $overlap=$p->prepare("SELECT DISTINCT a.student_id
+                    FROM service_assignment_effective_dates a
+                    JOIN service_assignment_effective_dates b
+                      ON b.agency_id=a.agency_id AND b.student_id=a.student_id AND b.id>a.id
+                    WHERE a.agency_id=? AND a.effective_from<=? AND b.effective_from<=?
+                      AND (a.effective_to IS NULL OR a.effective_to>=?)
+                      AND (b.effective_to IS NULL OR b.effective_to>=?)
+                      AND (a.effective_to IS NULL OR a.effective_to>=b.effective_from)
+                      AND (b.effective_to IS NULL OR b.effective_to>=a.effective_from)");
+                $overlap->execute([$aid,$to,$to,$from,$from]);
+                $multiplyAssigned=array_fill_keys(array_map('intval',$overlap->fetchAll(\PDO::FETCH_COLUMN)),true);
+            }
             $duplicates=$p->prepare("SELECT ss.student_id
                 FROM service_students ss
                 JOIN services sv ON sv.id=ss.service_id
                 JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
-                WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active' AND st.is_active=1
+                WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active' AND st.is_active=1 ".
+                ($hasActualServiceDates?"AND (NOT EXISTS (
+                    SELECT 1 FROM service_assignment_effective_dates ad
+                    WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=ss.student_id
+                ) OR EXISTS (
+                    SELECT 1 FROM service_assignment_effective_dates ad
+                    WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=ss.student_id
+                      AND ad.effective_to IS NULL
+                ))":"")."
                 GROUP BY ss.student_id HAVING COUNT(DISTINCT sv.id)>1");
             $duplicates->execute([$aid]);
-            $multiplyAssigned=array_fill_keys(array_map('intval',$duplicates->fetchAll(\PDO::FETCH_COLUMN)),true);
+            $multiplyAssigned+=array_fill_keys(array_map('intval',$duplicates->fetchAll(\PDO::FETCH_COLUMN)),true);
         }
-        $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
         $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start,
             (SELECT MAX(oldad.effective_to) FROM service_assignment_effective_dates oldad
                 WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
@@ -565,7 +626,7 @@ final class OperationsService
               WHERE agency_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)
           ) ss ON ss.service_id=sv.id'
           :' JOIN service_students ss ON ss.service_id=sv.id';
-        $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,
+        $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,sv.is_active AS service_current_active,
             st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
@@ -575,12 +636,16 @@ final class OperationsService
             JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id AND st.is_active=1
             LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
-            WHERE sv.agency_id=? AND sv.is_active=1 AND
-              (sv.status='active' OR ".($hasActualServiceDates?"
+            WHERE sv.agency_id=? AND
+              ((sv.is_active=1 AND sv.status='active') OR ".($hasActualServiceDates&&$estimateRequested?"
                 EXISTS(SELECT 1 FROM service_assignment_effective_dates hist
                   WHERE hist.agency_id=sv.agency_id AND hist.service_id=sv.id
                     AND hist.student_id=st.id AND hist.effective_from<='$to'
-                    AND hist.effective_to>='$from')":"0").")
+                    AND hist.effective_to>='$from')":($hasActualServiceDates?"
+                (sv.is_active=1 AND EXISTS(SELECT 1 FROM service_assignment_effective_dates hist
+                  WHERE hist.agency_id=sv.agency_id AND hist.service_id=sv.id
+                    AND hist.student_id=st.id AND hist.effective_from<='$to'
+                    AND hist.effective_to>='$from'))":"0")).")
             ORDER BY sv.id,st.id");
         $details->execute($hasActualServiceDates?[$aid,$to,$from,$aid]:[$aid]);$tariffEvidenceCache=[];$transitionHistoryCache=[];$servicesMap=[];$conflicts=[];$previewMatched=$ratePreviewMatched;
         foreach($details->fetchAll(\PDO::FETCH_ASSOC) as $member){
@@ -626,6 +691,7 @@ final class OperationsService
             }
             if($estimateRequested && $actualStart!==null && $actualStart!=='' && $actualStart>$to &&
                 empty($member['has_closed_assignment']) && !$changes && !isset($multiplyAssigned[$studentId]))continue;
+            if($estimateRequested && !$changes && $actualEnd!==null && $actualEnd<$from && !isset($multiplyAssigned[$studentId]))continue;
             $vehicleIssue=PayrollDataHealth::vehicleIssue($member);
             if($estimateRequested&&$vehicleIssue!==null){
                 $conflicts[]=[
@@ -674,6 +740,20 @@ final class OperationsService
                 ];
                 continue;
             }
+            // A signed historical distance correction is service-scoped.
+            // Retain its documented withholding source even if the current
+            // destination later changes its fee source.
+            if($estimateRequested&&$actualEnd!==null&&$history){
+                foreach($history as $signed){
+                    $decision=json_decode((string)($signed['decision_snapshot']??'{}'),true);
+                    if(($decision['source']??'')==='student_distance'&&!empty($decision['historical'])){
+                        $member['student_fee_source']=$signed['fee_source'];
+                        $lo=max($from,(string)$actualStart);$hi=min($to,$actualEnd);
+                        $member['tariff_distance_km']=$hi<$signed['effective_date']?(int)$decision['oldDistanceKm']:
+                            ($lo>=$signed['effective_date']?(int)$decision['input']['distanceKm']:null);
+                    }
+                }
+            }
             // Approval timestamp is evidence of a reassignment, not an
             // authoritative effective date for daily salary apportionment.
             // An exact-period documentary split may supersede ambiguous historic
@@ -681,6 +761,18 @@ final class OperationsService
             $evidence=$assignmentEvidence[$previewKey]??null;
             $segments=null;
             $substitutes=$temporaryAssignments[$previewKey]??[];
+            $distanceOverlay=$distanceOverlays[$studentId.':'.$serviceId.':'.$currentDriver]??[];
+            if($distanceOverlay){
+                if($actualEnd===null||$changes||$evidence||$substitutes||!$history)
+                    throw new AuthException(409,'سوابق خدمت پس از بازسازی مسافت تغییر کرده است.','HISTORICAL_DISTANCE_OVERLAY_CONFLICT');
+                foreach($distanceOverlay as $o)if($o['from']<$actualStart||$o['to']>EffectiveDatedFinancialTimeline::next($actualEnd))
+                    throw new AuthException(409,'بازه بازسازی با تخصیص مستند فعلی تطبیق ندارد.','HISTORICAL_DISTANCE_OVERLAY_CONFLICT');
+                $history=HistoricalDistanceTimeline::overlayDriverRates($history,$distanceOverlay);
+                $member['student_fee_source']=$distanceOverlay[0]['feeSource'];
+                // A month spanning independent distance/class intervals has
+                // no single historical distance; report it as mixed/unknown.
+                $member['tariff_distance_km']=null;
+            }
             if($estimateRequested&&$substitutes){
                 $baseRate=$member['driver_base_monthly'];
                 if($changes||$evidence||$history||
@@ -741,7 +833,7 @@ final class OperationsService
             }
             // Applied reconstructions are the authoritative historical day
             // split. They replace only estimates, never posted payroll or work.
-            if($segments===null&&$estimateRequested&&!$substitutes
+            if($segments===null&&$estimateRequested&&!$substitutes&&!$distanceOverlay
                 &&FinancialReconstructionService::schemaReady($p)){
                 $segments=FinancialReconstructionService::payrollSegments(
                     $p,$aid,$serviceId,$studentId,$from,$to);
@@ -802,6 +894,19 @@ final class OperationsService
             if(isset($startPreview['basis'][$previewKey])&&$currentDriver===$startPreview['driverId']&&!$history){
                 $member['driver_base_monthly']=$startPreview['basis'][$previewKey];$previewMatched['basis:'.$previewKey]=true;
             }
+            // A disabled service must not inherit a later service's cached
+            // student rate. A signed historical rate or reconstruction is required.
+            if($estimateRequested && (int)$member['service_current_active']!==1 && !$history){
+                $conflicts[]=[
+                    'studentId'=>$studentId,'driverId'=>$currentDriver,'serviceId'=>$serviceId,
+                    'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+                    'serviceName'=>$member['title'],'reasonCode'=>'HISTORICAL_SERVICE_RATE_UNVERIFIED',
+                    'reason'=>'خدمت سرویس غیرفعال مستند است اما نرخ تاریخی آن ثبت نشده است.',
+                    'severity'=>'blocking','effectiveDate'=>$from,
+                    'suggestedAction'=>'نرخ تاریخی سرویس را با اسناد معتبر بازسازی کنید.'
+                ];
+                continue;
+            }
             $currentBasisValid=$member['driver_base_monthly']!==null
                 && $member['driver_base_monthly']!==''
                 && is_numeric($member['driver_base_monthly'])
@@ -844,16 +949,16 @@ final class OperationsService
             $activeDays=$periodDays;
             $effectiveRateStart=$actualStart!==null&&$actualStart!==''?max($from,(string)$actualStart):$from;
             $effectiveRateEnd=$actualEnd===null?$to:min($to,$actualEnd);
-            $monthly=$estimateRequested && $history && $effectiveRateStart<=$effectiveRateEnd
-                ?VehicleClassEffectiveDates::blendedRate($effectiveRateStart,$effectiveRateEnd,$base,$history)
-                :$base;
+            $monthly=$base;
             // A proven actual start replaces the record creation timestamp.
-            // For part-month service, apportion the original monthly basis once.
-            if($estimateRequested && $actualStart!==null && $actualStart!==''){
-                if((string)$actualStart>$effectiveRateEnd || $effectiveRateEnd<$from)continue;
-                $activeFrom=max($from,(string)$actualStart);
-                $activeDays=(new \DateTimeImmutable($activeFrom))->diff(new \DateTimeImmutable($effectiveRateEnd))->days+1;
-                $monthly=intdiv($monthly*$activeDays+intdiv($periodDays,2),$periodDays);
+            // Sum signed daily fractions over the full accounting denominator,
+            // not a rounded average multiplied by the number of served days.
+            if($estimateRequested){
+                if($effectiveRateStart>$effectiveRateEnd)continue;
+                $activeDays=EffectiveDatedFinancialTimeline::days($effectiveRateStart,
+                    EffectiveDatedFinancialTimeline::next($effectiveRateEnd));
+                $monthly=MoneyRoundingPolicy::roundFinal(VehicleClassEffectiveDates::exactPeriodRate(
+                    $effectiveRateStart,$effectiveRateEnd,$base,$history,$periodDays));
             }
             $individualDiscount=0;
             if($estimateRequested){
@@ -956,7 +1061,9 @@ final class OperationsService
             $recordedDeductible=$workBasisReady?(float)($recordedBasis['deductible']??0):$gross;
             $deductions=DriverDeductionPolicy::settlement($gross,$canEstimate?$proratedDeductible:$recordedDeductible,$policyRates);
             $r=array_merge($r,$deductions);
-            $r['paid']=(float)$r['paid']+(float)$r['ledger_paid'];
+            $r['historical_adjustment_settlement_irr']=$adjustmentCash[(int)$r['id']]??0;
+            $r['total_cash_paid_irr']=(float)$r['paid']+(float)$r['ledger_paid'];
+            $r['paid']=$r['total_cash_paid_irr']-$r['historical_adjustment_settlement_irr'];
             $r['gross_earned']=$gross;
             // Informational reconciliation ONLY: active assignments are a current
             // monthly reference, not historical work performed in this date range.

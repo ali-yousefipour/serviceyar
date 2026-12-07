@@ -79,4 +79,84 @@ $agreed=\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(1750
 check($agreed['monthlyIrr']===17500000&&$agreed['netMonthlyIrr']===14210000,'Agreed fallback remains gross for one withholding');
 check(\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(null,'taxi')===null,'Missing fee cannot generate a rate');
 check(\ServiceYar\Domain\PayrollHistoricalAssignments::serviceFeeProposal(-1,'taxi')===null,'Invalid fee cannot generate a rate');
+// Historical service is independent of its current active flag. Inclusive
+// assignment ends become half-open boundaries; preserve later assignments.
+$historical=[
+ ['service_id'=>52,'effective_from'=>'2026-11-10','effective_to'=>null],
+ ['service_id'=>41,'effective_from'=>'2026-09-23','effective_to'=>'2026-11-06']
+];
+$partition=T::assignmentPartition($historical,'2026-10-23','2026-12-01');
+check($partition===[
+ ['from'=>'2026-10-23','to'=>'2026-11-07','serviceId'=>41,'kind'=>'assignment'],
+ ['from'=>'2026-11-07','to'=>'2026-11-10','serviceId'=>0,'kind'=>'unassigned'],
+ ['from'=>'2026-11-10','to'=>'2026-12-01','serviceId'=>52,'kind'=>'assignment']
+],'Historical transfer preserves both service IDs and the explicit gap');
+check(T::assignmentPartition([],'2026-10-23','2026-10-24')===[
+ ['from'=>'2026-10-23','to'=>'2026-10-24','serviceId'=>0,'kind'=>'unassigned']
+],'Missing membership is not silently assigned');
+$adjacent=$historical;$adjacent[0]['effective_from']='2026-11-07';
+check(count(T::assignmentPartition($adjacent,'2026-10-23','2026-12-01'))===2,'Adjacent inclusive records do not overlap');
+$overlap=$historical;$overlap[0]['effective_from']='2026-11-06';
+try{
+ T::assignmentPartition($overlap,'2026-10-23','2026-12-01');
+ throw new RuntimeException('Later overlap was accepted');
+}catch(AuthException $e){
+ check($e->codeName==='DISTANCE_ASSIGNMENT_OVERLAP'&&$e->context['overlapFrom']==='2026-11-06','Later real overlap is detected');
+}
+$duplicate=$historical;$duplicate[]=$historical[1];
+try{
+ T::assignmentPartition($duplicate,'2026-10-23','2026-12-01');
+ throw new RuntimeException('Same-service duplicate was accepted');
+}catch(AuthException $e){check($e->codeName==='DISTANCE_ASSIGNMENT_OVERLAP','Same-service overlap is rejected');}
 echo "Effective-dated five-student handover and payroll policy tests passed\n";
+
+ // Half a rial of gross and one quarter rial of discount. Rounding the
+ // monthly discount first would incorrectly remove the entire posted gross.
+ $small=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts([
+  ['from'=>'2026-11-01','to'=>'2026-11-15','driverId'=>10,'monthlyIrr'=>1]
+ ],30,[10=>[['effective_from'=>'2026-11-01','effective_to'=>'2026-11-16','rate_milli_percent'=>50000]]]);
+ check($small===[10=>['amount'=>1,'discount'=>0,'days'=>15]],'Historical discounts are exact before final posting');
+ check(\ServiceYar\Domain\StudentDiscountMath::driverPeriodDiscount('2026-11-01','2026-11-15',30,1,[],50000)===0,'No monthly intermediate discount rounding');
+ $large=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts([
+  ['from'=>'2026-11-01','to'=>'2026-11-30','driverId'=>10,'monthlyIrr'=>999999999999]
+ ],30,[10=>[['effective_from'=>'2026-11-01','effective_to'=>'2026-12-01','rate_milli_percent'=>20000]]]);
+ check($large[10]['amount']===799999999999&&$large[10]['discount']===200000000000,'Large exact discount preserves gross');
+
+
+$finalized=\ServiceYar\Domain\FinalizedPayrollDistanceAdjustment::class;
+$amount=$finalized::memberAmounts('2026-10-23','2026-11-21','2026-09-23','2026-11-06','2026-10-23',6000000,8000000,[]);
+check($amount['before']===3000000&&$amount['after']===4000000&&$amount['days']===15,'Approved payroll fixture has one million signed positive delta');
+$amount=$finalized::memberAmounts('2026-10-23','2026-11-21','2026-09-23','2026-11-06','2026-10-23',8000000,6000000,[]);
+check($amount['after']-$amount['before']===-1000000,'Negative finalized adjustment is preserved');
+$amount=$finalized::memberAmounts('2026-10-23','2026-11-21','2026-09-23','2026-11-06','2026-10-23',1,2,[]);
+check($amount['before']===1&&$amount['after']===1,'Difference of final posted rounded amounts, not separately rounded delta');
+
+
+// Aggregate rounding across independent entitlement adjustments telescopes.
+$policyLine=['policy_version'=>'source_aware_rational_v3','earned'=>3,'deductible_gross'=>3,
+    'exempt_gross'=>0,'net_earned'=>2,'total_deductions'=>1,
+    'supervision_deduction'=>0,'coordination_deduction'=>0,'overhead_deduction'=>0,'insurance_deduction'=>1];
+$policyRates=['supervision'=>3000,'coordination'=>1000,'overhead'=>7000,'insurance'=>7800];
+$policy=\ServiceYar\Domain\ApprovedPayrollDeductionPolicy::class;
+check($policy::verify($policyLine,$policyRates),'Approved rate vector reproduces posted component rounding');
+$first=$policy::difference($policyLine,$policyRates,[],1,1);
+$second=$policy::difference($policyLine,$policyRates,[['gross'=>1,'deductible'=>1,'deductions'=>$first['deductionsDeltaIrr']]],4,4);
+$direct=$policy::difference($policyLine,$policyRates,[],5,5);
+check($first['deductionsDeltaIrr']+$second['deductionsDeltaIrr']===$direct['deductionsDeltaIrr'],'Independent deltas conserve aggregate deductions');
+check($first['netDeltaIrr']+$second['netDeltaIrr']===$direct['netDeltaIrr'],'Independent deltas conserve aggregate net');
+
+
+$weights=\ServiceYar\Domain\ContractBilling::partitionWeights('1405-1406','2026-09-23','2026-10-22',[
+ ['from'=>'2026-09-23','to'=>'2026-10-01'],['from'=>'2026-10-01','to'=>'2026-10-23']
+]);
+check((string)$weights[0]['parent']->add($weights[1]['parent'])==='1/1','Full contract month weights conserve 30 rated days');
+$overlay=\ServiceYar\Domain\HistoricalDistanceTimeline::overlayDriverRates(
+ [['effective_date'=>'2026-10-30','old_monthly_irr'=>6,'new_monthly_irr'=>9,'fee_source'=>'agency']],
+ [['from'=>'2026-10-23','to'=>'2026-10-30','oldDriver'=>6,'newDriver'=>8,'feeSource'=>'agency'],
+  ['from'=>'2026-10-30','to'=>'2026-11-07','oldDriver'=>9,'newDriver'=>12,'feeSource'=>'agency']]);
+check(array_column($overlay,'new_monthly_irr')===[8,12,9],'Later original signed rate resumes after bounded overlay');
+
+
+$bounded=\ServiceYar\Domain\FinalizedPayrollDistanceAdjustment::memberAmounts(
+ '2026-10-23','2026-11-21','2026-10-23','2026-11-21','2026-10-23',6000000,8000000,[],[],'2026-11-06');
+check($bounded['before']===6000000&&$bounded['after']===7000000&&$bounded['days']===30,'Finalized correction must not extend past its bounded end');

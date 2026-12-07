@@ -110,6 +110,8 @@ final class PayrollDocuments
             if($status===false)throw new AuthException(404,'سند حقوق پیدا نشد.','NOT_FOUND');
             if($status!==($delete?'draft':'approved'))
                 throw new AuthException(409,$delete?'سند ابتدا باید به پیش‌نویس برگردد.':'فقط سند تأییدشده قابل بازگشایی است.','PAYROLL_LOCKED');
+            if(FinalizedPayrollDistanceAdjustment::forDocument($pdo,$aid,$id))
+                throw new AuthException(409,'این سند دارای تعدیل قطعی مستقل است و بازگشایی یا حذف آن مجاز نیست.','PAYROLL_HAS_FINALIZED_ADJUSTMENTS');
             OperationsService::audit($uid,$aid,$delete?'delete_payroll':'reopen_payroll','payroll_documents',$id);
             $sql=$delete?'DELETE FROM payroll_documents':"UPDATE payroll_documents SET status='draft'";
             $pdo->prepare($sql.' WHERE id=:id AND agency_id=:agency')->execute($params);
@@ -192,6 +194,8 @@ final class PayrollDocuments
                 }catch(AuthException $e){if(!in_array($e->status,[409,422],true))throw $e;}
             }
         }
+        $doc['finalized_adjustments']=FinalizedPayrollSettlement::enrich($p,$aid,FinalizedPayrollDistanceAdjustment::forDocument($p,$aid,$id));
+        $doc['finalized_adjustments_net_irr']=array_sum(array_map(static fn($r)=>(int)$r['net_delta_irr'],$doc['finalized_adjustments']));
         $doc['deduction_policy']='کسورات اسناد جدید هنگام ثبت ثابت می‌شوند. کسورات اسناد قدیمی که نسخه تاریخی ندارند صرفاً برآورد با نرخ فعلی هستند.';
         return $doc;
     }
@@ -268,9 +272,11 @@ final class PayrollDocuments
           LEFT JOIN payroll_report_detail_snapshots r ON r.document_id=l.document_id AND r.driver_id=l.driver_id
           WHERE l.document_id=? ORDER BY l.driver_id");
         $q->execute([$from,$to,$from,$to,$aid,$id]);
+        $adjustmentCash=FinalizedPayrollSettlement::period($p,$aid,$from,$to);
         $rows=[];$corrected=[];
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $line){
             $driver=(int)$line['driver_id'];
+            $line['live_paid']=(float)$line['live_paid']-($adjustmentCash[$driver]??0);
             if(!isset($bound[$driver])||$line['source_mode']!=='assignment_estimate'||$line['details_json']===null)$reject();
             if(abs((float)$line['paid']-(float)$line['live_paid'])>0.01)
                 throw new AuthException(409,'پرداخت ثبت‌شده پس از ایجاد سند تغییر کرده است؛ پیش از اصلاح آن را تطبیق دهید.','PAYROLL_ESTIMATE_STALE');
@@ -506,6 +512,7 @@ final class PayrollDocuments
             }
             $p->prepare("UPDATE payroll_documents SET status='approved' WHERE id=:id AND agency_id=:a")
               ->execute(['id'=>$id,'a'=>$aid]);
+            ApprovedPayrollDeductionPolicy::capture($p,$aid,$id,$uid);
             OperationsService::audit($uid,$aid,'approve_payroll','payroll_documents',$id);
             return ['status'=>'approved'];
         });

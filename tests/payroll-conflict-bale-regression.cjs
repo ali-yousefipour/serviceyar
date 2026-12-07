@@ -19,7 +19,7 @@ assert.match(operations,/signal:controller\.signal/, 'Fetch must receive its abo
 assert.match(operations,/controller\.signal\.aborted/, 'Cancelled responses must not update UI');
 assert.match(backend,/\$conflicts\[\]=\[/, 'Conflicts should accumulate instead of failing at the first invalid student');
 assert.match(backend,/driver_base_monthly/, 'Payroll uses independent driver remuneration basis');
-assert.match(backend,/VehicleClassEffectiveDates::blendedRate/, 'Historical approved class rates are used');
+assert.match(backend,/VehicleClassEffectiveDates::exactPeriodRate/, 'Historical approved class rates are used');
 assert.match(backend,/'period'\s*=>/, 'Payroll conflicts include request period');
 assert.match(router,/array_merge\(\['code'=>\$e->codeName/, 'HTTP contract exposes structured exception context');
 assert.match(auth,/public readonly array \$context/, 'Domain exception permits scoped context');
@@ -35,7 +35,7 @@ assert.match(backend,/ch\.update_driver_pay=1/,'Driver rate history requires exp
 assert.match(backend,/HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED/,'Driver changes within the selected statement horizon block current-assignment estimates');
 assert.match(backend,/HISTORICAL_SERVICE_DAYS_UNVERIFIED/,'Late-start services must not be given a full month unconditionally');
 assert.match(backend,/\$previousRate!==null/,'Rate period discontinuities must require review');
-assert.match(backend,/\$estimateRequested && \$history/,'Recorded work must not depend on historical estimate-rate validity');
+assert.match(backend,/if\(\$estimateRequested\)\{\s*if\(\$effectiveRateStart>\$effectiveRateEnd\)continue;\s*\$activeDays=EffectiveDatedFinancialTimeline::days\([\s\S]*?\$monthly=MoneyRoundingPolicy::roundFinal\(VehicleClassEffectiveDates::exactPeriodRate\([\s\S]*?\$base,\$history,\$periodDays\)\);\s*\}/,'Exact historical rate evaluation must be confined to assignment estimates, not recorded work');
 assert.match(operations,/activeQueryKey===queryKey/,'Identical in-flight payroll calls must deduplicate');
 assert.match(router,/\[ServiceYar\]\[payroll\]/,'Payroll conflicts must leave a traceable sanitized server log');
 assert.match(operations,/payrollConflictSort/,'Conflict UI must permit sorting');

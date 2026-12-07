@@ -363,6 +363,23 @@ try{
     $repaired=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true);
     requireInvariant((int)$repaired['lines'][0]['earned']===1200000&&(int)$repaired['lines'][0]['total_deductions']===225600&&(int)$repaired['lines'][0]['salary']===974400,'Authorized document snapshot');
     requireInvariant((int)$repaired['report_details'][$driver]['services'][0]['earnedGross']===1200000,'Authorized report snapshot');
+
+    // Parse the generated XLSX itself, not the writer's input array.
+    $tmp=tempnam(sys_get_temp_dir(),'sy-payroll-test-');
+    try{
+        requireInvariant(\ServiceYar\Reports\PayrollWorkbook::standardWorkbook($repaired)->saveAs($tmp),'Workbook generation failed');
+        $zip=new ZipArchive();
+        requireInvariant($zip->open($tmp)===true,'Invalid workbook zip');
+        try{$xml=$zip->getFromName('xl/worksheets/sheet1.xml');}finally{$zip->close();}
+        requireInvariant(is_string($xml),'Workbook sheet missing');
+        $dom=new DOMDocument();requireInvariant($dom->loadXML($xml,LIBXML_NONET),'Workbook XML invalid');
+        $xp=new DOMXPath($dom);$xp->registerNamespace('s','http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+        foreach(['G5'=>1200000,'L5'=>225600,'M5'=>974400,'P5'=>974400] as $cell=>$expected){
+            $v=$xp->query('//s:c[@r="'.$cell.'"]/s:v');
+            requireInvariant($v->length===1 && is_numeric($v->item(0)->textContent) && (float)$v->item(0)->textContent===$expected*1.0,'Workbook amount mismatch '.$cell);
+        }
+    }finally{if(is_file($tmp))unlink($tmp);}
+
     try{\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['lines'=>[['driverId'=>$driver,'amount'=>1]]]);throw new RuntimeException('Manual salary override accepted');}
     catch(AuthException $e){requireInvariant($e->codeName==='AUTHORIZED_PAYROLL_SALARY_MISMATCH','Manual authorized salary change rejected');}
     $approved=\ServiceYar\Domain\PayrollDocuments::approve($user,$agency,$docId,['confirmEstimate'=>true]);

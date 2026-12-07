@@ -69,3 +69,13 @@ check($creditInvoices[0]['remainingAmount']===0.0 || $creditInvoices[0]['remaini
  'Over-credit invoice must not show a negative receivable');
 
 echo "Vehicle class effective-date rules: OK\n";
+
+
+// Three served days at 0, 0 and 14 rials monthly, in a 30-day
+// accounting month: 14/30 rounds to zero. Rounding the intermediate
+// 14/3 to 5 would instead post one rial after proration.
+$exact=Rates::exactPeriodRate('2026-11-01','2026-11-03',14,[
+ ['id'=>1,'effective_date'=>'2026-11-03','old_monthly_irr'=>0,'new_monthly_irr'=>14]
+],30);
+check((string)$exact==='7/15'&&\ServiceYar\Domain\MoneyRoundingPolicy::roundFinal($exact)===0,
+ 'Part-month signed rates must not round an intermediate blended rate');
