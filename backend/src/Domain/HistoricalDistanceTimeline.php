@@ -59,6 +59,42 @@ final class HistoricalDistanceTimeline
         return $out;
     }
 
+    /** Construct a calculation-only signed stream. At each original
+     * boundary and overlay endpoint, validate the original monthly rate;
+     * the later independent event resumes unchanged outside the overlay. */
+    public static function overlayDriverRates(array $history,array $overlays):array
+    {
+        if(!$history||!$overlays)self::conflict('MISSING_OVERLAY_ORIGINAL_RATE');
+        usort($history,static fn($a,$b)=>strcmp($a['effective_date'],$b['effective_date']));
+        usort($overlays,static fn($a,$b)=>strcmp($a['from'],$b['from']));
+        $boundaries=[];$previous=null;$source=$history[0]['fee_source'];
+        foreach($history as $p){
+            if($p['fee_source']!==$source||($previous&&($previous['effective_date']>=$p['effective_date']||
+                (int)$previous['new_monthly_irr']!==(int)$p['old_monthly_irr'])))self::conflict('OVERLAY_ORIGINAL_RATE_CHANGED');
+            $boundaries[$p['effective_date']]=true;$previous=$p;
+        }
+        $end=null;
+        foreach($overlays as $o){
+            if($o['from']>=$o['to']||($end!==null&&$end>$o['from'])||$o['feeSource']!==$source)
+                self::conflict('OVERLAY_INTERVAL_CONFLICT');
+            $end=$o['to'];$boundaries[$o['from']]=true;$boundaries[$o['to']]=true;
+        }
+        ksort($boundaries);$previous=(int)$history[0]['old_monthly_irr'];$out=[];
+        foreach(array_keys($boundaries) as $date){
+            $rate=(int)$history[0]['old_monthly_irr'];
+            foreach($history as $p){if($p['effective_date']>$date)break;$rate=(int)$p['new_monthly_irr'];}
+            foreach($overlays as $o){
+                if($o['from']<=$date&&$o['to']>$date){
+                    if($rate!==$o['oldDriver'])self::conflict('OVERLAY_ORIGINAL_RATE_CHANGED',['from'=>$date]);
+                    $rate=$o['newDriver'];break;
+                }
+            }
+            $out[]=['effective_date'=>$date,'old_monthly_irr'=>$previous,'new_monthly_irr'=>$rate,'fee_source'=>$source];
+            $previous=$rate;
+        }
+        return $out;
+    }
+
     public static function resolve(PDO $pdo,int $agency,int $student,int $service,array $assignment,int $driver,int $vehicle,
         string $from,string $to,int $newDistance,array $periods):array
     {

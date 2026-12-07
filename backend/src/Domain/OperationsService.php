@@ -535,6 +535,7 @@ final class OperationsService
         }
         // Signed individual discounts affect estimates only; recorded work and
         // approved payroll remain immutable. Driver and parent bases are separate.
+        $distanceOverlays=$estimateRequested?FinancialReconstructionService::distanceRateOverlays($p,$aid,$from,$to):[];
         $discountHistory=[];
         if($estimateRequested&&StudentDiscountSchema::exists($p)){
             $dq=$p->prepare("SELECT d.student_id,e.service_id,e.driver_id,d.rate_milli_percent,
@@ -760,6 +761,18 @@ final class OperationsService
             $evidence=$assignmentEvidence[$previewKey]??null;
             $segments=null;
             $substitutes=$temporaryAssignments[$previewKey]??[];
+            $distanceOverlay=$distanceOverlays[$studentId.':'.$serviceId.':'.$currentDriver]??[];
+            if($distanceOverlay){
+                if($actualEnd===null||$changes||$evidence||$substitutes||!$history)
+                    throw new AuthException(409,'سوابق خدمت پس از بازسازی مسافت تغییر کرده است.','HISTORICAL_DISTANCE_OVERLAY_CONFLICT');
+                foreach($distanceOverlay as $o)if($o['from']<$actualStart||$o['to']>EffectiveDatedFinancialTimeline::next($actualEnd))
+                    throw new AuthException(409,'بازه بازسازی با تخصیص مستند فعلی تطبیق ندارد.','HISTORICAL_DISTANCE_OVERLAY_CONFLICT');
+                $history=HistoricalDistanceTimeline::overlayDriverRates($history,$distanceOverlay);
+                $member['student_fee_source']=$distanceOverlay[0]['feeSource'];
+                // A month spanning independent distance/class intervals has
+                // no single historical distance; report it as mixed/unknown.
+                $member['tariff_distance_km']=null;
+            }
             if($estimateRequested&&$substitutes){
                 $baseRate=$member['driver_base_monthly'];
                 if($changes||$evidence||$history||
@@ -820,7 +833,7 @@ final class OperationsService
             }
             // Applied reconstructions are the authoritative historical day
             // split. They replace only estimates, never posted payroll or work.
-            if($segments===null&&$estimateRequested&&!$substitutes
+            if($segments===null&&$estimateRequested&&!$substitutes&&!$distanceOverlay
                 &&FinancialReconstructionService::schemaReady($p)){
                 $segments=FinancialReconstructionService::payrollSegments(
                     $p,$aid,$serviceId,$studentId,$from,$to);

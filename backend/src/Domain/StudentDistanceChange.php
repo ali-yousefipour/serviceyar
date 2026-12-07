@@ -210,6 +210,10 @@ final class StudentDistanceChange
             'historical'=>!empty($p['historical']),'historicalEnd'=>$p['historicalEnd']??null,
             'historicalTariffArchiveId'=>$p['tariffArchive']['archiveId']??null,
             'historicalEvidenceReference'=>$p['historicalEvidence']['reference']??null,
+            'historicalSegments'=>array_map(static fn($r)=>['from'=>$r['from'],'to'=>$r['to'],'vehicleClass'=>$r['vehicleClass'],
+                'oldParent'=>$r['archive']['evidence']['oldParent'],'newParent'=>$r['archive']['evidence']['newParent'],
+                'oldDriver'=>$r['archive']['evidence']['oldDriver'],'newDriver'=>$r['archive']['evidence']['newDriver'],
+                'archiveId'=>$r['archive']['archiveId'],'parentDeltaIrr'=>$r['parentDeltaIrr'],'grossIrr'=>$r['grossIrr']],$p['historicalSegments']??[]),
             'payrollReconciliationRequired'=>!empty($p['historical']),
             'finalizedPayrollAdjustments'=>array_map(static fn($r)=>array_intersect_key($r,array_flip(
                 ['documentId','documentNo','driverId','from','to','oldMemberGrossIrr','newMemberGrossIrr','grossDeltaIrr','deductionsDeltaIrr','netDeltaIrr'])),
