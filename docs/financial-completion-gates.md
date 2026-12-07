@@ -8,9 +8,9 @@ Baseline: 190a4b13611bd980360d19b4032bfaef03606827. No gate is PASS without exec
 | FIN-02 | Partial | FinancialReconstructionService, payroll reports and workbook | Execute new persisted preview/apply fixture; report/export parity still required; unit checks alone insufficient |
 | FIN-03 | Partial (bounded API PASS) | StudentDistanceChange | Closed inactive source, documented historical rates, real HTTP/MySQL preview/apply pass; documentary archive recovery PASS; automatic capture from future assignments, legacy source discovery and compound event replay still required |
 | FIN-04 | Partial | EffectiveDatedFinancialTimeline | Assignment partition detects overlaps and gaps; transfer captures observed source/target basis; historical rate resolution and later event replay still required |
-| FIN-05 | Partial (taxi and approved agency policy PASS) | PayrollDocuments | Separate signed finalized taxi entitlement, original document preserved and XLSX parity; approved agency deduction vector verified; undocumented legacy/authorized aggregate gross and settlement/payment workflow still open |
+| FIN-05 | Partial (taxi and approved agency policy PASS) | PayrollDocuments | Separate signed finalized taxi entitlement, original document preserved and XLSX parity; approved agency deduction vector verified; undocumented legacy/authorized aggregate gross remains open; positive cash allocation HTTP PASS |
 | FIN-06 | Partial | Contracts, invoices, student balance | Bounded historical distance atomic appendix, signed debt/invoice and verified taxi payroll delta; broader adjustment/ledger and report parity pending |
-| FIN-07 | Open | Operations UI | Browser-to-database wizard and bulk dry run |
+| FIN-07 | Partial (historical distance browser PASS) | Operations UI | Persian calendar, archive, preview, confirm, history and XLSX exercised in Chromium; broader bulk/multi-event flows pending |
 | FIN-08 | Open | CI | Independent expected values, MySQL/API/E2E/security regression |
 | FIN-09 | Open | PR 74 / deploy | Merge only after all financial gates; verify deployed SHA |
 
@@ -37,3 +37,8 @@ Baseline CI evidence: https://github.com/ali-yousefipour/serviceyar/actions/runs
 
 - SHA 1e89945f62537adec2d962ce788fc7ac998431cf, CI 47889407797 job 146875222270: migrations 0197 and 0198 applied in disposable MariaDB, second migration run skipped existing changes; 631 transport checks and 262 HTTP checks passed. Both dedicated taxi and agency historical distance scenarios passed, including exact XLSX readback. Agency delta +1,000,000 gross, +188,000 deductions, +812,000 net under the stored approval-time vector despite current settings totaling 4%. The original approved line is unchanged.
 - Archive registration requires explicit attestation and independently documented rate pairs; preview/apply automatically resolve them without client-supplied amounts, validate full interval and identity, and retain the evidence digest. Archive creation does not itself post financial changes. No legacy rates have been inferred from current tables. Real production tariff import, multi-event replay, browser acceptance and settlement remain open.
+
+## Browser acceptance and separate cash reconciliation
+
+- SHA 44f07ddf2ceeb10a7d536f727662946de6ccbc1e, run 47890706807 job 146879854821: real Chromium with company manager login and isolated MariaDB passed the Persian/Jalali distance wizard, documentary archive, preview, approval, application, history and XLSX readback. The runner was pinned to Ubuntu 24.04 for supported Chromium.
+- SHA ae284750f497d40feac5e32e9e9eb3b35cfc835b, run 47891861334 job 146883953271: migration 0199 applied and rerun skipped; both historical scenarios passed two cash allocations to existing approved accounting journals; dedicated cash excluded from ordinary payroll, original approved salary retained and workbook balances verified. Negative recovery and broader authorized-gross reconciliation remain unverified. No deployment or production cash movement.

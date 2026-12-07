@@ -28,5 +28,11 @@
     "review": "Additive immutable documentary rate sheets, tenant/membership/date/identity validation, unique digest, no current-tariff backfill.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47889407797/job/146875222270",
     "validation": "Same MariaDB/HTTP run passed explicit confirmation, CSRF, duplicate archive retry, overlap rejection, conflicting rate rejection, missing distance rejection and automatic historical apply from archive."
+  },
+  "database/migrations/0199_finalized_payroll_adjustment_settlements.sql": {
+    "sha256": "65cb2a98408f9ceba3b9c0c0ccedb538060299fbabd181bf6b57c083985aa56f",
+    "review": "Additive append-only settlement allocations to existing approved cash evidence, restrictive adjustment/journal FKs and unique cash, journal and request keys; no production data backfill.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47891861334/job/146883953271",
+    "validation": "Disposable MariaDB migration applied and rerun skipped; 631 transport checks, 262 HTTP checks, both historical distance scenarios with two real approved cash allocations, ordinary payroll cash separation, immutable originals, and XLSX numeric readback passed at ae284750f497d40feac5e32e9e9eb3b35cfc835b."
   }
 }
