@@ -86,7 +86,10 @@ final class StudentDistanceChange
                     $context['contractId']=(int)$historicalContract['id'];
                     $context['assignmentTimeline']=EffectiveDatedFinancialTimeline::assignmentPartition(
                         $history,$input['effectiveDate'],EffectiveDatedFinancialTimeline::next($historicalContract['end_date']));
-                    $context['missingEvidence']=['historical_parent_rate','historical_driver_rate','dated_vehicle_and_tariff_source'];
+                    // These inputs still require verified evidence; do not
+                    // claim they are absent merely because the legacy writer
+                    // cannot consume them.
+                    $context['requiredEvidence']=['historical_parent_rate','historical_driver_rate','dated_vehicle_and_tariff_source'];
                 }else{
                     $context['missingEvidence']=['unique_historical_contract_invoice'];
                 }

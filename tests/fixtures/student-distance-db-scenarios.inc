@@ -77,3 +77,34 @@ if((new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d
     check($chain['oldDistanceKm']===4&&$chain['rates']['oldParent']===$fp['rates']['newParent'],'Future chain uses approved predecessor');
     check($readDocuments()===$before,'Future corrections keep all source financial documents unchanged');
 }
+
+ // Independent savepoint: an unapplied correction from a closed membership
+ // must not be activated merely because the same student returned to the
+ // same service/driver and the cached rate happens to match its old value.
+ $now=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+ if($now>='2026-11-27'){
+     $p->exec('SAVEPOINT historical_distance_reactivation');
+     try{
+         $p->prepare('UPDATE service_assignment_effective_dates SET effective_to=? WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL')
+             ->execute(['2026-11-26',$a,$sv['id'],$ds['id']]);
+         insertFixture('service_assignment_effective_dates',['agency_id'=>$a,'service_id'=>$sv['id'],'student_id'=>$ds['id'],
+             'effective_from'=>'2026-11-27','effective_to'=>null,'recorded_by'=>$uid,'reason'=>'عضویت مجدد مستقل آزمایشی']);
+         $p->prepare('UPDATE vehicle_class_rate_periods SET applied_at=NULL WHERE agency_id=? AND change_id=?')
+             ->execute([$a,$saved['changeId']]);
+         $p->prepare('UPDATE students SET monthly_fee=?,driver_base_monthly=?,tariff_distance_km=? WHERE agency_id=? AND id=?')
+             ->execute([$preview['rates']['oldParent'],$preview['rates']['oldDriver'],5,$a,$ds['id']]);
+         \ServiceYar\Domain\VehicleClassRateApplication::applyDue($a);
+         $q=$p->prepare('SELECT COUNT(*) FROM vehicle_class_rate_periods WHERE agency_id=? AND change_id=? AND applied_at IS NULL');
+         $q->execute([$a,$saved['changeId']]);
+         check((int)$q->fetchColumn()===2,'Closed membership rates cannot activate against an independent rejoining');
+         $q=$p->prepare('SELECT monthly_fee,driver_base_monthly,tariff_distance_km FROM students WHERE agency_id=? AND id=?');
+         $q->execute([$a,$ds['id']]);$rejoined=$q->fetch(PDO::FETCH_ASSOC);
+         check((int)$rejoined['monthly_fee']===$preview['rates']['oldParent']&&
+             (int)$rejoined['driver_base_monthly']===$preview['rates']['oldDriver']&&
+             (int)$rejoined['tariff_distance_km']===5,'Rejoining cache is preserved despite an old pending rate');
+         check($readDocuments()===$before,'Historical activation guard preserves the original documents');
+     }finally{
+         $p->exec('ROLLBACK TO SAVEPOINT historical_distance_reactivation');
+         $p->exec('RELEASE SAVEPOINT historical_distance_reactivation');
+     }
+ }

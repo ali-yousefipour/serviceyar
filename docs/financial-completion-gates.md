@@ -6,8 +6,8 @@ Baseline: 190a4b13611bd980360d19b4032bfaef03606827. No gate is PASS without exec
 |---|---|---|---|
 | FIN-01 | PASS (unit, SHA 72625d2; run 47836552127) | MoneyRoundingPolicy; tests/money-rounding-policy.php | Signed allocation, ties, overflow, conservation |
 | FIN-02 | Partial | FinancialReconstructionService, payroll reports and workbook | Execute new persisted preview/apply fixture; report/export parity still required; unit checks alone insufficient |
-| FIN-03 | Open | StudentDistanceChange | Historical inactive assignment API preview/apply on MySQL |
-| FIN-04 | Open | EffectiveDatedFinancialTimeline | Preserve later independent changes and document gaps |
+| FIN-03 | Partial | StudentDistanceChange | Full assignment partition and current-cache activation guard implemented; historical rate writer and inactive assignment API acceptance still required |
+| FIN-04 | Partial | EffectiveDatedFinancialTimeline | Assignment partition detects overlaps and gaps; transfer captures observed source/target basis; historical rate resolution and later event replay still required |
 | FIN-05 | Open | PayrollDocuments | Post historical adjustment without modifying finalized source |
 | FIN-06 | Open | Contracts, invoices, student balance | Atomic appendix, debt, payroll, audit and idempotency |
 | FIN-07 | Open | Operations UI | Browser-to-database wizard and bulk dry run |
@@ -15,3 +15,8 @@ Baseline: 190a4b13611bd980360d19b4032bfaef03606827. No gate is PASS without exec
 | FIN-09 | Open | PR 74 / deploy | Merge only after all financial gates; verify deployed SHA |
 
 Baseline CI evidence: https://github.com/ali-yousefipour/serviceyar/actions/runs/47835208076 (general CI, not proof of FIN-02). Historical writer currently blocks closed assignments; do not remove guards without bounded financial posting.
+
+## Assignment evidence and activation regression
+
+- SHA 71a1b2de336724380367934ae62c673e15c671f5: full assignment partition, overlap/gap detection, tenant-scoped retry serialization, and due-rate membership guard. CI 47841189978 (PHP/JS checks, migration/transport integration and HTTP contracts) and 47841189961 completed successfully. This is not an inactive-assignment apply acceptance result.
+- Transfer records now retain observed source/destination rates and identifiers in the event impact. Observed cache values are explicitly not documentary proof of rates on past days. No historical rate writer or final payroll adjustment is claimed by this change.

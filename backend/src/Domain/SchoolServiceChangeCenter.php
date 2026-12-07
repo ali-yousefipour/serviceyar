@@ -114,12 +114,13 @@ final class SchoolServiceChangeCenter
     /** Snapshot under a locking read in apply(), nonlocking in preview(). */
     private static function snapshot(PDO $pdo,int $agency,array $b,bool $lock):array
     {
-        $q=$pdo->prepare('SELECT id,driver_id,school_id,capacity,status,is_active FROM services
+        $q=$pdo->prepare('SELECT id,driver_id,school_id,capacity,status,is_active,fee_source FROM services
              WHERE id=? AND agency_id=?'.($lock?' FOR UPDATE':''));
         $q->execute([$b['serviceId'],$agency]);$service=$q->fetch(PDO::FETCH_ASSOC);
         if(!$service||(int)$service['is_active']!==1)
             throw new AuthException(404,'سرویس مبدأ فعال یافت نشد.','NOT_FOUND');
-        $q=$pdo->prepare('SELECT id,school_id,monthly_fee,driver_base_monthly,academic_year,is_active
+        $q=$pdo->prepare('SELECT id,school_id,monthly_fee,driver_base_monthly,academic_year,is_active,
+                    tariff_distance_km,tariff_vehicle_class,fee_source,tariff_calculated_at
              FROM students WHERE id=? AND agency_id=?'.($lock?' FOR UPDATE':''));
         $q->execute([$b['studentId'],$agency]);$student=$q->fetch(PDO::FETCH_ASSOC);
         if(!$student||(int)$student['is_active']!==1)
@@ -152,7 +153,7 @@ final class SchoolServiceChangeCenter
         }
         $target=null;
         if($b['targetServiceId']){
-            $q=$pdo->prepare('SELECT id,school_id,driver_id,capacity,status,is_active FROM services
+            $q=$pdo->prepare('SELECT id,school_id,driver_id,capacity,status,is_active,fee_source FROM services
                 WHERE agency_id=? AND id=?'.($lock?' FOR UPDATE':''));
             $q->execute([$agency,$b['targetServiceId']]);$target=$q->fetch(PDO::FETCH_ASSOC);
             if(!$target||(int)$target['is_active']!==1||$target['status']!=='active')
@@ -236,6 +237,23 @@ final class SchoolServiceChangeCenter
             'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary,
             'contractEvidence'=>$contractEvidence,'calendarPolicy'=>$calendarPolicy];
     }
+    /**
+     * Preserve exactly what the operator's transaction observed. In a
+     * retroactive transfer this is not proof that the observed rate applied
+     * on every earlier day; consumers must still resolve dated rate evidence.
+     */
+    private static function observedBasis(array $student,array $service):array
+    {
+        return ['studentId'=>(int)$student['id'],'schoolId'=>(int)$student['school_id'],
+            'serviceId'=>(int)$service['id'],'driverId'=>(int)($service['driver_id']??0),
+            'academicYear'=>$student['academic_year'],'distanceKm'=>$student['tariff_distance_km'],
+            'vehicleClass'=>$student['tariff_vehicle_class'],'studentFeeSource'=>$student['fee_source'],
+            'serviceFeeSource'=>$service['fee_source'],'parentMonthlyIrr'=>$student['monthly_fee']===null?null:(int)$student['monthly_fee'],
+            'driverMonthlyIrr'=>$student['driver_base_monthly']===null?null:(int)$student['driver_base_monthly'],
+            'tariffCalculatedAt'=>$student['tariff_calculated_at'],
+            'evidenceKind'=>'observed_cache_not_dated_rate'];
+    }
+
     private static function impact(array $b,array $snapshot):array
     {
         $monthlyParent=(int)$snapshot['student']['monthly_fee'];
@@ -249,6 +267,7 @@ final class SchoolServiceChangeCenter
             'serviceState'=>$state,'contractChanged'=>false,'invoiceChanged'=>false,
             'settledPayrollChanged'=>false,'requiresFinancialReconciliation'=>true,
             'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
+            'observedSourceBasis'=>self::observedBasis($snapshot['student'],$snapshot['service']),
             'estimatedRefundIrr'=>null,'contractImpact'=>$contractImpact,'calendarImpact'=>$calendarImpact,
             'illustrativeUnservedValueIrr'=>$contractImpact['illustrativeUnservedValueIrr'],
             'refundPolicy'=>'manual_review_required',
@@ -527,6 +546,19 @@ final class SchoolServiceChangeCenter
                     $newStart=$b['targetStart']??(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
                     OperationsService::assign($user,$agency,$b['targetServiceId'],$b['studentId'],null,null,
                         $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason']);
+                    // Store the destination basis as it was actually assigned,
+                    // not a reconstruction using a later mutable student cache.
+                    $basis=$pdo->prepare('SELECT id,school_id,monthly_fee,driver_base_monthly,academic_year,
+                        tariff_distance_km,tariff_vehicle_class,fee_source,tariff_calculated_at
+                        FROM students WHERE agency_id=? AND id=? FOR UPDATE');
+                    $basis->execute([$agency,$b['studentId']]);
+                    $destinationStudent=$basis->fetch(PDO::FETCH_ASSOC);
+                    if(!$destinationStudent)throw new \LogicException('Transfer destination basis missing');
+                    $impact['observedTargetBasis']=self::observedBasis($destinationStudent,$snapshot['target']);
+                    $impact['observedTargetBasis']['assignmentStarts']=$newStart;
+                    $impact['observedSourceBasis']['assignmentEnds']=$b['from'];
+                    $pdo->prepare('UPDATE school_service_change_events SET impact_json=? WHERE agency_id=? AND id=?')
+                        ->execute([json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$agency,$event]);
                     // Refresh both service snapshots after the membership move.
                     // The destination assignment refreshes its own total; the
                     // source must not retain the departed student's entitlement.
