@@ -33,6 +33,22 @@ final class ServiceFinancialBasis
         return ServicePricing::quote($pdo,$agencyId,$student,$source);
     }
 
+    /** Legacy memberships without dates still require review; documented
+     * ended memberships must not contribute to the current service cache. */
+    private static function currentMembership(PDO $pdo): string
+    {
+        if(!PayrollAssignmentDates::schemaReady($pdo))return '';
+        return " AND (NOT EXISTS (
+            SELECT 1 FROM service_assignment_effective_dates ad
+            WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=st.id
+        ) OR EXISTS (
+            SELECT 1 FROM service_assignment_effective_dates ad
+            WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=st.id
+              AND ad.effective_from<=DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE)
+              AND (ad.effective_to IS NULL OR ad.effective_to>=DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE))
+        ))";
+    }
+
     public static function grossOfService(PDO $pdo,int $agencyId,int $serviceId): int
     {
         $stmt=$pdo->prepare("SELECT COALESCE(SUM(st.driver_base_monthly),0) AS driver_gross,
@@ -40,7 +56,7 @@ final class ServiceFinancialBasis
                      THEN 1 ELSE 0 END) AS invalid_count
             FROM service_students ss JOIN students st ON st.id=ss.student_id
             JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=st.agency_id
-            WHERE ss.service_id=? AND sv.agency_id=? AND st.is_active=1");
+            WHERE ss.service_id=? AND sv.agency_id=? AND st.is_active=1".self::currentMembership($pdo));
         $stmt->execute([$serviceId,$agencyId]);
         $totals=$stmt->fetch(PDO::FETCH_ASSOC);
         if((int)($totals['invalid_count']??0)>0)
@@ -54,7 +70,7 @@ final class ServiceFinancialBasis
         $q=$pdo->prepare("SELECT st.fee_source,SUM(st.driver_base_monthly) AS amount
             FROM service_students ss JOIN students st ON st.id=ss.student_id
             JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=st.agency_id
-            WHERE ss.service_id=? AND sv.agency_id=? AND st.is_active=1 GROUP BY st.fee_source");
+            WHERE ss.service_id=? AND sv.agency_id=? AND st.is_active=1".self::currentMembership($pdo)." GROUP BY st.fee_source");
         $q->execute([$serviceId,$agencyId]);$deductible=0;
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)
             $deductible+=DriverDeductionPolicy::deductibleBasis((float)$row['amount'],(string)$row['fee_source']);
