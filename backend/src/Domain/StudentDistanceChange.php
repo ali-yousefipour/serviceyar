@@ -208,6 +208,8 @@ final class StudentDistanceChange
             'projectedRemainingIrr'=>(int)$p['contract']['invoice_amount']+$p['adjustments']+$p['delta']-$p['paid'],
             'assignmentTimeline'=>$p['assignmentTimeline'],
             'historical'=>!empty($p['historical']),'historicalEnd'=>$p['historicalEnd']??null,
+            'historicalTariffArchiveId'=>$p['tariffArchive']['archiveId']??null,
+            'historicalEvidenceReference'=>$p['historicalEvidence']['reference']??null,
             'payrollReconciliationRequired'=>!empty($p['historical']),
             'finalizedPayrollAdjustments'=>array_map(static fn($r)=>array_intersect_key($r,array_flip(
                 ['documentId','documentNo','driverId','from','to','oldMemberGrossIrr','newMemberGrossIrr','grossDeltaIrr','deductionsDeltaIrr','netDeltaIrr'])),

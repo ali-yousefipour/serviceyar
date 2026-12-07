@@ -1184,6 +1184,10 @@ try {
   header('Cache-Control: no-store');
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\StudentDistanceChange::history((int)$s['id'],$aid,(int)$distanceMatch[1])]);
  }
+ if($method==='POST'&&preg_match('#^/api/v1/students/(\\d+)/distance-change/archive-evidence$#',$path,$distanceMatch)){
+  $auth->requireCsrf($s);header('Cache-Control: no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\HistoricalAssignmentTariffArchive::record((int)$s['id'],$aid,(int)$distanceMatch[1],Request::json())]);
+ }
  if($method==='POST'&&preg_match('#^/api/v1/students/(\\d+)/distance-change/(preview|apply)$#',$path,$distanceMatch)){
   $auth->requireCsrf($s);header('Cache-Control: no-store');$body=Request::json();
   $data=$distanceMatch[2]==='preview'

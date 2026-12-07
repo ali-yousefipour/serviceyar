@@ -431,9 +431,11 @@ final class FinancialReconstructionService
     {
         if(!$pdo->inTransaction()||empty($p['historical']))throw new \LogicException('Historical distance transaction required');
         $sid=(int)$p['student']['id'];$service=(int)$p['service']['id'];$driver=$p['driver'];
-        $date=$p['input']['effectiveDate'];$end=$p['historicalEnd'];$e=$p['input']['historicalEvidence'];$class=$e['vehicleClass'];
+        $date=$p['input']['effectiveDate'];$end=$p['historicalEnd'];$e=$p['historicalEvidence'];$class=$e['vehicleClass'];
         $decision=['source'=>'student_distance','studentId'=>$sid,'input'=>$p['input'],'oldDistanceKm'=>$p['oldDistance'],
-            'requestKey'=>$key,'approvedBy'=>$user,'historical'=>true,'historicalEnd'=>$end,'evidenceKind'=>'operator_documented_historical_rate',
+            'requestKey'=>$key,'approvedBy'=>$user,'historical'=>true,'historicalEnd'=>$end,
+            'evidenceKind'=>$p['tariffArchive']?'archived_operator_attested_rate':'operator_documented_historical_rate',
+            'resolvedHistoricalEvidence'=>$e,'tariffArchive'=>$p['tariffArchive'],
             'payrollReconciliationRequired'=>true];
         $vehicle=$p['vehicle']+['tariff_vehicle_class'=>$class];
         $q=$pdo->prepare("INSERT INTO vehicle_class_changes(agency_id,driver_id,vehicle_id,old_vehicle_model,new_vehicle_model,

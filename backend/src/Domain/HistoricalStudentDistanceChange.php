@@ -58,15 +58,9 @@ final class HistoricalStudentDistanceChange
         $e=$input['historicalEvidence']??null;
         if($assignment['effective_to']===null)
             throw new AuthException(409,'پایان مستند بازه مبدأ لازم است.','DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
-        if($e===null)
-            throw new AuthException(409,'نرخ‌نامه یا توافق مستند مسافت قبلی و جدید در این بازه را وارد کنید. نرخ امروز جایگزین سند گذشته نیست.',
-                'DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED',$context);
-        if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??(getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION')?:'0')),FILTER_VALIDATE_BOOLEAN)
-            ||!FinancialReconstructionService::schemaReady($pdo)||!SchoolServiceChangeCenter::schemaReady($pdo))
-            throw new AuthException(503,'مسیر بازسازی مالی تاریخ‌دار باید پس از آزمون فعال شود.','FINANCIAL_RECONSTRUCTION_DISABLED');
         $historicalEnd=min($assignment['effective_to'],$contract['end_date']);
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
-        if($historicalEnd>=$today||$e['oldDistanceKm']===$input['distanceKm'])
+        if($historicalEnd>=$today)
             throw new AuthException(409,'فقط اصلاح متفاوت یک بازه خاتمه‌یافته مجاز است.','INVALID_HISTORICAL_DISTANCE_INTERVAL',$context);
         // The signed legacy rate stream cannot distinguish a second membership
         // in the same service. Do not write a boundary that would leak into it.
@@ -80,6 +74,21 @@ final class HistoricalStudentDistanceChange
         if(count($identity)!==1||!(int)$identity[0]['driver_id']||!(int)$identity[0]['vehicle_id'])
             throw new AuthException(409,'هویت مستند راننده و خودرو در کل بازه مبدأ لازم است.','DISTANCE_HISTORICAL_IDENTITY_REQUIRED',$context);
         $driver=(int)$identity[0]['driver_id'];$vehicleId=(int)$identity[0]['vehicle_id'];
+        $archive=HistoricalAssignmentTariffArchive::resolve($pdo,$aid,$sid,$sv,$assignment,$driver,$vehicleId,
+            $date,EffectiveDatedFinancialTimeline::next($historicalEnd),$input['distanceKm']);
+        if($archive!==null){
+            if($e!==null&&$e!==$archive['evidence'])
+                throw new AuthException(409,'مبالغ واردشده با نرخ‌نامه بایگانی‌شده مغایرت دارد.','HISTORICAL_TARIFF_ARCHIVE_CONFLICT',$context);
+            $e=$archive['evidence'];
+        }
+        if($e===null)
+            throw new AuthException(409,'نرخ‌نامه یا توافق مستند مسافت قبلی و جدید در این بازه را وارد کنید. نرخ امروز جایگزین سند گذشته نیست.',
+                'DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED',$context+['historicalEnd'=>$historicalEnd,'historicalStart'=>$assignment['effective_from']]);
+        if($e['oldDistanceKm']===$input['distanceKm'])
+            throw new AuthException(409,'مسافت جدید با مسافت تاریخی یکسان است.','INVALID_HISTORICAL_DISTANCE_INTERVAL',$context);
+        if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??(getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION')?:'0')),FILTER_VALIDATE_BOOLEAN)
+            ||!FinancialReconstructionService::schemaReady($pdo)||!SchoolServiceChangeCenter::schemaReady($pdo))
+            throw new AuthException(503,'مسیر بازسازی مالی تاریخ‌دار باید پس از آزمون فعال شود.','FINANCIAL_RECONSTRUCTION_DISABLED');
         // Current driver/vehicle identity is used only as a guard for the
         // existing report reader, never to derive the historical price.
         $vehicle=self::rows($pdo,'SELECT id,model FROM vehicles WHERE agency_id=? AND id=? FOR UPDATE',[$aid,$vehicleId]);
@@ -147,6 +156,8 @@ final class HistoricalStudentDistanceChange
         $oldDistance=$e['oldDistanceKm'];$vehicle=$vehicle[0];$historical=true;
         $data=compact('historical','historicalEnd','student','service','input','contract','year','assignment','assignmentTimeline',
             'identity','driver','vehicle','rate','periods','paid','adjustments','days','delta','oldDistance','finalizedPayrollAdjustments');
+        $data['historicalEvidence']=$e;
+        $data['tariffArchive']=$archive;
         $data['fingerprint']=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
         return $data;
     }
