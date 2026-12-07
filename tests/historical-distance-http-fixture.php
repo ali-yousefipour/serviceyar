@@ -28,6 +28,29 @@ function snapshot(PDO $p,array $s):array{
 function eq(mixed $actual,mixed $expected,string $message):void{
     if($actual!==$expected)throw new RuntimeException($message.': '.json_encode([$actual,$expected],JSON_UNESCAPED_UNICODE));
 }
+if(($argv[1]??'')==='verify-batch'){
+    $s=json_decode(file_get_contents($argv[2]),true,512,JSON_THROW_ON_ERROR);
+    eq(snapshot($p,$s),$s['before'],'First original unchanged');
+    eq(snapshot($p,array_replace($s,$s['second'])),$s['secondBefore'],'Second original unchanged');
+    $receipts=rows($p,'SELECT result_json FROM historical_distance_batches WHERE agency_id=? AND request_key=?',[$s['agency'],$s['key']]);
+    eq(count($receipts),1,'Single batch receipt');
+    eq(json_decode($receipts[0]['result_json'],true,512,JSON_THROW_ON_ERROR)['applied'],2,'Both members applied');
+    $runs=rows($p,"SELECT id FROM financial_reconstruction_runs WHERE agency_id=? AND source_type='student_distance' AND status='applied' ORDER BY id",[$s['agency']]);
+    eq(count($runs),2,'Two immutable runs');
+    $ded=0;$net=0;
+    foreach($runs as $r){
+        $id=(int)$r['id'];
+        foreach(['financial_reconstruction_student_debt_adjustments','financial_reconstruction_invoice_adjustments'] as $table){
+            $posted=rows($p,"SELECT amount_irr FROM $table WHERE agency_id=? AND run_id=?",[$s['agency'],$id]);
+            eq(count($posted),1,'One posting');eq((int)$posted[0]['amount_irr'],2,'Signed parent delta');
+        }
+        $pay=rows($p,'SELECT gross_delta_irr,deductions_delta_irr,net_delta_irr FROM financial_reconstruction_finalized_payroll_deltas WHERE agency_id=? AND run_id=?',[$s['agency'],$id]);
+        eq(count($pay),1,'One driver adjustment');eq((int)$pay[0]['gross_delta_irr'],2,'Member gross delta');
+        $ded+=(int)$pay[0]['deductions_delta_irr'];$net+=(int)$pay[0]['net_delta_irr'];
+    }
+    eq($ded,1,'18.8 percent aggregate rounding telescopes');eq($net,3,'Gross minus deductions');
+    echo "Two-member atomic historical batch database verification passed\n";exit;
+}
 if(($argv[1]??'')==='verify-multi'){
     $s=json_decode(file_get_contents($argv[2]),true,512,JSON_THROW_ON_ERROR);
     eq(snapshot($p,$s),$s['before'],'Original contract, invoices, payment, destination and approved payroll immutable');
@@ -147,10 +170,11 @@ try{
     $agencyFee=$feeSource==='agency';$parentDelta=$agencyFee?1000000:1500000;$deductionDelta=$agencyFee?188000:0;
     $negative=$agencyFee&&getenv('SERVICEYAR_HISTORICAL_NEGATIVE')==='1';
     $multi=$agencyFee&&getenv('SERVICEYAR_HISTORICAL_MULTI')==='1';
+    $batch=$agencyFee&&getenv('SERVICEYAR_HISTORICAL_BATCH')==='1';
     $newDistance=$negative?5:7;$grossDelta=$negative?-1000000:1000000;
     if($negative){$parentDelta=-1000000;$deductionDelta=-188000;}
-    $oldGross=$multi?3800000:3000000;
-    $salary=$agencyFee?($multi?3085600:2436000):3000000;
+    $oldGross=$batch?6000000:($multi?3800000:3000000);
+    $salary=$agencyFee?($batch?4872000:($multi?3085600:2436000)):3000000;
     if($multi){$parentDelta=1266667;$grossDelta=1266667;$deductionDelta=238133;}
     $aid=ins($p,'agencies',['uuid'=>\ServiceYar\Support\Uuid::v4(),'name'=>'شرکت مستقل آزمون مسافت '.$tag]);
     ins($p,'agency_users',['agency_id'=>$aid,'user_id'=>$uid]);
@@ -180,6 +204,21 @@ try{
         'from'=>'2026-11-06','targetStart'=>'2026-11-07','cause'=>'parent_request','reason'=>'انتقال مستند آزمایشی HTTP'];
     $preview=Changes::preview($uid,$aid,$transfer);
     Changes::apply($uid,$aid,$transfer+['confirmed'=>true,'previewFingerprint'=>$preview['previewFingerprint'],'requestKey'=>hash('sha256',$tag)]);
+    $second=null;
+    if($batch){
+        $sid=(int)D::save($uid,$aid,'students',['schoolId'=>$school['id'],'firstName'=>'آزمون','lastName'=>'گروهی دوم',
+            'mobile'=>'09000000003','academicYear'=>'1405-1406','tariffDistanceKm'=>6,'tariffVehicleClass'=>1,'feeSource'=>'agency'])['id'];
+        D::assignStudent($uid,$aid,$source,$sid,null,null,'2026-09-23','شروع واقعی مهر آزمایشی');
+        $cid=(int)D::save($uid,$aid,'contracts',['title'=>'قرارداد گروهی دوم','partyType'=>'student','partyId'=>$sid,
+            'startDate'=>'2026-09-23','endDate'=>'2027-06-22','amount'=>90000000,'status'=>'active'])['id'];
+        $iid=ins($p,'invoices',['agency_id'=>$aid,'party_type'=>'student','party_id'=>$sid,'title'=>'فاکتور گروهی دوم',
+            'amount'=>90000000,'status'=>'partial','issue_date'=>'2026-09-23','due_date'=>'2027-06-22']);
+        ins($p,'student_contract_invoices',['agency_id'=>$aid,'student_id'=>$sid,'academic_year'=>'1405-1406','contract_id'=>$cid,'invoice_id'=>$iid]);
+        $pid=ins($p,'payments',['agency_id'=>$aid,'invoice_id'=>$iid,'amount'=>1000000,'payment_date'=>'2026-10-01']);
+        $transfer['studentId']=$sid;$preview=Changes::preview($uid,$aid,$transfer);
+        Changes::apply($uid,$aid,$transfer+['confirmed'=>true,'previewFingerprint'=>$preview['previewFingerprint'],'requestKey'=>hash('sha256',$tag.'second')]);
+        $second=['student'=>$sid,'contract'=>$cid,'invoice'=>$iid,'payment'=>$pid];
+    }
     $p->prepare('UPDATE services SET is_active=0 WHERE agency_id=? AND id=?')->execute([$aid,$source]);
     if($multi){
         $vehicle=(int)rows($p,'SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?',[$aid,$drivers[0]])[0]['vehicle_id'];
@@ -202,13 +241,14 @@ try{
     $payroll=ins($p,'payroll_documents',['agency_id'=>$aid,'document_no'=>'EST-HIST-'.$tag,'date_from'=>'2026-10-23',
         'date_to'=>'2026-11-21','status'=>'approved','total_amount'=>$salary,'created_by'=>$uid]);
     ins($p,'payroll_document_lines',['document_id'=>$payroll,'driver_id'=>$drivers[0],'earned'=>$oldGross,'agreed'=>0,
-        'paid'=>0,'salary'=>$salary,'supervision_deduction'=>$agencyFee?($multi?114000:90000):0,'coordination_deduction'=>$agencyFee?($multi?38000:30000):0,'overhead_deduction'=>$agencyFee?($multi?266000:210000):0,
-        'insurance_deduction'=>$agencyFee?($multi?296400:234000):0,'total_deductions'=>$agencyFee?($multi?714400:564000):0,'net_earned'=>$salary,'deductible_gross'=>$agencyFee?$oldGross:0,
+        'paid'=>0,'salary'=>$salary,'supervision_deduction'=>$agencyFee?($batch?180000:($multi?114000:90000)):0,'coordination_deduction'=>$agencyFee?($batch?60000:($multi?38000:30000)):0,'overhead_deduction'=>$agencyFee?($batch?420000:($multi?266000:210000)):0,
+        'insurance_deduction'=>$agencyFee?($batch?468000:($multi?296400:234000)):0,'total_deductions'=>$agencyFee?($batch?1128000:($multi?714400:564000)):0,'net_earned'=>$salary,'deductible_gross'=>$agencyFee?$oldGross:0,
         'exempt_gross'=>$agencyFee?0:3000000,'policy_version'=>'source_aware_rational_v3']);
     $member=['id'=>$student,'name'=>'آزمون مسافت تاریخی','distanceKm'=>6,'feeSource'=>$feeSource,'activeDays'=>15,
-        'periodGross'=>$oldGross,'periodDiscount'=>0,'earnedGross'=>$oldGross,'deductibleGross'=>$agencyFee?$oldGross:0,'serviceDays'=>30];
-    $detail=['serviceId'=>$source,'title'=>'مبدأ تاریخی','code'=>'HIST','studentCount'=>1,'feeSource'=>$feeSource,
-        'monthlyGross'=>$oldGross,'days'=>30,'earnedGross'=>$oldGross,'deductibleGross'=>$agencyFee?$oldGross:0,'historicalAssignment'=>true,'members'=>[$member]];
+        'periodGross'=>$batch?3000000:$oldGross,'periodDiscount'=>0,'earnedGross'=>$batch?3000000:$oldGross,'deductibleGross'=>$agencyFee?($batch?3000000:$oldGross):0,'serviceDays'=>30];
+    $members=[$member];if($batch)$members[]=array_replace($member,['id'=>$second['student'],'name'=>'آزمون گروهی دوم']);
+    $detail=['serviceId'=>$source,'title'=>'مبدأ تاریخی','code'=>'HIST','studentCount'=>count($members),'feeSource'=>$feeSource,
+        'monthlyGross'=>$oldGross,'days'=>30,'earnedGross'=>$oldGross,'deductibleGross'=>$agencyFee?$oldGross:0,'historicalAssignment'=>true,'members'=>$members];
     ins($p,'payroll_report_detail_snapshots',['document_id'=>$payroll,'driver_id'=>$drivers[0],'source_mode'=>'assignment_estimate',
         'details_json'=>json_encode([$detail],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
     if($agencyFee){
@@ -229,5 +269,6 @@ try{
     }
     if($multi)$s['originalRates']=rows($p,'SELECT * FROM vehicle_class_rate_periods WHERE agency_id=? AND subject_id=? ORDER BY id',[$aid,$student]);
     $s['before']=snapshot($p,$s);
+    if($batch){$s['second']=$second;$s['secondBefore']=snapshot($p,array_replace($s,$second));}
     $p->commit();echo json_encode($s,JSON_THROW_ON_ERROR);
 }catch(Throwable $e){if($p->inTransaction())$p->rollBack();throw $e;}
