@@ -4,8 +4,8 @@ Baseline: 190a4b13611bd980360d19b4032bfaef03606827. No gate is PASS without exec
 
 | ID | Status | Operational path | Acceptance / next action |
 |---|---|---|---|
-| FIN-01 | Pending CI | MoneyRoundingPolicy; tests/money-rounding-policy.php | Signed allocation, ties, overflow, conservation |
-| FIN-02 | Partial | FinancialReconstructionService, payroll reports and workbook | Execute persisted preview/apply/report/export parity fixture; unit checks alone insufficient |
+| FIN-01 | PASS (unit, SHA 72625d2; run 47836552127) | MoneyRoundingPolicy; tests/money-rounding-policy.php | Signed allocation, ties, overflow, conservation |
+| FIN-02 | Partial | FinancialReconstructionService, payroll reports and workbook | Execute new persisted preview/apply fixture; report/export parity still required; unit checks alone insufficient |
 | FIN-03 | Open | StudentDistanceChange | Historical inactive assignment API preview/apply on MySQL |
 | FIN-04 | Open | EffectiveDatedFinancialTimeline | Preserve later independent changes and document gaps |
 | FIN-05 | Open | PayrollDocuments | Post historical adjustment without modifying finalized source |
