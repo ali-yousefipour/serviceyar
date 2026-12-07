@@ -34,5 +34,11 @@
     "review": "Additive append-only settlement allocations to existing approved cash evidence, restrictive adjustment/journal FKs and unique cash, journal and request keys; no production data backfill.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47891861334/job/146883953271",
     "validation": "Disposable MariaDB migration applied and rerun skipped; 631 transport checks, 262 HTTP checks, both historical distance scenarios with two real approved cash allocations, ordinary payroll cash separation, immutable originals, and XLSX numeric readback passed at ae284750f497d40feac5e32e9e9eb3b35cfc835b."
+  },
+  "database/migrations/0200_historical_distance_batches.sql": {
+    "sha256": "413250e7908dc47bfb241b7147f3099e3aac5c9ce3c4780d0f62f50d4d4ed0cb",
+    "review": "Additive immutable group receipt; unique tenant/request key. No original financial records rewritten.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47898955342/job/146909001516",
+    "validation": "Disposable migration applied and rerun skipped; historical HTTP scenarios, batch blocked/stale apply and retry, finalized payroll and workbook verified at 32956b1a71e767924790173d68d3a7a0cbe971ae."
   }
 }

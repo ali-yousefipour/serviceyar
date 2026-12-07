@@ -62,6 +62,7 @@ jobs:
           php tests/effective-dated-financial-reconstruction.php
           node tests/effective-dated-reconstruction-contract.cjs
           node --check frontend/assets/financial-reconstruction.js
+          php tests/payroll-period-audit.php
           php tests/payroll-gross-policy.php
           php tests/payroll-shadow-policy.php
           node tests/payroll-reconciliation-contract.cjs

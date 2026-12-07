@@ -42,3 +42,10 @@ Baseline CI evidence: https://github.com/ali-yousefipour/serviceyar/actions/runs
 
 - SHA 44f07ddf2ceeb10a7d536f727662946de6ccbc1e, run 47890706807 job 146879854821: real Chromium with company manager login and isolated MariaDB passed the Persian/Jalali distance wizard, documentary archive, preview, approval, application, history and XLSX readback. The runner was pinned to Ubuntu 24.04 for supported Chromium.
 - SHA ae284750f497d40feac5e32e9e9eb3b35cfc835b, run 47891861334 job 146883953271: migration 0199 applied and rerun skipped; both historical scenarios passed two cash allocations to existing approved accounting journals; dedicated cash excluded from ordinary payroll, original approved salary retained and workbook balances verified. Negative recovery and broader authorized-gross reconciliation remain unverified. No deployment or production cash movement.
+
+## Batch and November audit
+
+- 32956b1: CI 47898955342, job 146909001516 completed HTTP and database integration including one ready historical correction in a group, blocked/stale group rejection, retry, workbook and browser; migration 0200 applied and rerun skipped. Multi-member rounding, multi-rate replay and newer read paths require new executed evidence.
+- The November period is 2026-10-23 through 2026-11-21 inclusive. A production audit must use the exact company/document IDs and an independent driver-ID reference, not prior aggregate figures or mutable rate tables.
+- Read-only CLI: `php backend/bin/audit-payroll-period.php --agency=1 --document=9 --from=2026-10-23 --to=2026-11-21 --reference=/secure/aban-reference.csv` (IDs shown are examples; verify actual IDs first).
+- CSV header: `driver_id,gross_irr,supervision_irr,coordination_irr,overhead_irr,insurance_irr,deductions_irr,net_irr`. Whole IRR, unique driver IDs, independently approved reference. Original posted document only; adjustments and cash settlement are separate. Exit 0 exact match, 2 discrepancies, 1 blocked/invalid. No production audit or release is asserted.
