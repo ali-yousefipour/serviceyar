@@ -196,7 +196,23 @@ final class OperationsService
             }
             $assigned=$q->fetchAll(PDO::FETCH_COLUMN);
             foreach($assigned as $id)if((int)$id!==$serviceId)throw new AuthException(409,'دانش‌آموز سرویس فعال دیگری دارد. ابتدا تخصیص قبلی را حذف کنید.','ALREADY_ASSIGNED');
-            if(!$assigned){$q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=:s');$q->execute(['s'=>$serviceId]);if((int)$q->fetchColumn()>=(int)$service['capacity'])throw new AuthException(409,'ظرفیت سرویس تکمیل است.','CAPACITY_EXCEEDED');}
+            if(!$assigned){
+                $capacitySql='SELECT COUNT(*) FROM service_students ss WHERE ss.service_id=?';
+                $capacityArgs=[$serviceId];
+                if(PayrollAssignmentDates::schemaReady($p)){
+                    $capacitySql.=" AND (NOT EXISTS (
+                        SELECT 1 FROM service_assignment_effective_dates ad
+                        WHERE ad.agency_id=? AND ad.service_id=ss.service_id AND ad.student_id=ss.student_id
+                    ) OR EXISTS (
+                        SELECT 1 FROM service_assignment_effective_dates ad
+                        WHERE ad.agency_id=? AND ad.service_id=ss.service_id AND ad.student_id=ss.student_id
+                          AND (ad.effective_to IS NULL OR ad.effective_to>=?)
+                    ))";
+                    $capacityArgs=[$serviceId,$aid,$aid,$assignmentDate];
+                }
+                $q=$p->prepare($capacitySql);$q->execute($capacityArgs);
+                if((int)$q->fetchColumn()>=(int)$service['capacity'])throw new AuthException(409,'ظرفیت سرویس تکمیل است.','CAPACITY_EXCEEDED');
+            }
             if($restorePeriodId!==null){
                 if($assigned || $service['status']!=='active' || $effectiveFrom===null || $restoreExpectedEnd===null)
                     throw new AuthException(409,'بازیابی فقط برای عضویت حذف‌شده در سرویس فعال مجاز است.','RESTORE_ASSIGNMENT_NOT_ELIGIBLE');
