@@ -27,14 +27,16 @@ final class MoneyRoundingPolicy
     {
         $floor=[];$remainders=[];$sum=0;
         foreach($parts as $key=>$value){
-            if(!$value instanceof Fraction||$value->num<0)
-                throw new \InvalidArgumentException('Nonnegative fraction required');
+            if(!$value instanceof Fraction)
+                throw new \InvalidArgumentException('Fraction required');
+            $remainder=$value->num%$value->den;
             $floor[$key]=intdiv($value->num,$value->den);
+            if($remainder<0){$floor[$key]=Guard::add($floor[$key],-1);$remainder=Guard::add($remainder,$value->den);}
             $sum=Guard::add($sum,$floor[$key]);
-            $remainders[$key]=new Fraction($value->num%$value->den,$value->den);
+            $remainders[$key]=new Fraction($remainder,$value->den);
         }
         if($target<$sum)throw new \LogicException('Target below floors');
-        $remaining=$target-$sum;
+        $remaining=Guard::add($target,-$sum);
         $keys=array_keys($remainders);
         usort($keys,static fn($a,$b)=>$remainders[$b]->compare($remainders[$a])?:strcmp((string)$a,(string)$b));
         foreach($keys as $key){
