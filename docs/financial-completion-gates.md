@@ -6,10 +6,10 @@ Baseline: 190a4b13611bd980360d19b4032bfaef03606827. No gate is PASS without exec
 |---|---|---|---|
 | FIN-01 | PASS (unit, SHA 72625d2; run 47836552127) | MoneyRoundingPolicy; tests/money-rounding-policy.php | Signed allocation, ties, overflow, conservation |
 | FIN-02 | Partial | FinancialReconstructionService, payroll reports and workbook | Execute new persisted preview/apply fixture; report/export parity still required; unit checks alone insufficient |
-| FIN-03 | Partial | StudentDistanceChange | Full assignment partition and current-cache activation guard implemented; historical rate writer and inactive assignment API acceptance still required |
+| FIN-03 | Partial (bounded API PASS) | StudentDistanceChange | Closed inactive source, documented historical rates, real HTTP/MySQL preview/apply pass; automatic tariff evidence and compound event replay still required |
 | FIN-04 | Partial | EffectiveDatedFinancialTimeline | Assignment partition detects overlaps and gaps; transfer captures observed source/target basis; historical rate resolution and later event replay still required |
-| FIN-05 | Open | PayrollDocuments | Post historical adjustment without modifying finalized source |
-| FIN-06 | Open | Contracts, invoices, student balance | Atomic appendix, debt, payroll, audit and idempotency |
+| FIN-05 | Partial (taxi snapshot PASS) | PayrollDocuments | Separate signed finalized taxi entitlement, original document preserved and XLSX parity; historical non-taxi policy and settlement/payment workflow still open |
+| FIN-06 | Partial | Contracts, invoices, student balance | Bounded historical distance atomic appendix, signed debt/invoice and verified taxi payroll delta; broader adjustment/ledger and report parity pending |
 | FIN-07 | Open | Operations UI | Browser-to-database wizard and bulk dry run |
 | FIN-08 | Open | CI | Independent expected values, MySQL/API/E2E/security regression |
 | FIN-09 | Open | PR 74 / deploy | Merge only after all financial gates; verify deployed SHA |
@@ -30,3 +30,5 @@ Baseline CI evidence: https://github.com/ali-yousefipour/serviceyar/actions/runs
 
 - SHA 62d9ec9988014bfc206c13321272b55f25269194, CI 47854439906 / job 146751488309: 631 transport checks, 262 HTTP contract checks, dedicated historical-distance HTTP preview/apply and disposable-database verification passed. Scenario uses synthetic operator-supplied rate evidence, a closed inactive source, and independent destination driver. It does not prove automatic retrieval of production rate evidence.
 - Migration 0196 and finalized-payroll delta support add a separate append-only entitlement ledger; verified taxi driver-share snapshots can be adjusted without another deduction. Non-taxi historical deduction-policy proof and legacy documents lacking member evidence remain fail-closed. Standard workbook and document UI disclose separate adjustments. These newer changes require their own executed CI evidence.
+
+- SHA 2b182ffb130d2e88ede7941281c5ea83f22ad543, CI 47855500874 job 146755231913: approved payroll original retained; 3,000,000 to 4,000,000 IRR taxi driver share, +1,000,000 adjustment with zero repeated deductions; XLSX numeric cells reopened and verified. Migration 0196 reviewed against executed disposable MariaDB evidence. No production migration or deployment performed.

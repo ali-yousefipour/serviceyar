@@ -10,5 +10,11 @@
     "review": "Additive/idempotent; preserves posted financial records and tenant guards.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47457384586/job/145474174394",
     "validation": "Fresh MariaDB schema, migration twice, company-manager tenant isolation and transport integration passed in PR #69 CI (75369126)."
+  },
+  "database/migrations/0196_finalized_payroll_reconstruction_deltas.sql": {
+    "sha256": "9345306ceab47f19ae31cca7639e2eddc297317f78f0b4895292095c8c98dc3d",
+    "review": "Additive append-only ledger. No existing payroll, invoice or payment rows changed. Restrictive FKs, signed-delta conservation, unique posting key and agency-scoped lookups.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47855500874/job/146755231913",
+    "validation": "Disposable MariaDB migrations executed twice; 631 transport checks and 262 HTTP contract checks; dedicated historical-distance API, approved payroll immutability and XLSX numeric readback passed at SHA 2b182ffb130d2e88ede7941281c5ea83f22ad543."
   }
 }
