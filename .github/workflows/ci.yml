@@ -177,6 +177,9 @@ jobs:
           SERVICEYAR_HISTORICAL_SOURCE=agency SERVICEYAR_HISTORICAL_NEGATIVE=1 php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-recovery-distance.json
           SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-recovery-distance.json node tests/historical-distance-http.mjs
           php tests/historical-distance-http-fixture.php verify /tmp/serviceyar-recovery-distance.json
+          SERVICEYAR_HISTORICAL_SOURCE=agency SERVICEYAR_HISTORICAL_MULTI=1 php tests/historical-distance-http-fixture.php seed > /tmp/serviceyar-multi-distance.json
+          SERVICEYAR_HISTORICAL_FIXTURE=/tmp/serviceyar-multi-distance.json node tests/historical-distance-multi-http.mjs
+          php tests/historical-distance-http-fixture.php verify-multi /tmp/serviceyar-multi-distance.json
 
       - name: Real browser historical distance wizard
         env:

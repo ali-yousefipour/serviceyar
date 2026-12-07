@@ -144,3 +144,14 @@ $second=$policy::difference($policyLine,$policyRates,[['gross'=>1,'deductible'=>
 $direct=$policy::difference($policyLine,$policyRates,[],5,5);
 check($first['deductionsDeltaIrr']+$second['deductionsDeltaIrr']===$direct['deductionsDeltaIrr'],'Independent deltas conserve aggregate deductions');
 check($first['netDeltaIrr']+$second['netDeltaIrr']===$direct['netDeltaIrr'],'Independent deltas conserve aggregate net');
+
+
+$weights=\ServiceYar\Domain\ContractBilling::partitionWeights('1405-1406','2026-09-23','2026-10-22',[
+ ['from'=>'2026-09-23','to'=>'2026-10-01'],['from'=>'2026-10-01','to'=>'2026-10-23']
+]);
+check((string)$weights[0]['parent']->add($weights[1]['parent'])==='1','Full contract month weights conserve 30 rated days');
+$overlay=\ServiceYar\Domain\HistoricalDistanceTimeline::overlayDriverRates(
+ [['effective_date'=>'2026-10-30','old_monthly_irr'=>6,'new_monthly_irr'=>9,'fee_source'=>'agency']],
+ [['from'=>'2026-10-23','to'=>'2026-10-30','oldDriver'=>6,'newDriver'=>8,'feeSource'=>'agency'],
+  ['from'=>'2026-10-30','to'=>'2026-11-07','oldDriver'=>9,'newDriver'=>12,'feeSource'=>'agency']]);
+check(array_column($overlay,'new_monthly_irr')===[8,12,9],'Later original signed rate resumes after bounded overlay');
