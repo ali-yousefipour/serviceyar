@@ -29,7 +29,7 @@ final class StudentDistanceChange
         return $input;
     }
 
-    private static function plan(PDO $pdo,int $aid,int $sid,array $input): array {
+    private static function plan(PDO $pdo,int $aid,int $sid,array $input,array $batchPrior=[]): array {
         $q=$pdo->prepare('SELECT * FROM students WHERE agency_id=? AND id=? AND is_active=1 FOR UPDATE');
         $q->execute([$aid,$sid]);$student=$q->fetch(PDO::FETCH_ASSOC);
         if(!$student)throw new AuthException(404,'دانش‌آموز فعال یافت نشد.','STUDENT_NOT_FOUND');
@@ -73,7 +73,7 @@ final class StudentDistanceChange
             // through contract end. It is safe only for the current open
             // assignment; historical selections need a bounded reconstruction.
             if($dated['effective_to']!==null||count($services)!==1||(int)$services[0]['id']!==(int)$service['id'])
-                return HistoricalStudentDistanceChange::plan($pdo,$aid,$student,$service,$dated,$history,$input);
+                return HistoricalStudentDistanceChange::plan($pdo,$aid,$student,$service,$dated,$history,$input,$batchPrior);
 
         }
         // Closed historical assignments are valid evidence, but a second
@@ -220,6 +220,104 @@ final class StudentDistanceChange
     public static function preview(int $uid,int $aid,int $sid,array $body): array {
         self::scope($uid,$aid);$input=self::input($body);
         return OperationsService::transaction(fn(PDO $pdo)=>self::summary(self::plan($pdo,$aid,$sid,$input)));
+    }
+
+    /** Read-only, deterministic batch preview. All approved driver-line
+     * deductions are planned in student ID order against one aggregate basis.
+     * Only bounded historical corrections are eligible; no current-rate cache
+     * is mutated by a batch. */
+    private static function batchInput(array $body):array
+    {
+        $items=$body['items']??null;
+        if(!is_array($items)||!array_is_list($items)||!$items||count($items)>50)
+            throw new AuthException(422,'حداکثر ۵۰ پرونده برای اصلاح گروهی انتخاب کنید.','INVALID_DISTANCE_BATCH');
+        $out=[];
+        foreach($items as $item){
+            if(!is_array($item)||!is_int($item['studentId']??null)||$item['studentId']<1||isset($out[$item['studentId']]))
+                throw new AuthException(422,'شناسه دانش‌آموز نامعتبر یا تکراری است.','INVALID_DISTANCE_BATCH');
+            $out[$item['studentId']]=self::input($item);
+        }
+        ksort($out,SORT_NUMERIC);return $out;
+    }
+
+    private static function batchPlan(PDO $pdo,int $aid,array $items):array
+    {
+        $plans=[];$rows=[];$prior=[];$debt=0;$gross=0;$deductions=0;$net=0;$blocked=0;
+        foreach($items as $sid=>$input){
+            try{
+                $p=self::plan($pdo,$aid,$sid,$input,$prior);
+                if(empty($p['historical']))
+                    throw new AuthException(409,'اصلاح گروهی این مسیر فقط برای بازه خاتمه‌یافته است؛ اصلاح جاری را جداگانه ثبت کنید.','DISTANCE_BATCH_HISTORICAL_ONLY');
+            }catch(AuthException $e){
+                if($e->status>=500)throw $e;
+                $rows[]=['studentId'=>$sid,'status'=>'blocked','code'=>$e->codeName,'message'=>$e->getMessage()];
+                $blocked++;continue;
+            }
+            $plans[$sid]=$p;$rows[]=['status'=>'ready']+self::summary($p);
+            $debt=Math\FractionOverflowGuard::add($debt,$p['delta']);
+            foreach($p['finalizedPayrollAdjustments'] as $a){
+                $key=$a['documentId'].':'.$a['driverId'];
+                $prior[$key][]=['gross'=>$a['grossDeltaIrr'],'deductible'=>$a['deductibleDeltaIrr'],'deductions'=>$a['deductionsDeltaIrr']];
+                $gross=Math\FractionOverflowGuard::add($gross,$a['grossDeltaIrr']);
+                $deductions=Math\FractionOverflowGuard::add($deductions,$a['deductionsDeltaIrr']);
+                $net=Math\FractionOverflowGuard::add($net,$a['netDeltaIrr']);
+            }
+        }
+        $summary=['items'=>$rows,'ready'=>count($plans),'blocked'=>$blocked,'studentDebtDeltaIrr'=>$debt,
+            'grossDeltaIrr'=>$gross,'deductionsDeltaIrr'=>$deductions,'netDeltaIrr'=>$net,'readOnly'=>true];
+        $summary['previewFingerprint']=hash('sha256',json_encode([$items,$summary],JSON_THROW_ON_ERROR));
+        return ['plans'=>$plans,'summary'=>$summary];
+    }
+
+    private static function batchSchema(PDO $pdo):void
+    {
+        try{$pdo->query('SELECT id FROM historical_distance_batches LIMIT 0');}
+        catch(\PDOException $e){if((int)($e->errorInfo[1]??0)!==1146)throw $e;
+            throw new AuthException(503,'میگریشن اصلاح گروهی مسافت تاریخی لازم است.','DISTANCE_BATCH_SCHEMA_REQUIRED');}
+    }
+
+    public static function batchPreview(int $uid,int $aid,array $body):array
+    {
+        self::scope($uid,$aid);$items=self::batchInput($body);
+        return OperationsService::transaction(static function(PDO $pdo)use($aid,$items){
+            self::batchSchema($pdo);$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
+            return self::batchPlan($pdo,$aid,$items)['summary'];
+        });
+    }
+
+    public static function batchApply(int $uid,int $aid,array $body):array
+    {
+        self::scope($uid,$aid);$items=self::batchInput($body);
+        $key=$body['requestKey']??null;$fingerprint=$body['previewFingerprint']??null;
+        if(($body['confirmed']??null)!==true||!is_string($key)||!preg_match('/^[a-zA-Z0-9-]{16,80}$/D',$key)
+            ||!is_string($fingerprint)||!preg_match('/^[a-f0-9]{64}$/D',$fingerprint))
+            throw new AuthException(422,'تأیید صریح و پیش‌نمایش گروهی لازم است.','DISTANCE_BATCH_CONFIRMATION_REQUIRED');
+        $requestHash=hash('sha256',json_encode($items,JSON_THROW_ON_ERROR));
+        return OperationsService::transaction(static function(PDO $pdo)use($uid,$aid,$items,$key,$fingerprint,$requestHash){
+            self::batchSchema($pdo);$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
+            $q=$pdo->prepare('SELECT id,request_hash,result_json FROM historical_distance_batches WHERE agency_id=? AND request_key=? FOR UPDATE');
+            $q->execute([$aid,$key]);$old=$q->fetch(PDO::FETCH_ASSOC);
+            if($old){
+                if(!hash_equals($old['request_hash'],$requestHash))
+                    throw new AuthException(409,'شناسه گروه قبلاً برای پرونده‌های دیگری مصرف شده است.','DISTANCE_BATCH_REQUEST_CONFLICT');
+                return json_decode($old['result_json'],true,512,JSON_THROW_ON_ERROR)+['alreadyApplied'=>true];
+            }
+            $batch=self::batchPlan($pdo,$aid,$items);$summary=$batch['summary'];
+            if($summary['blocked']||!hash_equals($summary['previewFingerprint'],$fingerprint))
+                throw new AuthException(409,'پیش‌نمایش گروه تغییر کرده یا پرونده مسدود دارد؛ هیچ اصلاحی ثبت نشد.','DISTANCE_BATCH_PREVIEW_STALE');
+            $result=[];
+            foreach($batch['plans'] as $sid=>$p){
+                $rowKey='batch-'.hash('sha256',$aid.'|'.$key.'|'.$sid);
+                $q=$pdo->prepare("SELECT id FROM vehicle_class_changes WHERE agency_id=? AND JSON_UNQUOTE(JSON_EXTRACT(decision_snapshot,'$.requestKey'))=? FOR UPDATE");
+                $q->execute([$aid,$rowKey]);
+                if($q->fetchColumn())throw new AuthException(409,'شناسه یکی از اصلاحات قبلاً مصرف شده است.','DISTANCE_BATCH_REQUEST_CONFLICT');
+                $result[]=['studentId'=>$sid]+FinancialReconstructionService::applyHistoricalDistance($pdo,$uid,$aid,$p,$rowKey);
+            }
+            $saved=['items'=>$result,'summary'=>$summary,'applied'=>count($result)];
+            $pdo->prepare('INSERT INTO historical_distance_batches(agency_id,request_key,request_hash,preview_hash,result_json,created_by) VALUES(?,?,?,?,?,?)')
+                ->execute([$aid,$key,$requestHash,$fingerprint,json_encode($saved,JSON_THROW_ON_ERROR),$uid]);
+            return $saved+['alreadyApplied'=>false];
+        });
     }
 
     public static function history(int $uid,int $aid,int $sid): array {

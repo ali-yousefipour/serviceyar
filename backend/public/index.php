@@ -1198,6 +1198,12 @@ try {
   $auth->requireCsrf($s);header('Cache-Control: no-store');
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\HistoricalAssignmentTariffArchive::record((int)$s['id'],$aid,(int)$distanceMatch[1],Request::json())]);
  }
+ if($method==='POST'&&preg_match('#^/api/v1/students/distance-change-batch/(preview|apply)$#',$path,$m)){
+  $auth->requireCsrf($s);header('Cache-Control: no-store');
+  $data=$m[1]==='preview'?\ServiceYar\Domain\StudentDistanceChange::batchPreview((int)$s['id'],$aid,Request::json()):
+    \ServiceYar\Domain\StudentDistanceChange::batchApply((int)$s['id'],$aid,Request::json());
+  Response::json(['ok'=>true,'data'=>$data]);
+ }
  if($method==='POST'&&preg_match('#^/api/v1/students/(\\d+)/distance-change/(preview|apply)$#',$path,$distanceMatch)){
   $auth->requireCsrf($s);header('Cache-Control: no-store');$body=Request::json();
   $data=$distanceMatch[2]==='preview'

@@ -60,7 +60,7 @@ final class FinalizedPayrollDistanceAdjustment
      * difference. Taxi driver shares are exempt from a second deduction.
      * Other sources require an immutable, matching approval-time policy vector. */
     public static function plan(PDO $pdo,int $agency,int $student,int $service,int $driver,array $assignment,
-        string $date,string $end,array $e,array $periods):array
+        string $date,string $end,array $e,array $periods,array $batchPrior=[]):array
     {
         if(!self::schemaReady($pdo))
             throw new AuthException(503,'میگریشن ۰۱۹۶ تعدیلات حقوق قطعی را اجرا کنید.','FINALIZED_PAYROLL_DELTA_SCHEMA_REQUIRED');
@@ -128,6 +128,7 @@ final class FinalizedPayrollDistanceAdjustment
                     if(!is_int($basisDelta))self::blocked($id,'PRIOR_DEDUCTION_EVIDENCE_REQUIRED');
                     $priorAmounts[]=['gross'=>(int)$a['gross_delta_irr'],'deductible'=>$basisDelta,'deductions'=>(int)$a['deductions_delta_irr']];
                 }
+                foreach($batchPrior[$id.':'.$driver]??[] as $planned)$priorAmounts[]=$planned;
                 try{$change=ApprovedPayrollDeductionPolicy::difference($doc,$policy['rates'],$priorAmounts,$delta,$delta);}
                 catch(\InvalidArgumentException|\OverflowException $x){self::blocked($id,'HISTORICAL_DEDUCTION_POLICY_CONFLICT');}
                 $deductionsDelta=$change['deductionsDeltaIrr'];$netDelta=$change['netDeltaIrr'];

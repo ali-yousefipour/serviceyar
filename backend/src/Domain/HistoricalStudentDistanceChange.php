@@ -38,7 +38,7 @@ final class HistoricalStudentDistanceChange
         $q=$pdo->prepare($sql);$q->execute($args);return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    public static function plan(PDO $pdo,int $aid,array $student,array $service,array $assignment,array $history,array $input):array
+    public static function plan(PDO $pdo,int $aid,array $student,array $service,array $assignment,array $history,array $input,array $batchPrior=[]):array
     {
         $sid=(int)$student['id'];$sv=(int)$service['id'];$date=$input['effectiveDate'];
         $contracts=self::rows($pdo,"SELECT c.id,c.contract_no,c.start_date,c.end_date,c.amount,c.snapshot_json,c.rendered_html,
@@ -154,7 +154,7 @@ final class HistoricalStudentDistanceChange
         $discounts=StudentInvoiceAdjustments::forInvoices($pdo,$aid,[(int)$contract['invoice_id']]);
         $adjustments-=$discounts[(int)$contract['invoice_id']]??0;
         $finalizedPayrollAdjustments=FinalizedPayrollDistanceAdjustment::plan(
-            $pdo,$aid,$sid,$sv,$driver,$assignment,$date,$historicalEnd,$e,$periods);
+            $pdo,$aid,$sid,$sv,$driver,$assignment,$date,$historicalEnd,$e,$periods,$batchPrior);
         $oldDistance=$e['oldDistanceKm'];$vehicle=$vehicle[0];$historical=true;
         $data=compact('historical','historicalEnd','student','service','input','contract','year','assignment','assignmentTimeline',
             'identity','driver','vehicle','rate','periods','paid','adjustments','days','delta','oldDistance','finalizedPayrollAdjustments');
