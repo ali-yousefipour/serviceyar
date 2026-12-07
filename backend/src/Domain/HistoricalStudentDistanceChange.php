@@ -76,9 +76,36 @@ final class HistoricalStudentDistanceChange
         if(count($identity)!==1||!(int)$identity[0]['driver_id']||!(int)$identity[0]['vehicle_id'])
             throw new AuthException(409,'هویت مستند راننده و خودرو در کل بازه مبدأ لازم است.','DISTANCE_HISTORICAL_IDENTITY_REQUIRED',$context);
         $driver=(int)$identity[0]['driver_id'];$vehicleId=(int)$identity[0]['vehicle_id'];
-        $archive=HistoricalAssignmentTariffArchive::resolve($pdo,$aid,$sid,$sv,$assignment,$driver,$vehicleId,
+        $periods=self::rows($pdo,"SELECT p.*,ch.driver_id,ch.vehicle_id,ch.decision_snapshot FROM vehicle_class_rate_periods p
+            JOIN vehicle_class_changes ch ON ch.id=p.change_id AND ch.agency_id=p.agency_id
+            WHERE p.agency_id=? AND p.service_id=? AND p.subject_id=? ORDER BY p.effective_date,p.id FOR UPDATE",[$aid,$sv,$sid]);
+        $multiSegment=false;
+        foreach($periods as $period){
+            if($period['effective_date']>=$date){
+                $multiSegment=true;break;
+            }
+        }
+        // An explicitly recorded later distance choice supersedes this
+        // correction; a later class change does not. Never rewrite its rows.
+        if($multiSegment){
+            foreach($periods as $period){
+                $decision=json_decode((string)$period['decision_snapshot'],true,512,JSON_THROW_ON_ERROR);
+                if(($decision['source']??'')==='student_distance'&&$period['effective_date']>=$date){
+                    if($period['effective_date']===$date)
+                        throw new AuthException(409,'اصلاح مسافت در همین روز ثبت شده است.','DISTANCE_RATE_OVERLAP',$context);
+                    $historicalEnd=min($historicalEnd,(new \DateTimeImmutable($period['effective_date']))->modify('-1 day')->format('Y-m-d'));
+                }
+            }
+        }
+        $segments=[];
+        if($multiSegment){
+            if($e!==null)throw new AuthException(409,'برای تغییرات چندبازه‌ای نرخ‌نامه هر بازه را جداگانه بایگانی کنید.','DISTANCE_MULTI_TARIFF_ARCHIVES_REQUIRED',$context);
+            $segments=HistoricalDistanceTimeline::resolve($pdo,$aid,$sid,$sv,$assignment,$driver,$vehicleId,$date,
+                EffectiveDatedFinancialTimeline::next($historicalEnd),$input['distanceKm'],$periods);
+            $archive=$segments[0]['archive'];$e=$archive['evidence'];
+        }else $archive=HistoricalAssignmentTariffArchive::resolve($pdo,$aid,$sid,$sv,$assignment,$driver,$vehicleId,
             $date,EffectiveDatedFinancialTimeline::next($historicalEnd),$input['distanceKm']);
-        if($archive!==null){
+        if(!$multiSegment&&$archive!==null){
             if($e!==null&&$e!==$archive['evidence'])
                 throw new AuthException(409,'مبالغ واردشده با نرخ‌نامه بایگانی‌شده مغایرت دارد.','HISTORICAL_TARIFF_ARCHIVE_CONFLICT',$context);
             $e=$archive['evidence'];
@@ -98,11 +125,8 @@ final class HistoricalStudentDistanceChange
         if(count($vehicle)!==1||count($drivers)!==1||(int)$service['driver_id']!==$driver
             ||$e['feeSource']!==$student['fee_source'])
             throw new AuthException(409,'تغییر هویت راننده یا نوع مبنای کسورات به بازسازی چندبازه‌ای نیاز دارد.','DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',$context);
-        $periods=self::rows($pdo,"SELECT p.*,ch.driver_id,ch.vehicle_id,ch.decision_snapshot FROM vehicle_class_rate_periods p
-            JOIN vehicle_class_changes ch ON ch.id=p.change_id AND ch.agency_id=p.agency_id
-            WHERE p.agency_id=? AND p.service_id=? AND p.subject_id=? ORDER BY p.effective_date,p.id FOR UPDATE",[$aid,$sv,$sid]);
         $last=[];
-        foreach($periods as $p){
+        foreach($multiSegment?[]:$periods as $p){
             if($p['effective_date']>=$date)
                 throw new AuthException(409,'تغییر نرخ مستقل بعدی در سرویس مبدأ وجود دارد؛ بازسازی چندبازه‌ای لازم است.','DISTANCE_RATE_OVERLAP',$context);
             $key=$p['subject_type'];
@@ -143,6 +167,23 @@ final class HistoricalStudentDistanceChange
         $rate=['serviceId'=>$sv,'source'=>$e['feeSource'],'oldParent'=>$e['oldParent'],'newParent'=>$e['newParent'],
             'oldDriver'=>$e['oldDriver'],'newDriver'=>$e['newDriver']];
         $delta=StudentDistanceChange::difference($rate['oldParent'],$rate['newParent'],$days);
+        if($multiSegment){
+            $weights=ContractBilling::partitionWeights($year,$date,$historicalEnd,$segments);
+            $parts=[];$driverParts=[];$sum=new Math\Fraction(0);$driverSum=new Math\Fraction(0);
+            foreach($segments as $i=>&$segment){
+                $evidence=$segment['archive']['evidence'];
+                $parts[$i]=(new Math\Fraction($evidence['newParent']-$evidence['oldParent']))->mul($weights[$i]['parent']);
+                $driverParts[$i]=(new Math\Fraction($evidence['newDriver']))->mul($weights[$i]['driver']);
+                $sum=$sum->add($parts[$i]);$driverSum=$driverSum->add($driverParts[$i]);
+                $segment['parentExact']=(string)$parts[$i];$segment['grossExact']=(string)$driverParts[$i];
+            }unset($segment);
+            $parentPosted=MoneyRoundingPolicy::allocateRemainder($parts,$sum);
+            $driverPosted=MoneyRoundingPolicy::allocateRemainder($driverParts,$driverSum);
+            foreach($segments as $i=>&$segment){
+                $segment['parentDeltaIrr']=$parentPosted[$i];$segment['grossIrr']=$driverPosted[$i];
+            }unset($segment);
+            $delta=MoneyRoundingPolicy::roundFinal($sum);
+        }
         $q=$pdo->prepare('SELECT COALESCE(SUM(amount),0) FROM payments WHERE agency_id=? AND invoice_id=?');
         $q->execute([$aid,$contract['invoice_id']]);$paid=(int)$q->fetchColumn();
         $q=$pdo->prepare('SELECT COALESCE(SUM(amount_irr),0) FROM vehicle_class_debt_adjustments WHERE agency_id=? AND student_id=? AND '.StudentBalance::yearSql('academic_year').'=?');
@@ -154,12 +195,13 @@ final class HistoricalStudentDistanceChange
         $discounts=StudentInvoiceAdjustments::forInvoices($pdo,$aid,[(int)$contract['invoice_id']]);
         $adjustments-=$discounts[(int)$contract['invoice_id']]??0;
         $finalizedPayrollAdjustments=FinalizedPayrollDistanceAdjustment::plan(
-            $pdo,$aid,$sid,$sv,$driver,$assignment,$date,$historicalEnd,$e,$periods,$batchPrior);
+            $pdo,$aid,$sid,$sv,$driver,$assignment,$date,$historicalEnd,$e,$periods,$batchPrior,$segments);
         $oldDistance=$e['oldDistanceKm'];$vehicle=$vehicle[0];$historical=true;
         $data=compact('historical','historicalEnd','student','service','input','contract','year','assignment','assignmentTimeline',
             'identity','driver','vehicle','rate','periods','paid','adjustments','days','delta','oldDistance','finalizedPayrollAdjustments');
         $data['historicalEvidence']=$e;
         $data['tariffArchive']=$archive;
+        $data['multiSegment']=$multiSegment;$data['historicalSegments']=$segments;
         $data['fingerprint']=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
         return $data;
     }

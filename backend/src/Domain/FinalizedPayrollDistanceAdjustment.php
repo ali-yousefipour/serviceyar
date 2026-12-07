@@ -37,7 +37,7 @@ final class FinalizedPayrollDistanceAdjustment
      * within a complete accounting month. The correction never crosses the
      * assigned end date. Prior signed rates remain authoritative before it. */
     public static function memberAmounts(string $periodFrom,string $periodTo,string $assignedFrom,string $assignedTo,
-        string $changeDate,int $old,int $new,array $prior):array
+        string $changeDate,int $old,int $new,array $prior,array $corrections=[]):array
     {
         $den=EffectiveDatedFinancialTimeline::days($periodFrom,EffectiveDatedFinancialTimeline::next($periodTo));
         if($den<28||$den>31||min($old,$new)<0)throw new \InvalidArgumentException('Invalid finalized period');
@@ -49,7 +49,13 @@ final class FinalizedPayrollDistanceAdjustment
             $rate=$prior?(int)$prior[0]['old_monthly_irr']:$old;
             foreach($prior as $p){if($p['effective_date']>$day)break;$rate=(int)$p['new_monthly_irr'];}
             $before=$before->add(new Fraction($rate,$den));
-            $after=$after->add(new Fraction($day>=$changeDate?$new:$rate,$den));
+            $corrected=$corrections?$rate:($day>=$changeDate?$new:$rate);
+            foreach($corrections as $segment){
+                if($segment['from']<=$day&&$segment['to']>$day){
+                    $corrected=$segment['archive']['evidence']['newDriver'];break;
+                }
+            }
+            $after=$after->add(new Fraction($corrected,$den));
             $days++;
         }
         return ['before'=>MoneyRoundingPolicy::roundFinal($before),'after'=>MoneyRoundingPolicy::roundFinal($after),'days'=>$days,
@@ -60,11 +66,11 @@ final class FinalizedPayrollDistanceAdjustment
      * difference. Taxi driver shares are exempt from a second deduction.
      * Other sources require an immutable, matching approval-time policy vector. */
     public static function plan(PDO $pdo,int $agency,int $student,int $service,int $driver,array $assignment,
-        string $date,string $end,array $e,array $periods,array $batchPrior=[]):array
+        string $date,string $end,array $e,array $periods,array $batchPrior=[],array $corrections=[]):array
     {
         if(!self::schemaReady($pdo))
             throw new AuthException(503,'میگریشن ۰۱۹۶ تعدیلات حقوق قطعی را اجرا کنید.','FINALIZED_PAYROLL_DELTA_SCHEMA_REQUIRED');
-        if($e['oldDriver']===$e['newDriver'])return [];
+        if(!$corrections&&$e['oldDriver']===$e['newDriver'])return [];
         $docs=self::rows($pdo,"SELECT d.id,d.document_no,d.date_from,d.date_to,d.status,l.earned,l.net_earned,l.deductible_gross,
             l.exempt_gross,l.total_deductions,l.policy_version,l.supervision_deduction,l.coordination_deduction,
             l.overhead_deduction,l.insurance_deduction,r.source_mode,r.details_json
@@ -99,7 +105,7 @@ final class FinalizedPayrollDistanceAdjustment
             $m=$members[0];
             $prior=array_values(array_filter($periods,static fn($p)=>$p['subject_type']==='driver_pay'));
             try{$amount=self::memberAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$assignment['effective_to'],
-                $date,$e['oldDriver'],$e['newDriver'],$prior);}
+                $date,$e['oldDriver'],$e['newDriver'],$prior,$corrections);}
             catch(\InvalidArgumentException $x){self::blocked($id,'INVALID_ACCOUNTING_PERIOD');}
             if(($m['feeSource']??null)!==$e['feeSource']||!empty($m['grossBasisType'])||(int)($m['serviceDays']??0)!==30
                 ||!isset($m['activeDays'],$m['periodDiscount'],$m['periodGross'],$m['earnedGross'],$m['deductibleGross'])
