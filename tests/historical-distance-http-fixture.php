@@ -36,7 +36,7 @@ if(($argv[1]??'')==='verify'){
         $s['key']=json_decode($run[0]['options_json'],true,512,JSON_THROW_ON_ERROR)['requestKey'];
     }
     eq(snapshot($p,$s),$s['before'],'Current destination and original financial records immutable');
-    $parentDelta=$s['parentDelta'];$deductionDelta=$s['deductionDelta'];$netDelta=1000000-$deductionDelta;
+    $parentDelta=$s['parentDelta'];$deductionDelta=$s['deductionDelta'];$netDelta=$s['grossDelta']-$deductionDelta;
     $runs=rows($p,"SELECT id FROM financial_reconstruction_runs WHERE agency_id=? AND source_type='student_distance'
         AND JSON_UNQUOTE(JSON_EXTRACT(options_json,'$.requestKey'))=?",[$s['agency'],$s['key']]);
     eq(count($runs),1,'Exactly one applied reconstruction');
@@ -59,13 +59,13 @@ if(($argv[1]??'')==='verify'){
     eq((int)$lines[0]['service_id'],$s['source'],'Historical source service');
     eq((int)$lines[0]['driver_id'],$s['oldDriver'],'Actual historical driver');
     eq($lines[0]['effective_from'],'2026-10-23','First corrected day');eq($lines[0]['effective_to'],'2026-11-07','Exclusive end');
-    eq((int)$lines[0]['distance_km'],7,'Corrected historic distance');
+    eq((int)$lines[0]['distance_km'],$s['newDistance'],'Corrected historic distance');
     eq((int)$lines[0]['parent_delta_irr'],$parentDelta,'Line delta');
     $adjustments=rows($p,'SELECT document_id,driver_id,old_member_gross_irr,new_member_gross_irr,gross_delta_irr,deductions_delta_irr,net_delta_irr
         FROM financial_reconstruction_finalized_payroll_deltas WHERE agency_id=? AND run_id=?',[$s['agency'],$id]);
     eq(count($adjustments),1,'Single finalized payroll adjustment');
     eq(array_map('intval',$adjustments[0]),['document_id'=>$s['payroll'],'driver_id'=>$s['oldDriver'],'old_member_gross_irr'=>3000000,
-        'new_member_gross_irr'=>4000000,'gross_delta_irr'=>1000000,'deductions_delta_irr'=>$deductionDelta,'net_delta_irr'=>$netDelta],
+        'new_member_gross_irr'=>3000000+$s['grossDelta'],'gross_delta_irr'=>$s['grossDelta'],'deductions_delta_irr'=>$deductionDelta,'net_delta_irr'=>$netDelta],
         'Independent finalized adjustment under original approved deduction policy');
     {
         $settlements=rows($p,'SELECT s.amount_irr,s.source_id,s.accounting_document_id FROM finalized_payroll_adjustment_settlements s
@@ -74,6 +74,14 @@ if(($argv[1]??'')==='verify'){
         eq(count($settlements),2,'Two dedicated payments settle one historical adjustment');
         eq(array_sum(array_map(static fn($r)=>(int)$r['amount_irr'],$settlements)),$netDelta,'Settlement conservation');
         foreach($settlements as $r){
+            if($s['grossDelta']<0){
+                $posted=rows($p,"SELECT le.amount,le.direction FROM ledger_entries le JOIN financial_postings fp ON fp.agency_id=le.agency_id AND fp.source_id=le.id
+                    AND fp.resource='ledger' JOIN accounting_documents d ON d.id=fp.document_id AND d.agency_id=fp.agency_id AND d.status='approved'
+                    WHERE le.agency_id=? AND le.id=? AND d.id=?",[$s['agency'],$r['source_id'],$r['accounting_document_id']]);
+                eq($posted[0]['direction'],'receipt','Negative adjustment backed by real receipt');
+                eq((int)$posted[0]['amount'],-(int)$r['amount_irr'],'Recovery conservation');
+                continue;
+            }
             $posted=rows($p,"SELECT dp.amount FROM driver_payments dp JOIN financial_postings fp ON fp.agency_id=dp.agency_id AND fp.source_id=dp.id
                 AND fp.resource='driver-payments' JOIN accounting_documents d ON d.id=fp.document_id AND d.agency_id=fp.agency_id AND d.status='approved'
                 WHERE dp.agency_id=? AND dp.id=? AND d.id=?",[$s['agency'],$r['source_id'],$r['accounting_document_id']]);
@@ -88,7 +96,7 @@ if(($argv[1]??'')==='verify'){
     eq(count($workbook->xpath('//x:sheet')),2,'Separate immutable document and adjustment worksheets');
     $sheet=simplexml_load_string($zip->getFromName('xl/worksheets/sheet2.xml'));
     $sheet->registerXPathNamespace('x','http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-    foreach(['G2'=>3000000,'H2'=>4000000,'I2'=>1000000,'J2'=>$deductionDelta,'K2'=>$netDelta,'K3'=>$netDelta,'L2'=>$netDelta,'M2'=>0] as $cell=>$expected){
+    foreach(['G2'=>3000000,'H2'=>3000000+$s['grossDelta'],'I2'=>$s['grossDelta'],'J2'=>$deductionDelta,'K2'=>$netDelta,'K3'=>$netDelta,'L2'=>$netDelta,'M2'=>0] as $cell=>$expected){
         $value=$sheet->xpath('//x:c[@r="'.$cell.'"]/x:v');
         eq(count($value),1,'Numeric workbook cell '.$cell);
         eq((int)(string)$value[0],$expected,'Workbook parity '.$cell);
@@ -103,12 +111,15 @@ try{
     $tag=bin2hex(random_bytes(5));
     $feeSource=getenv('SERVICEYAR_HISTORICAL_SOURCE')==='agency'?'agency':'taxi';
     $agencyFee=$feeSource==='agency';$parentDelta=$agencyFee?1000000:1500000;$deductionDelta=$agencyFee?188000:0;
+    $negative=$agencyFee&&getenv('SERVICEYAR_HISTORICAL_NEGATIVE')==='1';
+    $newDistance=$negative?5:7;$grossDelta=$negative?-1000000:1000000;
+    if($negative){$parentDelta=-1000000;$deductionDelta=-188000;}
     $salary=$agencyFee?2436000:3000000;
     $aid=ins($p,'agencies',['uuid'=>\ServiceYar\Support\Uuid::v4(),'name'=>'شرکت مستقل آزمون مسافت '.$tag]);
     ins($p,'agency_users',['agency_id'=>$aid,'user_id'=>$uid]);
     $school=D::save($uid,$aid,'schools',['name'=>'مدرسه آزمون مسافت تاریخی '.$tag,'region'=>'1','schoolType'=>'متوسطه اول']);
     if($agencyFee){
-        foreach([6=>6000000,7=>8000000] as $km=>$fee)ins($p,'agency_school_tariffs',['agency_id'=>$aid,'academic_year'=>'1405-1406','region'=>'','vehicle_class'=>1,'distance_km'=>$km,'amount_irr'=>$fee]);
+        foreach([5=>4000000,6=>6000000,7=>8000000] as $km=>$fee)ins($p,'agency_school_tariffs',['agency_id'=>$aid,'academic_year'=>'1405-1406','region'=>'','vehicle_class'=>1,'distance_km'=>$km,'amount_irr'=>$fee]);
     }
     $drivers=[];
     foreach(['Old','New'] as $name){
@@ -152,7 +163,7 @@ try{
         // Current company settings deliberately differ from the approved vector.
         ins($p,'agency_settings',['agency_id'=>$aid,'setting_key'=>'driver_deduction_rates','setting_value'=>'{"supervision":1,"coordination":1,"overhead":1,"insurance":1}']);
     }
-    $s=['feeSource'=>$feeSource,'parentDelta'=>$parentDelta,'deductionDelta'=>$deductionDelta,'salary'=>$salary,'agency'=>$aid,'student'=>$student,'source'=>$source,'target'=>$target,'oldDriver'=>$drivers[0],'payroll'=>$payroll,'newDriver'=>$drivers[1],
+    $s=['newDistance'=>$newDistance,'grossDelta'=>$grossDelta,'feeSource'=>$feeSource,'parentDelta'=>$parentDelta,'deductionDelta'=>$deductionDelta,'salary'=>$salary,'agency'=>$aid,'student'=>$student,'source'=>$source,'target'=>$target,'oldDriver'=>$drivers[0],'payroll'=>$payroll,'newDriver'=>$drivers[1],
         'contract'=>$contract,'invoice'=>$invoice,'payment'=>$payment,'key'=>'historical-http-'.$tag];
     if(getenv('SERVICEYAR_HISTORICAL_BROWSER')==='1'){
         $browserUser='browser_hist_'.$tag;
