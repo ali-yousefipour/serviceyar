@@ -157,8 +157,19 @@ final class SchoolServiceChangeCenter
             $q->execute([$agency,$b['targetServiceId']]);$target=$q->fetch(PDO::FETCH_ASSOC);
             if(!$target||(int)$target['is_active']!==1||$target['status']!=='active')
                 throw new AuthException(409,'سرویس مقصد فعال نیست.','TARGET_SERVICE_NOT_ACTIVE');
-            $q=$pdo->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
-            $q->execute([$b['targetServiceId']]);$occupied=(int)$q->fetchColumn();
+            // Use the same inclusive end-date rule as the assignment writer.
+            // A documented former passenger cannot reserve a destination seat.
+            $targetStart=$b['targetStart']??EffectiveDatedFinancialTimeline::next($b['from']);
+            $q=$pdo->prepare("SELECT COUNT(*) FROM service_students ss WHERE ss.service_id=?
+                AND ss.student_id<>? AND (NOT EXISTS (
+                    SELECT 1 FROM service_assignment_effective_dates ad
+                    WHERE ad.agency_id=? AND ad.service_id=ss.service_id AND ad.student_id=ss.student_id
+                ) OR EXISTS (
+                    SELECT 1 FROM service_assignment_effective_dates ad
+                    WHERE ad.agency_id=? AND ad.service_id=ss.service_id AND ad.student_id=ss.student_id
+                      AND (ad.effective_to IS NULL OR ad.effective_to>=?)
+                ))");
+            $q->execute([$b['targetServiceId'],$b['studentId'],$agency,$agency,$targetStart]);$occupied=(int)$q->fetchColumn();
             if($occupied>=(int)$target['capacity'])
                 throw new AuthException(409,'ظرفیت سرویس مقصد تکمیل است.','CAPACITY_EXCEEDED');
             $q=$pdo->prepare('SELECT school_id FROM service_schools WHERE service_id=?');
@@ -539,6 +550,11 @@ final class SchoolServiceChangeCenter
             if($driverId){
                 $query=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
                 $query->execute([$agency,$driverId]);$vehicleId=$query->fetchColumn()?:null;
+            }
+            if(in_array($b['type'],['terminate','detach','suspend','resume'],true)){
+                $net=ServiceFinancialBasis::payableOfService($pdo,$agency,$b['serviceId'])['net_earned'];
+                $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
+                    ->execute([$net,$b['serviceId'],$agency]);
             }
             if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
                 self::closeIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
