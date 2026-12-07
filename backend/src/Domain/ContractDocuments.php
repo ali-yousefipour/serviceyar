@@ -817,6 +817,39 @@ HTML;
   }
   return $content.$html;
  }
+ /** Render applied reconstruction amendments without changing the archived contract. */
+ private static function reconstructionAppendixPrint(\PDO $pdo,int $agencyId,int $contractId,string $html):string {
+  if(!FinancialReconstructionService::schemaReady($pdo))return $html;
+  $q=$pdo->prepare("SELECT a.run_id,a.effective_from,a.change_snapshot,r.source_type,r.source_id,r.version,
+       COALESCE(d.amount_irr,0) AS residual_irr
+       FROM financial_reconstruction_contract_amendments a
+       JOIN financial_reconstruction_runs r ON r.id=a.run_id AND r.agency_id=a.agency_id AND r.status='applied'
+       LEFT JOIN financial_reconstruction_student_debt_adjustments d ON d.run_id=a.run_id
+         AND d.agency_id=a.agency_id AND d.student_id=a.student_id
+       WHERE a.agency_id=? AND a.contract_id=? ORDER BY a.effective_from,a.id");
+  $q->execute([$agencyId,$contractId]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+  if(!$rows)return $html;
+  $esc=static fn(string $v):string=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+  $irr=static fn(int $v):string=>self::persian(number_format($v,0,'.',',')).' ریال';
+  $content='<section class="contract-sheet" dir="rtl" style="font-family:Vazirmatn,Tahoma,sans-serif;padding:20px;line-height:2;break-after:page">';
+  $content.='<h2>الحاقیه بازسازی مالی تاریخ‌دار</h2><p>اصل قرارداد و پرداخت‌ها بدون تغییر است. ارقام تعدیل فقط اختلاف باقی‌مانده پس از اصلاحات قبلی را نشان می‌دهند.</p>';
+  foreach($rows as $row){
+   $snapshot=json_decode((string)$row['change_snapshot'],true,512,JSON_THROW_ON_ERROR);
+   $content.='<div style="border:1px solid #c0d6cc;padding:12px;margin:12px 0">'
+     .'<p>شماره اصلاحیه: <strong>'.self::persian((string)$row['run_id']).'</strong> | نسخه: '.self::persian((string)$row['version'])
+     .' | تاریخ اثر: '.$esc(self::jalali((string)$row['effective_from'])).'</p>';
+   if(isset($snapshot['oldParentMonthlyIrr'],$snapshot['newParentMonthlyIrr']))
+    $content.='<p>نرخ ماهانه قبل: '.$irr((int)$snapshot['oldParentMonthlyIrr']).' | نرخ ماهانه بعد: '.$irr((int)$snapshot['newParentMonthlyIrr']).'</p>';
+   $content.='<p>تعدیل ثبت‌شده بدهی: <strong>'.$irr((int)$row['residual_irr']).'</strong></p></div>';
+  }
+  $content.='<p>این الحاقیه ثبت اصلاح مالی است و به معنای امضای جدید طرف قرارداد نیست.</p></section>';
+  if(preg_match('/<body\b[^>]*>/i',$html,$match,PREG_OFFSET_CAPTURE)){
+   $position=$match[0][1]+strlen($match[0][0]);
+   return substr($html,0,$position).$content.substr($html,$position);
+  }
+  return $content.$html;
+ }
+
  public static function printable(int $uid,int $agencyId,int $contractId): array {
   self::scope($uid,$agencyId);$pdo=Connection::get();self::ensureSchema($pdo);
   $q=$pdo->prepare('SELECT id,contract_no,rendered_html,snapshot_json,issued_at,party_type,party_id,start_date,end_date,amount FROM contracts WHERE id=? AND agency_id=?');
@@ -828,7 +861,7 @@ HTML;
    // Do not alter an archived document in storage. Label reconstructed copies
    // only in the returned print view, never as an original signed issuance.
    $html=$reconstructed?self::markReconstructed((string)$row['rendered_html']):(string)$row['rendered_html'];
-   return ['html'=>self::studentDiscountAppendixPrint($pdo,$agencyId,$contractId,self::vehicleClassAppendixPrint($pdo,$agencyId,$contractId,$html)),'contractNo'=>$row['contract_no'],'legacyReconstructed'=>$reconstructed];
+   return ['html'=>self::reconstructionAppendixPrint($pdo,$agencyId,$contractId,self::studentDiscountAppendixPrint($pdo,$agencyId,$contractId,self::vehicleClassAppendixPrint($pdo,$agencyId,$contractId,$html))),'contractNo'=>$row['contract_no'],'legacyReconstructed'=>$reconstructed];
   }
   // Existing records before versioned issuance have no historical content.
   // Provide an explicitly watermarked reconstruction, never claim it is the
@@ -847,6 +880,6 @@ HTML;
    'payment20'=>self::persian(number_format((int)round($total*.2),0,'.',','))];
   // The current-data reconstruction must remain distinguishable from an original.
   $html=self::markReconstructed(self::document(self::template($pdo,$kind)['body_html'],$values));
-  return ['html'=>self::studentDiscountAppendixPrint($pdo,$agencyId,$contractId,self::vehicleClassAppendixPrint($pdo,$agencyId,$contractId,$html)),'contractNo'=>$row['contract_no'],'legacyReconstructed'=>true];
+  return ['html'=>self::reconstructionAppendixPrint($pdo,$agencyId,$contractId,self::studentDiscountAppendixPrint($pdo,$agencyId,$contractId,self::vehicleClassAppendixPrint($pdo,$agencyId,$contractId,$html))),'contractNo'=>$row['contract_no'],'legacyReconstructed'=>true];
  }
 }

@@ -86,5 +86,13 @@ eq((int)$p->query('SELECT SUM(amount) FROM contracts')->fetchColumn(),300,'origi
 eq((int)$p->query('SELECT SUM(amount) FROM invoices')->fetchColumn(),300,'original invoices');
 eq(R::apply(1,1,$request)['alreadyApplied'],true,'retry');
 eq((int)$p->query('SELECT COUNT(*) FROM financial_reconstruction_lines')->fetchColumn(),6,'no duplicate lines');
+// Verify that applied accounting amendments are shown without modifying
+// the immutable source contract HTML or leaking a different tenant's data.
+$render=new \ReflectionMethod(\ServiceYar\Domain\ContractDocuments::class,'reconstructionAppendixPrint');
+$original='<html><body><p>ORIGINAL-SIGNED-CONTRACT</p></body></html>';
+$rendered=$render->invoke(null,$p,1,1,$original);
+eq(str_contains($rendered,'الحاقیه بازسازی مالی تاریخ‌دار'),true,'Applied reconstruction appendix visible');
+eq(str_contains($rendered,'ORIGINAL-SIGNED-CONTRACT'),true,'Original archived text preserved');
+eq($render->invoke(null,$p,2,1,$original),$original,'Appendix tenant isolation');
 echo "FIN-02 reconstruction preview/apply/database conservation passed\n";
 }

@@ -109,3 +109,15 @@ try{
  throw new RuntimeException('Same-service duplicate was accepted');
 }catch(AuthException $e){check($e->codeName==='DISTANCE_ASSIGNMENT_OVERLAP','Same-service overlap is rejected');}
 echo "Effective-dated five-student handover and payroll policy tests passed\n";
+
+ // Half a rial of gross and one quarter rial of discount. Rounding the
+ // monthly discount first would incorrectly remove the entire posted gross.
+ $small=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts([
+  ['from'=>'2026-11-01','to'=>'2026-11-15','driverId'=>10,'monthlyIrr'=>1]
+ ],30,[10=>[['effective_from'=>'2026-11-01','effective_to'=>'2026-11-16','rate_milli_percent'=>50000]]]);
+ check($small===[10=>['amount'=>1,'discount'=>0,'days'=>15]],'Historical discounts are exact before final posting');
+ check(\ServiceYar\Domain\StudentDiscountMath::driverPeriodDiscount('2026-11-01','2026-11-15',30,1,[],50000)===0,'No monthly intermediate discount rounding');
+ $large=\ServiceYar\Domain\PayrollHistoricalAssignments::amounts([
+  ['from'=>'2026-11-01','to'=>'2026-11-30','driverId'=>10,'monthlyIrr'=>999999999999]
+ ],30,[10=>[['effective_from'=>'2026-11-01','effective_to'=>'2026-12-01','rate_milli_percent'=>20000]]]);
+ check($large[10]['amount']===799999999999&&$large[10]['discount']===200000000000,'Large exact discount preserves gross');
