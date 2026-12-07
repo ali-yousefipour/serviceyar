@@ -29,7 +29,7 @@ $p->exec('USE '.$schema);
 $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='1';
 function eq(mixed $a,mixed $b,string $m):void{if($a!==$b)throw new RuntimeException($m.': '.json_encode([$a,$b]));}
 foreach([
-'agencies'=>'id INT PRIMARY KEY',
+'agencies'=>'id BIGINT UNSIGNED PRIMARY KEY',
 'driver_changes'=>'id INT,agency_id INT,service_id INT,old_driver_id INT,new_driver_id INT,reviewed_at DATETIME,partial_transfer INT,target_service_id INT,status VARCHAR(20)',
 'service_driver_transitions'=>'id INT,agency_id INT,service_id INT,driver_change_id INT,old_last_service_date DATE,new_first_service_date DATE',
 'services'=>'id INT,agency_id INT,fee_source VARCHAR(20),status VARCHAR(20),is_active INT',
@@ -39,20 +39,18 @@ foreach([
 'students'=>'id INT,agency_id INT,first_name VARCHAR(30),last_name VARCHAR(30),school_id INT,tariff_distance_km INT',
 'schools'=>'id INT,agency_id INT,school_type VARCHAR(30),education_levels VARCHAR(30)',
 'service_assignment_effective_dates'=>'agency_id INT,service_id INT,student_id INT,effective_from DATE,effective_to DATE',
-'contracts'=>'id INT,agency_id INT,start_date DATE,end_date DATE,amount BIGINT,status VARCHAR(20)',
-'invoices'=>'id INT,agency_id INT,amount BIGINT,status VARCHAR(20)',
+'contracts'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id INT,start_date DATE,end_date DATE,amount BIGINT,status VARCHAR(20)',
+'invoices'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id INT,amount BIGINT,status VARCHAR(20)',
 'student_contract_invoices'=>'id INT,agency_id INT,student_id INT,academic_year VARCHAR(20),invoice_id INT,contract_id INT',
 'vehicle_class_rate_periods'=>'id INT,agency_id INT,service_id INT,subject_id INT,change_id INT,subject_type VARCHAR(30),old_monthly_irr BIGINT,new_monthly_irr BIGINT,old_class INT,new_class INT,effective_date DATE,calculation_snapshot JSON',
 'vehicle_class_debt_adjustments'=>'id INT,agency_id INT,service_id INT,student_id INT,change_id INT,amount_irr BIGINT',
 'vehicle_class_contract_appendices'=>'id INT',
 'activity_logs'=>'agency_id INT,user_id INT,action VARCHAR(100),entity_type VARCHAR(100),entity_id INT'
 ] as $table=>$cols)$p->exec("CREATE TABLE $table($cols) ENGINE=InnoDB");
-// Use actual migration DDL, except foreign keys to simplified fixture tables.
+// Run unmodified production migration with real foreign keys in disposable schema.
 // A unique disposable schema avoids MySQL temporary-table reopen restrictions.
 $sql=file_get_contents(__DIR__.'/../database/migrations/0193_effective_dated_financial_reconstruction.sql');
 $sql=preg_replace('/^\s*--.*$/m','',$sql);
-$sql=preg_replace('/^\s*CONSTRAINT fk_[^\n]*,\s*$/m','',$sql);
-$sql=str_replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE',$sql);
 foreach(explode(';',$sql) as $s)if(trim($s)!=='')$p->exec($s);
 $p->exec("INSERT INTO agencies VALUES(1);
 INSERT INTO driver_changes VALUES(1,1,7,10,20,NULL,0,NULL,'approved');
