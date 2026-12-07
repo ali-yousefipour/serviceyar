@@ -110,6 +110,8 @@ final class VehicleClassRateApplication
                 if($appliedThisBatch===0)break;
             }
             foreach(array_keys($services) as $serviceId){
+                // Central basis validation fails closed with DRIVER_BASE_MONTHLY_REQUIRED
+                // for missing or negative rates of currently served members.
                 $net=ServiceFinancialBasis::payableOfService($pdo,$agencyId,(int)$serviceId)['net_earned'];
                 $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
                     ->execute([$net,$serviceId,$agencyId]);
