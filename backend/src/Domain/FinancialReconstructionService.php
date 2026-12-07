@@ -177,7 +177,7 @@ final class FinancialReconstructionService
         $laterHandover=$pdo->prepare("SELECT 1 FROM service_driver_transitions
             WHERE agency_id=? AND service_id=? AND driver_change_id<>?
               AND new_first_service_date>? AND old_last_service_date<? LIMIT 1");
-        $rows=[];$adjustments=[];$summaries=[];$grossByDriver=[];$totalDelta=0;
+        $rows=[];$adjustments=[];$summaries=[];$grossByDriver=[];$grossParts=[];$totalDelta=0;
         foreach($students as $student){
             $studentId=(int)$student['id'];
             $contracts->execute([$agency,$studentId]);
@@ -237,11 +237,13 @@ final class FinancialReconstructionService
                 $billableDays=ContractBilling::quote($year,$segment['from'],
                     EffectiveDatedFinancialTimeline::date((new \DateTimeImmutable($segment['to']))->modify('-1 day')->format('Y-m-d')),0)['days'];
                 $grossExact=(new Math\Fraction($driverRate))->mul(new Math\Fraction($billableDays,30));
-                $gross=$driver===0?0:MoneyRoundingPolicy::roundFinal($grossExact);
-                if($driver>0)$grossByDriver[$driver]=($grossByDriver[$driver]??new Math\Fraction(0))->add($grossExact);
+                if($driver>0){
+                    $grossByDriver[$driver]=($grossByDriver[$driver]??new Math\Fraction(0))->add($grossExact);
+                    $grossParts[$driver][count($rows)+count($lineRows)]=$grossExact;
+                }
                 $lineRows[]=$segment+[
                     'serviceId'=>$serviceId,'studentId'=>$studentId,'parentMonthlyIrr'=>$parent,
-                    'driverMonthlyIrr'=>$driverRate,'grossIrr'=>$gross,
+                    'driverMonthlyIrr'=>$driverRate,'grossIrr'=>0,'grossExact'=>(string)$grossExact,
                     'distanceKm'=>$student['tariff_distance_km'],
                     'rateSource'=>$signed?'signed_vehicle_class_rate_period':'documented_'. $class['source']];
             }
@@ -268,6 +270,16 @@ final class FinancialReconstructionService
             $summaries[]=['studentId'=>$studentId,'daysWithoutDriver'=>EffectiveDatedFinancialTimeline::days(
                 EffectiveDatedFinancialTimeline::next($oldEnd),$newStart),'segments'=>$lineRows];
         }
+        // Allocate only after the exact driver total is known. Both persisted
+        // lines and student summaries must use the same allocated rials.
+        foreach($grossParts as $driver=>$parts){
+            foreach(MoneyRoundingPolicy::allocateRemainder($parts,$grossByDriver[$driver]) as $index=>$amount)
+                $rows[$index]['grossIrr']=$amount;
+        }
+        $byStudent=[];
+        foreach($rows as $row)$byStudent[$row['studentId']][]=$row;
+        foreach($summaries as &$summary)$summary['segments']=$byStudent[$summary['studentId']];
+        unset($summary);
         $plan=['sourceType'=>'driver_change','sourceId'=>(int)$change['id'],'version'=>$scope['version'],
             'serviceId'=>$serviceId,'oldDriverId'=>(int)$change['old_driver_id'],'newDriverId'=>(int)$change['new_driver_id'],
             'oldDriverName'=>trim($service['old_first'].' '.$service['old_last']),
