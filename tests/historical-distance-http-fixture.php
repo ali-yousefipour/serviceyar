@@ -30,6 +30,11 @@ function eq(mixed $actual,mixed $expected,string $message):void{
 }
 if(($argv[1]??'')==='verify'){
     $s=json_decode(file_get_contents($argv[2]),true,512,JSON_THROW_ON_ERROR);
+    if(isset($s['browserUser'])){
+        $run=rows($p,"SELECT options_json FROM financial_reconstruction_runs WHERE agency_id=? AND source_type='student_distance' AND status='applied'",[$s['agency']]);
+        eq(count($run),1,'Single browser-created reconstruction');
+        $s['key']=json_decode($run[0]['options_json'],true,512,JSON_THROW_ON_ERROR)['requestKey'];
+    }
     eq(snapshot($p,$s),$s['before'],'Current destination and original financial records immutable');
     $parentDelta=$s['parentDelta'];$deductionDelta=$s['deductionDelta'];$netDelta=1000000-$deductionDelta;
     $runs=rows($p,"SELECT id FROM financial_reconstruction_runs WHERE agency_id=? AND source_type='student_distance'
@@ -136,6 +141,15 @@ try{
     }
     $s=['feeSource'=>$feeSource,'parentDelta'=>$parentDelta,'deductionDelta'=>$deductionDelta,'salary'=>$salary,'agency'=>$aid,'student'=>$student,'source'=>$source,'target'=>$target,'oldDriver'=>$drivers[0],'payroll'=>$payroll,'newDriver'=>$drivers[1],
         'contract'=>$contract,'invoice'=>$invoice,'payment'=>$payment,'key'=>'historical-http-'.$tag];
+    if(getenv('SERVICEYAR_HISTORICAL_BROWSER')==='1'){
+        $browserUser='browser_hist_'.$tag;
+        $browserPassword='Browser-Only-2026-'.$tag.'!';
+        $browserUid=ins($p,'users',['uuid'=>\ServiceYar\Support\Uuid::v4(),'username'=>$browserUser,
+            'password_hash'=>password_hash($browserPassword,PASSWORD_DEFAULT),'first_name'=>'کاربر','last_name'=>'آزمون مرورگر','is_active'=>1]);
+        $role=(int)$p->query("SELECT id FROM roles WHERE name='school_company_manager'")->fetchColumn();
+        ins($p,'user_roles',['user_id'=>$browserUid,'role_id'=>$role]);ins($p,'agency_users',['agency_id'=>$aid,'user_id'=>$browserUid]);
+        $s['browserUser']=$browserUser;$s['browserPassword']=$browserPassword;
+    }
     $s['before']=snapshot($p,$s);
     $p->commit();echo json_encode($s,JSON_THROW_ON_ERROR);
 }catch(Throwable $e){if($p->inTransaction())$p->rollBack();throw $e;}

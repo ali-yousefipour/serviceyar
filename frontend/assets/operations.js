@@ -1853,7 +1853,7 @@ function studentDistanceWizard(id,initialDistance,onSaved,restore={}){
  const invalidate=()=>{revision++;preview=null;target.innerHTML='';error.hidden=true;};
  const ready=()=>form.checkValidity()&&form.elements.reason.value.trim().length>=5;
  const schedule=()=>{clearTimeout(timer);if(!form.isConnected||applying)return;timer=setTimeout(()=>{if(!form.isConnected||!ready())return;if(busy){queued=true;return;}form.requestSubmit();},350);};
- const changed=()=>{invalidate();schedule();};
+ const changed=()=>{if(!historicalEvidence.disabled)$('distanceArchiveConsent').checked=false;invalidate();schedule();};
  form.addEventListener('input',changed);form.addEventListener('change',changed);
  const finish=()=>{busy=false;if(queued){queued=false;schedule();}};
  const fail=e=>{

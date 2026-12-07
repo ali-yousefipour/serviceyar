@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {dirname,join} from 'node:path';
+import {createRequire} from 'node:module';
+const base=process.env.SERVICEYAR_TEST_URL||'http://127.0.0.1:8080';
+if(process.env.SERVICEYAR_TEST_DATABASE!=='1'||!['localhost','127.0.0.1'].includes(new URL(base).hostname))
+ throw new Error('Loopback test only');
+const fixture=JSON.parse(readFileSync(process.env.SERVICEYAR_HISTORICAL_FIXTURE,'utf8'));
+const require=createRequire(import.meta.url);
+const {chromium}=require(join(process.env.SERVICEYAR_BROWSER_NODE_MODULES,'playwright'));
+const out='/tmp/serviceyar-browser-evidence';mkdirSync(out,{recursive:true});
+const browser=await chromium.launch({headless:true});
+const context=await browser.newContext({viewport:{width:1440,height:1000},locale:'fa-IR',timezoneId:'Asia/Tehran',acceptDownloads:true});
+await context.route('**/*',route=>{
+ const url=new URL(route.request().url());
+ return url.origin===base||url.protocol==='data:'||url.protocol==='blob:'?route.continue():route.abort();
+});
+const page=await context.newPage();page.setDefaultTimeout(20000);
+const errors=[];page.on('pageerror',err=>errors.push(err.message));
+try{
+ await page.goto(base+'/#login',{waitUntil:'domcontentloaded'});
+ await page.locator('#username').fill(fixture.browserUser);
+ await page.locator('#password').fill(fixture.browserPassword);
+ await page.locator('#loginSubmit').click();
+ await page.locator('#app').waitFor({state:'visible'});
+ await page.waitForFunction(()=>window.__serviceYarOperationsReady===true);
+ await page.evaluate(()=>location.hash='students');
+ await page.locator('[data-student-distance="'+fixture.student+'"]').click();
+ const form=page.locator('#studentDistanceForm');
+ await form.locator('[name=distanceKm]').fill('7');
+ await form.locator('.solar-input').fill('۱۴۰۵/۰۸/۰۱');
+ await form.locator('[name=reason]').fill('اصلاح مستند مسافت در آزمون مرورگر');
+ await form.locator('[name=reason]').blur();
+ await page.locator('#distanceHistoricalEvidence').waitFor({state:'visible'});
+ assert.equal(await form.locator('[name=effectiveDate]').inputValue(),'2026-10-23');
+ for(const [name,value] of Object.entries({oldDistanceKm:6,vehicleClass:1,oldParent:6000000,newParent:8000000,oldDriver:6000000,newDriver:8000000}))
+  await form.locator('[name='+name+']').fill(String(value));
+ await form.locator('[name=feeSource]').selectOption('agency');
+ await form.locator('[name=reference]').fill('نرخ‌نامه مصنوعی مستقل شماره ۱');
+ await form.locator('[name=reference]').blur();
+ // Wait for the debounced manual preview before using the independently
+ // confirmed archive button; no API response is mocked.
+ await page.locator('#applyDistanceChange').waitFor({state:'visible'});
+ await page.locator('#distanceArchiveConsent').check();
+ const archived=page.waitForResponse(r=>r.url().includes('/distance-change/archive-evidence')&&r.request().method()==='POST');
+ await page.locator('#distanceArchiveEvidence').click();
+ assert.equal((await archived).status(),200);
+ await page.getByText('منبع محاسبه: نرخ‌نامه مستند بایگانی‌شده شماره',{exact:false}).waitFor();
+ await page.getByText('تعدیل مستقل سند قطعی حقوق',{exact:true}).waitFor();
+ await page.screenshot({path:join(out,'01-archived-preview.png'),fullPage:true});
+ // Confirmed values are visible in Persian. The API still receives ISO and integers.
+ const text=await page.locator('#distancePreview').innerText();
+ const normalized=text.replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[,٬]/g,'');
+ assert.ok(normalized.includes('812000'),'Preview shows approved historical net adjustment');
+ await page.locator('#distanceConsent').check();
+ const applied=page.waitForResponse(r=>r.url().includes('/distance-change/apply')&&r.request().method()==='POST');
+ await page.locator('#applyDistanceChange').click();
+ const response=await applied;assert.equal(response.status(),200);
+ const result=await response.json();assert.ok(result.data.changeId>0&&result.data.historical);
+ await form.waitFor({state:'detached'});
+ await page.locator('[data-student-distance="'+fixture.student+'"]').click();
+ await page.locator('#distanceHistory').click();
+ await page.getByText('سوابق تغییر مسافت',{exact:true}).waitFor();
+ await page.locator('#distancePreview table tbody tr').first().waitFor();
+ const historyText=(await page.locator('#distancePreview').innerText()).replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[,٬]/g,'');
+ assert.ok(historyText.includes('1000000'),'History shows the exact parent adjustment');
+ await page.screenshot({path:join(out,'02-posted-history.png'),fullPage:true});
+ const xlsx=await context.request.get(base+'/api/v1/operations/payroll-documents/'+fixture.payroll+'/xlsx?workbookFormat=standard&agencyId='+fixture.agency);
+ assert.equal(xlsx.status(),200);
+ writeFileSync(join(dirname(process.env.SERVICEYAR_HISTORICAL_FIXTURE),'serviceyar-historical-payroll.xlsx'),await xlsx.body());
+ assert.deepEqual(errors,[],'No uncaught browser errors');
+ console.log('Real Chromium browser: manager login, RTL/Jalali wizard, archive, preview, confirm, apply, history and XLSX passed');
+}catch(error){
+ await page.screenshot({path:join(out,'failure.png'),fullPage:true}).catch(()=>{});
+ writeFileSync(join(out,'failure.txt'),String(error)+'\n'+errors.join('\n'));
+ throw error;
+}finally{await browser.close();}
