@@ -550,18 +550,41 @@ final class OperationsService
                 $driverChangesByService[(int)$change['service_id']][]=$change;
             }
         }
+        $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
         $multiplyAssigned=[];
         if($estimateRequested){
+            // Detect real day overlap even when either historical service was
+            // disabled or detached. Undated current memberships remain unsafe.
+            if($hasActualServiceDates){
+                $overlap=$p->prepare("SELECT DISTINCT a.student_id
+                    FROM service_assignment_effective_dates a
+                    JOIN service_assignment_effective_dates b
+                      ON b.agency_id=a.agency_id AND b.student_id=a.student_id AND b.id>a.id
+                    WHERE a.agency_id=? AND a.effective_from<=? AND b.effective_from<=?
+                      AND (a.effective_to IS NULL OR a.effective_to>=?)
+                      AND (b.effective_to IS NULL OR b.effective_to>=?)
+                      AND (a.effective_to IS NULL OR a.effective_to>=b.effective_from)
+                      AND (b.effective_to IS NULL OR b.effective_to>=a.effective_from)");
+                $overlap->execute([$aid,$to,$to,$from,$from]);
+                $multiplyAssigned=array_fill_keys(array_map('intval',$overlap->fetchAll(\PDO::FETCH_COLUMN)),true);
+            }
             $duplicates=$p->prepare("SELECT ss.student_id
                 FROM service_students ss
                 JOIN services sv ON sv.id=ss.service_id
                 JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
-                WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active' AND st.is_active=1
+                WHERE sv.agency_id=? AND sv.is_active=1 AND sv.status='active' AND st.is_active=1 ".
+                ($hasActualServiceDates?"AND (NOT EXISTS (
+                    SELECT 1 FROM service_assignment_effective_dates ad
+                    WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=ss.student_id
+                ) OR EXISTS (
+                    SELECT 1 FROM service_assignment_effective_dates ad
+                    WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=ss.student_id
+                      AND ad.effective_to IS NULL
+                ))":"")."
                 GROUP BY ss.student_id HAVING COUNT(DISTINCT sv.id)>1");
             $duplicates->execute([$aid]);
-            $multiplyAssigned=array_fill_keys(array_map('intval',$duplicates->fetchAll(\PDO::FETCH_COLUMN)),true);
+            $multiplyAssigned+=array_fill_keys(array_map('intval',$duplicates->fetchAll(\PDO::FETCH_COLUMN)),true);
         }
-        $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
         $actualDateSelect=$hasActualServiceDates?',sad.effective_from AS actual_service_start,
             (SELECT MAX(oldad.effective_to) FROM service_assignment_effective_dates oldad
                 WHERE oldad.agency_id=sv.agency_id AND oldad.service_id=sv.id AND oldad.student_id=st.id
@@ -650,6 +673,7 @@ final class OperationsService
             }
             if($estimateRequested && $actualStart!==null && $actualStart!=='' && $actualStart>$to &&
                 empty($member['has_closed_assignment']) && !$changes && !isset($multiplyAssigned[$studentId]))continue;
+            if($estimateRequested && !$changes && $actualEnd!==null && $actualEnd<$from && !isset($multiplyAssigned[$studentId]))continue;
             $vehicleIssue=PayrollDataHealth::vehicleIssue($member);
             if($estimateRequested&&$vehicleIssue!==null){
                 $conflicts[]=[
