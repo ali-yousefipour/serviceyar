@@ -74,6 +74,41 @@ assert.equal(Number(payroll.lines[0].salary),fixture.salary,'Original approved s
 assert.equal(payroll.finalized_adjustments.length,1);
 assert.equal(Number(payroll.finalized_adjustments_net_irr),1000000-fixture.deductionDelta);
 assert.equal((await call(payrollPath+'/reopen?agencyId='+fixture.agency,'POST',{},409)).error.code,'PAYROLL_HAS_FINALIZED_ADJUSTMENTS');
+const adjustment=payroll.finalized_adjustments[0];
+const settleBase='/api/v1/operations/payroll-adjustments/'+adjustment.id;
+const net=1000000-fixture.deductionDelta;
+const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const suffix='?agencyId='+fixture.agency;
+const accounts=[];
+for(const [code,title] of [['HIST-DR','حساب راننده آزمایشی'],['HIST-BANK','بانک آزمایشی']]){
+ const result=await call('/api/v1/accounts'+suffix,'POST',{code,title},201);
+ accounts.push(Number(result.data.id));
+}
+let remaining=net;
+for(const amount of [Math.floor(net/2),net-Math.floor(net/2)]){
+ const cash=(await call('/api/v1/driver-payments'+suffix,'POST',{driverId:fixture.oldDriver,paymentDate:date,amount,
+  referenceNo:'HIST-'+fixture.key+'-'+amount+'-'+remaining,note:'پرداخت اختصاصی تعدیل تاریخی'},201)).data;
+ const input={sourceResource:'driver-payments',sourceId:Number(cash.id),reference:'وجه مستند اختصاص یافته به تعدیل حقوق تاریخی'};
+ assert.equal((await call(settleBase+'/settlement/preview'+suffix,'POST',input,409)).error.code,'SETTLEMENT_POSTED_JOURNAL_REQUIRED');
+ await call('/api/v1/accounting/post/driver-payments/'+cash.id+suffix,'POST',{debitAccountId:accounts[0],creditAccountId:accounts[1]});
+ const eligible=(await call(settleBase+'/settlement-candidates'+suffix)).data;
+ assert.ok(eligible.some(r=>r.sourceId===Number(cash.id)&&r.sourceResource==='driver-payments'));
+ const preview=(await call(settleBase+'/settlement/preview'+suffix,'POST',input)).data;
+ assert.equal(preview.beforeIrr,remaining);remaining-=amount;assert.equal(preview.afterIrr,remaining);
+ const apply={...input,confirmed:true,requestKey:fixture.key+'-settlement-'+remaining,previewFingerprint:preview.previewFingerprint};
+ assert.equal((await call(settleBase+'/settlement/apply'+suffix,'POST',{...apply,previewFingerprint:'0'.repeat(64)},409)).error.code,'SETTLEMENT_PREVIEW_STALE');
+ const settled=(await call(settleBase+'/settlement/apply'+suffix,'POST',apply)).data;
+ assert.equal(settled.remainingIrr,remaining);assert.equal((await call(settleBase+'/settlement/apply'+suffix,'POST',apply)).data.alreadyApplied,true);
+}
+assert.equal(remaining,0);
+const reconciled=(await call(payrollPath+suffix)).data;
+assert.equal(Number(reconciled.finalized_adjustments[0].settled_irr),net);
+assert.equal(Number(reconciled.finalized_adjustments[0].remaining_irr),0);
+assert.equal(reconciled.finalized_adjustments[0].settlements.length,2);
+assert.equal(Number(reconciled.lines[0].salary),fixture.salary);
+const ordinary=(await call('/api/v1/operations/payroll'+suffix+'&from='+date+'&to='+date+'&calculationMode=recorded')).data.items.find(r=>Number(r.id)===fixture.oldDriver);
+assert.equal(Number(ordinary.paid),0);assert.equal(Number(ordinary.historical_adjustment_settlement_irr),net);
+assert.equal(Number(ordinary.total_cash_paid_irr),net);
 const xlsx=await fetch(base+payrollPath+'/xlsx?workbookFormat=standard&agencyId='+fixture.agency,{headers:{Cookie:cookie}});
 assert.equal(xlsx.status,200);assert.equal(xlsx.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 writeFileSync(join(dirname(process.env.SERVICEYAR_HISTORICAL_FIXTURE),'serviceyar-historical-payroll.xlsx'),new Uint8Array(await xlsx.arrayBuffer()));

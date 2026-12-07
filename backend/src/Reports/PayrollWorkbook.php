@@ -195,9 +195,9 @@ final class PayrollWorkbook
         foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         foreach($notes as $cell=>$note)$writer->addCellNote($cell,$note);
         if(!empty($payroll['finalized_adjustments'])){
-            $head=['شماره تعدیل','شناسه راننده','شناسه دانش‌آموز','شناسه سرویس','از تاریخ','تا تاریخ (شامل)','ناخالص قبلی','ناخالص جدید','اختلاف ناخالص','اختلاف کسورات','اختلاف خالص'];
+            $head=['شماره تعدیل','شناسه راننده','شناسه دانش‌آموز','شناسه سرویس','از تاریخ','تا تاریخ (شامل)','ناخالص قبلی','ناخالص جدید','اختلاف ناخالص','اختلاف کسورات','اختلاف خالص','تسویه‌شده','مانده تعدیل'];
             $adjustmentRows=[array_map(static fn($v)=>$label($v,self::BRAND_GREEN,'#FFFFFF',true,34),$head)];
-            $sum=[0,0,0];
+            $sum=[0,0,0,0,0];
             foreach($payroll['finalized_adjustments'] as $i=>$a){
                 $bg=$i%2===0?'#FFFFFF':self::BRAND_SOFT;
                 $row=[];
@@ -206,15 +206,17 @@ final class PayrollWorkbook
                 $row[]=$label(ExcelLocalization::jalali((new \DateTimeImmutable((string)$a['effective_to']))->modify('-1 day')->format('Y-m-d')),$bg);
                 foreach(['old_member_gross_irr','new_member_gross_irr','gross_delta_irr','deductions_delta_irr','net_delta_irr'] as $k)
                     $row[]=$money((float)$a[$k],$bg);
-                foreach(['gross_delta_irr','deductions_delta_irr','net_delta_irr'] as $j=>$k)$sum[$j]+=(int)$a[$k];
+                $row[]=$money((float)($a['settled_irr']??0),$bg);
+                $row[]=$money((float)($a['remaining_irr']??$a['net_delta_irr']),$bg);
+                foreach(['gross_delta_irr','deductions_delta_irr','net_delta_irr','settled_irr','remaining_irr'] as $j=>$k)$sum[$j]+=(int)($a[$k]??($k==='remaining_irr'?$a['net_delta_irr']:0));
                 $adjustmentRows[]=$row;
             }
             $adjustmentRows[]=array_merge([$label('جمع تعدیلات مستقل',self::BRAND_GREEN,'#FFFFFF',true)],array_fill(0,7,''),
                 array_map(static fn($v)=>$money((float)$v,self::BRAND_GREEN,'#FFFFFF',true),$sum));
             $adjustmentRows[]=[$label('اصل سند و مبلغ فایل بانکی تغییر نکرده است؛ این مبالغ تعدیل استحقاق هستند، نه تأیید پرداخت.',self::BRAND_SOFT,self::BRAND_INK,true)];
-            $writer->addSheet($adjustmentRows,'تعدیلات حقوق تاریخی')->freezePanes('A2')->autoFilter('A1:K'.(count($adjustmentRows)-2));
-            foreach([19,18,19,19,21,21,23,23,23,23,23] as $i=>$width)$writer->setColWidth($i+1,$width);
-            $last=count($adjustmentRows);$writer->mergeCells('A'.$last.':K'.$last);
+            $writer->addSheet($adjustmentRows,'تعدیلات حقوق تاریخی')->freezePanes('A2')->autoFilter('A1:M'.(count($adjustmentRows)-2));
+            foreach([19,18,19,19,21,21,23,23,23,23,23,23,23] as $i=>$width)$writer->setColWidth($i+1,$width);
+            $last=count($adjustmentRows);$writer->mergeCells('A'.$last.':M'.$last);
         }
         return $writer;
     }

@@ -100,6 +100,42 @@ final class FinalizedPayrollSettlement
             'journal'=>$posted[0],'beforeIrr'=>$remaining,'amountIrr'=>$signed,'afterIrr'=>$remaining-$signed,'prior'=>$state['prior']];
         $plan['previewFingerprint']=hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR));return $plan;
     }
+    public static function candidates(int $user,int $agency,int $id):array
+    {
+        self::scope($user,$agency,true);
+        return OperationsService::transaction(static function(PDO $pdo)use($agency,$id){
+            $state=self::adjustment($pdo,$agency,$id);$a=$state['adjustment'];$remaining=$state['remainingIrr'];
+            if(!$remaining)return [];
+            $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+            $out=[];
+            foreach(['driver-payments','ledger'] as $resource){
+                if($remaining<0&&$resource==='driver-payments')continue;
+                $ledger=$resource==='ledger';$table=$ledger?'ledger_entries':'driver_payments';
+                $date=$ledger?'entry_date':'payment_date';$driver=$ledger?'party_id':'driver_id';
+                $party=$ledger?" AND p.party_type='driver' AND p.is_active=1 AND p.direction=?":'';
+                $args=[$resource,$agency,(int)$a['driver_id']];
+                if($ledger)$args[]=$remaining>0?'payment':'receipt';
+                array_push($args,$a['recorded_date'],$today,abs($remaining));
+                $matches=self::rows($pdo,"SELECT p.id AS sourceId,p.amount,p.$date AS paymentDate,p.reference_no AS referenceNo,d.document_no AS journalNo
+                    FROM $table p JOIN financial_postings fp ON fp.agency_id=p.agency_id AND fp.resource=? AND fp.source_id=p.id
+                    JOIN accounting_documents d ON d.id=fp.document_id AND d.agency_id=p.agency_id AND d.status='approved'
+                    WHERE p.agency_id=? AND p.$driver=? $party AND p.$date BETWEEN ? AND ? AND p.amount>0 AND p.amount<=?
+                    AND p.amount=d.total_amount AND TRIM(p.reference_no)<>'' AND NOT EXISTS(
+                        SELECT 1 FROM finalized_payroll_adjustment_settlements s WHERE s.agency_id=p.agency_id
+                        AND s.accounting_document_id=d.id)
+                    AND NOT EXISTS(SELECT 1 FROM payroll_documents pd JOIN payroll_document_lines l ON l.document_id=pd.id
+                        WHERE pd.agency_id=p.agency_id AND l.driver_id=p.$driver AND pd.date_from<=p.$date AND pd.date_to>=p.$date)
+                    ORDER BY p.$date DESC,p.id DESC LIMIT 100",$args);
+                foreach($matches as $r){
+                    try{$amount=self::positive($r['amount']);}catch(AuthException $e){continue;}
+                    $out[]=['sourceResource'=>$resource,'sourceId'=>(int)$r['sourceId'],'amountIrr'=>$remaining>0?$amount:-$amount,
+                        'paymentDate'=>$r['paymentDate'],'referenceNo'=>$r['referenceNo'],'journalNo'=>$r['journalNo']];
+                }
+            }
+            return $out;
+        });
+    }
+
     public static function preview(int $user,int $agency,int $id,array $body):array
     {
         self::scope($user,$agency,true);$input=self::input($body);

@@ -831,6 +831,10 @@ try {
  }
  if($method==='GET'&&$path==='/api/v1/operations/payroll-documents')Response::json(['ok'=>true,'data'=>PayrollDocuments::list($s['id'],$aid,$_GET)]);
  if($method==='POST'&&$path==='/api/v1/operations/payroll-documents'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>PayrollDocuments::create($s['id'],$aid,Request::json())],201);}
+ if($method==='GET'&&preg_match('#^/api/v1/operations/payroll-adjustments/(\d+)/settlement-candidates$#',$path,$m)){
+  header('Cache-Control: no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\FinalizedPayrollSettlement::candidates((int)$s['id'],$aid,(int)$m[1])]);
+ }
  if($method==='POST'&&preg_match('#^/api/v1/operations/payroll-adjustments/(\d+)/settlement/(preview|apply)$#',$path,$m)){
   $auth->requireCsrf($s);header('Cache-Control: no-store');$body=Request::json();
   $data=$m[2]==='preview'?\ServiceYar\Domain\FinalizedPayrollSettlement::preview((int)$s['id'],$aid,(int)$m[1],$body):
