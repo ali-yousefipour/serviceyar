@@ -14,10 +14,17 @@ namespace ServiceYar\Database {
 }
 namespace {
 require __DIR__.'/../backend/src/bootstrap.php';
+ini_set('display_errors','1');
+ini_set('error_log','/dev/stderr');
+error_reporting(E_ALL);
 use ServiceYar\Domain\FinancialReconstructionService as R;
 $dsn=getenv('SERVICEYAR_TEST_DSN')?:'';
-if(!$dsn)throw new RuntimeException('Test DSN required');
+if(!$dsn || !preg_match('/(?:^|;)dbname=serviceyar_test(?:;|$)/',$dsn))throw new RuntimeException('Disposable test DSN required');
 $p=new PDO($dsn,getenv('SERVICEYAR_TEST_USER')?:'root',getenv('SERVICEYAR_TEST_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$schema='sy_rounding_'.bin2hex(random_bytes(8));
+$p->exec('CREATE DATABASE '.$schema);
+register_shutdown_function(static function()use($p,$schema){$p->exec('DROP DATABASE '.$schema);});
+$p->exec('USE '.$schema);
 \ServiceYar\Database\Connection::$pdo=$p;
 $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='1';
 function eq(mixed $a,mixed $b,string $m):void{if($a!==$b)throw new RuntimeException($m.': '.json_encode([$a,$b]));}
@@ -39,9 +46,9 @@ foreach([
 'vehicle_class_debt_adjustments'=>'id INT,agency_id INT,service_id INT,student_id INT,change_id INT,amount_irr BIGINT',
 'vehicle_class_contract_appendices'=>'id INT',
 'activity_logs'=>'agency_id INT,user_id INT,action VARCHAR(100),entity_type VARCHAR(100),entity_id INT'
-] as $table=>$cols)$p->exec("CREATE TEMPORARY TABLE $table($cols) ENGINE=InnoDB");
-// Use the actual migration columns and constraints, except foreign keys to
-// temporary fixture tables (MySQL disallows foreign keys on temporary tables).
+] as $table=>$cols)$p->exec("CREATE TABLE $table($cols) ENGINE=InnoDB");
+// Use actual migration DDL, except foreign keys to simplified fixture tables.
+// A unique disposable schema avoids MySQL temporary-table reopen restrictions.
 $sql=file_get_contents(__DIR__.'/../database/migrations/0193_effective_dated_financial_reconstruction.sql');
 $sql=preg_replace('/^\s*--.*$/m','',$sql);
 $sql=preg_replace('/^\s*CONSTRAINT fk_[^\n]*,\s*$/m','',$sql);
