@@ -831,6 +831,12 @@ try {
  }
  if($method==='GET'&&$path==='/api/v1/operations/payroll-documents')Response::json(['ok'=>true,'data'=>PayrollDocuments::list($s['id'],$aid,$_GET)]);
  if($method==='POST'&&$path==='/api/v1/operations/payroll-documents'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>PayrollDocuments::create($s['id'],$aid,Request::json())],201);}
+ if($method==='POST'&&preg_match('#^/api/v1/operations/payroll-adjustments/(\d+)/settlement/(preview|apply)$#',$path,$m)){
+  $auth->requireCsrf($s);header('Cache-Control: no-store');$body=Request::json();
+  $data=$m[2]==='preview'?\ServiceYar\Domain\FinalizedPayrollSettlement::preview((int)$s['id'],$aid,(int)$m[1],$body):
+   \ServiceYar\Domain\FinalizedPayrollSettlement::apply((int)$s['id'],$aid,(int)$m[1],$body);
+  Response::json(['ok'=>true,'data'=>$data]);
+ }
  if(preg_match('#^/api/v1/operations/payroll-documents/(\d+)(?:/(approve|reopen|bank|xlsx))?$#',$path,$m)){
   if($method==='GET'&&($m[2]??'')==='bank')PayrollDocuments::bankCsv($s['id'],$aid,(int)$m[1]);
   if($method==='GET'&&($m[2]??'')==='xlsx')\ServiceYar\Reports\PayrollWorkbook::download($s['id'],$aid,(int)$m[1]);

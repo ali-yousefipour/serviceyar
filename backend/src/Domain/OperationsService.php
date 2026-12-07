@@ -497,6 +497,7 @@ final class OperationsService
              WHERE s.driver_id=d.id AND s.agency_id=d.agency_id AND s.is_active=1 AND s.status=\'active\' AND st.is_active=1) assigned_student_count
           FROM drivers d WHERE d.agency_id=:a AND (d.is_active=1'.$extraDriverSql.') ORDER BY d.last_name,d.first_name');
         $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to]);$rows=$q->fetchAll();
+        $adjustmentCash=FinalizedPayrollSettlement::period($p,$aid,$from,$to);
         $knownDrivers=array_fill_keys(array_map('intval',array_column($rows,'id')),true);
         $recordedBases=[];
         $workBasisReady=DriverDeductionPolicy::workBasisSchemaReady($p);
@@ -1047,7 +1048,9 @@ final class OperationsService
             $recordedDeductible=$workBasisReady?(float)($recordedBasis['deductible']??0):$gross;
             $deductions=DriverDeductionPolicy::settlement($gross,$canEstimate?$proratedDeductible:$recordedDeductible,$policyRates);
             $r=array_merge($r,$deductions);
-            $r['paid']=(float)$r['paid']+(float)$r['ledger_paid'];
+            $r['historical_adjustment_settlement_irr']=$adjustmentCash[(int)$r['id']]??0;
+            $r['total_cash_paid_irr']=(float)$r['paid']+(float)$r['ledger_paid'];
+            $r['paid']=$r['total_cash_paid_irr']-$r['historical_adjustment_settlement_irr'];
             $r['gross_earned']=$gross;
             // Informational reconciliation ONLY: active assignments are a current
             // monthly reference, not historical work performed in this date range.
