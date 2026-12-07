@@ -30,6 +30,16 @@ final class StudentDistanceChange
         $q=$pdo->prepare('SELECT * FROM students WHERE agency_id=? AND id=? AND is_active=1 FOR UPDATE');
         $q->execute([$aid,$sid]);$student=$q->fetch(PDO::FETCH_ASSOC);
         if(!$student)throw new AuthException(404,'دانش‌آموز فعال یافت نشد.','STUDENT_NOT_FOUND');
+        // Resolve the documented assignment on the requested day, not
+        // membership status today. Keep legacy missing-history diagnostics.
+        $q=$pdo->prepare("SELECT ad.service_id,ad.effective_from,ad.effective_to
+            FROM service_assignment_effective_dates ad
+            JOIN services sv ON sv.id=ad.service_id AND sv.agency_id=ad.agency_id
+            WHERE ad.agency_id=? AND ad.student_id=?
+            ORDER BY ad.effective_from,ad.id FOR UPDATE");
+        $q->execute([$aid,$sid]);$history=$q->fetchAll(PDO::FETCH_ASSOC);
+        $dated=EffectiveDatedFinancialTimeline::assignmentOn($history,$input['effectiveDate']);
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
         $q=$pdo->prepare("SELECT sv.* FROM service_students ss JOIN services sv ON sv.id=ss.service_id
             WHERE ss.student_id=? AND sv.agency_id=? AND sv.is_active=1 AND sv.status='active'
             AND (NOT EXISTS (
@@ -40,28 +50,29 @@ final class StudentDistanceChange
                 WHERE ad.agency_id=sv.agency_id AND ad.service_id=sv.id AND ad.student_id=ss.student_id
                   AND (ad.effective_to IS NULL OR ad.effective_to>=?)
             )) ORDER BY sv.id FOR UPDATE");
-        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
         $q->execute([$sid,$aid,$today]);$services=$q->fetchAll(PDO::FETCH_ASSOC);
-        if(count($services)!==1)throw new AuthException(409,'برای اصلاح مالی مسافت، دانش‌آموز باید دقیقاً یک سرویس فعال داشته باشد؛ ابتدا تخصیص سرویس را بررسی کنید.','DISTANCE_ASSIGNMENT_REQUIRED');
-        $service=$services[0];
-        $q=$pdo->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from DESC FOR UPDATE');
-        $q->execute([$aid,$service['id'],$sid]);$assignmentPeriods=$q->fetchAll(PDO::FETCH_ASSOC);
-        try {
-            self::assertAssignmentDate($assignmentPeriods,$input['effectiveDate'],(int)$service['id']);
-        } catch (AuthException $e) {
-            // A transfer is not a new school-year start. Expose historical
-            // membership, but do not silently backdate the current service.
-            $h=$pdo->prepare("SELECT ad.service_id,ad.effective_from,ad.effective_to,sv.driver_id,sv.title,sv.status,sv.is_active
-                FROM service_assignment_effective_dates ad
-                JOIN services sv ON sv.id=ad.service_id AND sv.agency_id=ad.agency_id
-                WHERE ad.agency_id=? AND ad.student_id=? AND ad.service_id<>?
-                ORDER BY ad.effective_from DESC,ad.id DESC LIMIT 50 FOR UPDATE");
-            $h->execute([$aid,$sid,$service['id']]);
-            $history=$h->fetchAll(PDO::FETCH_ASSOC);
-            throw new AuthException(409,$e->getMessage(),$e->codeName,$e->context+[
-                'historicalAssignments'=>$history,
-                'currentDriverId'=>(int)$service['driver_id']
-            ]);
+        if($dated===null){
+            if(count($services)!==1)
+                throw new AuthException(409,'برای تاریخ انتخابی تخصیص مستند خدمت یافت نشد.','DISTANCE_ASSIGNMENT_REQUIRED',
+                    ['historicalAssignments'=>$history]);
+            $service=$services[0];
+            $assignmentPeriods=array_values(array_filter($history,static fn(array $r):bool=>(int)$r['service_id']===(int)$service['id']));
+            try{self::assertAssignmentDate($assignmentPeriods,$input['effectiveDate'],(int)$service['id']);}
+            catch(AuthException $e){throw new AuthException(409,$e->getMessage(),$e->codeName,$e->context+[
+                'historicalAssignments'=>array_values(array_filter($history,static fn(array $r):bool=>(int)$r['service_id']!==(int)$service['id'])),
+                'currentDriverId'=>(int)$service['driver_id']]);}
+        }else{
+            $q=$pdo->prepare('SELECT * FROM services WHERE agency_id=? AND id=? FOR UPDATE');
+            $q->execute([$aid,$dated['service_id']]);$service=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$service)throw new AuthException(409,'سرویس مستند یافت نشد.','DISTANCE_ASSIGNMENT_REQUIRED');
+            $assignmentPeriods=array_values(array_filter($history,static fn(array $r):bool=>(int)$r['service_id']===(int)$service['id']));
+            // The existing writer changes the current rate cache and charges
+            // through contract end. It is safe only for the current open
+            // assignment; historical selections need a bounded reconstruction.
+            if($dated['effective_to']!==null||count($services)!==1||(int)$services[0]['id']!==(int)$service['id'])
+                throw new AuthException(409,'تاریخ اثر در سابقه سرویس دیگری قرار دارد؛ بازسازی نرخ مستند این بازه لازم است.',
+                    'DISTANCE_HISTORICAL_RECONSTRUCTION_REQUIRED',['serviceId'=>(int)$service['id'],
+                    'requestedDate'=>$input['effectiveDate'],'historicalAssignments'=>$history]);
         }
         // Closed historical assignments are valid evidence, but a second
         // assignment covering the effective day must never be priced twice.
