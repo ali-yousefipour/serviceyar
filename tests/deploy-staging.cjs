@@ -67,3 +67,8 @@ assert.ok(source.includes('("/assets/payroll-discrepancy-wizard.js", "assets/pay
 assert.ok(source.includes('("/assets/payroll-discrepancy-wizard.css", "assets/payroll-discrepancy-wizard.css")'));
 assert.ok(source.includes('/api/v1/health/ready?deploy_verify='));
 assert.ok(source.includes('Production payroll remediation schema readiness'));
+
+assert.ok(source.includes('financialReconstructionSchema'));
+assert.ok(source.includes('financialReconstructionEnabled'));
+assert.ok(source.includes('financialReconstructionReady'));
+assert.ok(source.includes('Inconsistent production historical financial readiness response'));
