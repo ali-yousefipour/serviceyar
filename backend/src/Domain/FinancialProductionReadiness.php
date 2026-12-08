@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace ServiceYar\Domain;
 
 use PDO;
+use ServiceYar\Auth\AuthException;
 
 /** Read-only structural preflight; never implies data reconciliation or migration execution. */
 final class FinancialProductionReadiness
@@ -36,6 +37,31 @@ final class FinancialProductionReadiness
         'historical_distance_batches'=>['id','request_hash','preview_hash','result_json'],
     ];
 
+    /** Released and independently tested workflow is enabled by default
+     * only in production. Explicit host configuration always wins, including
+     * an empty, invalid or false value. No financial operation is automatic. */
+    public static function configuredEnabled():bool
+    {
+        $key='SERVICEYAR_FINANCIAL_RECONSTRUCTION';
+        if(array_key_exists($key,$_ENV))$configured=$_ENV[$key];
+        else{
+            $configured=getenv($key);
+            if($configured===false)return config('APP_ENV','local')==='production';
+        }
+        return filter_var($configured,FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /** Structural gate is checked for each privileged preview/apply, not
+     * inferred from deployment success or from an environment flag alone. */
+    public static function requireReady(PDO $pdo):void
+    {
+        if(!self::configuredEnabled())
+            throw new AuthException(503,'بازسازی مالی از تنظیمات محیط غیرفعال است.','FINANCIAL_RECONSTRUCTION_DISABLED');
+        $state=self::inspect($pdo);
+        if(!$state['schemaReady'])
+            throw new AuthException(503,'ساختار موتور مالی کامل نیست؛ مهاجرت‌های لازم را بررسی کنید.','FINANCIAL_RECONSTRUCTION_SCHEMA_REQUIRED');
+    }
+
     public static function inspect(PDO $pdo):array
     {
         $q=$pdo->query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()");
@@ -47,7 +73,7 @@ final class FinancialProductionReadiness
             $absent=array_values(array_filter($fields,static fn($field)=>!isset($columns[$table][$field])));
             if($absent)$missing[$table]=$absent;
         }
-        $enabled=filter_var($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??(getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION')?:'0'),FILTER_VALIDATE_BOOLEAN);
+        $enabled=self::configuredEnabled();
         return ['schemaReady'=>!$missing,'enabled'=>$enabled,'ready'=>!$missing&&$enabled,'missing'=>$missing];
     }
 }
