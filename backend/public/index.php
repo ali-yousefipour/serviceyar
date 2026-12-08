@@ -57,7 +57,14 @@ try {
        'payroll_remediation_previews','payroll_historical_rate_corrections','payroll_historical_assignment_evidence')");
     $payrollReady=(int)$q->fetchColumn()===10;
    }catch(\Throwable $e){$payrollReady=false;}
-   Response::json(['ok'=>true,'data'=>['api'=>true,'database'=>true,'payrollRemediation'=>$payrollReady,'time'=>gmdate('c')]]);
+   $financialSchema=false;$financialEnabled=false;
+   try{
+    $financial=\ServiceYar\Domain\FinancialProductionReadiness::inspect($pdo);
+    $financialSchema=$financial['schemaReady'];$financialEnabled=$financial['enabled'];
+   }catch(\Throwable $e){/* Do not expose internal schema details or interrupt ordinary health. */}
+   Response::json(['ok'=>true,'data'=>['api'=>true,'database'=>true,'payrollRemediation'=>$payrollReady,
+    'financialReconstructionSchema'=>$financialSchema,'financialReconstructionEnabled'=>$financialEnabled,
+    'financialReconstructionReady'=>$financialSchema&&$financialEnabled,'time'=>gmdate('c')]]);
   }catch(\Throwable $e){Response::json(['ok'=>false,'error'=>['code'=>'NOT_READY','message'=>'پایگاه داده آماده نیست.']],503);}
  }
  if($method==='GET'&&$path==='/api/v1/public/overview'){

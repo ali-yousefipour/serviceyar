@@ -275,6 +275,14 @@ def verify_live(base_url, build_id, expected_digests):
         print("Production payroll remediation schema readiness: true", flush=True)
     else:
         print("WARNING: Production payroll remediation schema readiness: false; apply required migrations manually", flush=True)
+    for field in ("financialReconstructionSchema", "financialReconstructionEnabled", "financialReconstructionReady"):
+        if type(ready_data.get(field)) is not bool:
+            raise RuntimeError("Production historical financial readiness response is missing or stale")
+        print(f"Production {field}: {str(ready_data[field]).lower()}", flush=True)
+    if ready_data["financialReconstructionReady"] != (ready_data["financialReconstructionSchema"] and ready_data["financialReconstructionEnabled"]):
+        raise RuntimeError("Inconsistent production historical financial readiness response")
+    if not ready_data["financialReconstructionReady"]:
+        print("WARNING: Historical financial correction is not ready; inspect schema and configuration on the host before enabling writes", flush=True)
 
     # Verify host access controls against direct and percent-encoded paths.
     # This is a read-only check; never print or download private file contents.
