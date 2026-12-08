@@ -40,6 +40,7 @@ final class HistoricalStudentDistanceChange
 
     public static function plan(PDO $pdo,int $aid,array $student,array $service,array $assignment,array $history,array $input,array $batchPrior=[]):array
     {
+        FinancialProductionReadiness::requireReady($pdo);
         $sid=(int)$student['id'];$sv=(int)$service['id'];$date=$input['effectiveDate'];
         $contracts=self::rows($pdo,"SELECT c.id,c.contract_no,c.start_date,c.end_date,c.amount,c.snapshot_json,c.rendered_html,
             m.academic_year,m.invoice_id,i.amount AS invoice_amount,i.status AS invoice_status
@@ -133,9 +134,6 @@ final class HistoricalStudentDistanceChange
         }
         if($e['oldDistanceKm']===$input['distanceKm'])
             throw new AuthException(409,'مسافت جدید با مسافت تاریخی یکسان است.','INVALID_HISTORICAL_DISTANCE_INTERVAL',$context);
-        if(!filter_var(($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??(getenv('SERVICEYAR_FINANCIAL_RECONSTRUCTION')?:'0')),FILTER_VALIDATE_BOOLEAN)
-            ||!FinancialReconstructionService::schemaReady($pdo)||!SchoolServiceChangeCenter::schemaReady($pdo))
-            throw new AuthException(503,'مسیر بازسازی مالی تاریخ‌دار باید پس از آزمون فعال شود.','FINANCIAL_RECONSTRUCTION_DISABLED');
         // Current driver/vehicle identity is used only as a guard for the
         // existing report reader, never to derive the historical price.
         $vehicle=self::rows($pdo,'SELECT id,model FROM vehicles WHERE agency_id=? AND id=? FOR UPDATE',[$aid,$vehicleId]);

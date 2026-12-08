@@ -138,12 +138,14 @@ $docSnapshot=function()use($p,$hc,$hi,$hp,$ht){return [
     $p->query('SELECT monthly_fee,driver_id FROM services WHERE id='.(int)$ht['id'])->fetch(PDO::FETCH_ASSOC)];};
 $sourceDocs=$docSnapshot();
 $hInput=['distanceKm'=>7,'effectiveDate'=>'2026-10-23','reason'=>'اصلاح مسافت تاریخی از روی نرخ‌نامه آزمایشی'];
-rejected(fn()=>DistanceChange::preview($uid,$a,$hsid,$hInput),'DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED');
-$hInput['historicalEvidence']=['oldDistanceKm'=>6,'vehicleClass'=>1,'oldParent'=>9000000,'newParent'=>12000000,
-    'oldDriver'=>6000000,'newDriver'=>8000000,'feeSource'=>'taxi','reference'=>'نرخ‌نامه مصنوعی مستقل شماره ۱'];
 $oldFlag=$_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??null;
-$_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='1';
 try{
+    $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='0';
+    rejected(fn()=>DistanceChange::preview($uid,$a,$hsid,$hInput),'FINANCIAL_RECONSTRUCTION_DISABLED');
+    $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='1';
+    rejected(fn()=>DistanceChange::preview($uid,$a,$hsid,$hInput),'DISTANCE_HISTORICAL_RATE_EVIDENCE_REQUIRED');
+    $hInput['historicalEvidence']=['oldDistanceKm'=>6,'vehicleClass'=>1,'oldParent'=>9000000,'newParent'=>12000000,
+        'oldDriver'=>6000000,'newDriver'=>8000000,'feeSource'=>'taxi','reference'=>'نرخ‌نامه مصنوعی مستقل شماره ۱'];
     $hPreview=DistanceChange::preview($uid,$a,$hsid,$hInput);
     check($hPreview['historical']===true&&$hPreview['historicalEnd']==='2026-11-06'
         &&$hPreview['remainingDays']===15&&$hPreview['adjustmentIrr']===1500000,'Historical six-to-seven correction is bounded to former service');
