@@ -308,6 +308,29 @@ final class PayrollDocuments
         return $result;
     }
 
+    /** A newly authorized driver can change the batch's largest-remainder
+     * allocation by one rial for an already authorized driver. Permit only
+     * mathematically valid rounding reallocations, never a salary override. */
+    private static function authorizedRoundingOnly(array $line,array $calculated,array $fields):bool
+    {
+        if(($line['policy_version']??null)!==PayrollAuthorizedBasis::VERSION
+            ||($calculated['deduction_origin']??null)!==PayrollAuthorizedBasis::VERSION
+            ||(float)$line['earned']!==(float)$calculated['earned']
+            ||(float)$line['deductible_gross']!==(float)$line['earned']
+            ||(float)$line['exempt_gross']!==0.0
+            ||(float)$line['salary']!==(float)$line['net_earned']
+            ||(float)$line['net_earned']!==(float)$line['earned']-(float)$line['total_deductions'])return false;
+        $exact=PayrollEngine::exact((int)$line['earned']);$sum=0;
+        foreach($fields as $field){
+            $v=$line[$field];$fraction=$exact[$field];
+            $floor=intdiv($fraction->num,$fraction->den);$ceil=$floor+($fraction->num%$fraction->den===0?0:1);
+            if($v===null||!is_numeric($v)||floor((float)$v)!==(float)$v
+                ||(int)$v<$floor||(int)$v>$ceil||abs((int)$v-(int)$calculated[$field])>1)return false;
+            if($field!=='total_deductions')$sum+=(int)$v;
+        }
+        return $sum===(int)$line['total_deductions'];
+    }
+
     private static function verifyEstimatedDraft(PDO $p,int $uid,int $aid,int $id,string $from,string $to,bool $correctDeductions=false): array
     {
         $snap=$p->prepare("SELECT s.driver_id,s.service_id,s.monthly_gross,s.service_days,s.earned_gross,s.fee_source,s.student_count
@@ -353,7 +376,8 @@ final class PayrollDocuments
                 throw new AuthException(409,'راننده سند برآوردی دیگر در محاسبات معتبر نیست.','PAYROLL_ESTIMATE_STALE');
             $authorized=($calculated['gross_basis_type']??null)==='authorized_period_gross';
             $basisCorrection=$correctDeductions&&$authorized&&($line['policy_version']??null)!==PayrollAuthorizedBasis::VERSION;
-            if($authorized&&!$basisCorrection&&abs((float)$line['salary']-(float)$calculated['net_earned'])>0.01)
+            $roundingCorrection=$correctDeductions&&$authorized&&!$basisCorrection&&self::authorizedRoundingOnly($line,$calculated,$fields);
+            if($authorized&&!$basisCorrection&&!$roundingCorrection&&abs((float)$line['salary']-(float)$calculated['net_earned'])>0.01)
                 throw new AuthException(409,'حقوق سند با مبنای مصوب مطابقت ندارد.','AUTHORIZED_PAYROLL_SALARY_MISMATCH');
             if(!$basisCorrection&&($line['policy_version']??null)!==null
                 &&(string)$line['policy_version']!==(string)($calculated['deduction_origin']??''))
@@ -372,7 +396,7 @@ final class PayrollDocuments
                     $zero=$zero&&$line[$field]!==null&&abs((float)$line[$field])<=0.01;
                     $legacyFull=$legacyFull&&$line[$field]!==null&&abs((float)$line[$field]-(float)$full[$field])<=0.01;
                 }
-                if(($basisCorrection&&!$zero)||(!$zero&&!$legacyFull))throw new AuthException(409,'کسورات قبلی با الگوی معتبر صفر یا کسر کامل مطابقت ندارد؛ بررسی دستی لازم است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+                if(!$roundingCorrection&&(($basisCorrection&&!$zero)||(!$zero&&!$legacyFull)))throw new AuthException(409,'کسورات قبلی با الگوی معتبر صفر یا کسر کامل مطابقت ندارد؛ بررسی دستی لازم است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
                 if(abs((float)$line['salary']-((float)$line['earned']-(float)$line['total_deductions']))>0.01)
                     throw new AuthException(409,'مبلغ حقوق این سند دستی تغییر کرده است؛ اصلاح گروهی مجاز نیست.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
                 $after=[
@@ -414,6 +438,28 @@ final class PayrollDocuments
                     $change['beforeDetails']=$oldDetails;
                     $change['afterDetails']=$calculated['service_details'];
                     $change['evidenceReference']=$calculated['gross_evidence_reference'];
+                }elseif($roundingCorrection){
+                    // The old gross and membership were previously approved;
+                    // only the batch allocation of its deductions can change.
+                    $report=$p->prepare('SELECT source_mode,details_json FROM payroll_report_detail_snapshots WHERE document_id=? AND driver_id=?');
+                    $report->execute([$id,$driverId]);$saved=$report->fetch(PDO::FETCH_ASSOC);
+                    if(!$saved||$saved['source_mode']!=='assignment_estimate')
+                        throw new AuthException(409,'ریز مستندات پیش‌نویس موجود نیست.','PAYROLL_ESTIMATE_SNAPSHOT_MISSING');
+                    $oldDetails=json_decode($saved['details_json'],true,512,JSON_THROW_ON_ERROR);
+                    $compare=static function(array $services):array{
+                        $result=[];
+                        foreach($services as $service)foreach($service['members']??[] as $member){
+                            $key=$service['serviceId'].':'.$member['id'];
+                            if(isset($result[$key]))throw new AuthException(409,'ریز مستندات تکراری است.','PAYROLL_ESTIMATE_STALE');
+                            $result[$key]=[(int)$member['earnedGross'],(int)($member['referenceEarnedGross']??-1),
+                                (int)$member['activeDays'],(int)$member['serviceDays'],(int)$member['periodDiscount'],$member['feeSource']];
+                        }
+                        ksort($result);return $result;
+                    };
+                    if($compare($oldDetails)!==$compare($calculated['service_details']))
+                        throw new AuthException(409,'تخصیص مصوب تغییر کرده است.','PAYROLL_ESTIMATE_STALE');
+                    $change['roundingCorrection']=true;$change['beforeDetails']=$oldDetails;
+                    $change['afterDetails']=$calculated['service_details'];
                 }
                 $corrections[]=$change;
             }
@@ -465,7 +511,7 @@ final class PayrollDocuments
             $update->execute([$a['earned'],$a['salary'],$a['supervision_deduction'],$a['coordination_deduction'],
                 $a['overhead_deduction'],$a['insurance_deduction'],$a['total_deductions'],
                 $a['net_earned'],$a['deductible_gross'],$a['exempt_gross'],$a['policy_version'],$id,$change['driverId']]);
-            if(!empty($change['basisCorrection'])){
+            if(!empty($change['basisCorrection'])||!empty($change['roundingCorrection'])){
                 foreach($change['afterDetails'] as $service)
                     $updateService->execute([$service['earnedGross'],$id,$change['driverId'],$service['serviceId']]);
                 $updateReport->execute([json_encode($change['afterDetails'],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$id,$change['driverId']]);
