@@ -5690,6 +5690,70 @@ async function historicalPayrollSettlement(docId,adjustmentId){
   };
  }catch(e){notify(e.message,true);}
 }
+// Uses stored draft details, never the current student's mutable tariff.
+function documentedPayrollGrossDialog(id,doc){
+ const candidates=doc.lines.filter(line=>{
+  const report=doc.report_details?.[line.driver_id];
+  return line.policy_version!=='authorized-gross-188-v1'&&report?.source==='snapshot'&&
+   Number(line.total_deductions)===0&&Number(line.earned)>0&&Number(line.salary)===Number(line.earned)&&
+   report.services?.some(s=>(s.members||[]).length>0)&&
+   report.services.every(s=>(s.members||[]).length===Number(s.studentCount));
+ });
+ const drafts=new Map();
+ const selectRows=candidates.map(line=>'<label class="member-actions"><input type="checkbox" data-gross-driver="'+Number(line.driver_id)+'"> '+esc(person(line))+' · '+number(line.earned)+' ریال</label>').join('');
+ dialog('تعیین ناخالص مستند حقوق','<p>فقط در صورتی که مبلغ ناخالص هر دانش‌آموز برای همین راننده و همین روزهای خدمت از مستند مالی مستقل مشخص است، آن را ثبت کنید. سهم راننده یا نرخ ولی را بدون تأیید مبنا تبدیل نکنید.</p>'+
+  '<div class="sy-payroll-detail-grid">'+(selectRows||'<p>ردیف واجد شرایط و دارای ریز مستند یافت نشد.</p>')+'</div><form id="documentedGrossForm"><div id="documentedGrossMembers"></div><p id="documentedGrossError" role="alert" hidden></p><div class="member-actions"><button type="submit" class="primary" '+(candidates.length?'':'disabled')+'>مشاهده پیش‌نمایش اصلاح</button><button type="button" id="cancelDocumentedGross">بازگشت</button></div></form>');
+ const root=$('documentedGrossMembers'),form=$('documentedGrossForm');
+ const add=line=>{
+  const driver=Number(line.driver_id),report=doc.report_details[driver],section=document.createElement('fieldset');
+  section.dataset.grossSection=String(driver);
+  const members=report.services.flatMap(service=>(service.members||[]).map(m=>({service,m})));
+  section.innerHTML='<legend>'+esc(person(line))+'</legend><label>شماره یا شرح مستند مالی مستقل<input data-gross-reference required minlength="10" maxlength="160" autocomplete="off"></label>'+
+   '<div class="table-wrap"><table><thead><tr><th>دانش‌آموز / سرویس</th><th>روز خدمت</th><th>مبنای قبلی (ریال)</th><th>شهریه مستند نرخ‌نامه (مرجع)</th><th>ناخالص تأییدشده (ریال)</th></tr></thead><tbody>'+
+   members.map(({service,m})=>'<tr><td>'+esc(m.name||String(m.id))+' · '+esc(service.title)+'</td><td>'+number(m.activeDays)+'</td><td>'+number(m.earnedGross)+'</td><td>'+(m.tariffEvidence?.parent==null?'فاقد مستند':number(m.tariffEvidence.parent))+'</td><td><input type="number" inputmode="numeric" min="0" max="999999999999" step="1" required data-gross-member="'+Number(service.serviceId)+':'+Number(m.id)+'" aria-label="ناخالص مستند '+esc(m.name||String(m.id))+'"></td></tr>').join('')+
+   '</tbody></table></div>';
+  const previous=drafts.get(driver);
+  if(previous){section.querySelector('[data-gross-reference]').value=previous.reference;section.querySelectorAll('[data-gross-member]').forEach(input=>input.value=previous.amounts[input.dataset.grossMember]??'');}
+  root.append(section);
+ };
+ document.querySelectorAll('[data-gross-driver]').forEach(box=>box.onchange=()=>{
+  const driver=Number(box.dataset.grossDriver);
+  if(box.checked)add(candidates.find(l=>Number(l.driver_id)===driver));
+  else{const section=root.querySelector('[data-gross-section="'+driver+'"]');if(section){
+   drafts.set(driver,{reference:section.querySelector('[data-gross-reference]').value,amounts:Object.fromEntries([...section.querySelectorAll('[data-gross-member]')].map(input=>[input.dataset.grossMember,input.value]))});section.remove();
+  }}
+ });
+ $('cancelDocumentedGross').onclick=()=>payrollDocument(id);
+ form.onsubmit=async e=>{
+  e.preventDefault();const button=form.querySelector('[type=submit]'),error=$('documentedGrossError');
+  const decisions=[...root.querySelectorAll('[data-gross-section]')].map(section=>({
+   driverId:Number(section.dataset.grossSection),evidenceReference:section.querySelector('[data-gross-reference]').value.trim(),
+   members:[...section.querySelectorAll('[data-gross-member]')].map(input=>{
+    const [serviceId,studentId]=input.dataset.grossMember.split(':').map(Number);
+    return {serviceId,studentId,gross:input.value===''?null:Number(input.value)};
+   })
+  }));
+  if(!decisions.length){error.textContent='حداقل یک راننده را انتخاب کنید.';error.hidden=false;return;}
+  error.hidden=true;button.disabled=true;
+  const url='/api/v1/operations/payroll-documents/'+id;
+  try{
+   const p=await write(url,{grossAuthorization:'preview',decisions},'PUT');
+   const c=p.correction;
+   dialog('پیش‌نمایش ناخالص و کسورات مستند','<p>هیچ تغییری هنوز ذخیره نشده است. مبلغ ناخالص و کسورات قبل و بعد را بررسی کنید. پرداخت‌های قبلی و اسناد قطعی بدون تغییر می‌مانند.</p><p>جمع حقوق قبلی: '+number(c.oldTotal)+' ریال · جمع اصلاحی: '+number(c.newTotal)+' ریال</p>'+
+    simpleTable(['راننده','ناخالص قبلی','ناخالص جدید','کسورات جدید','حقوق قبلی','حقوق جدید','اختلاف حقوق'],c.changes.map(x=>[esc(x.driverName),number(x.before.earned),number(x.after.earned),number(x.after.total_deductions),number(x.before.salary),number(x.after.salary),number(x.after.salary-x.before.salary)]))+
+    '<label><input id="confirmGrossEvidence" type="checkbox"> مستند مستقل مبنای ناخالص و روزهای خدمت بررسی و تأیید شده است.</label><div class="member-actions"><button id="applyDocumentedGross" type="button" class="primary" disabled>ثبت اصلاح مالی</button><button id="backDocumentedGross" type="button">بازگشت به سند</button></div>');
+   $('backDocumentedGross').onclick=()=>payrollDocument(id);
+   $('confirmGrossEvidence').onchange=e=>$('applyDocumentedGross').disabled=!e.target.checked;
+   $('applyDocumentedGross').onclick=async ev=>{
+    const apply=ev.currentTarget;apply.disabled=true;
+    try{const done=await write(url,{grossAuthorization:'apply',decisions,confirmed:true,version:p.version},'PUT');notify(number(done.updated)+' ردیف حقوق با مستند اصلاح شد.');await payrollDocument(id);}
+    catch(err){notify(err.message,true);await payrollDocument(id);}
+   };
+  }catch(err){if(error.isConnected){error.textContent=err.message;error.hidden=false;}else notify(err.message,true);}
+  finally{if(button.isConnected)button.disabled=false;}
+ };
+}
+
 async function payrollDocument(id){
  try{
   const doc=await api(scoped('/api/v1/operations/payroll-documents/'+id));
@@ -5722,7 +5786,7 @@ async function payrollDocument(id){
   }).join('');
   dialog('سند حقوق '+doc.document_no,'<section class="sy-payroll-doc-detail"><header class="sy-payroll-doc-intro"><div><span class="sy-operation-kicker">سند حقوق رانندگان</span><h3>'+esc(doc.document_no)+'</h3><p>دوره: '+dateText(doc.date_from)+' تا '+dateText(doc.date_to)+' · '+number(doc.lines.length)+' راننده</p></div><span class="sy-payroll-status '+(doc.status==='approved'?'is-approved':'is-draft')+'">'+(doc.status==='approved'?'تأییدشده':'پیش‌نویس')+'</span></header>'+
   (doc.has_estimated_lines?'<p class="sy-payroll-legacy-warning">این سند برآوردی است و برای تأیید نهایی نیازمند بررسی دستی تاریخچه تخصیص و روزهای خدمت است.</p>':'')+
-  (editable&&doc.has_estimated_lines?'<div class="member-actions"><button type="button" id="reviewDuplicateDeductions">بررسی و اصلاح کسورات</button><span id="deductionCorrectionStatus" role="status"></span></div>':'')+
+  (editable&&doc.has_estimated_lines?'<div class="member-actions"><button type="button" id="reviewDuplicateDeductions">بررسی و اصلاح کسورات</button><button type="button" id="reviewDocumentedGross">تعیین ناخالص مستند</button><span id="deductionCorrectionStatus" role="status"></span></div>':'')+
   '<p class="sy-payroll-doc-guide">برای چاپ فیش هر راننده، گزینه «فیش انفرادی / PDF» را انتخاب کنید. در صورت وجود مستندات، سهم‌های نرخ‌نامه در مبالغ ناخالص و کسورات نمایش داده می‌شوند و دوباره از حقوق کسر نمی‌شوند.</p>'+
   (doc.lines.some(r=>r.salary_differs_from_calculated_net)?'<p class="sy-payroll-legacy-warning">مبلغ برخی ردیف‌ها با خالص محاسباتی تفاوت دارد؛ قبل از تأیید بررسی کنید.</p>':'')+
   (doc.finalized_adjustments?.length?'<section><h4>تعدیلات مستقل حقوق تاریخی</h4><p>این مبالغ جدا از سند قطعی و فایل بانکی هستند و به معنای انجام پرداخت نیستند.</p>'+simpleTable(['شناسه تعدیل','راننده','دانش‌آموز','ناخالص قبل','ناخالص بعد','اختلاف کسورات','اختلاف خالص','تسویه‌شده','مانده'],doc.finalized_adjustments.map(r=>[number(r.id),esc(person(doc.lines.find(l=>Number(l.driver_id)===Number(r.driver_id))||{})),number(r.student_id),number(r.old_member_gross_irr),number(r.new_member_gross_irr),number(r.deductions_delta_irr),number(r.net_delta_irr),number(r.settled_irr),number(r.remaining_irr)]))+'<p>جمع خالص تعدیلات: <strong>'+number(doc.finalized_adjustments_net_irr)+' ریال</strong></p>'+ (can('finance','manage')?doc.finalized_adjustments.filter(r=>Number(r.remaining_irr)!==0).map(r=>'<button type="button" data-settle-historical="'+Number(r.id)+'">تسویه تعدیل '+number(r.id)+'</button>').join(' '):'')+'<button type="button" id="historicalPayrollWorkbook">اکسل سند و تعدیلات</button></section>':'')+
@@ -5747,6 +5811,7 @@ async function payrollDocument(id){
    const line=doc.lines.find(r=>Number(r.driver_id)===Number(button.dataset.driverPayslip));
    if(line)showDriverPayslip(doc,line);
   });
+  if($('reviewDocumentedGross'))$('reviewDocumentedGross').onclick=()=>documentedPayrollGrossDialog(id,doc);
   if($('reviewDuplicateDeductions'))$('reviewDuplicateDeductions').onclick=async e=>{
    const button=e.currentTarget;button.disabled=true;
    const status=$('deductionCorrectionStatus');
