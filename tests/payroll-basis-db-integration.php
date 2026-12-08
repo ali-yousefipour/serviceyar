@@ -411,6 +411,32 @@ try{
         $p->exec('ROLLBACK TO SAVEPOINT documented_gross_rounding_fixture');
         $p->exec('RELEASE SAVEPOINT documented_gross_rounding_fixture');
     }
+    // Refresh a draft without discarding its identifier or manually approved history.
+    $p->exec('SAVEPOINT payroll_rebuild_fixture');
+    try{
+        $p->prepare('UPDATE payroll_document_lines SET salary=net_earned WHERE document_id=?')->execute([$docId]);
+        $p->prepare('UPDATE payroll_documents SET total_amount=(SELECT SUM(salary) FROM payroll_document_lines WHERE document_id=?) WHERE id=?')->execute([$docId,$docId]);
+        $before=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true);
+        $p->prepare('UPDATE students SET driver_base_monthly=1100000 WHERE id=? AND agency_id=?')->execute([$student,$agency]);
+        $request=['rebuild'=>'preview','includeNewDrivers'=>true];
+        $preview=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,$request);
+        requireInvariant($preview['changes'][0]['afterGross']===1100000,'Rebuild calculates updated live rate');
+        requireInvariant(\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true)['lines']===$before['lines'],'Rebuild preview preserves saved lines');
+        $apply=array_replace($request,['rebuild'=>'apply','confirmed'=>true,'version'=>$preview['version']]);
+        $p->prepare('UPDATE students SET driver_base_monthly=1200000 WHERE id=? AND agency_id=?')->execute([$student,$agency]);
+        try{\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,$apply);throw new RuntimeException('Stale rebuild accepted');}
+        catch(AuthException $e){requireInvariant($e->codeName==='PAYROLL_CORRECTION_STALE','Rebuild rejects stale preview');}
+        $preview=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,$request);
+        $done=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,array_replace($apply,['version'=>$preview['version']]));
+        $after=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true);
+        requireInvariant($done['documentId']===$docId&&(int)$after['lines'][0]['earned']===1200000,'Rebuild preserves document identity');
+        requireInvariant((int)$after['lines'][0]['paid']===(int)$before['lines'][0]['paid'],'Rebuild preserves prior payments');
+        requireInvariant((int)$after['report_details'][$driver]['services'][0]['earnedGross']===1200000,'Rebuild updates report snapshot');
+        requireInvariant(\ServiceYar\Domain\PayrollDocuments::approve($user,$agency,$docId,['confirmEstimate'=>true])['status']==='approved','Rebuilt draft passes approval verification');
+    }finally{
+        $p->exec('ROLLBACK TO SAVEPOINT payroll_rebuild_fixture');
+        $p->exec('RELEASE SAVEPOINT payroll_rebuild_fixture');
+    }
     // Approved period basis: actual API, draft preview/apply, snapshots and approval.
     $p->exec('SAVEPOINT authorized_basis_fixture');
     $member=$savedReport['services'][0]['members'][0];

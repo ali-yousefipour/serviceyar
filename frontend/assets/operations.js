@@ -5786,7 +5786,7 @@ async function payrollDocument(id){
   }).join('');
   dialog('سند حقوق '+doc.document_no,'<section class="sy-payroll-doc-detail"><header class="sy-payroll-doc-intro"><div><span class="sy-operation-kicker">سند حقوق رانندگان</span><h3>'+esc(doc.document_no)+'</h3><p>دوره: '+dateText(doc.date_from)+' تا '+dateText(doc.date_to)+' · '+number(doc.lines.length)+' راننده</p></div><span class="sy-payroll-status '+(doc.status==='approved'?'is-approved':'is-draft')+'">'+(doc.status==='approved'?'تأییدشده':'پیش‌نویس')+'</span></header>'+
   (doc.has_estimated_lines?'<p class="sy-payroll-legacy-warning">این سند برآوردی است و برای تأیید نهایی نیازمند بررسی دستی تاریخچه تخصیص و روزهای خدمت است.</p>':'')+
-  (editable&&doc.has_estimated_lines?'<div class="member-actions"><button type="button" id="reviewDuplicateDeductions">بررسی و اصلاح کسورات</button><button type="button" id="reviewDocumentedGross">تعیین ناخالص مستند</button><span id="deductionCorrectionStatus" role="status"></span></div>':'')+
+  (editable&&doc.has_estimated_lines?'<div class="member-actions"><button type="button" id="reviewDuplicateDeductions">بررسی و اصلاح کسورات</button><button type="button" id="reviewDocumentedGross">تعیین ناخالص مستند</button><button type="button" id="rebuildPayrollDraft">محاسبه مجدد سند</button><span id="deductionCorrectionStatus" role="status"></span></div>':'')+
   '<p class="sy-payroll-doc-guide">برای چاپ فیش هر راننده، گزینه «فیش انفرادی / PDF» را انتخاب کنید. در صورت وجود مستندات، سهم‌های نرخ‌نامه در مبالغ ناخالص و کسورات نمایش داده می‌شوند و دوباره از حقوق کسر نمی‌شوند.</p>'+
   (doc.lines.some(r=>r.salary_differs_from_calculated_net)?'<p class="sy-payroll-legacy-warning">مبلغ برخی ردیف‌ها با خالص محاسباتی تفاوت دارد؛ قبل از تأیید بررسی کنید.</p>':'')+
   (doc.finalized_adjustments?.length?'<section><h4>تعدیلات مستقل حقوق تاریخی</h4><p>این مبالغ جدا از سند قطعی و فایل بانکی هستند و به معنای انجام پرداخت نیستند.</p>'+simpleTable(['شناسه تعدیل','راننده','دانش‌آموز','ناخالص قبل','ناخالص بعد','اختلاف کسورات','اختلاف خالص','تسویه‌شده','مانده'],doc.finalized_adjustments.map(r=>[number(r.id),esc(person(doc.lines.find(l=>Number(l.driver_id)===Number(r.driver_id))||{})),number(r.student_id),number(r.old_member_gross_irr),number(r.new_member_gross_irr),number(r.deductions_delta_irr),number(r.net_delta_irr),number(r.settled_irr),number(r.remaining_irr)]))+'<p>جمع خالص تعدیلات: <strong>'+number(doc.finalized_adjustments_net_irr)+' ریال</strong></p>'+ (can('finance','manage')?doc.finalized_adjustments.filter(r=>Number(r.remaining_irr)!==0).map(r=>'<button type="button" data-settle-historical="'+Number(r.id)+'">تسویه تعدیل '+number(r.id)+'</button>').join(' '):'')+'<button type="button" id="historicalPayrollWorkbook">اکسل سند و تعدیلات</button></section>':'')+
@@ -5812,6 +5812,28 @@ async function payrollDocument(id){
    if(line)showDriverPayslip(doc,line);
   });
   if($('reviewDocumentedGross'))$('reviewDocumentedGross').onclick=()=>documentedPayrollGrossDialog(id,doc);
+  if($('rebuildPayrollDraft'))$('rebuildPayrollDraft').onclick=async e=>{
+   const button=e.currentTarget;button.disabled=true;
+   const url='/api/v1/operations/payroll-documents/'+id;
+   try{
+    const p=await write(url,{rebuild:'preview',includeNewDrivers:true},'PUT');
+    const changes=p.changes.filter(x=>x.newDriver||x.beforeGross!==x.afterGross||x.beforeDeductions!==x.afterDeductions||x.beforeSalary!==x.afterSalary);
+    dialog('محاسبه مجدد سند حقوق','<p>سند حذف نمی‌شود. مبانی مصوب، پرداخت‌های قبلی و سوابق قبلی حفظ می‌شوند؛ تمام مبالغ از موتور فعلی محاسبه شده‌اند.</p>'+
+     '<p>حقوق قبلی: '+number(p.oldTotal)+' ریال · حقوق محاسبه‌شده: '+number(p.newTotal)+' ریال</p>'+
+     (p.newDrivers.length?'<p class="sy-payroll-legacy-warning">'+number(p.newDrivers.length)+' راننده جدید دارای حقوق یا پرداخت نیز به سند اضافه می‌شوند.</p>':'')+
+     (changes.length?simpleTable(['راننده','ناخالص قبلی','ناخالص جدید','کسورات قبلی','کسورات جدید','حقوق قبلی','حقوق جدید','پرداخت قبلی'],changes.map(x=>[esc(x.driverName),number(x.beforeGross),number(x.afterGross),number(x.beforeDeductions),number(x.afterDeductions),number(x.beforeSalary),number(x.afterSalary),number(x.paid)])):'<p>اختلاف مبلغ یافت نشد.</p>')+
+     '<label><input type="checkbox" id="rebuildDraftConfirm"> مبالغ جدید و رانندگان مشمول را بررسی کردم.</label><div class="member-actions"><button type="button" id="applyRebuildDraft" class="primary" disabled>ثبت محاسبه مجدد</button><button type="button" id="cancelRebuildDraft">بازگشت</button></div>');
+    $('cancelRebuildDraft').onclick=()=>payrollDocument(id);
+    $('rebuildDraftConfirm').onchange=ev=>$('applyRebuildDraft').disabled=!ev.target.checked;
+    $('applyRebuildDraft').onclick=async ev=>{
+     const apply=ev.currentTarget;apply.disabled=true;
+     try{await write(url,{rebuild:'apply',includeNewDrivers:true,confirmed:true,version:p.version},'PUT');notify('سند حقوق بدون حذف بازسازی شد.');await payrollDocument(id);}
+     catch(err){notify(err.message,true);await payrollDocument(id);}
+    };
+   }catch(err){notify(err.message,true);}
+   finally{if(button.isConnected)button.disabled=false;}
+  };
+
   if($('reviewDuplicateDeductions'))$('reviewDuplicateDeductions').onclick=async e=>{
    const button=e.currentTarget;button.disabled=true;
    const status=$('deductionCorrectionStatus');

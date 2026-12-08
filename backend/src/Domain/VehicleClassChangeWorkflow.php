@@ -323,6 +323,19 @@ final class VehicleClassChangeWorkflow
           ORDER BY c.id DESC LIMIT 2 FOR UPDATE");
         foreach($oldRates as $sid=>$rate){
             $student=$rate['student'];
+            // Capture the financial meaning alongside signed amounts. Taxi
+            // independent driver shares are not an authorization to treat
+            // parent tuition as gross. Never retroactively convert them.
+            $rate['driverBasisEvidence']=[
+                'version'=>'signed-driver-basis-v1',
+                'old'=>['kind'=>$rate['source']==='taxi'?'driver_share':'gross_before_deductions',
+                    'monthlyIrr'=>$rate['oldDriver'],'feeSource'=>$rate['source']],
+                'new'=>['kind'=>$rate['source']==='taxi'?'driver_share':'gross_before_deductions',
+                    'monthlyIrr'=>$rate['newDriver'],'feeSource'=>$rate['source']],
+                'parentMonthlyBefore'=>$rate['oldParent'],'parentMonthlyAfter'=>$rate['newParent'],
+                'driverPayEffectiveDate'=>$choices['driverPayEffectiveDate'],
+                'policyRatesAtRecording'=>DriverDeductionPolicy::rates($aid,$pdo),
+                'requiresIndependentGrossAuthorization'=>$rate['source']==='taxi'];
             if($choices['updateStudentDebt']){
                 $period->execute([$aid,$changeId,'student_debt',$sid,$rate['serviceId'],
                     $choices['studentDebtEffectiveDate'],$old['tariff_vehicle_class'],(int)$class,
