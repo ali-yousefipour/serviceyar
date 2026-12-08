@@ -478,6 +478,117 @@ final class PayrollDocuments
         return $result+['updated'=>count($changes)];
     }
 
+    /**
+     * Authorize an independently documented period gross for selected drivers
+     * and correct the draft in the SAME transaction. A taxi share, a parent
+     * fare, and an approved gross are different amounts. Never reverse a net
+     * share or assume a parent's tariff is an approved driver gross.
+     *
+     * Preview rehearses the actual engine under a savepoint and leaves no
+     * authorized rows behind. Apply repeats the rehearsal under the agency
+     * lock; its receipt binds the exact decisions and the correction output.
+     */
+    private static function authorizeDraftGross(PDO $p,int $uid,int $aid,int $id,array $body):array
+    {
+        $mode=$body['grossAuthorization']??null;
+        $decisions=$body['decisions']??null;
+        if(!in_array($mode,['preview','apply'],true)||!is_array($decisions)||!array_is_list($decisions)
+            ||count($decisions)<1||count($decisions)>200)
+            throw new AuthException(422,'مبنای ناخالص مستند رانندگان را وارد کنید.','INVALID_GROSS_AUTHORIZATION');
+        $q=$p->prepare('SELECT document_no,date_from,date_to,status FROM payroll_documents WHERE agency_id=? AND id=? FOR UPDATE');
+        $q->execute([$aid,$id]);$doc=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$doc||$doc['status']!=='draft'||!str_starts_with($doc['document_no'],'EST-'))
+            throw new AuthException(409,'فقط پیش‌نویس برآوردی قابل اصلاح است.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+        self::requirePolicySnapshotSchema($p);
+        $existing=PayrollAuthorizedBasis::load($p,$aid,$doc['date_from'],$doc['date_to']);
+        $q=$p->prepare("SELECT l.earned,l.policy_version,r.source_mode,r.details_json
+            FROM payroll_document_lines l JOIN payroll_report_detail_snapshots r
+            ON r.document_id=l.document_id AND r.driver_id=l.driver_id
+            WHERE l.document_id=? AND l.driver_id=? FOR UPDATE");
+        $normalized=[];
+        foreach($decisions as $decision){
+            if(!is_array($decision)||!is_int($decision['driverId']??null)||$decision['driverId']<1
+                ||!is_string($decision['evidenceReference']??null)
+                ||mb_strlen(trim($decision['evidenceReference']))<10||mb_strlen(trim($decision['evidenceReference']))>160
+                ||!is_array($decision['members']??null)||!array_is_list($decision['members']))
+                throw new AuthException(422,'شناسه راننده و مرجع مستقل ناخالص الزامی است.','INVALID_GROSS_AUTHORIZATION');
+            $driver=$decision['driverId'];
+            if(isset($normalized[$driver])||isset($existing[$driver]))
+                throw new AuthException(409,'مبنای مصوب قبلی قابل بازنویسی نیست.','GROSS_AUTHORIZATION_ALREADY_EXISTS');
+            $q->execute([$id,$driver]);$line=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$line||$line['source_mode']!=='assignment_estimate'||$line['policy_version']===PayrollAuthorizedBasis::VERSION)
+                throw new AuthException(409,'ریز پیش‌نویس راننده قابل استناد نیست.','PAYROLL_ESTIMATE_SNAPSHOT_MISSING');
+            $provided=[];
+            foreach($decision['members'] as $m){
+                if(!is_array($m)||!is_int($m['serviceId']??null)||$m['serviceId']<1
+                    ||!is_int($m['studentId']??null)||$m['studentId']<1
+                    ||!is_int($m['gross']??null)||$m['gross']<0||$m['gross']>999999999999)
+                    throw new AuthException(422,'ناخالص ریالی هر دانش‌آموز و سرویس الزامی است.','INVALID_GROSS_AUTHORIZATION');
+                $key=$m['serviceId'].':'.$m['studentId'];
+                if(isset($provided[$key]))throw new AuthException(422,'عضو تکراری است.','INVALID_GROSS_AUTHORIZATION');
+                $provided[$key]=$m['gross'];
+            }
+            $members=[];$reference=0;
+            $services=json_decode($line['details_json'],true,512,JSON_THROW_ON_ERROR);
+            foreach($services as $service){
+                if(count($service['members']??[])!==(int)$service['studentCount'])
+                    throw new AuthException(409,'ریز اعضای سند کامل نیست.','PAYROLL_ESTIMATE_SNAPSHOT_MISSING');
+                foreach($service['members']??[] as $m){
+                    $serviceId=(int)$service['serviceId'];$studentId=(int)$m['id'];$key=$serviceId.':'.$studentId;
+                    if(!isset($provided[$key]))
+                        throw new AuthException(422,'مبنای ناخالص تمام اعضای راننده لازم است.','INVALID_GROSS_AUTHORIZATION');
+                    foreach(['earnedGross','activeDays','serviceDays','periodDiscount'] as $k)
+                        if(!is_int($m[$k]??null)||$m[$k]<0)
+                            throw new AuthException(409,'ریز مالی پیش‌نویس نامعتبر است.','PAYROLL_ESTIMATE_SNAPSHOT_MISSING');
+                    $members[]=['serviceId'=>$serviceId,'studentId'=>$studentId,'referenceEarned'=>$m['earnedGross'],
+                        'activeDays'=>$m['activeDays'],'serviceDays'=>$m['serviceDays'],'periodDiscount'=>$m['periodDiscount'],
+                        'feeSource'=>ServicePricing::source($m['feeSource']??''),'gross'=>$provided[$key]];
+                    $reference+=$m['earnedGross'];unset($provided[$key]);
+                }
+            }
+            if(!$members||$provided||$reference!==(int)$line['earned'])
+                throw new AuthException(409,'اعضای مستند با مبلغ و ریز سند مطابقت ندارند.','PAYROLL_ESTIMATE_STALE');
+            usort($members,static fn($a,$b)=>[$a['serviceId'],$a['studentId']]<=>[$b['serviceId'],$b['studentId']]);
+            $normalized[$driver]=['driverId'=>$driver,'referenceShare'=>$reference,'members'=>$members,
+                'reference'=>trim($decision['evidenceReference'])];
+        }
+        ksort($normalized,SORT_NUMERIC);
+        $p->exec('SAVEPOINT payroll_gross_authorization');
+        try{
+            $insert=$p->prepare('INSERT INTO payroll_authorized_gross
+                (agency_id,period_from,period_to,driver_id,reference_share,members_json,evidence_reference)
+                VALUES(?,?,?,?,?,?,?)');
+            foreach($normalized as $row){
+                $insert->execute([$aid,$doc['date_from'],$doc['date_to'],$row['driverId'],$row['referenceShare'],
+                    json_encode($row['members'],JSON_THROW_ON_ERROR),
+                    'draft'.$id.':verified_gross:'.$row['reference']]);
+            }
+            $preview=self::correctDraftDeductions($p,$uid,$aid,$id,['deductionCorrection'=>'preview']);
+            $changed=array_column($preview['changes'],null,'driverId');
+            foreach($normalized as $driver=>$row)
+                if(empty($changed[$driver]['basisCorrection']))
+                    throw new AuthException(409,'مبنای مصوب در موتور حقوق اعمال نشد.','PAYROLL_ESTIMATE_STALE');
+            $version=hash('sha256',json_encode([$aid,$id,$uid,$doc,$normalized,$preview],JSON_THROW_ON_ERROR));
+            $result=['decisions'=>array_values($normalized),'correction'=>$preview,'version'=>$version];
+            if($mode==='preview'){
+                $p->exec('ROLLBACK TO SAVEPOINT payroll_gross_authorization');
+                $p->exec('RELEASE SAVEPOINT payroll_gross_authorization');
+                return $result;
+            }
+            if(($body['confirmed']??false)!==true||!is_string($body['version']??null)||!hash_equals($version,$body['version']))
+                throw new AuthException(409,'پیش‌نمایش مبنای ناخالص تغییر کرده است.','PAYROLL_CORRECTION_STALE');
+            $applied=self::correctDraftDeductions($p,$uid,$aid,$id,[
+                'deductionCorrection'=>'apply','confirmed'=>true,'version'=>$preview['version']]);
+            OperationsService::audit($uid,$aid,'authorize_documented_payroll_gross','payroll_documents',$id);
+            $p->exec('RELEASE SAVEPOINT payroll_gross_authorization');
+            return $result+['updated'=>$applied['updated']];
+        }catch(\Throwable $e){
+            $p->exec('ROLLBACK TO SAVEPOINT payroll_gross_authorization');
+            $p->exec('RELEASE SAVEPOINT payroll_gross_authorization');
+            throw $e;
+        }
+    }
+
     public static function approve(int $uid,int $aid,int $id,array $body=[]): array
     {
         Authorization::requirePermission($uid,'finance.manage');Authorization::requireAgencyAccess($uid,$aid);
@@ -522,7 +633,9 @@ final class PayrollDocuments
     {
         Authorization::requirePermission($uid,'finance.manage');Authorization::requireAgencyAccess($uid,$aid);
         return OperationsService::transaction(function(PDO $p)use($uid,$aid,$id,$body){
+            $agency=$p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');$agency->execute([$aid]);$agency->fetchColumn();
             $q=$p->prepare('SELECT status FROM payroll_documents WHERE id=:id AND agency_id=:a FOR UPDATE');$q->execute(['id'=>$id,'a'=>$aid]);$status=$q->fetchColumn();if($status===false)throw new AuthException(404,'سند پیدا نشد.','NOT_FOUND');if($status!=='draft')throw new AuthException(409,'سند تأییدشده قابل تغییر نیست.','PAYROLL_LOCKED');
+            if(isset($body['grossAuthorization']))return self::authorizeDraftGross($p,$uid,$aid,$id,$body);
             if(isset($body['deductionCorrection']))return self::correctDraftDeductions($p,$uid,$aid,$id,$body);
             $q=$p->prepare('SELECT driver_id FROM payroll_document_lines WHERE document_id=?');$q->execute([$id]);$drivers=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));$lines=$body['lines']??null;if(!is_array($lines)||count($lines)!==count($drivers))throw new AuthException(422,'همه ردیف‌های سند را ارسال کنید.','VALIDATION_ERROR');
             $seen=[];$total=0;$q=$p->prepare('UPDATE payroll_document_lines SET salary=:v WHERE document_id=:doc AND driver_id=:driver');
