@@ -330,6 +330,38 @@ try{
     requireInvariant($savedReport['source']==='snapshot'&&count($savedReport['services'])===1
         &&(int)$savedReport['services'][0]['members'][0]['id']===$student,
         'Saved report must capture the exact member identity and service totals');
+    // New authenticated workflow accepts explicit independent gross evidence,
+    // rehearses real correction without persisting it, and applies atomically.
+    $p->exec('SAVEPOINT documented_gross_authorization_fixture');
+    try{
+        $p->prepare('UPDATE payroll_document_lines SET salary=earned,supervision_deduction=0,coordination_deduction=0,overhead_deduction=0,insurance_deduction=0,total_deductions=0,net_earned=earned,deductible_gross=0,exempt_gross=earned WHERE document_id=? AND driver_id=?')
+            ->execute([$docId,$driver]);
+        $p->prepare('UPDATE payroll_documents SET total_amount=1000000 WHERE id=?')->execute([$docId]);
+        $decision=['driverId'=>$driver,'evidenceReference'=>'Independent signed gross fixture 1200000',
+            'members'=>[['serviceId'=>(int)$service['id'],'studentId'=>$student,'gross'=>1200000]]];
+        $request=['grossAuthorization'=>'preview','decisions'=>[$decision]];
+        $before=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true);
+        $receipt=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,$request);
+        requireInvariant($receipt['correction']['newTotal']===974400,'Gross authorization preview settles documented 18.8 percent');
+        $q=$p->prepare('SELECT COUNT(*) FROM payroll_authorized_gross WHERE agency_id=? AND period_from=? AND period_to=? AND driver_id=?');
+        $q->execute([$agency,$from,$to,$driver]);requireInvariant((int)$q->fetchColumn()===0,'Preview leaves no approved gross');
+        requireInvariant(\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true)===$before,'Preview preserves draft');
+        $apply=array_replace($request,['grossAuthorization'=>'apply','confirmed'=>true,'version'=>$receipt['version']]);
+        $wrong=$apply;$wrong['decisions'][0]['members'][0]['gross']=1300000;
+        try{\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,$wrong);throw new RuntimeException('Tampered gross accepted');}
+        catch(AuthException $e){requireInvariant($e->codeName==='PAYROLL_CORRECTION_STALE','Tampered gross must reject stale receipt');}
+        $q->execute([$agency,$from,$to,$driver]);requireInvariant((int)$q->fetchColumn()===0,'Rejected apply rolls back approval');
+        $done=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,$apply);
+        requireInvariant($done['updated']===1,'Documented gross authorization applies');
+        $q->execute([$agency,$from,$to,$driver]);requireInvariant((int)$q->fetchColumn()===1,'Approval persists atomically');
+        $after=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true);
+        requireInvariant((int)$after['lines'][0]['earned']===1200000&&(int)$after['lines'][0]['salary']===974400,'Draft updates gross and salary');
+        try{\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,$apply);throw new RuntimeException('Duplicate approval accepted');}
+        catch(AuthException $e){requireInvariant($e->codeName==='GROSS_AUTHORIZATION_ALREADY_EXISTS','Duplicate approval cannot overwrite evidence');}
+    }finally{
+        $p->exec('ROLLBACK TO SAVEPOINT documented_gross_authorization_fixture');
+        $p->exec('RELEASE SAVEPOINT documented_gross_authorization_fixture');
+    }
     // Approved period basis: actual API, draft preview/apply, snapshots and approval.
     $p->exec('SAVEPOINT authorized_basis_fixture');
     $member=$savedReport['services'][0]['members'][0];
