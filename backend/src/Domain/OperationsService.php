@@ -850,6 +850,26 @@ final class OperationsService
                     $p,$aid,$serviceId,$studentId,$from,$to);
             }
             if($segments!==null){
+                // A signed handover carries the historical fee source. A
+                // later student edit cannot convert a former driver share
+                // into gross (or exempt a previously deductible amount).
+                // A mixed stream needs explicit segment-level reconciliation.
+                if($changes&&!$substitutes){
+                    $signed=$rateHistory[$studentId.':'.$serviceId]??[];
+                    if($signed){
+                        $sources=array_values(array_unique(array_column($signed,'fee_source')));
+                        if(count($sources)!==1||!in_array($sources[0],ServicePricing::SOURCES,true)){
+                            $conflicts[]=['studentId'=>$studentId,'driverId'=>$currentDriver,'serviceId'=>$serviceId,
+                                'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+                                'serviceName'=>$member['title'],'reasonCode'=>'HISTORICAL_TRANSFER_DEDUCTION_BASIS_REQUIRED',
+                                'reason'=>'مبنای کسورات در دوره‌های تاریخی تغییر کرده است؛ تفکیک مستند سهم و ناخالص لازم است.',
+                                'severity'=>'blocking','effectiveDate'=>$from,
+                                'suggestedAction'=>'مبنای مالی هر بازه تغییر راننده را بررسی و مستند کنید.'];
+                            continue;
+                        }
+                        $member['student_fee_source']=$sources[0];
+                    }
+                }
                 $discounts=[];
                 foreach($segments as $segment){
                     $did=$segment['driverId'];
