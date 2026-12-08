@@ -117,6 +117,40 @@ final class HistoricalAssignmentTariffArchive
         });
     }
 
+    /** Read a verified, closed assignment's original rate for payroll.
+     * The observed transfer cache is NOT documentary rate evidence. */
+    public static function payrollBasis(PDO $pdo,int $agency,int $student,int $service,int $driver,
+        string $assignmentStart,string $from,string $last):?array
+    {
+        if(!self::schemaReady($pdo))return null;
+        $to=EffectiveDatedFinancialTimeline::next($last);
+        $rows=self::rows($pdo,'SELECT * FROM historical_assignment_tariff_archives
+            WHERE agency_id=? AND student_id=? AND service_id=? AND assignment_start=? AND effective_from<? AND effective_to>?
+            ORDER BY id',[$agency,$student,$service,$assignmentStart,$to,$from]);
+        if(!$rows)return null;
+        $reject=static function():never{
+            throw new AuthException(409,'مستند نرخ انتقال برای تمام بازه و راننده تاریخی معتبر نیست.','HISTORICAL_TARIFF_ARCHIVE_CONFLICT');
+        };
+        if(count($rows)!==1)$reject();
+        $r=$rows[0];
+        if($r['effective_from']>$from||$r['effective_to']<$to||(int)$r['driver_id']!==$driver)$reject();
+        $identity=self::rows($pdo,'SELECT driver_id,vehicle_id FROM school_service_identity_periods
+            WHERE agency_id=? AND student_id=? AND service_id=? AND effective_from<=? AND effective_to>=?
+            ORDER BY id',[$agency,$student,$service,$from,$last]);
+        if(count($identity)!==1||(int)$identity[0]['driver_id']!==$driver
+            ||(int)$identity[0]['vehicle_id']!==(int)$r['vehicle_id'])$reject();
+        $sheet=json_decode($r['sheet_json'],true,512,JSON_THROW_ON_ERROR);
+        $digest=self::digest($agency,$student,$service,$assignmentStart,$driver,(int)$r['vehicle_id'],
+            $r['effective_from'],$r['effective_to'],$sheet);
+        if(!hash_equals($r['evidence_hash'],$digest))$reject();
+        $rate=$sheet['rates'][$sheet['oldDistanceKm']]??null;
+        if(!is_array($rate)||!is_int($rate['driverMonthly']??null)||$rate['driverMonthly']<0
+            ||!in_array($sheet['feeSource']??null,ServicePricing::SOURCES,true))$reject();
+        return ['driverMonthly'=>$rate['driverMonthly'],'feeSource'=>$sheet['feeSource'],
+            'distanceKm'=>$sheet['oldDistanceKm'],'vehicleClass'=>$sheet['vehicleClass'],
+            'archiveId'=>(int)$r['id']];
+    }
+
     /** One archived sheet must cover the entire correction, and its identity
      * and content must still match. Partial sheets cannot be silently merged. */
     public static function resolve(PDO $pdo,int $agency,int $student,int $service,array $assignment,int $driver,int $vehicle,
