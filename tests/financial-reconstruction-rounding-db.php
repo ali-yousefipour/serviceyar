@@ -32,26 +32,43 @@ foreach([
 'agencies'=>'id BIGINT UNSIGNED PRIMARY KEY',
 'driver_changes'=>'id INT,agency_id INT,service_id INT,old_driver_id INT,new_driver_id INT,reviewed_at DATETIME,partial_transfer INT,target_service_id INT,status VARCHAR(20)',
 'service_driver_transitions'=>'id INT,agency_id INT,service_id INT,driver_change_id INT,old_last_service_date DATE,new_first_service_date DATE',
-'services'=>'id INT,agency_id INT,fee_source VARCHAR(20),status VARCHAR(20),is_active INT',
+'services'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id INT,fee_source VARCHAR(20),status VARCHAR(20),is_active INT',
 'drivers'=>'id INT,agency_id INT,first_name VARCHAR(30),last_name VARCHAR(30),vehicle_id INT',
 'vehicles'=>'id INT,agency_id INT,tariff_vehicle_class INT',
 'vehicle_class_changes'=>'id INT,agency_id INT,old_vehicle_class INT,new_vehicle_class INT,created_at DATETIME,decision_snapshot JSON',
-'students'=>'id INT,agency_id INT,first_name VARCHAR(30),last_name VARCHAR(30),school_id INT,tariff_distance_km INT',
+'students'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id INT,first_name VARCHAR(30),last_name VARCHAR(30),school_id INT,tariff_distance_km INT',
 'schools'=>'id INT,agency_id INT,school_type VARCHAR(30),education_levels VARCHAR(30)',
 'service_assignment_effective_dates'=>'agency_id INT,service_id INT,student_id INT,effective_from DATE,effective_to DATE',
 'contracts'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id INT,start_date DATE,end_date DATE,amount BIGINT,status VARCHAR(20)',
 'invoices'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id INT,amount BIGINT,status VARCHAR(20)',
 'student_contract_invoices'=>'id INT,agency_id INT,student_id INT,academic_year VARCHAR(20),invoice_id INT,contract_id INT',
-'vehicle_class_rate_periods'=>'id INT,agency_id INT,service_id INT,subject_id INT,change_id INT,subject_type VARCHAR(30),old_monthly_irr BIGINT,new_monthly_irr BIGINT,old_class INT,new_class INT,effective_date DATE,calculation_snapshot JSON',
+'vehicle_class_rate_periods'=>'id INT,agency_id INT,service_id INT,subject_id INT,change_id INT,subject_type VARCHAR(30),old_monthly_irr BIGINT,new_monthly_irr BIGINT,old_class INT,new_class INT,effective_date DATE,calculation_snapshot JSON,applied_at DATETIME NULL',
 'vehicle_class_debt_adjustments'=>'id INT,agency_id INT,service_id INT,student_id INT,change_id INT,amount_irr BIGINT',
 'vehicle_class_contract_appendices'=>'id INT',
-'activity_logs'=>'agency_id INT,user_id INT,action VARCHAR(100),entity_type VARCHAR(100),entity_id INT'
+'activity_logs'=>'agency_id INT,user_id INT,action VARCHAR(100),entity_type VARCHAR(100),entity_id INT',
+'payroll_documents'=>'id BIGINT UNSIGNED PRIMARY KEY',
+'accounting_documents'=>'id BIGINT UNSIGNED PRIMARY KEY',
+// Minimal prerequisite shapes for this isolated rounding-only fixture.
+// The full schemas are exercised by the migration/transport and readiness tests.
+'school_service_change_events'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id BIGINT UNSIGNED',
+'school_service_identity_periods'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id BIGINT UNSIGNED,student_id BIGINT UNSIGNED,service_id BIGINT UNSIGNED,driver_id BIGINT UNSIGNED,vehicle_id BIGINT UNSIGNED,effective_from DATE,effective_to DATE',
+'school_service_change_adjustments'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id BIGINT UNSIGNED',
+'service_student_temporary_drivers'=>'id BIGINT UNSIGNED PRIMARY KEY,agency_id BIGINT UNSIGNED',
+'student_discounts'=>'id BIGINT UNSIGNED PRIMARY KEY,status VARCHAR(20)',
+'student_discount_audit_logs'=>'id BIGINT UNSIGNED PRIMARY KEY',
+'student_discount_financial_effects'=>'id BIGINT UNSIGNED PRIMARY KEY',
+'student_discount_contract_appendices'=>'id BIGINT UNSIGNED PRIMARY KEY'
 ] as $table=>$cols)$p->exec("CREATE TABLE $table($cols) ENGINE=InnoDB");
 // Run unmodified production migration with real foreign keys in disposable schema.
 // A unique disposable schema avoids MySQL temporary-table reopen restrictions.
-$sql=file_get_contents(__DIR__.'/../database/migrations/0193_effective_dated_financial_reconstruction.sql');
-$sql=preg_replace('/^\s*--.*$/m','',$sql);
-foreach(explode(';',$sql) as $s)if(trim($s)!=='')$p->exec($s);
+foreach(['0193_effective_dated_financial_reconstruction.sql','0196_finalized_payroll_reconstruction_deltas.sql',
+    '0197_approved_payroll_deduction_policies.sql','0198_historical_assignment_tariff_archives.sql',
+    '0199_finalized_payroll_adjustment_settlements.sql','0200_historical_distance_batches.sql'] as $migration){
+    $sql=file_get_contents(__DIR__.'/../database/migrations/'.$migration);
+    $sql=preg_replace('/^\s*--.*$/m','',$sql);
+    foreach(explode(';',$sql) as $s)if(trim($s)!=='')$p->exec($s);
+}
+\ServiceYar\Domain\FinancialProductionReadiness::requireReady($p);
 $p->exec("INSERT INTO agencies VALUES(1);
 INSERT INTO driver_changes VALUES(1,1,7,10,20,NULL,0,NULL,'approved');
 INSERT INTO service_driver_transitions VALUES(1,1,7,1,'2026-11-01','2026-11-02');
@@ -66,7 +83,7 @@ for($i=1;$i<=3;$i++){
     INSERT INTO contracts VALUES($i,1,'2026-11-01','2026-11-03',100,'active');
     INSERT INTO invoices VALUES($i,1,100,'open');
     INSERT INTO student_contract_invoices VALUES($i,1,$i,'1405-1406',$i,$i);
-    INSERT INTO vehicle_class_rate_periods VALUES(".(2*$i).",1,7,$i,1,'student_debt',30,60,1,2,'2026-11-02',JSON_OBJECT()),(".(2*$i+1).",1,7,$i,1,'driver_pay',10,10,1,2,'2026-11-02',JSON_OBJECT())");
+    INSERT INTO vehicle_class_rate_periods VALUES(".(2*$i).",1,7,$i,1,'student_debt',30,60,1,2,'2026-11-02',JSON_OBJECT(),NULL),(".(2*$i+1).",1,7,$i,1,'driver_pay',10,10,1,2,'2026-11-02',JSON_OBJECT(),NULL)");
 }
 // Three old-driver fractions of 1/3 and three new-driver fractions of 2/3.
 $request=['changeRequestId'=>1,'version'=>1];
