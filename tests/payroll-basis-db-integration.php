@@ -611,6 +611,67 @@ try{
     $p->prepare('DELETE FROM services WHERE id=? AND agency_id=?')
       ->execute([$parallelService,$agency]);
 
+    // Exercise the real payroll reader, not just the archive lookup. A pupil
+    // transfers between distinct services with a different agreed rate.
+    $p->exec('SAVEPOINT transfer_payroll_end_to_end');
+    try{
+        requireInvariant($fixtureVehicle>0,'Historical source identity requires fixture vehicle');
+        // A fresh service/student pair has no signed rate stream inherited
+        // from the earlier fixture. The archive validator must stay strict.
+        $transferStudent=\ServiceYar\Domain\DomainService::save($user,$agency,'students',[
+            'schoolId'=>(int)$service['school_id'],'firstName'=>'Transfer','lastName'=>'Payroll fixture',
+            'mobile'=>'09000000127','monthlyFee'=>1200000,'feeSource'=>'agreed']);
+        $pupil=(int)$transferStudent['id'];
+        $p->prepare("UPDATE students SET fee_source='agreed',driver_base_monthly=1000000,monthly_fee=1200000,created_at='2026-10-01 08:00:00' WHERE id=? AND agency_id=?")
+            ->execute([$pupil,$agency]);
+        $insertService=$p->prepare("INSERT INTO services(uuid,agency_id,title,school_id,driver_id,capacity,status,is_active,created_at,fee_source)
+            VALUES(?,?,?,?,?,2,'active',1,'2026-10-01 08:00:00','agreed')");
+        $insertService->execute([Uuid::v4(),$agency,'Transfer payroll source',$service['school_id'],$driver]);
+        $source=(int)$p->lastInsertId();
+        $insertService->execute([Uuid::v4(),$agency,'Transfer payroll destination',$service['school_id'],$alternate]);
+        $target=(int)$p->lastInsertId();
+        OperationsService::assign($user,$agency,$source,$pupil,null,null,'2026-11-25','Documented source start');
+        $transfer=['type'=>'transfer','serviceId'=>$source,'studentId'=>$pupil,
+            'targetServiceId'=>$target,'from'=>'2026-12-06','targetStart'=>'2026-12-07',
+            'cause'=>'parent_request','reason'=>'Documented payroll transfer test'];
+        $preview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($user,$agency,$transfer);
+        \ServiceYar\Domain\SchoolServiceChangeCenter::apply($user,$agency,$transfer+[
+            'confirmed'=>true,'previewFingerprint'=>$preview['previewFingerprint'],
+            'requestKey'=>hash('sha256','transfer-payroll-integration-'.$pupil)]);
+        $p->prepare('UPDATE students SET driver_base_monthly=2000000,monthly_fee=2400000 WHERE id=? AND agency_id=?')
+            ->execute([$pupil,$agency]);
+        expectPayrollConflict($user,$agency,$filter,'HISTORICAL_SERVICE_RATE_UNVERIFIED',$pupil);
+        \ServiceYar\Domain\HistoricalAssignmentTariffArchive::record($user,$agency,$pupil,[
+            'effectiveFrom'=>'2026-11-25','effectiveTo'=>'2026-12-06',
+            'oldDistanceKm'=>6,'vehicleClass'=>1,'feeSource'=>'agreed',
+            'reference'=>'Independent signed original agreed monthly tariff fixture',
+            'rates'=>[['distanceKm'=>6,'parentMonthly'=>1200000,'driverMonthly'=>1000000],
+                ['distanceKm'=>7,'parentMonthly'=>1200000,'driverMonthly'=>1000000]],
+            'confirmed'=>true]);
+        foreach([1,0] as $active){
+            $p->prepare('UPDATE services SET is_active=? WHERE id=? AND agency_id=?')
+                ->execute([$active,$source,$agency]);
+            $result=OperationsService::payroll($user,$agency,$filter,true);
+            $byDriver=array_column($result['items'],null,'id');
+            $oldService=array_column($byDriver[$driver]['service_details'],null,'serviceId')[$source];
+            $newService=array_column($byDriver[$alternate]['service_details'],null,'serviceId')[$target];
+            requireInvariant((int)$oldService['earnedGross']===400000,
+                'Former service: 12 of 30 days at original 1,000,000 rate');
+            requireInvariant((int)$newService['earnedGross']===1000000,
+                'New service: 15 of 30 days at new 2,000,000 rate');
+            requireInvariant((int)$oldService['deductibleGross']===400000&&
+                (int)$newService['deductibleGross']===1000000,
+                'Both agreed transfer segments are deductible without using current source rate for former service');
+            $oldMember=$oldService['members'][0];$newMember=$newService['members'][0];
+            requireInvariant($oldMember['activeDays']===12&&$newMember['activeDays']===15,
+                'Transfer member service days remain non-overlapping in actual payroll detail');
+        }
+    }finally{
+        $p->exec('ROLLBACK TO SAVEPOINT transfer_payroll_end_to_end');
+        $p->exec('RELEASE SAVEPOINT transfer_payroll_end_to_end');
+    }
+
+
     $p->prepare("INSERT INTO driver_changes
         (agency_id,service_id,old_driver_id,new_driver_id,status,reviewed_by,reviewed_at,created_at)
         VALUES(?,?,?,?,'approved',?,'2026-12-05 12:00:00','2026-12-04 12:00:00')")

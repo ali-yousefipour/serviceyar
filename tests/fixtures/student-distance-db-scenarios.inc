@@ -128,6 +128,39 @@ $transfer=['type'=>'transfer','serviceId'=>(int)$hs['id'],'studentId'=>$hsid,'ta
     'from'=>'2026-11-06','targetStart'=>'2026-11-07','cause'=>'parent_request','reason'=>'انتقال مستند آزمایشی'];
 $tp=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$transfer);
 \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$transfer+['confirmed'=>true,'previewFingerprint'=>$tp['previewFingerprint'],'requestKey'=>hash('sha256','distance-transfer-'.$tag)]);
+
+ // A closed transfer cannot reuse the destination cache. Only independently
+ // documented, scoped and complete archived rates are eligible for payroll.
+ $archiveClass=\ServiceYar\Domain\HistoricalAssignmentTariffArchive::class;
+ $sourceId=(int)$hs['id'];$sourceDriver=(int)$dd['id'];
+ check($archiveClass::payrollBasis($p,$a,$hsid,$sourceId,$sourceDriver,'2026-09-23','2026-10-23','2026-11-06')===null,
+     'Observed transfer cache is not approved historical payroll rate evidence');
+ $p->exec('SAVEPOINT transfer_payroll_archive_fixture');
+ try{
+     $archive=$archiveClass::record($uid,$a,$hsid,[
+         'effectiveFrom'=>'2026-10-23','effectiveTo'=>'2026-11-06',
+         'oldDistanceKm'=>6,'vehicleClass'=>1,'feeSource'=>'taxi',
+         'reference'=>'Independent synthetic transfer payroll rate document',
+         'rates'=>[['distanceKm'=>6,'parentMonthly'=>9000000,'driverMonthly'=>6000000],
+             ['distanceKm'=>7,'parentMonthly'=>12000000,'driverMonthly'=>8000000]],
+         'confirmed'=>true
+     ]);
+     $archived=$archiveClass::payrollBasis($p,$a,$hsid,$sourceId,$sourceDriver,'2026-09-23','2026-10-23','2026-11-06');
+     check($archived===['driverMonthly'=>6000000,'feeSource'=>'taxi','distanceKm'=>6,'vehicleClass'=>1,'archiveId'=>$archive['archiveId']],
+         'Historical payroll reads independent original source tariff and withholding basis');
+     check(\ServiceYar\Domain\EffectiveDatedFinancialTimeline::prorate($archived['driverMonthly'],15,30)===3000000,
+         'Former service earns only fifteen documented days at original tariff');
+     rejected(fn()=>$archiveClass::payrollBasis($p,$a,$hsid,$sourceId,$sourceDriver,'2026-09-23','2026-10-22','2026-11-06'),
+         'HISTORICAL_TARIFF_ARCHIVE_CONFLICT');
+     rejected(fn()=>$archiveClass::payrollBasis($p,$a,$hsid,$sourceId,$sourceDriver+1,'2026-09-23','2026-10-23','2026-11-06'),
+         'HISTORICAL_TARIFF_ARCHIVE_CONFLICT');
+     check($archiveClass::payrollBasis($p,$b,$hsid,$sourceId,$sourceDriver,'2026-09-23','2026-10-23','2026-11-06')===null,
+         'Former service payroll archive is tenant scoped');
+ }finally{
+     $p->exec('ROLLBACK TO SAVEPOINT transfer_payroll_archive_fixture');
+     $p->exec('RELEASE SAVEPOINT transfer_payroll_archive_fixture');
+ }
+
 $p->prepare('UPDATE services SET is_active=0 WHERE id=? AND agency_id=?')->execute([$hs['id'],$a]);
 $q=$p->prepare('SELECT monthly_fee,driver_base_monthly,tariff_distance_km FROM students WHERE agency_id=? AND id=?');
 $q->execute([$a,$hsid]);$targetCache=$q->fetch(PDO::FETCH_ASSOC);
