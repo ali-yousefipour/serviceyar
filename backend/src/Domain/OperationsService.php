@@ -569,6 +569,17 @@ final class OperationsService
             }
         }
         $hasActualServiceDates=PayrollAssignmentDates::schemaReady($p);
+        // Transfer events prove membership boundaries, not historical tariff amounts.
+        // Load once per period; never infer the former rate from the destination cache.
+        $closedTransfers=[];
+        if($estimateRequested&&SchoolServiceChangeCenter::schemaReady($p)){
+            $q=$p->prepare("SELECT service_id,student_id,effective_from FROM school_service_change_events
+                WHERE agency_id=? AND status='applied' AND event_type IN ('transfer','school_transfer')
+                  AND effective_from>=?");
+            $q->execute([$aid,$from]);
+            foreach($q->fetchAll(\PDO::FETCH_ASSOC) as $event)
+                $closedTransfers[$event['service_id'].':'.$event['student_id'].':'.$event['effective_from']]=true;
+        }
         $multiplyAssigned=[];
         if($estimateRequested){
             // Detect real day overlap even when either historical service was
@@ -894,14 +905,37 @@ final class OperationsService
             if(isset($startPreview['basis'][$previewKey])&&$currentDriver===$startPreview['driverId']&&!$history){
                 $member['driver_base_monthly']=$startPreview['basis'][$previewKey];$previewMatched['basis:'.$previewKey]=true;
             }
-            // A disabled service must not inherit a later service's cached
-            // student rate. A signed historical rate or reconstruction is required.
-            if($estimateRequested && (int)$member['service_current_active']!==1 && !$history){
+            // A transferred or disabled former service must not inherit the
+            // destination's mutable student rate, even if the former service
+            // is still active for its other members.
+            $historicalTransfer=$estimateRequested&&$actualEnd!==null&&
+                isset($closedTransfers[$serviceId.':'.$studentId.':'.$actualEnd]);
+            $archiveBasis=null;
+            if($historicalTransfer){
+                if(!$history){
+                    $lo=max($from,(string)$actualStart);$hi=min($to,$actualEnd);
+                    if($lo>$hi)continue;
+                    $archiveBasis=HistoricalAssignmentTariffArchive::payrollBasis($p,$aid,$studentId,$serviceId,
+                        $currentDriver,(string)$actualStart,$lo,$hi);
+                    if($archiveBasis!==null){
+                        $member['driver_base_monthly']=$archiveBasis['driverMonthly'];
+                        $member['student_fee_source']=$archiveBasis['feeSource'];
+                        $member['tariff_distance_km']=$archiveBasis['distanceKm'];
+                        $member['tariff_vehicle_class']=$archiveBasis['vehicleClass'];
+                    }
+                }else{
+                    $sources=array_values(array_unique(array_column($history,'fee_source')));
+                    if(count($sources)!==1||!in_array($sources[0],ServicePricing::SOURCES,true))
+                        throw new AuthException(409,'منبع کسورات نرخ‌های تاریخی انتقال یکسان نیست؛ تطبیق مالی لازم است.','HISTORICAL_TRANSFER_DEDUCTION_BASIS_REQUIRED');
+                    $member['student_fee_source']=$sources[0];
+                }
+            }
+            if($estimateRequested && ($historicalTransfer||(int)$member['service_current_active']!==1) && !$history && $archiveBasis===null){
                 $conflicts[]=[
                     'studentId'=>$studentId,'driverId'=>$currentDriver,'serviceId'=>$serviceId,
                     'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
                     'serviceName'=>$member['title'],'reasonCode'=>'HISTORICAL_SERVICE_RATE_UNVERIFIED',
-                    'reason'=>'خدمت سرویس غیرفعال مستند است اما نرخ تاریخی آن ثبت نشده است.',
+                    'reason'=>'خدمت سرویس قبلی مستند است اما نرخ تاریخی آن ثبت نشده است؛ نرخ سرویس مقصد قابل استفاده نیست.',
                     'severity'=>'blocking','effectiveDate'=>$from,
                     'suggestedAction'=>'نرخ تاریخی سرویس را با اسناد معتبر بازسازی کنید.'
                 ];
@@ -973,7 +1007,7 @@ final class OperationsService
             $servicesMap[$serviceKey]['student_count']++;
             $evidence=null;
             if(($includeMembers||$estimateRequested)&&$member['student_fee_source']==='taxi'){
-                $evidence=self::payrollTariffEvidence($p,$aid,$member,$history,$activeDays,$periodDays,$individualDiscount,$tariffEvidenceCache);
+                $evidence=$historicalTransfer?null:self::payrollTariffEvidence($p,$aid,$member,$history,$activeDays,$periodDays,$individualDiscount,$tariffEvidenceCache);
                 $servicesMap[$serviceKey]['tariff_count']=($servicesMap[$serviceKey]['tariff_count']??0)+1;
                 if($evidence===null)$servicesMap[$serviceKey]['tariff_missing']=true;
                 else foreach($evidence as $field=>$value)
