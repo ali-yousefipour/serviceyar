@@ -362,6 +362,55 @@ try{
         $p->exec('ROLLBACK TO SAVEPOINT documented_gross_authorization_fixture');
         $p->exec('RELEASE SAVEPOINT documented_gross_authorization_fixture');
     }
+    // A second independently approved driver can shift a one-rial largest
+    // remainder to the first. Exercise mixed existing/new approval atomically.
+    $p->exec('SAVEPOINT documented_gross_rounding_fixture');
+    try{
+        $p->prepare('DELETE FROM payroll_report_detail_snapshots WHERE document_id=?')->execute([$docId]);
+        $p->prepare('DELETE FROM payroll_service_day_snapshots WHERE document_id=?')->execute([$docId]);
+        $p->prepare('DELETE FROM payroll_document_lines WHERE document_id=?')->execute([$docId]);
+        $p->prepare('DELETE FROM payroll_documents WHERE id=?')->execute([$docId]);
+        $p->prepare("UPDATE students SET fee_source='taxi' WHERE agency_id=? AND id=?")->execute([$agency,$student]);
+        $second=\ServiceYar\Domain\DomainService::save($user,$agency,'students',[
+            'schoolId'=>(int)$service['school_id'],'firstName'=>'Second','lastName'=>'Gross fixture',
+            'mobile'=>'09000000128','monthlyFee'=>1000000,'feeSource'=>'agreed']);
+        $secondId=(int)$second['id'];
+        $p->prepare("UPDATE students SET fee_source='agreed',driver_base_monthly=1000000,monthly_fee=1000000 WHERE agency_id=? AND id=?")
+            ->execute([$agency,$secondId]);
+        $p->prepare("INSERT INTO services(uuid,agency_id,title,school_id,driver_id,capacity,status,is_active,created_at,fee_source)
+            VALUES(?,?,?,?,?,2,'active',1,'2026-10-01 08:00:00','agreed')")
+            ->execute([Uuid::v4(),$agency,'Second documented gross service',$service['school_id'],$alternate]);
+        $secondService=(int)$p->lastInsertId();
+        OperationsService::assign($user,$agency,$secondService,$secondId,null,null,$from,'Documented second start');
+        $p->prepare("UPDATE students SET fee_source='taxi' WHERE agency_id=? AND id=?")->execute([$agency,$secondId]);
+        $draft2=\ServiceYar\Domain\PayrollDocuments::create($user,$agency,[
+            'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate','confirmEstimate'=>true,
+            'lines'=>[['driverId'=>$driver,'amount'=>1000000],['driverId'=>$alternate,'amount'=>1000000]]]);
+        $doc2=(int)$draft2['id'];
+        $first=['driverId'=>$driver,'evidenceReference'=>'Documented independent first rounding basis',
+            'members'=>[['serviceId'=>(int)$service['id'],'studentId'=>$student,'gross'=>1000002]]];
+        $second=['driverId'=>$alternate,'evidenceReference'=>'Documented independent second rounding basis',
+            'members'=>[['serviceId'=>$secondService,'studentId'=>$secondId,'gross'=>1000001]]];
+        $authorize=static function(array $decision)use($user,$agency,$doc2):array{
+            $body=['grossAuthorization'=>'preview','decisions'=>[$decision]];
+            $receipt=\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$doc2,$body);
+            return \ServiceYar\Domain\PayrollDocuments::update($user,$agency,$doc2,array_replace($body,[
+                'grossAuthorization'=>'apply','confirmed'=>true,'version'=>$receipt['version']]));
+        };
+        requireInvariant($authorize($first)['updated']===1,'First independent authorization');
+        $updated=$authorize($second);
+        requireInvariant($updated['updated']===2,'Second authorization reallocates exact batch rounding');
+        $lines=array_column(\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$doc2,true)['lines'],null,'driver_id');
+        requireInvariant((int)$lines[$driver]['total_deductions']===188001&&(int)$lines[$alternate]['total_deductions']===188000,
+            'Exact largest remainder across existing and newly approved drivers');
+        requireInvariant((int)$lines[$driver]['earned']===1000002&&(int)$lines[$alternate]['earned']===1000001,
+            'Rounding redistribution must never alter authorized gross');
+        requireInvariant(\ServiceYar\Domain\PayrollDocuments::approve($user,$agency,$doc2,['confirmEstimate'=>true])['status']==='approved',
+            'Mixed authorized draft approves after rounding and member snapshots are reconciled');
+    }finally{
+        $p->exec('ROLLBACK TO SAVEPOINT documented_gross_rounding_fixture');
+        $p->exec('RELEASE SAVEPOINT documented_gross_rounding_fixture');
+    }
     // Approved period basis: actual API, draft preview/apply, snapshots and approval.
     $p->exec('SAVEPOINT authorized_basis_fixture');
     $member=$savedReport['services'][0]['members'][0];
