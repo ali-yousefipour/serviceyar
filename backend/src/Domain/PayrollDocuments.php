@@ -112,6 +112,12 @@ final class PayrollDocuments
                 throw new AuthException(409,$delete?'سند ابتدا باید به پیش‌نویس برگردد.':'فقط سند تأییدشده قابل بازگشایی است.','PAYROLL_LOCKED');
             if(FinalizedPayrollDistanceAdjustment::forDocument($pdo,$aid,$id))
                 throw new AuthException(409,'این سند دارای تعدیل قطعی مستقل است و بازگشایی یا حذف آن مجاز نیست.','PAYROLL_HAS_FINALIZED_ADJUSTMENTS');
+            if($delete){
+                $q=$pdo->prepare('SELECT date_from,date_to FROM payroll_documents WHERE id=? AND agency_id=?');
+                $q->execute([$id,$aid]);$period=$q->fetch(PDO::FETCH_ASSOC);
+                if(PayrollAuthorizedBasis::load($pdo,$aid,$period['date_from'],$period['date_to']))
+                    throw new AuthException(409,'سند دارای مبنای ناخالص مصوب است؛ به جای حذف از بازسازی پیش‌نویس استفاده کنید.','PAYROLL_AUTHORIZED_BASIS_DELETE_FORBIDDEN');
+            }
             OperationsService::audit($uid,$aid,$delete?'delete_payroll':'reopen_payroll','payroll_documents',$id);
             $sql=$delete?'DELETE FROM payroll_documents':"UPDATE payroll_documents SET status='draft'";
             $pdo->prepare($sql.' WHERE id=:id AND agency_id=:agency')->execute($params);
@@ -635,6 +641,114 @@ final class PayrollDocuments
         }
     }
 
+    /** Recalculate an estimate in place. Keep document identity, prior
+     * evidence and payment history; no delete/recreate or approval side effect. */
+    private static function rebuildDraft(PDO $p,int $uid,int $aid,int $id,array $body):array
+    {
+        $mode=$body['rebuild']??null;
+        if(!in_array($mode,['preview','apply'],true))
+            throw new AuthException(422,'عملیات بازسازی نامعتبر است.','INVALID_PAYROLL_REBUILD');
+        $q=$p->prepare('SELECT * FROM payroll_documents WHERE id=? AND agency_id=? FOR UPDATE');
+        $q->execute([$id,$aid]);$doc=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$doc||$doc['status']!=='draft'||!str_starts_with($doc['document_no'],'EST-')
+            ||FinalizedPayrollDistanceAdjustment::forDocument($p,$aid,$id))
+            throw new AuthException(409,'فقط پیش‌نویس برآوردی بدون تعدیل قطعی بازسازی می‌شود.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+        self::requirePolicySnapshotSchema($p);
+        if(!self::reportSchemaReady($p))
+            throw new AuthException(503,'ساختار ریز گزارش حقوق لازم است.','PAYROLL_REPORT_SCHEMA_REQUIRED');
+        $read=static function(string $table,string $order)use($p,$id):array{
+            $q=$p->prepare("SELECT * FROM $table WHERE document_id=? ORDER BY $order FOR UPDATE");
+            $q->execute([$id]);return $q->fetchAll(PDO::FETCH_ASSOC);
+        };
+        $old=$read('payroll_document_lines','driver_id');
+        $services=$read('payroll_service_day_snapshots','driver_id,service_id');
+        $reports=$read('payroll_report_detail_snapshots','driver_id');
+        if(!$old||count($reports)!==count($old)||!$services)
+            throw new AuthException(409,'ریز سند قبلی برای بازسازی کافی نیست.','PAYROLL_ESTIMATE_SNAPSHOT_MISSING');
+        $days=[];$drivers=[];
+        foreach($services as $s){
+            $key=(int)$s['service_id'];$n=(int)$s['service_days'];
+            if(isset($days[$key])&&$days[$key]!==$n)
+                throw new AuthException(409,'روزهای دستی سرویس ناسازگار است.','PAYROLL_ESTIMATE_STALE');
+            $days[$key]=$n;
+        }
+        foreach($old as $line){
+            if($line['net_earned']===null||(float)$line['salary']!==(float)$line['net_earned'])
+                throw new AuthException(409,'حقوق دستی سند باید قبل از بازسازی تعیین تکلیف شود.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+            $drivers[(int)$line['driver_id']]=$line;
+        }
+        foreach($reports as $report)if($report['source_mode']!=='assignment_estimate')
+            throw new AuthException(409,'بازسازی سند مختلط به بررسی دستی نیاز دارد.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
+        $current=OperationsService::payroll($uid,$aid,['from'=>$doc['date_from'],'to'=>$doc['date_to'],
+            'calculationMode'=>'assignment_estimate','serviceDays'=>$days],true);
+        $rows=array_column($current['items'],null,'id');
+        // Keep the selected drivers and include newly entitled drivers only
+        // by explicit request; zero-entitlement absent rows are not invented.
+        $newDrivers=[];
+        foreach($rows as $did=>$row)if(!isset($drivers[$did])&&
+            ((int)$row['earned']!==0||(int)$row['paid']!==0)){
+            $newDrivers[]=['driverId'=>(int)$did,'driverName'=>trim($row['first_name'].' '.$row['last_name']),
+                'earned'=>(int)$row['earned'],'net'=>(int)$row['net_earned'],'paid'=>(int)$row['paid']];
+        }
+        $includeNew=($body['includeNewDrivers']??false)===true;
+        $ids=array_keys($drivers);
+        if($includeNew)foreach($newDrivers as $n)$ids[]=$n['driverId'];
+        sort($ids,SORT_NUMERIC);
+        if(count($ids)>200)throw new AuthException(422,'حداکثر ۲۰۰ راننده در سند مجاز است.','VALIDATION_ERROR');
+        $changes=[];$chosen=[];$newTotal=0;
+        $keys=['earned','agreed','paid','net_earned','supervision_deduction','coordination_deduction',
+            'overhead_deduction','insurance_deduction','total_deductions','deductible_gross','exempt_gross'];
+        foreach($ids as $did){
+            $row=$rows[$did]??null;$before=$drivers[$did]??null;
+            if(!$row||!empty($row['recorded_basis_review_required'])
+                ||($before!==null&&(float)$before['paid']!==(float)$row['paid']))
+                throw new AuthException(409,'راننده یا پرداخت قبلی با محاسبه جدید سازگار نیست؛ ابتدا تطبیق کنید.','PAYROLL_ESTIMATE_STALE');
+            $after=[];foreach($keys as $key)$after[$key]=self::salaryRials($row[$key]);
+            $after['salary']=$after['net_earned'];$after['policy_version']=$row['deduction_origin'];
+            $chosen[$did]=['amounts'=>$after,'services'=>$row['service_details']??[]];
+            $newTotal+=$after['salary'];
+            $changes[]=['driverId'=>$did,'driverName'=>trim($row['first_name'].' '.$row['last_name']),
+                'beforeGross'=>$before===null?0:(int)$before['earned'],'afterGross'=>$after['earned'],
+                'beforeDeductions'=>$before===null?0:(int)$before['total_deductions'],'afterDeductions'=>$after['total_deductions'],
+                'beforeSalary'=>$before===null?0:(int)$before['salary'],'afterSalary'=>$after['salary'],
+                'paid'=>$after['paid'],'newDriver'=>$before===null];
+        }
+        $version=hash('sha256',json_encode([$aid,$uid,$doc,$old,$services,$reports,$chosen,$newDrivers,$includeNew],JSON_THROW_ON_ERROR));
+        $result=['version'=>$version,'oldTotal'=>(int)$doc['total_amount'],'newTotal'=>$newTotal,
+            'changes'=>$changes,'newDrivers'=>$newDrivers,'includeNewDrivers'=>$includeNew];
+        if($mode==='preview')return $result;
+        if(($body['confirmed']??false)!==true||!is_string($body['version']??null)||!hash_equals($version,$body['version']))
+            throw new AuthException(409,'پیش‌نمایش بازسازی تغییر کرده است.','PAYROLL_CORRECTION_STALE');
+        if($newDrivers&&!$includeNew)
+            throw new AuthException(409,'رانندگان جدید دارای حقوق یا پرداخت را در پیش‌نمایش تعیین تکلیف کنید.','PAYROLL_REBUILD_NEW_DRIVERS_REQUIRED');
+        // Preserve the complete prior snapshot in immutable audit before replacement.
+        $p->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
+            ->execute([$aid,'payroll_documents',$id,$uid,'بازسازی پیش‌نویس حقوق با موتور جاری',
+                json_encode(['before'=>['document'=>$doc,'lines'=>$old,'services'=>$services,'reports'=>$reports],
+                    'after'=>$result],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),count($chosen)]);
+        foreach(['payroll_report_detail_snapshots','payroll_service_day_snapshots','payroll_document_lines'] as $table)
+            $p->prepare("DELETE FROM $table WHERE document_id=?")->execute([$id]);
+        $line=$p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary,
+            supervision_deduction,coordination_deduction,overhead_deduction,insurance_deduction,total_deductions,
+            net_earned,deductible_gross,exempt_gross,policy_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        $saveService=$p->prepare('INSERT INTO payroll_service_day_snapshots(document_id,driver_id,service_id,
+            service_title,fee_source,student_count,monthly_gross,service_days,earned_gross) VALUES(?,?,?,?,?,?,?,?,?)');
+        $saveReport=$p->prepare('INSERT INTO payroll_report_detail_snapshots(document_id,driver_id,source_mode,details_json) VALUES(?,?,?,?)');
+        foreach($chosen as $did=>$item){
+            $a=$item['amounts'];
+            $line->execute([$id,$did,$a['earned'],$a['agreed'],$a['paid'],$a['salary'],$a['supervision_deduction'],
+                $a['coordination_deduction'],$a['overhead_deduction'],$a['insurance_deduction'],$a['total_deductions'],
+                $a['net_earned'],$a['deductible_gross'],$a['exempt_gross'],$a['policy_version']]);
+            foreach($item['services'] as $s)$saveService->execute([$id,$did,$s['serviceId'],$s['title'],
+                $s['feeSource'],$s['studentCount'],$s['monthlyGross'],$s['days'],$s['earnedGross']]);
+            $saveReport->execute([$id,$did,'assignment_estimate',json_encode($item['services'],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+        }
+        $p->prepare('UPDATE payroll_documents SET total_amount=? WHERE id=? AND agency_id=? AND status=\'draft\'')
+            ->execute([$newTotal,$id,$aid]);
+        OperationsService::audit($uid,$aid,'rebuild_payroll_draft','payroll_documents',$id);
+        return $result+['updated'=>count($chosen),'documentId'=>$id];
+    }
+
     public static function approve(int $uid,int $aid,int $id,array $body=[]): array
     {
         Authorization::requirePermission($uid,'finance.manage');Authorization::requireAgencyAccess($uid,$aid);
@@ -681,6 +795,7 @@ final class PayrollDocuments
         return OperationsService::transaction(function(PDO $p)use($uid,$aid,$id,$body){
             $agency=$p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');$agency->execute([$aid]);$agency->fetchColumn();
             $q=$p->prepare('SELECT status FROM payroll_documents WHERE id=:id AND agency_id=:a FOR UPDATE');$q->execute(['id'=>$id,'a'=>$aid]);$status=$q->fetchColumn();if($status===false)throw new AuthException(404,'سند پیدا نشد.','NOT_FOUND');if($status!=='draft')throw new AuthException(409,'سند تأییدشده قابل تغییر نیست.','PAYROLL_LOCKED');
+            if(isset($body['rebuild']))return self::rebuildDraft($p,$uid,$aid,$id,$body);
             if(isset($body['grossAuthorization']))return self::authorizeDraftGross($p,$uid,$aid,$id,$body);
             if(isset($body['deductionCorrection']))return self::correctDraftDeductions($p,$uid,$aid,$id,$body);
             $q=$p->prepare('SELECT driver_id FROM payroll_document_lines WHERE document_id=?');$q->execute([$id]);$drivers=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));$lines=$body['lines']??null;if(!is_array($lines)||count($lines)!==count($drivers))throw new AuthException(422,'همه ردیف‌های سند را ارسال کنید.','VALIDATION_ERROR');
