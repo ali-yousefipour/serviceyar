@@ -638,6 +638,86 @@ try{
     $classHistory=ReportEngine::preview($user,$agency,'vehicle-history',['vehicleId'=>(string)$fleetVehicle])['items'];
     $classRows=array_values(array_filter($classHistory,static fn($r)=>$r['event_type']==='vehicle_class_change'));
     reportCheck(count($classRows)===1&&(int)$classRows[0]['old_class']===1&&(int)$classRows[0]['new_class']===2,'Recorded class change not derived from current model');
+    // Documentary historical fleet: no inference from the live capacity or
+    // mutable school shift plan, and no fabricated parent ratings.
+    $fleetEvidence=\ServiceYar\Domain\FleetHistoricalEvidence::class;
+    $pastFilter=['vehicleId'=>(string)$fleetVehicle,'asOf'=>$beforeDate];
+    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    reportCheck($historical['capacity_state']==='unverified'&&$historical['free_capacity']===null,'Missing archive must not claim historical seats');
+    $preview=$fleetEvidence::capacityPreview($user,$agency,$fleetVehicle,$beforeDate);
+    reportCheck(count($preview['groups'])===2&&$preview['unknownMembers']===0&&$preview['expectedVersion']===0,'Historical roster uses dated identities');
+    $slots=array_map(static fn($g)=>['serviceId'=>$g['serviceId'],'driverId'=>$g['driverId'],'off'=>false,'start'=>$g['serviceId']===$fs1?'07:00':'12:00','end'=>$g['serviceId']===$fs1?'12:00':'17:00'],$preview['groups']);
+    $capacityBody=['date'=>$beforeDate,'nominalCapacity'=>4,'rosterComplete'=>true,'expectedMemberCount'=>4,'rosterHash'=>$preview['rosterHash'],'expectedVersion'=>0,'slots'=>$slots,'evidenceReference'=>'Independent historic roster and shift sheet fixture','confirmed'=>true];
+    reportReject(fn()=>$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,array_replace($capacityBody,['expectedMemberCount'=>5])),'INVALID_FLEET_EVIDENCE');
+    reportReject(fn()=>$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,array_replace($capacityBody,['rosterHash'=>str_repeat('0',64)])),'FLEET_EVIDENCE_STALE');
+    $saved=$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,$capacityBody);
+    reportCheck($saved['peakUsed']===2&&$saved['freeCapacity']===2,'Exact historical half-open intervals');
+    $retry=$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,$capacityBody);
+    reportCheck($retry['alreadyRecorded']&&$retry['id']===$saved['id'],'Capacity archive retry idempotent');
+    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    reportCheck((int)$historical['nominal_capacity']===4&&(int)$historical['free_capacity']===2,'Historical capacity independent of current three seats');
+    $revisionSlots=$slots;foreach($revisionSlots as &$slot)if($slot['serviceId']===$fs2)$slot['start']='11:00';unset($slot);
+    $revisionBody=array_replace($capacityBody,['slots'=>$revisionSlots,'nominalCapacity'=>3,'evidenceReference'=>'Independent corrected historical shift sheet']);
+    reportReject(fn()=>$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,$revisionBody),'FLEET_EVIDENCE_STALE');
+    $revised=$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,array_replace($revisionBody,['expectedVersion'=>$saved['id']]));
+    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    reportCheck((int)$historical['peak_used']===4&&(int)$historical['overlap_peak']===2&&$historical['capacity_state']==='over_capacity','Overlapping documentary shifts detected');
+    $archived=$fleetEvidence::capacityPreview($user,$agency,$fleetVehicle,$beforeDate);
+    reportCheck((int)$archived['latest']['id']===$revised['id']&&count($archived['latest']['slots'])===2,'Archived slot proof can be read without student identities');
+    $p->prepare('UPDATE vehicles SET capacity=9 WHERE id=?')->execute([$fleetVehicle]);
+    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    reportCheck((int)$historical['nominal_capacity']===3&&$historical['capacity_state']==='over_capacity','Live vehicle capacity cannot overwrite archive');
+    $p->prepare('UPDATE vehicles SET capacity=3 WHERE id=?')->execute([$fleetVehicle]);
+    $incomplete=$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,array_replace($capacityBody,['rosterComplete'=>false,'expectedVersion'=>$revised['id'],'evidenceReference'=>'Partial historical source only']));
+    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    reportCheck($historical['free_capacity']===null&&$historical['capacity_state']==='unverified','Incomplete evidence cannot imply free capacity');
+    // Conflict across vehicles: keep candidate member unknown, never assign twice.
+    $p->prepare("INSERT INTO school_service_identity_periods(agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,service_state,recorded_by) VALUES(?,?,?,?,?,?,?,'active',?)")->execute([$agency,$fs2,$fleetPupils[0],$fd3,$tempVehicle,$beforeDate,$beforeDate,$user]);
+    $conflictIdentity=(int)$p->lastInsertId();
+    $ambiguous=$fleetEvidence::capacityPreview($user,$agency,$fleetVehicle,$beforeDate);
+    reportCheck($ambiguous['unknownMembers']===1&&array_sum(array_column($ambiguous['groups'],'memberCount'))===3,'Historical ambiguous identity excluded globally');
+    $p->prepare('DELETE FROM school_service_identity_periods WHERE id=?')->execute([$conflictIdentity]);
+    // The test fixture now records the actual temporary identity period.
+    $p->prepare('UPDATE school_service_identity_periods SET effective_to=? WHERE agency_id=? AND student_id=? AND service_id=?')->execute([$beforeDate,$agency,$fleetPupils[0],$fs1]);
+    $p->prepare("INSERT INTO school_service_identity_periods(agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,service_state,recorded_by) VALUES(?,?,?,?,?,?,?,'active',?)")->execute([$agency,$fs1,$fleetPupils[0],$fd3,$tempVehicle,$fleetDate,$fleetDate,$user]);
+    $replacementIdentity=(int)$p->lastInsertId();
+    $temporaryRoster=$fleetEvidence::capacityPreview($user,$agency,$tempVehicle,$fleetDate);
+    reportCheck(count($temporaryRoster['groups'])===1&&$temporaryRoster['groups'][0]['driverId']===$fd3&&$temporaryRoster['groups'][0]['memberCount']===1,'Temporary replacement historical roster uses dated vehicle identity');
+    $conditionBody=['effectiveFrom'=>$beforeDate,'operationalState'=>'maintenance','regulatoryState'=>'restricted','evidenceReference'=>'Independent inspection fixture','confirmed'=>true,'expectedVersion'=>0];
+    $condition=$fleetEvidence::recordCondition($user,$agency,$fleetVehicle,$conditionBody);
+    reportCheck($fleetEvidence::recordCondition($user,$agency,$fleetVehicle,$conditionBody)['alreadyRecorded'],'Condition retry idempotent');
+    $fleetEvidence::recordCondition($user,$agency,$fleetVehicle,array_replace($conditionBody,['effectiveFrom'=>$fleetDate,'operationalState'=>'operational','regulatoryState'=>'eligible','evidenceReference'=>'Later certified inspection fixture']));
+    $pastCondition=ReportEngine::preview($user,$agency,'fleet-condition',$pastFilter)['items'][0];
+    $currentCondition=ReportEngine::preview($user,$agency,'fleet-condition',$fleetFilter)['items'][0];
+    reportCheck($pastCondition['operational_state']==='maintenance'&&$pastCondition['regulatory_state']==='restricted'&&$currentCondition['operational_state']==='operational','Effective condition independent of live state');
+    reportCheck((int)$p->query('SELECT is_active FROM vehicles WHERE id='.$fleetVehicle)->fetchColumn()===1,'Documentary condition never changes operational active flag');
+    $feedbackIds=[];
+    foreach(['Explicit score','Message without score','Temporary driver feedback'] as $subject){
+        $p->prepare("INSERT INTO parent_reports(agency_id,student_id,subject,body,is_active,created_at) VALUES(?,?,?,'Synthetic source message',1,CONCAT(?,' 12:00:00'))")->execute([$agency,$fleetPupils[0],$subject,$fleetDate]);$feedbackIds[]=(int)$p->lastInsertId();
+    }
+    [$feedbackId,$unscoredId,$temporaryFeedbackId]=$feedbackIds;
+    $parentPreview=$fleetEvidence::feedbackPreview($user,$agency,$feedbackId,$beforeDate);
+    reportCheck((int)$parentPreview['identity']['driver_id']===$fd1,'Parent feedback uses original historical driver');
+    $feedbackBody=['date'=>$beforeDate,'state'=>'attributed','identityId'=>(int)$parentPreview['identity']['identity_id'],'score'=>'3.5','expectedVersion'=>0,'evidenceReference'=>'Parent explicitly reported 3.5 out of 5','confirmed'=>true];
+    $feedback=$fleetEvidence::recordFeedback($user,$agency,$feedbackId,$feedbackBody);
+    reportCheck($fleetEvidence::recordFeedback($user,$agency,$feedbackId,$feedbackBody)['alreadyRecorded'],'Parent feedback retry idempotent');
+    $fleetEvidence::recordFeedback($user,$agency,$unscoredId,array_replace($feedbackBody,['score'=>null,'evidenceReference'=>'No numeric score in source message']));
+    $temporaryPreview=$fleetEvidence::feedbackPreview($user,$agency,$temporaryFeedbackId,$fleetDate);
+    reportCheck((int)$temporaryPreview['identity']['driver_id']===$fd3,'Temporary driver is attributed on actual service date');
+    $temporaryFeedback=$fleetEvidence::recordFeedback($user,$agency,$temporaryFeedbackId,array_replace($feedbackBody,['date'=>$fleetDate,'identityId'=>(int)$temporaryPreview['identity']['identity_id'],'score'=>'4.0','evidenceReference'=>'Parent explicitly rated replacement driver']));
+    $performance=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
+    reportCheck((int)$performance['rating_count']===1&&(float)$performance['average_score']===4.5&&(int)$performance['parent_feedback_count']===2&&(int)$performance['parent_score_count']===1&&(float)$performance['parent_average_score']===3.5,'Independent scores, unscored messages not zero');
+    $p->prepare("UPDATE school_service_identity_periods SET service_state='suspended' WHERE id=?")->execute([$replacementIdentity]);
+    $badAttribution=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd3])['items'][0];
+    reportCheck($badAttribution['parent_average_score']===null&&(int)$badAttribution['parent_unverified_count']===1,'Later historical conflict invalidates score rather than rewriting evidence');
+    $p->prepare("UPDATE school_service_identity_periods SET service_state='active' WHERE id=?")->execute([$replacementIdentity]);
+    $fleetEvidence::recordFeedback($user,$agency,$feedbackId,array_replace($feedbackBody,['state'=>'withdrawn','score'=>null,'expectedVersion'=>$feedback['id'],'evidenceReference'=>'Explicit withdrawal of prior attribution']));
+    $performance=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
+    reportCheck((int)$performance['parent_feedback_count']===1&&(int)$performance['parent_score_count']===0&&$performance['parent_average_score']===null,'Withdrawn score not counted and unscored message still recorded');
+    reportReject(fn()=>$fleetEvidence::recordCapacity($user,$foreign,$fleetVehicle,$capacityBody),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>$fleetEvidence::recordFeedback($user,$foreign,$feedbackId,$feedbackBody),'SCOPE_FORBIDDEN');
+    echo "Historical fleet evidence: archival revisions, exact capacity, conflicts, dated conditions, historical parent attribution, separate scores and withdrawal: OK\n";
+
     // Every definition must execute without changing a source record.
     $fleetEvidenceBefore=(int)$p->query('SELECT COUNT(*) FROM vehicle_document_evidence WHERE agency_id='.(int)$agency)->fetchColumn();
     $fleetFinancialBefore=$counts();
@@ -672,6 +752,12 @@ try{
     $restrictedFleet=ReportEngine::preview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
     foreach($restrictedFleet['items'] as $row)reportCheck($row['section']!=='finance'&&!array_key_exists('amount',$row),'Restricted fleet dossier cannot expose financial amounts');
     reportReject(fn()=>$documentClass::record($limited,$agency,$fleetVehicle,$renewal),'FORBIDDEN');
+    reportReject(fn()=>$fleetEvidence::recordCapacity($limited,$agency,$fleetVehicle,$capacityBody),'FORBIDDEN');
+    reportReject(fn()=>$fleetEvidence::feedbackPreview($limited,$agency,$feedbackId,$beforeDate),'FORBIDDEN');
+    $privatePerformance=ReportEngine::preview($limited,$agency,'driver-performance',['driverId'=>(string)$fd1]);
+    reportCheck(!array_key_exists('parent_score_count',$privatePerformance['columns']),'Parent score columns require messages.view');
+    $privateDossier=ReportEngine::preview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
+    foreach($privateDossier['items'] as $row)reportCheck($row['event_type']!=='parent_feedback','Restricted driver dossier cannot leak parent score evidence');
     // Explicit failure on a short source, never a successful truncated file.
     reportReject(fn()=>ReportOutput::build('csv',['id'=>'ID'],[['id'=>1]],2),'REPORT_EXPORT_FAILED');
     $p->rollBack();
