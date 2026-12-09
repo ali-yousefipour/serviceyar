@@ -146,6 +146,18 @@ const accountClasses=(await request(scoped('/api/v1/reports/account-classes'))).
 assert.ok(Array.isArray(accountClasses));checks++;
 await request(scoped('/api/v1/reports/preview?resource=profit-loss'),{status:422});
 await request(scoped('/api/v1/reports/bank-reconciliation'),{method:'POST',body:{},status:422});
+assert.ok(reportCatalog.some(r=>r.key==='profit-by-school')&&reportCatalog.some(r=>r.key==='wallet-observations')&&reportCatalog.some(r=>r.key==='driver-payable-review'));checks++;
+const scenarioPath=scoped('/api/v1/reports/forecast-scenarios');
+const forecastBody={title:'سناریوی تست HTTP',evidenceReference:'مفروضات مستند آزمایشی HTTP',confirmed:true,requestKey:'forecast-http-'+Date.now(),items:[{date:'2027-01-01',kind:'income',amount:'1000',description:'درآمد فرضی'},{date:'2027-01-01',kind:'expense',amount:'350',description:'هزینه فرضی'}]};
+await request(scenarioPath,{method:'POST',body:forecastBody,token:false,status:419});
+const scenario=(await request(scenarioPath,{method:'POST',body:forecastBody})).data;
+assert.equal((await request(scenarioPath,{method:'POST',body:forecastBody})).data.id,scenario.id);checks++;
+const projection=(await request(scoped('/api/v1/reports/preview?resource=forecast-scenario&scenarioId='+scenario.id))).data;
+assert.equal(projection.totals.projected_profit,'650');checks++;
+const archiveBody={resource:'trial-balance',filter:{},summaryVersion:accountingReport.summaryVersion,title:'تصویر گزارش تست HTTP',evidenceReference:'بایگانی مستند آزمایشی HTTP',confirmed:true,requestKey:'archive-http-'+Date.now()};
+const archive=(await request(scoped('/api/v1/reports/archive'),{method:'POST',body:archiveBody})).data;
+const archivedFile=await request(scoped('/api/v1/reports/archive/'+archive.id+'?format=xlsx'),{raw:true});
+assert.equal(String.fromCharCode(...archivedFile.data.slice(0,2)),'PK');checks++;
 const reportQuery=new URLSearchParams({resource:'students',schoolId:String(school.id),columns:'id,first_name,last_name,school_name,monthly_fee',sortBy:'id',sortDir:'asc',limit:'200'});
 const reportPreview=(await request(scoped('/api/v1/reports/preview?'+reportQuery))).data;
 assert.equal(reportPreview.pagination.total,reportPreview.items.length);
