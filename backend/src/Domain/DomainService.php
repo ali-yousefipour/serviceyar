@@ -1284,7 +1284,7 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   $q=$pdo->prepare($sql);$q->execute(['id'=>$id,'a'=>$aid]);if(!$q->fetchColumn())throw new AuthException(422,'طرف حساب خارج از محدوده شرکت است.','CROSS_SCOPE_REFERENCE');
  }
 
- private static function activity(\PDO $pdo,int $aid,int $uid,string $action,string $entity,int $entityId): void { try{$q=$pdo->prepare('INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id) VALUES(:a,:u,:x,:t,:i)');$q->execute(['a'=>$aid,'u'=>$uid,'x'=>$action,'t'=>$entity,'i'=>$entityId]);}catch(\Throwable $e){error_log($e->getMessage());} }
+ private static function activity(\PDO $pdo,int $aid,int $uid,string $action,string $entity,int $entityId): void { try{$q=$pdo->prepare('INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id) VALUES(:a,:u,:x,:t,:i)');$q->execute(['a'=>$aid,'u'=>$uid,'x'=>$action,'t'=>$entity,'i'=>$entityId]);}catch(\Throwable $e){error_log('[ServiceYar][activity] evidence unavailable');} }
  public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): void {
   OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd);
  }
