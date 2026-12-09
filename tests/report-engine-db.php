@@ -99,6 +99,20 @@ try{
     $overflow=ReportEngine::summary($p,['summarySql'=>"SELECT 1 AS total,CAST('9223372036854775808.01' AS DECIMAL(30,2)) AS amount",'params'=>[]]);
     reportCheck($overflow['totals']['amount']==='9223372036854775808.01','Decimal larger than PHP_INT_MAX must remain exact');
     echo "Ledger 6,001 rows and integer overflow regression: OK\n";
+    // Preserve the source DECIMAL(20,4) amounts and distinct driver IDs.
+    $ids=$p->prepare('SELECT id FROM drivers WHERE agency_id=? ORDER BY id LIMIT 2');$ids->execute([$agency]);$driverIds=$ids->fetchAll(PDO::FETCH_COLUMN);
+    $import=$p->prepare("INSERT INTO school_service_import_fees(agency_id,academic_year,period,student_national_code,student_name,driver_name,driver_id,school_name,distance_km,service_days,driver_fee,oversight_fee,education_fee,company_fee,parent_total,statement_total)
+        VALUES(?,'1405-1406','Mehr',?,'Source student','Same Name',?,'Scale school',6,30,?,0,0,0,?,?)");
+    foreach([['0000000001',$driverIds[0],'99999999999999.1234'],['0000000002',$driverIds[1],'0.0001']] as [$code,$driver,$amount])
+        $import->execute([$agency,$code,$driver,$amount,$amount,$amount]);
+    $imported=\ServiceYar\Domain\SchoolServiceStatement::importedReport($user,$agency,'Mehr');
+    reportCheck(count($imported['items'])===2&&count($imported['drivers'])===2,'Distinct imported driver identities');
+    reportCheck($imported['totals']['driver_fee']==='99999999999999.1235','Exact imported source sum');
+    reportCheck($imported['totals']['received']===null,'No invented receipts');
+    reportCheck(\ServiceYar\Domain\Math\DecimalSum::add('9223372036854775808.01','0.99')==='9223372036854775809.00','Exact decimal overflow');
+    reportCheck(\ServiceYar\Domain\Math\DecimalSum::subtract('0.01','100.10')==='-100.09','Exact signed subtraction');
+    reportCheck(\ServiceYar\Domain\Math\DecimalSum::add('-0.01','0.01')==='0.00','Exact cancellation');
+    echo "Imported report exact amounts, identity and decimal overflow: OK\n";
     // Finance/report permissions must be independent of tenant membership.
     $p->prepare('INSERT INTO roles(name,title) VALUES(?,?)')->execute(['report_limited_'.$tag,'Limited report']);$limitedRole=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('reports.view','students.view')")->execute([$limitedRole]);
