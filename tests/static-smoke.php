@@ -122,6 +122,7 @@ if($auth===false || strpos($auth,'CREATE TABLE IF NOT EXISTS user_sessions')===f
 
 $export=file_get_contents($root.'/backend/src/Reports/ExportService.php');
 if($export===false)throw new RuntimeException('Cannot read Excel export service.');
+$export.=file_get_contents($root.'/backend/src/Reports/ReportRegistry.php').file_get_contents($root.'/backend/src/Reports/ReportEngine.php').file_get_contents($root.'/backend/src/Reports/ReportOutput.php');
 foreach(["'schools' =>","'students' =>","'drivers' =>","'services' =>","'invoices' =>","'payments' =>","'driver-work' =>","شناسه","نام مدرسه","autoFilter","inlineStr","ReportEngine::rows","requirePermission","requireAgencyAccess","dateFrom","dateTo","amountMin","amountMax","schoolId","driverId","serviceId"] as $token){
     if(strpos($export,$token)===false)throw new RuntimeException("Excel export schema or safety feature missing: $token");
 }
