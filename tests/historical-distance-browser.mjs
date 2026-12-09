@@ -80,6 +80,25 @@ try{
  assert.equal(await page.locator('#reportResource').inputValue(),'fm-15');
  assert.equal(await page.locator('#reportResource optgroup option[value^="fm-"]').count(),15);
  console.log('Financial engine audit center in real Chromium: OK');
+ const schoolResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=school-coverage'));
+ await page.locator('#openSchoolOperations').click();
+ const schoolResult=await schoolResponse;assert.equal(schoolResult.status(),200);
+ const schoolCoverage=(await schoolResult.json()).data;
+ assert.ok(schoolCoverage.items.length>0);
+ await page.locator('#reportEngineResult table').waitFor();
+ const schoolDossierResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=school-dossier'));
+ await page.locator('#reportEngineResult tbody tr').first().getByRole('button',{name:'پرونده جامع مدرسه',exact:true}).click();
+ const schoolDossierResult=await schoolDossierResponse;assert.equal(schoolDossierResult.status(),200);
+ const schoolDossier=(await schoolDossierResult.json()).data;
+ assert.ok(schoolDossier.items.some(r=>r.section==='identity'));
+ await page.locator('#reportEngineResult table').waitFor();
+ assert.equal(await page.locator('#reportResource').inputValue(),'school-dossier');
+ const schoolExportQuery='resource=school-dossier&schoolId='+schoolCoverage.items[0].school_id+'&agencyId='+fixture.agency+'&summaryVersion='+encodeURIComponent(schoolDossier.summaryVersion)+'&columns='+encodeURIComponent(Object.keys(schoolDossier.columns).join(','))+'&sortBy=id&sortDir=desc';
+ const schoolXlsx=await context.request.get(base+'/api/v1/reports/download?'+schoolExportQuery+'&format=xlsx');assert.equal(schoolXlsx.status(),200);
+ const schoolPrint=await context.request.get(base+'/api/v1/reports/download?'+schoolExportQuery+'&format=html');assert.equal(schoolPrint.status(),200);
+ assert.ok((await schoolPrint.text()).includes('dir="rtl"'));
+ console.log('School coverage center, scoped dossier, complete XLSX and RTL print: OK');
+
  const fleetResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=fleet-capacity'));
  await page.locator('#openFleetReports').click();
  assert.equal((await fleetResponse).status(),200);
