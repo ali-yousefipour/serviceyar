@@ -119,8 +119,8 @@ final class SupervisionReport
     private static function messageSource(int $a):string
     {
         $safe=static fn($f,$codes)=>"CASE WHEN BINARY $f IN (".self::quote($codes).") THEN $f WHEN $f IS NULL THEN NULL ELSE 'other' END";
-        $status=$safe('status',['queued','sent','failed','delivered','pending','processing','cancelled','received','read']);
-        $provider=$safe('provider_status',['queued','sent','failed','delivered','pending','processing','cancelled','accepted','rejected']);
+        $status=$safe('status',['queued','sending','sent','failed','uncertain','delivered','pending','processing','cancelled','received','read']);
+        $provider=$safe('provider_status',['queued','sending','sent','failed','uncertain','needs_review','delivered','pending','processing','cancelled','accepted','rejected']);
         return "SELECT id,agency_id,created_at recorded_at,".$safe('channel',['sms','internal','bale'])." channel,$status status,$provider provider_status,attempts,sent_at,
             CASE WHEN sent_at>=created_at THEN TIMESTAMPDIFF(SECOND,created_at,sent_at) END elapsed_seconds FROM messages WHERE agency_id=$a";
     }
