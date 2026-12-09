@@ -408,7 +408,7 @@ try{
     $roundingPlan=ReportEngine::plan($user,$agency,'fm-10',$scope);
     $roundingRows=iterator_to_array(ReportEngine::rows($p,$roundingPlan));
     reportCheck($roundingRows[0]['audit_state']==='ALLOWED_ROUNDING'&&!isset($roundingRows[0]['__audit_before_exact']),'Export and preview same verified row');
-    $beforeRoundingHealth=ReportEngine::preview($user,$agency,'fm-15');
+    $beforeRoundingHealth=ReportEngine::preview($user,$agency,'fm-15',[]);
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute([json_encode(['evidence'=>['beforeExact'=>'1000/1','afterExact'=>'701/1']],JSON_THROW_ON_ERROR),$auditDelta]);
     $badRound=ReportEngine::preview($user,$agency,'fm-10',$scope);
     reportCheck($badRound['items'][0]['audit_state']==='ERROR','Wrong stored rounding detected');
