@@ -43,6 +43,7 @@ final class AuditContext
             'cheques'=>'finance','student-discounts'=>'finance','payroll'=>'finance','accounting'=>'finance','installments'=>'finance',
             'operations'=>'operations','messages'=>'messages','parent-reports'=>'messages','portal'=>'portal','settings'=>'settings'];
         self::$module=$modules[$resource]??'other';
+        if($resource==='operations')self::$module=match($parts[3]??''){'messages'=>'messages','fees'=>'finance','import'=>'students',default=>'operations'};
         if(in_array($resource,['health','public'],true)||($resource==='auth'&&in_array($parts[3]??'',['status','me','methods'],true))){self::$ignore=true;return;}
         $verb=match($method){'POST'=>'submit','PUT','PATCH'=>'update','DELETE'=>'delete','GET'=>'read',default=>'request'};
         $allowed=['login','logout','verify','recover','reset','password','restore','permanent-delete','bulk','bulk-status','bulk-assign','bulk-fees','import','export','download','approve','cancel','terminate','refund','reverse','apply','preview','archive','impersonation','start','stop','settle','send','retry','issue','process-due','revoke','distance-change-batch'];
