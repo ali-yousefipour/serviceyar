@@ -363,6 +363,21 @@ try{
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute([json_encode($proof,JSON_THROW_ON_ERROR),$auditDelta]);
     $unpaid=ReportEngine::preview($user,$agency,'fm-07',$scope);
     reportCheck((string)$unpaid['items'][0]['remaining']==='200'&&$unpaid['items'][0]['audit_state']==='REVIEW','Unsettled documented entitlement');
+    // A linked cash row with a blank reference is invalid evidence, not
+    // proof that the full entitlement is still unpaid.
+    $cashDate=(string)$p->query('SELECT DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE)')->fetchColumn();
+    $p->prepare("INSERT INTO driver_payments(agency_id,driver_id,amount,payment_date,reference_no) VALUES(?,?,50,?,'FM-CASH-REF')")->execute([$agency,$driver,$cashDate]);
+    $cashId=(int)$p->lastInsertId();
+    $cashJournal=$journal('FM-SETTLEMENT',$cashDate,'expense','cash_asset','50.00');
+    $p->prepare("INSERT INTO financial_postings(agency_id,resource,source_id,document_id) VALUES(?,'driver-payments',?,?)")->execute([$agency,$cashId,$cashJournal['id']]);
+    $p->prepare("INSERT INTO finalized_payroll_adjustment_settlements(agency_id,adjustment_id,driver_id,source_resource,source_id,accounting_document_id,payment_date,amount_irr,request_key,evidence_json,recorded_by) VALUES(?,?,?,'driver-payments',?,?,?,50,?,'{}',?)")
+        ->execute([$agency,$auditDelta,$driver,$cashId,$cashJournal['id'],$cashDate,'fm-settlement-'.$tag,$user]);
+    $partial=ReportEngine::preview($user,$agency,'fm-07',$scope);
+    reportCheck((string)$partial['items'][0]['remaining']==='150'&&(int)$partial['items'][0]['invalid_settlements']===0,'Valid partial settlement retains exact remainder');
+    $p->prepare("UPDATE driver_payments SET reference_no='' WHERE id=?")->execute([$cashId]);
+    $invalidCash=ReportEngine::preview($user,$agency,'fm-07',$scope);
+    reportCheck($invalidCash['items'][0]['remaining']===null&&(int)$invalidCash['items'][0]['invalid_settlements']===1&&$invalidCash['items'][0]['audit_state']==='UNVERIFIED','Missing reference invalidates amount and remaining balance');
+    $p->prepare("UPDATE driver_payments SET reference_no='FM-CASH-REF' WHERE id=?")->execute([$cashId]);
     reportCheck(ReportEngine::preview($user,$agency,'fm-02',$scope)['pagination']['total']===1,'Historical segment projection');
     $counts=static function()use($p,$agency){$out=[];foreach(['financial_reconstruction_runs','financial_reconstruction_lines','financial_reconstruction_finalized_payroll_deltas','financial_reconstruction_audit','accounting_documents','invoices','payroll_documents'] as $table)$out[$table]=(int)$p->query("SELECT COUNT(*) FROM $table WHERE agency_id=".(int)$agency)->fetchColumn();return $out;};
     $beforeAudit=$counts();
