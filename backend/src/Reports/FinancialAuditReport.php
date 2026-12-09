@@ -44,6 +44,10 @@ final class FinancialAuditReport
     private const DELTA=['old_amount'=>'مبنای قبل','new_amount'=>'مبنای بعد','gross_delta'=>'اختلاف مبنا','deduction_delta'=>'اختلاف کسورات','net_delta'=>'اختلاف خالص'];
     private const PAY=['payroll_id'=>'شناسه سند حقوق','document_no'=>'شماره سند','document_status'=>'وضعیت سند','policy_version'=>'نسخه سیاست','source_mode'=>'نوع Snapshot'];
     private const DOC=['contract_id'=>'شناسه قرارداد','invoice_id'=>'شناسه فاکتور','effective_from'=>'تاریخ اثر'];
+    private const EFFECT=['effect_kind'=>'نوع اثر (مستقل)','contract_id'=>'شناسه قرارداد','invoice_id'=>'شناسه فاکتور',
+        'school_snapshot'=>'نام مدرسه در سند قرارداد','school_evidence'=>'نوع مستند مدرسه',
+        'parent_delta'=>'اصلاح مستند بدهی والدین','parent_posted'=>'اصلاح ثبت‌شده بدهی','old_parent_monthly'=>'نرخ ماهانه قبل والدین','new_parent_monthly'=>'نرخ ماهانه بعد والدین',
+        'old_driver_monthly'=>'نرخ ماهانه قبل راننده','new_driver_monthly'=>'نرخ ماهانه بعد راننده','reason'=>'علت'];
     public static function definitions():array
     {
         $line=self::PARTY+self::RUN+self::DATES+['calendar_days'=>'روز تقویمی (نه الزاماً روز قابل پرداخت)','vehicle_class'=>'کلاس مستند خودرو','distance_km'=>'مسافت ثبت‌شده','rate_source'=>'منشأ نرخ','fee_source'=>'نوع نرخ','parent_monthly'=>'نرخ ماهانه والدین','driver_monthly'=>'نرخ ماهانه راننده','parent_delta'=>'اختلاف ثبت‌شده والدین','gross'=>'مبنای ثبت‌شده راننده','gross_exact'=>'کسر دقیق ثبت‌شده'];
@@ -51,7 +55,7 @@ final class FinancialAuditReport
         $pay=self::PAY+['driver_id'=>'شناسه راننده','driver_name'=>'راننده','effective_from'=>'ابتدای دوره','effective_to'=>'پایان دوره (غیرشامل)'];
         $scope=['studentId','serviceId','driverId','runId'];
         return [
-            'fm-01'=>self::d('FM-01 · مقایسه قبل و بعد اصلاحات حقوق قطعی',$delta,['old_amount','new_amount','gross_delta','deduction_delta','net_delta'],[...$scope,'payrollId'],'تعدیل مستقل ذخیره‌شده؛ مبالغ قبل و بعد کل دوره دانش‌آموز هستند، نه جمع دوره‌های متوالی. اختلاف‌ها در FM-07 تسویه می‌شوند.'),
+            'fm-01'=>self::d('FM-01 · مقایسه قبل و بعد اصلاحات مالی',$delta+self::EFFECT,['old_amount','new_amount','gross_delta','deduction_delta','net_delta','parent_delta','parent_posted','old_parent_monthly','new_parent_monthly','old_driver_monthly','new_driver_monthly'],[...$scope,'payrollId','contractId','invoiceId','schoolName','effectKind'],'حقوق قطعی و اصلاح بدهی والدین دو نوع اثر مستقل هستند؛ جمع آنها به عنوان درآمد یا حقوق ممنوع است. نام مدرسه از سند قرارداد است، نه الزاماً مدرسه در تاریخ خدمت. جمع تغییرات ثبت‌شده فقط برای یک بازسازی نمایش داده می‌شود.'),
             'fm-02'=>self::d('FM-02 · ریز محاسبات تاریخی دانش‌آموز',$line,['parent_monthly','driver_monthly','parent_delta','gross'],$scope,'بازه نیمه‌باز مستند بازسازی؛ نسخه‌های بازسازی ممکن است هم‌پوشان باشند و مقادیر مبنا قابل جمع بین نسخه‌ها نیستند. نام‌ها فقط برای شناسایی فعلی‌اند.'),
             'fm-03'=>self::d('FM-03 · ریز حقوق تاریخی رانندگان',$pay+self::PARTY+['active_days'=>'روز خدمت ذخیره‌شده','service_days'=>'مبنای روز سرویس','distance_km'=>'مسافت ذخیره‌شده','fee_source'=>'منشأ نرخ','gross'=>'مبلغ عضو','deductible'=>'مبنای مشمول','discount'=>'تخفیف دوره','reference_gross'=>'مبنای مرجع قبل از مجوز','gross_evidence'=>'مرجع مبنای مصوب','tariff_evidence'=>'نرخ مستند ذخیره‌شده','deduction_evidence'=>'کسورات تخصیص‌یافته ذخیره‌شده'],['gross','deductible','discount','reference_gross'],['studentId','driverId','serviceId','payrollId'],'فقط Snapshot ثبت‌شده، بدون بازیابی از تعرفه امروز. نبود سند نرخ یا سیاست به معنای UNVERIFIED است؛ مبلغ ذخیره‌شده به‌تنهایی اثبات صحت تاریخی نیست.'),
             'fm-04'=>self::d('FM-04 · تطبیق ریز حقوق و سند',$pay+['gross'=>'مبنای سند','detail_gross'=>'جمع اعضای ذخیره‌شده','difference'=>'اختلاف سند و اعضا','deductions'=>'کسورات سند','net'=>'خالص سند','salary'=>'حقوق مصوب','document_difference'=>'اختلاف کل حقوق با جمع ردیف‌ها'],['gross','detail_gross','difference','deductions','net','salary','document_difference'],['driverId','payrollId'],'تطبیق داخلی Snapshot و سند، نه محاسبه مجدد حقوق. اختلاف حقوق توافقی یا مبنای ثبت دستی نیازمند بررسی است.'),
@@ -185,6 +189,47 @@ final class FinancialAuditReport
                 WHERE c.agency_id=l.agency_id AND c.run_id=l.run_id AND c.student_id=l.student_id)
             GROUP BY l.run_id,l.student_id";
     }
+    /** Independent persisted receivable and payroll effects. */
+    private static function effects(int $a):string
+    {
+        $base=self::delta($a);$links=self::invoices($a);
+        $school=self::json("CASE WHEN JSON_VALID(ct.snapshot_json) THEN ct.snapshot_json ELSE '{}' END",'$.values.schoolName');
+        $kind=self::json("CASE WHEN JSON_VALID(ct.snapshot_json) THEN ct.snapshot_json ELSE '{}' END",'$.source');
+        $schoolType="CASE WHEN NULLIF(TRIM($school),'') IS NULL THEN 'UNVERIFIED' WHEN $kind='sql_import_reconstruction' THEN 'RECONSTRUCTED_CONTRACT' ELSE 'CONTRACT_SNAPSHOT' END";
+        $link="SELECT run_id,student_id,MIN(contract_id) contract_id,MIN(invoice_id) invoice_id FROM ($links) i WHERE contract_id IS NOT NULL GROUP BY run_id,student_id HAVING COUNT(*)=1";
+        $service="SELECT run_id,student_id,CASE WHEN COUNT(DISTINCT service_id)=1 THEN MIN(service_id) END service_id,
+            CASE WHEN COUNT(driver_id)=COUNT(*) AND COUNT(DISTINCT driver_id)=1 THEN MIN(driver_id) END driver_id
+            FROM financial_reconstruction_lines WHERE agency_id=$a GROUP BY run_id,student_id";
+        $oldP=self::num('c.change_snapshot','$.oldParentMonthlyIrr');$newP=self::num('c.change_snapshot','$.newParentMonthlyIrr');
+        $oldD=self::num('c.change_snapshot','$.oldDriverMonthlyIrr');$newD=self::num('c.change_snapshot','$.newDriverMonthlyIrr');
+        $end=self::json('c.change_snapshot','$.effectiveToInclusive');
+        $multi="COALESCE(JSON_LENGTH(JSON_EXTRACT(c.change_snapshot,'$.historicalSegments')),0)>1";
+        return "SELECT CONCAT('payroll:',b.id) id,b.student_id,b.service_id,b.driver_id,b.student_name,b.service_name,b.driver_name,
+            b.run_id,b.source_type,b.source_id,b.run_status,b.version,b.payroll_id,b.document_no,b.document_status,b.policy_version,b.source_mode,
+            b.effective_from,b.effective_to,b.old_amount,b.new_amount,b.gross_delta,b.deduction_delta,b.net_delta,b.before_exact,b.after_exact,b.audit_state,
+            'payroll_adjustment' effect_kind,k.contract_id,k.invoice_id,$school school_snapshot,$schoolType school_evidence,
+            NULL parent_delta,NULL parent_posted,NULL old_parent_monthly,NULL new_parent_monthly,NULL old_driver_monthly,NULL new_driver_monthly,
+            'FINALIZED_PAYROLL_DELTA' reason
+            FROM ($base) b LEFT JOIN ($link) k ON k.run_id=b.run_id AND k.student_id=b.student_id
+            LEFT JOIN contracts ct ON ct.agency_id=$a AND ct.id=k.contract_id AND ct.party_type='student' AND ct.party_id=b.student_id
+            UNION ALL
+            SELECT CONCAT('parent:',i.id),i.student_id,l.service_id,l.driver_id,
+            CONCAT_WS(' ',st.first_name,st.last_name),sv.title,CONCAT_WS(' ',dr.first_name,dr.last_name),
+            i.run_id,r.source_type,r.source_id,r.status,r.version,NULL,NULL,NULL,NULL,NULL,i.effective_from,
+            CASE WHEN $end REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN DATE_ADD($end,INTERVAL 1 DAY) END,
+            NULL,NULL,NULL,NULL,NULL,NULL,NULL,i.audit_state,'parent_receivable',i.contract_id,i.invoice_id,$school,$schoolType,
+            i.expected_contract_delta,CASE WHEN i.contract_id IS NOT NULL THEN i.expected_delta END,
+            CASE WHEN NOT ($multi) THEN $oldP END,CASE WHEN NOT ($multi) THEN $newP END,
+            CASE WHEN NOT ($multi) THEN $oldD END,CASE WHEN NOT ($multi) THEN $newD END,i.reason
+            FROM ($links) i JOIN financial_reconstruction_runs r ON r.id=i.run_id AND r.agency_id=$a
+            LEFT JOIN financial_reconstruction_contract_amendments c ON c.run_id=i.run_id AND c.agency_id=$a AND c.contract_id=i.contract_id AND c.student_id=i.student_id
+            LEFT JOIN contracts ct ON ct.id=i.contract_id AND ct.agency_id=$a AND ct.party_type='student' AND ct.party_id=i.student_id
+            LEFT JOIN ($service) l ON l.run_id=i.run_id AND l.student_id=i.student_id
+            LEFT JOIN students st ON st.id=i.student_id AND st.agency_id=$a
+            LEFT JOIN services sv ON sv.id=l.service_id AND sv.agency_id=$a
+            LEFT JOIN drivers dr ON dr.id=l.driver_id AND dr.agency_id=$a";
+    }
+
     private static function intervals(int $a):string
     {
         // A running maximum, rather than LAG(end), detects nested overlaps.
@@ -200,7 +245,8 @@ final class FinancialAuditReport
     private static function source(int $a,string $key):string
     {
         switch($key){
-        case 'fm-01': case 'fm-10': return self::delta($a);
+        case 'fm-01': return self::effects($a);
+        case 'fm-10': return self::delta($a);
         case 'fm-02':
             return "SELECT x.id,x.student_id,x.service_id,x.driver_id,".self::names('x').",".self::run('x').",
                 x.effective_from,x.effective_to,DATEDIFF(x.effective_to,x.effective_from) calendar_days,x.vehicle_class,x.distance_km,x.rate_source,
@@ -464,11 +510,13 @@ final class FinancialAuditReport
         }
         foreach(['dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))$invalid();
         if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])$invalid();
-        foreach(['studentId'=>'student_id','serviceId'=>'service_id','driverId'=>'driver_id','runId'=>'run_id','payrollId'=>'payroll_id'] as $name=>$col)
+        foreach(['studentId'=>'student_id','serviceId'=>'service_id','driverId'=>'driver_id','runId'=>'run_id','payrollId'=>'payroll_id','contractId'=>'contract_id','invoiceId'=>'invoice_id'] as $name=>$col)
             if(isset($q[$name])){if(!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))$invalid();$where[]="r.$col=:$name";$params[$name]=$q[$name];}
+        if(isset($q['schoolName'])){if(mb_strlen($q['schoolName'])>255)$invalid();$where[]='r.school_snapshot=:schoolName';$params['schoolName']=$q['schoolName'];}
+        if(isset($q['effectKind'])){if(!in_array($q['effectKind'],['payroll_adjustment','parent_receivable','monthly_rate'],true))$invalid();$where[]='r.effect_kind=:effectKind';$params['effectKind']=$q['effectKind'];}
         if($key!=='fm-15'){
             $interval=in_array($key,['fm-01','fm-02','fm-03','fm-04','fm-06','fm-07','fm-10','fm-12'],true);
-            if(isset($q['dateFrom'])){$where[]=$interval?'(r.effective_to IS NULL OR r.effective_to>:dateFrom)':'r.effective_from>=:dateFrom';$params['dateFrom']=$q['dateFrom'];}
+            if(isset($q['dateFrom'])){$where[]=in_array($key,['fm-01','fm-11'],true)?'COALESCE(r.effective_to,DATE_ADD(r.effective_from,INTERVAL 1 DAY))>:dateFrom':($interval?'(r.effective_to IS NULL OR r.effective_to>:dateFrom)':'r.effective_from>=:dateFrom');$params['dateFrom']=$q['dateFrom'];}
             if(isset($q['dateTo'])){$where[]='r.effective_from<=:dateTo';$params['dateTo']=$q['dateTo'];}
             $sql=self::source($a,$key);
         }else{
@@ -497,7 +545,15 @@ final class FinancialAuditReport
         }
         // Amounts across runs and original documents are not additive by
         // default. Only independent row counts are summarized.
+        $summary='SELECT COUNT(*) total';
+        // Never net parent receivables against payroll or assume missing records equal zero.
+        if($key==='fm-01'&&isset($q['runId'])){
+            foreach(['parent_posted','gross_delta','deduction_delta','net_delta'] as $field){
+                $kind=$field==='parent_posted'?'parent_receivable':'payroll_adjustment';
+                $summary.=",CASE WHEN SUM(r.effect_kind='$kind' AND (r.audit_state IN ('ERROR','UNVERIFIED') OR r.$field IS NULL))>0 THEN NULL ELSE SUM(r.$field) END $field";
+            }
+        }
         return ['sql'=>'SELECT r.id __report_id,'.implode(',',$select).$from.' ORDER BY r.'.$order.' '.strtoupper($dir).',r.id DESC',
-            'summarySql'=>'SELECT COUNT(*) total'.$from,'params'=>$params,'columns'=>$labels,'money'=>$money,'key'=>$key,'title'=>$d['title'],'note'=>$d['note'],'rowTransform'=>$transform];
+            'summarySql'=>$summary.$from,'params'=>$params,'columns'=>$labels,'money'=>$money,'key'=>$key,'title'=>$d['title'],'note'=>$d['note'],'rowTransform'=>$transform];
     }
 }
