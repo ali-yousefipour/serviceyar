@@ -4,7 +4,7 @@ Open Reports → مرکز ممیزی موتور مالی. The catalog is scoped 
 
 | Report | Documentary coverage |
 | --- | --- |
-| FM-01 | Finalized payroll member before/after adjustments and signed gross/deduction/net deltas |
+| FM-01 | Separate finalized payroll and parent receivable effects; contract/invoice and contract-snapshot school filters; signed per-run subtotals |
 | FM-02 | Stored reconstruction segments, dates, rate, distance, class, exact fractions |
 | FM-03 | Issued payroll member snapshots, recorded days and available rate/deduction evidence |
 | FM-04 | Stored gross/member/net/salary/deduction conservation, plus document drill-down to the existing payroll engine |
@@ -14,11 +14,11 @@ Open Reports → مرکز ممیزی موتور مالی. The catalog is scoped 
 | FM-08 | Contract amendment and recorded debt delta; missing amendment flagged |
 | FM-09 | Linked invoice adjustment vs debt delta |
 | FM-10 | Stored exact before/after rounding and whole-run allocation drill-down |
-| FM-11 | Recorded tariff transitions; monthly differences are not realized revenue |
+| FM-11 | Nominal transitions, multi-segment archived rates, separate posted receivable and finalized payroll effects |
 | FM-12 | Overlapping recorded assignments and gaps requiring review |
 | FM-13 | Recorded reconstruction audit events |
-| FM-14 | Explicit contract/invoice/debt/payment/payroll/journal links |
-| FM-15 | Independent documentary check counts, not a certificate of financial correctness |
+| FM-14 | Explicit contract/invoice/debt/payment/payroll/journal links; cash-to-journal amount, date, uniqueness, line conservation and tenant checks |
+| FM-15 | Fourteen independent documentary check families, severity-preserving counts; exact allocation proof remains in FM-10 |
 
 ERROR means a demonstrated conservation/structural failure. UNVERIFIED means evidence is absent or incompatible; do not infer zero. REVIEW means the finding requires a person to establish the correct scope/basis. MATCHED means internal consistency, not independent historical verification. ALLOWED_ROUNDING is based on the stored fractions and the existing MoneyRoundingPolicy, not a numeric tolerance. RECORDED denotes a stored source record. No unrelated versions or nominal rates are summed.
 
@@ -30,4 +30,4 @@ Select the correct agency and the actual payroll document for 2026-10-23 through
 
 ## Limits
 
-Historical records cannot be reconstructed if their original evidence was not persisted. Current names are identifiers, not historical school ownership. FM-01 covers finalized payroll adjustments; other recorded effects appear in FM-02/08/09/11. FM-14 only checks explicit recorded links and is not a full accounting ledger certification. FM-06 focuses on payroll snapshot coverage. FM-15 covers selected independent checks; zero findings does not prove complete coverage. Individual member tariff snapshots may not be independent evidence of historic rates. A run proof verifies exact allocation of recorded inputs, not tariff correctness. The single-segment parent amount is not independently rounded in run proof where a stored parent fraction is absent. Cases that cannot be established remain unverified and require the existing correction workflow.
+Historical records cannot be reconstructed if their original evidence was not persisted. Current names are identifiers, not historical school ownership. FM-01 uses schoolName exactly as recorded in the linked contract snapshot, not today's school, and distinguishes reconstructed contracts. School membership on the service date is not implied. FM-01 scoped totals require runId and remain separate by effect type; unverified or erroneous effects suppress the corresponding subtotal. Parent before/after absolute amounts are not inferred from nominal rates. FM-11 distinguishes monthly rates from posted receivables and salary adjustments; receivables are not realized income. FM-14 only checks explicit recorded links and is not a full accounting ledger certification; balanced journals do not prove income classification or all cash is linked. FM-15 counts overlap across independent checks and must not be summed as unique incidents. FM-06 focuses on payroll snapshot coverage. FM-15 covers selected independent checks; zero findings does not prove complete coverage. Individual member tariff snapshots may not be independent evidence of historic rates. A run proof verifies exact allocation of recorded inputs, not tariff correctness. The single-segment parent amount is not independently rounded in run proof where a stored parent fraction is absent. Cases that cannot be established remain unverified and require the existing correction workflow.
