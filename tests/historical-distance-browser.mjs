@@ -102,6 +102,22 @@ try{
  const schoolPrint=await context.request.get(base+'/api/v1/reports/download?'+schoolExportQuery+'&format=html');assert.equal(schoolPrint.status(),200);
  assert.ok((await schoolPrint.text()).includes('dir="rtl"'));
  console.log('School coverage center, scoped dossier, complete XLSX and RTL print: OK');
+ await page.evaluate(()=>location.hash='students');
+ const supervisionResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=supervision-history'));
+ await page.locator('[data-record-audit="'+fixture.student+'"]').first().click();
+ const auditResult=await supervisionResponse;assert.equal(auditResult.status(),200);
+ const audit=(await auditResult.json()).data;assert.ok(audit.items.some(r=>r.entity_type==='students'&&Number(r.entity_id)===Number(fixture.student)));
+ await page.locator('#reportEngineResult table').waitFor();
+ assert.equal(await page.locator('#reportResource').inputValue(),'supervision-history');
+ await page.getByRole('button',{name:'مشاهده قبل و بعد',exact:true}).first().click();
+ await page.locator('#modal').getByText('جزئیات تغییرات ثبت‌شده').waitFor();
+ await page.locator('#closeModal').click();
+ const auditParams=new URL(auditResult.url()).searchParams;
+ auditParams.set('summaryVersion',audit.summaryVersion);auditParams.set('format','xlsx');
+ const auditExport=await context.request.get(base+'/api/v1/reports/download?'+auditParams);assert.equal(auditExport.status(),200);
+ console.log('Real browser record history, before/after details and authorized XLSX: OK');
+ await page.evaluate(()=>location.hash='reports');
+
 
  const fleetResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=fleet-capacity'));
  await page.locator('#openFleetReports').click();
