@@ -64,8 +64,8 @@ final class AuditContext
     private static function sync():void
     {
         if(!self::$pdo||self::$request===null)return;
-        $q=self::$pdo->prepare('SET @sy_audit_actor=?,@sy_audit_impersonator=?,@sy_audit_request=?,@sy_audit_origin=?');
-        $q->execute([self::$actor,self::$impersonator,self::$request,self::$origin]);
+        $q=self::$pdo->prepare('SET @sy_audit_actor=?,@sy_audit_impersonator=?,@sy_audit_request=?,@sy_audit_origin=?,@sy_audit_agency=?');
+        $q->execute([self::$actor,self::$impersonator,self::$request,self::$origin,self::$agency]);
     }
     public static function actor(int $id,?int $impersonator=null):void
     {
@@ -74,7 +74,7 @@ final class AuditContext
     }
     public static function agency(int $id):void
     {
-        if(self::$request!==null&&$id>0)self::$agency=$id;
+        if(self::$request!==null&&$id>0){self::$agency=$id;self::sync();}
     }
     public static function response(array $payload,int $status):void
     {
