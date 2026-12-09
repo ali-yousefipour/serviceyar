@@ -1589,7 +1589,7 @@ async function loadResource(key){
   const count=$('syStudentResultCount');if(count)count.textContent=number(d.pagination.total)+' دانش‌آموز';
   const info=$('syStudentFilterInfo');if(info){const n=[...state.appliedFilters.entries()].filter(([k,v])=>v!==''&&!['sortBy','sortDir'].includes(k)&&!(k==='active'&&v==='1')).length;info.textContent=n?number(n)+' فیلتر فعال':'نمایش نتایج مطابق فیلترها';}
   table?.querySelectorAll('tbody tr').forEach((tr,index)=>{const row=d.items[index];if(!row)return;const contractCell=tr.querySelector('td[data-label="وضعیت قرارداد"]');if(contractCell){const has=Number(row.has_contract)===1;contractCell.innerHTML='<span class="sy-student-pay-status" data-tone="'+(has?'settled':'none')+'">'+esc(display(row,'contractStatus'))+'</span>';}const cell=tr.querySelector('td[data-label="وضعیت پرداخت"]');if(!cell)return;const label=display(row,'paymentStatus'),tone=Number(row.outstanding_fee)>0?'debt':Number(row.student_credit)>0?'credit':Number(row.invoice_total)>0?'settled':'none';cell.innerHTML='<button type="button" class="sy-student-pay-status" data-tone="'+tone+'" data-student-finance="'+Number(row.id)+'" aria-label="گردش مالی '+esc(person(row))+'">'+esc(label)+' <span aria-hidden="true">‹</span></button>';});
-  if(can('reports')&&can('finance'))table?.querySelectorAll('tbody tr').forEach((tr,index)=>{
+  if(can('reports'))table?.querySelectorAll('tbody tr').forEach((tr,index)=>{
    const row=d.items[index],cell=tr.cells[0];if(!row||!cell)return;
    const button=document.createElement('button');button.type='button';button.className='link';button.textContent='پرونده جامع';
    button.onclick=()=>{window.serviceyarStudentDossierRequest={agency:String(currentAgency?.id||''),id:row.id};location.hash='reports';};
