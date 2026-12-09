@@ -366,6 +366,23 @@ try{
     reportCheck($effects['pagination']['total']===2&&count($effects['items'])===2,'Separate linked payroll and parent effects by snapshot school');
     reportCheck((int)$effects['totals']['gross_delta']===200&&(int)$effects['totals']['parent_posted']===200,'Scoped sums remain independent');
     reportCheck(ReportEngine::preview($user,$agency,'fm-01',$scope+['schoolName'=>'Scale school'])['pagination']['total']===0,'Never substitute live school in history');
+    foreach(['student','driver','service','school','contract','invoice','payroll'] as $dimension){
+        $groups=ReportEngine::preview($user,$agency,'fm-01',$scope+['groupDimension'=>$dimension,'effectKind'=>'payroll_adjustment']);
+        reportCheck($groups['pagination']['total']===1&&(int)$groups['items'][0]['gross_delta']===200&&(int)$groups['items'][0]['effect_count']===1,'Exact grouped payroll '.$dimension);
+    }
+    $parentGroup=ReportEngine::preview($user,$agency,'fm-01',$scope+['groupDimension'=>'school','effectKind'=>'parent_receivable']);
+    reportCheck($parentGroup['pagination']['total']===1&&(int)$parentGroup['items'][0]['parent_posted']===200&&$parentGroup['items'][0]['gross_delta']===null,'Parent groups never net payroll');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-01',['groupDimension'=>'school']),'INVALID_REPORT_QUERY');
+    // Multiple amendments for the same student/run cannot allocate a
+    // student-level debt to either contract without distinct evidence.
+    $p->prepare("INSERT INTO contracts(agency_id,title,contract_no,party_type,party_id,amount,status) VALUES(?,'Ambiguous contract',?,'student',?,1000,'active')")->execute([$agency,'FM-AMB-'.$tag,$studentId]);
+    $ambiguousContract=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO financial_reconstruction_contract_amendments(run_id,agency_id,contract_id,student_id,effective_from,change_snapshot) VALUES(?,?,?,?,'2026-10-23',?)")->execute([$auditRun,$agency,$ambiguousContract,$studentId,json_encode($amend,JSON_THROW_ON_ERROR)]);
+    $ambiguous=ReportEngine::preview($user,$agency,'fm-01',$scope+['effectKind'=>'parent_receivable']);
+    reportCheck($ambiguous['pagination']['total']===2&&$ambiguous['totals']['parent_posted']===null,'Ambiguous contracts cannot multiply scoped debt');
+    foreach($ambiguous['items'] as $row)reportCheck($row['audit_state']==='UNVERIFIED'&&$row['parent_posted']===null,'Unallocated debt fails closed');
+    $p->prepare('DELETE FROM financial_reconstruction_contract_amendments WHERE agency_id=? AND run_id=? AND contract_id=?')->execute([$agency,$auditRun,$ambiguousContract]);
+    $p->prepare('DELETE FROM contracts WHERE agency_id=? AND id=?')->execute([$agency,$ambiguousContract]);
     $tariffs=ReportEngine::preview($user,$agency,'fm-11',$scope+['effectKind'=>'parent_receivable']);
     reportCheck($tariffs['pagination']['total']===1&&(int)$tariffs['items'][0]['parent_posted']===200&&$tariffs['items'][0]['gross_delta']===null,'Posted receivable separate from nominal tariff');
     $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
@@ -391,13 +408,14 @@ try{
     $roundingPlan=ReportEngine::plan($user,$agency,'fm-10',$scope);
     $roundingRows=iterator_to_array(ReportEngine::rows($p,$roundingPlan));
     reportCheck($roundingRows[0]['audit_state']==='ALLOWED_ROUNDING'&&!isset($roundingRows[0]['__audit_before_exact']),'Export and preview same verified row');
+    $beforeRoundingHealth=ReportEngine::preview($user,$agency,'fm-15');
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute([json_encode(['evidence'=>['beforeExact'=>'1000/1','afterExact'=>'701/1']],JSON_THROW_ON_ERROR),$auditDelta]);
     $badRound=ReportEngine::preview($user,$agency,'fm-10',$scope);
     reportCheck($badRound['items'][0]['audit_state']==='ERROR','Wrong stored rounding detected');
     $badHealth=ReportEngine::preview($user,$agency,'fm-15',['sortBy'=>'error_count','sortDir'=>'desc']);
     $badHealthRows=array_column($badHealth['items'],null,'check_name');
     reportCheck($badHealthRows['EXACT_ROUNDING_POLICY']['audit_state']==='ERROR'&&(int)$badHealthRows['EXACT_ROUNDING_POLICY']['error_count']===1,'Health uses exact rounding engine, including sorting');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-15',['summaryVersion'=>$health['summaryVersion']]),'REPORT_PREVIEW_STALE');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-15',['summaryVersion'=>$beforeRoundingHealth['summaryVersion']]),'REPORT_PREVIEW_STALE');
     reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-10',$scope+['summaryVersion'=>$rounding['summaryVersion']]),'REPORT_PREVIEW_STALE');
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute(['{}',$auditDelta]);
     reportCheck(ReportEngine::preview($user,$agency,'fm-10',$scope)['items'][0]['audit_state']==='UNVERIFIED','Missing exact fraction fails closed');
