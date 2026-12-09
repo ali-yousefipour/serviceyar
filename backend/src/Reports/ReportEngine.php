@@ -16,6 +16,7 @@ final class ReportEngine
     public static function plan(int $uid,int $aid,string $key,array $filter):array
     {
         $d=ReportRegistry::authorize($uid,$aid,$key);
+        if(!empty($d['studentSource']))return StudentReportSource::plan($aid,$key,$d,$filter);
         if(!empty($d['financialAudit']))return FinancialAuditReport::plan($uid,$aid,$key,$d,$filter);
         if(!empty($d['financialSource']))return FinancialReportSource::plan($uid,$aid,$key,$d,$filter);
         $raw=$filter['columns']??implode(',',$d['default']);
@@ -49,6 +50,20 @@ final class ReportEngine
                 return str_pad($parts[0],15,'0',STR_PAD_LEFT).str_pad($parts[1]??'',2,'0');
             };
             if(strcmp($canonical($q['amountMin']),$canonical($q['amountMax']))>0)self::invalid();
+        }
+        if($key==='students'){
+            if(isset($q['shift'])){if(!in_array($q['shift'],['morning','afternoon','both'],true))self::invalid();$extra[]='students.shift=:report_shift';$params['report_shift']=$q['shift'];}
+            $conditions=[];
+            foreach(['driverId'=>'driver_id','serviceId'=>'id'] as $name=>$column)if(isset($q[$name])){
+                $conditions[]="sv.$column=:student_$name";$params['student_'.$name]=$q[$name];unset($q[$name]);
+            }
+            if($conditions)$extra[]="EXISTS(SELECT 1 FROM service_students ss JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=students.agency_id
+                WHERE ss.student_id=students.id AND ".implode(' AND ',$conditions).")";
+            foreach(['serviceAssignmentState'=>[StudentReportSource::currentAssignmentSql(),['assigned','unassigned','inactive_service','overlap']],
+                'studentValidity'=>[StudentReportSource::currentContractSql(),['valid','invalid','missing','unverified']],
+                'studentInvoiceState'=>[StudentReportSource::currentInvoiceSql(),['valid','invalid','missing','unverified']]] as $name=>[$expression,$allowed]){
+                if(isset($q[$name])){if(!in_array($q[$name],$allowed,true))self::invalid();$extra[]="$expression=:report_$name";$params['report_'.$name]=$q[$name];}
+            }
         }
         if($key==='payments'){
             foreach(['method'=>'method','invoiceId'=>'invoice_id'] as $filterKey=>$column){
