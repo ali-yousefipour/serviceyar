@@ -36,7 +36,7 @@ final class FinancialAuditReport
         foreach(['id'=>'شناسه ردیف','audit_state'=>'نتیجه ممیزی']+$fields as $key=>$label)
             $columns[$key]=['label'=>$label,'sql'=>'r.'.$key,'money'=>in_array($key,$money,true)];
         return ['title'=>$title,'module'=>'finance','financialSource'=>true,'financialAudit'=>true,'columns'=>$columns,
-            'default'=>array_keys($columns),'filters'=>['dateFrom','dateTo',...$filters],'note'=>$note];
+            'default'=>array_keys($columns),'filters'=>str_starts_with($title,'FM-15')?[]:['dateFrom','dateTo',...$filters],'note'=>$note];
     }
     private const PARTY=['student_id'=>'شناسه دانش‌آموز','student_name'=>'دانش‌آموز (نام فعلی)','service_id'=>'شناسه سرویس','service_name'=>'سرویس (نام فعلی)','driver_id'=>'شناسه راننده','driver_name'=>'راننده (نام فعلی)'];
     private const RUN=['run_id'=>'شناسه بازسازی','source_type'=>'نوع منشأ','source_id'=>'شناسه منشأ','run_status'=>'وضعیت بازسازی','version'=>'نسخه بازسازی'];
@@ -65,7 +65,7 @@ final class FinancialAuditReport
             'fm-12'=>self::d('FM-12 · تداخل و گسست بازه خدمت',['student_id'=>'دانش‌آموز','service_id'=>'سرویس','related_id'=>'شناسه بازه پیشین','effective_from'=>'شروع بازه','effective_to'=>'پایان بازه (غیرشامل)','reason'=>'علت'],[],['studentId','serviceId'],'هم‌پوشانی تاریخ‌های مستند خطای قطعی ساختاری است؛ گسست ممکن است مجاز باشد و نیازمند بررسی است. هیچ مبلغ صفر برای روزهای بدون خدمت فرض نمی‌شود.'),
             'fm-13'=>self::d('FM-13 · تاریخچه بازسازی اسناد',self::RUN+['effective_from'=>'تاریخ ثبت','action'=>'عملیات','user_id'=>'کاربر','evidence_hash'=>'اثر انگشت مستند'],[],['runId'],'رخدادهای Audit ثبت‌شده؛ حذف یا تغییر اسناد از مسیر این گزارش ممکن نیست.'),
             'fm-14'=>self::d('FM-14 · تطبیق زنجیره مالی مستند',self::DOC+['run_id'=>'بازسازی','student_id'=>'دانش‌آموز','invoice_status'=>'وضعیت فاکتور','expected_delta'=>'اثر ثبت‌شده بدهی','posted_delta'=>'اثر ثبت‌شده فاکتور','received'=>'پرداخت منتسب به فاکتور','payroll_count'=>'تعداد تعدیل حقوق قطعی','journal_count'=>'تعداد اسناد حسابداری مرتبط با پرداخت فاکتور','reason'=>'علت'],['expected_delta','posted_delta','received'],['studentId','runId'],'ارتباط‌های صریح ثبت‌شده، نه تطبیق کامل حساب شخص؛ پرداخت‌ها و اصلاحیه‌ها در نسخه‌های مختلف تکرار می‌شوند و قابل جمع نیستند.'),
-            'fm-15'=>self::d('FM-15 · سلامت موتور مالی',['check_name'=>'کنترل','issue_count'=>'تعداد موارد','reason'=>'تفسیر'],[],[],'شمارش کنترل‌های مستقل مستند در کل شرکت؛ نبود مغایرت در این کنترل‌ها به معنی اثبات کامل صحت مالی نیست. فیلتر تاریخ در این خلاصه اعمال نمی‌شود.'),
+            'fm-15'=>self::d('FM-15 · سلامت موتور مالی',['check_name'=>'کنترل','issue_count'=>'تعداد موارد','error_count'=>'خطای قطعی','unverified_count'=>'فاقد شواهد','review_count'=>'نیازمند بررسی','reason'=>'تفسیر'],[],[],'شمارش کنترل‌های مستقل مستند در کل شرکت؛ نبود مغایرت در این کنترل‌ها به معنی اثبات کامل صحت مالی نیست. فیلتر تاریخ در این خلاصه اعمال نمی‌شود.'),
         ];
     }
 
@@ -218,16 +218,16 @@ final class FinancialAuditReport
                 FROM (".self::payrollBase($a).") p WHERE p.policy_version IS NULL OR p.total_deductions IS NULL OR p.net_earned IS NULL OR p.details_json IS NULL OR (p.source_mode='assignment_estimate' AND (NOT JSON_VALID(p.details_json) OR JSON_LENGTH(p.details_json)=0) AND p.earned<>0)";
         case 'fm-07':
             $cash=DriverPaymentEvidence::union($a);$base=self::delta($a);
-            $settle="SELECT s.adjustment_id,SUM(CASE WHEN j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND d.driver_id=s.driver_id AND SIGN(d.net_delta_irr)=SIGN(s.amount_irr) THEN s.amount_irr ELSE 0 END) settled,
+            $settle="SELECT s.adjustment_id,SUM(CASE WHEN j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND NULLIF(TRIM(c.reference_no),'') IS NOT NULL AND d.driver_id=s.driver_id AND SIGN(d.net_delta_irr)=SIGN(s.amount_irr) THEN s.amount_irr ELSE 0 END) settled,
                 SUM(CASE WHEN j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND d.driver_id=s.driver_id AND SIGN(d.net_delta_irr)=SIGN(s.amount_irr) THEN 0 ELSE 1 END) invalid_settlements
                 FROM finalized_payroll_adjustment_settlements s JOIN financial_reconstruction_finalized_payroll_deltas d ON d.id=s.adjustment_id AND d.agency_id=s.agency_id
                 LEFT JOIN ($cash) c ON BINARY c.resource=BINARY s.source_resource AND c.source_id=s.source_id
                 LEFT JOIN accounting_documents j ON j.id=s.accounting_document_id AND j.agency_id=s.agency_id AND j.status='approved'
                 LEFT JOIN financial_postings f ON f.agency_id=s.agency_id AND BINARY f.resource=BINARY s.source_resource AND f.source_id=s.source_id WHERE s.agency_id=$a GROUP BY s.adjustment_id";
             return "SELECT b.*,COALESCE(s.settled,0) settled,COALESCE(s.invalid_settlements,0) invalid_settlements,
-                CASE WHEN b.audit_state='ERROR' OR COALESCE(s.invalid_settlements,0)>0 OR ABS(COALESCE(s.settled,0))>ABS(b.net_delta) THEN NULL ELSE b.net_delta-COALESCE(s.settled,0) END remaining,
-                CASE WHEN b.audit_state='ERROR' THEN 'ERROR' WHEN COALESCE(s.invalid_settlements,0)>0 OR ABS(COALESCE(s.settled,0))>ABS(b.net_delta) THEN 'UNVERIFIED' WHEN b.net_delta=COALESCE(s.settled,0) THEN 'MATCHED' ELSE 'REVIEW' END settlement_state
-                FROM ($base) b LEFT JOIN ($settle) s ON s.adjustment_id=b.id WHERE b.net_delta<>COALESCE(s.settled,0) OR COALESCE(s.invalid_settlements,0)>0 OR b.audit_state='ERROR'";
+                CASE WHEN b.audit_state IN ('ERROR','UNVERIFIED') OR COALESCE(s.invalid_settlements,0)>0 OR ABS(COALESCE(s.settled,0))>ABS(b.net_delta) THEN NULL ELSE b.net_delta-COALESCE(s.settled,0) END remaining,
+                CASE WHEN b.audit_state='ERROR' THEN 'ERROR' WHEN b.audit_state='UNVERIFIED' OR COALESCE(s.invalid_settlements,0)>0 OR ABS(COALESCE(s.settled,0))>ABS(b.net_delta) THEN 'UNVERIFIED' WHEN b.net_delta=COALESCE(s.settled,0) THEN 'MATCHED' ELSE 'REVIEW' END settlement_state
+                FROM ($base) b LEFT JOIN ($settle) s ON s.adjustment_id=b.id WHERE b.net_delta<>COALESCE(s.settled,0) OR COALESCE(s.invalid_settlements,0)>0 OR b.audit_state IN ('ERROR','UNVERIFIED')";
         case 'fm-08': case 'fm-09': case 'fm-14': return self::invoices($a);
         case 'fm-11':
             return "SELECT p.id,p.subject_id student_id,p.service_id,c.driver_id,p.effective_date effective_from,p.subject_type,p.old_class,p.new_class,p.old_monthly_irr old_amount,p.new_monthly_irr new_amount,
@@ -279,6 +279,7 @@ final class FinancialAuditReport
         $sort=$filter['sortBy']??'id';$dir=$filter['sortDir']??'desc';
         if(!is_string($sort)||!isset($d['columns'][$sort])||!is_string($dir)||!in_array(strtolower($dir),['asc','desc'],true))$invalid();
         if($key==='fm-10'&&in_array($sort,['audit_state','rounding_note'],true))$invalid();
+        $order=$key==='fm-07'&&$sort==='audit_state'?'settlement_state':($key==='fm-08'&&$sort==='expected_delta'?'expected_contract_delta':($key==='fm-08'&&$sort==='posted_delta'?'expected_delta':$sort));
         $params=[];$where=[];$q=[];
         foreach($filter as $name=>$value){
             if(in_array($name,['resource','agencyId','agency_id','format','columns','sortBy','sortDir','page','limit','summaryVersion'],true)||$value==='')continue;
@@ -299,7 +300,7 @@ final class FinancialAuditReport
             $parts=[];$i=0;
             foreach(['fm-04'=>'PAYROLL_INTERNAL_CONSERVATION','fm-05'=>'PENDING_FINANCIAL_REVIEW','fm-06'=>'MISSING_PAYROLL_EVIDENCE','fm-09'=>'DEBT_INVOICE_CHAIN','fm-12'=>'ASSIGNMENT_TIMELINE'] as $source=>$label){
                 $i++;$s=self::source($a,$source);
-                $parts[]="SELECT $i id,'$label' check_name,COUNT(*) issue_count,CASE WHEN COUNT(*)=0 THEN 'NO_FINDINGS' ELSE 'REVIEW' END audit_state,'INDEPENDENT_DOCUMENTARY_CHECK' reason FROM ($s) z WHERE z.audit_state NOT IN ('MATCHED','RECORDED')";
+                $parts[]="SELECT $i id,'$label' check_name,COUNT(*) issue_count,COALESCE(SUM(z.audit_state='ERROR'),0) error_count,COALESCE(SUM(z.audit_state='UNVERIFIED'),0) unverified_count,COALESCE(SUM(z.audit_state='REVIEW'),0) review_count,CASE WHEN COUNT(*)=0 THEN 'NO_FINDINGS' ELSE 'REVIEW' END audit_state,'INDEPENDENT_DOCUMENTARY_CHECK' reason FROM ($s) z WHERE z.audit_state NOT IN ('MATCHED','RECORDED')";
             }
             $sql=implode(' UNION ALL ',$parts);
         }
@@ -320,7 +321,7 @@ final class FinancialAuditReport
         }
         // Amounts across runs and original documents are not additive by
         // default. Only independent row counts are summarized.
-        return ['sql'=>'SELECT r.id __report_id,'.implode(',',$select).$from.' ORDER BY r.'.$sort.' '.strtoupper($dir).',r.id DESC',
+        return ['sql'=>'SELECT r.id __report_id,'.implode(',',$select).$from.' ORDER BY r.'.$order.' '.strtoupper($dir).',r.id DESC',
             'summarySql'=>'SELECT COUNT(*) total'.$from,'params'=>$params,'columns'=>$labels,'money'=>$money,'key'=>$key,'title'=>$d['title'],'note'=>$d['note'],'rowTransform'=>$transform];
     }
 }
