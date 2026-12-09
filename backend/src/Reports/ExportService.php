@@ -351,18 +351,26 @@ final class ExportService
     public static function serviceFinance(int $uid, int $aid, array $filter): never
     {
         Authorization::requirePermission($uid, 'reports.view');
-        $report = \ServiceYar\Domain\ServiceFinanceReport::report($uid, $aid, $filter);
-        $rows = array_map(static fn(array $row): array => $row + [
-            'academic_year'=>$report['academicYear'], 'from_date'=>$report['from'],
-            'to_date'=>$report['to'], 'months'=>$report['months'],
-        ], $report['items']);
-        self::downloadRows([
+        $plan=\ServiceYar\Domain\ServiceFinanceReport::plan($uid,$aid,$filter);
+        $columns=[
             'academic_year'=>'سال تحصیلی', 'from_date'=>'صدور از تاریخ شمسی', 'to_date'=>'صدور تا تاریخ شمسی',
             'months'=>'تعداد ماه خدمت', 'school'=>'مدرسه', 'service'=>'سرویس', 'driver'=>'راننده',
             'student'=>'دانش‌آموز', 'assignment_count'=>'تعداد تخصیص فعال',
             'monthly_fee'=>'ماهیانه · ریال', 'estimated_fee'=>'برآورد · ریال',
             'invoiced'=>'فاکتور · ریال', 'received'=>'پرداخت ثبت‌شده · ریال', 'balance'=>'مانده فاکتور · ریال',
-        ], $rows, 'service-finance.xlsx');
+        ];
+        $file=ReportEngine::snapshot(static function(\PDO $pdo)use($plan,$columns){
+            $rows=ReportEngine::rows($pdo,$plan);
+            $first=$rows->current()??[];
+            $count=(int)($first['total_students']??0);
+            $totals=['invoiced'=>$first['total_invoiced']??'0.00','received'=>$first['total_received']??'0.00','balance'=>$first['total_balance']??'0.00'];
+            if(isset($first['total_estimated']))$totals['estimated_fee']=$first['total_estimated'];
+            $projected=(static function()use($rows,$plan){
+                foreach($rows as $row)yield $row+['academic_year'=>$plan['academicYear'],'from_date'=>$plan['from'],'to_date'=>$plan['to'],'months'=>$plan['months']];
+            })();
+            return ReportOutput::build('xlsx',$columns,$projected,$count,['monthly_fee','estimated_fee','invoiced','received','balance'],$totals);
+        });
+        ReportOutput::download($file,'service-finance.xlsx','xlsx');
     }
 
     /**
