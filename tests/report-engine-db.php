@@ -718,10 +718,19 @@ try{
     reportReject(fn()=>$fleetEvidence::recordFeedback($user,$foreign,$feedbackId,$feedbackBody),'SCOPE_FORBIDDEN');
     echo "Historical fleet evidence: archival revisions, exact capacity, conflicts, dated conditions, historical parent attribution, separate scores and withdrawal: OK\n";
 
-    // Every definition must execute without changing a source record.
+    // Overlapping per-pupil temporary records contribute only one driver day.
+    $event->execute([$agency,$fs1,$fleetPupils[1],'temporary_driver',$fleetDate,'{}',hash('sha256','fleet-temp-second-'.$tag),$user]);$secondTempEvent=(int)$p->lastInsertId();
+    $p->prepare('INSERT INTO service_student_temporary_drivers(agency_id,service_id,student_id,original_driver_id,temporary_driver_id,temporary_vehicle_id,effective_from,effective_to,temporary_monthly_irr,change_event_id,recorded_by) VALUES(?,?,?,?,?,?,?,?,100,?,?)')->execute([$agency,$fs1,$fleetPupils[1],$fd1,$fd3,$tempVehicle,$fleetDate,$fleetDate,$secondTempEvent,$user]);
+    $p->prepare("INSERT INTO driver_work(agency_id,driver_id,service_id,work_date,amount,amount_basis,status) VALUES(?,?,?,?,100,'driver_share','approved')")->execute([$agency,$fd3,$fs1,$fleetDate]);
+    $tempSummary=ReportEngine::preview($user,$agency,'driver-temporary-summary',['driverId'=>(string)$fd3,'dateFrom'=>$beforeDate,'dateTo'=>$fleetDate])['items'][0];
+    reportCheck((int)$tempSummary['documented_days']===1&&(int)$tempSummary['student_count']===2&&(int)$tempSummary['recorded_work_days']===1,'Overlapping temporary pupil periods and work days deduplicated');
+
+    // Every SQL definition must execute without changing a source record.
+    // The main-engine estimate is tested against its dedicated valid payroll fixture.
     $fleetEvidenceBefore=(int)$p->query('SELECT COUNT(*) FROM vehicle_document_evidence WHERE agency_id='.(int)$agency)->fetchColumn();
     $fleetFinancialBefore=$counts();
     foreach(\ServiceYar\Reports\FleetReportSource::definitions() as $key=>$definition){
+        if($key==='driver-payroll-estimate')continue;
         $f=array_intersect_key(['driverId'=>(string)$fd1,'vehicleId'=>(string)$fleetVehicle,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'],array_flip($definition['filters']));
         $result=ReportEngine::preview($user,$agency,$key,$f);reportCheck(is_array($result['items']),'Execute fleet report '.$key);
     }
