@@ -1018,6 +1018,7 @@ async function contractsPage(token=pageToken){
    const filters=body.querySelector('.sy-contract-filters');
    const normalize=value=>String(ServiceYarDates.digits(String(value??''))).replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[\s\u200c]+/g,'').toLowerCase();
    const rows=[...body.querySelectorAll('.sy-contract-list tbody tr')];
+   docs.forEach((c,i)=>appendAuditButton(rows[i]?.lastElementChild,'contracts',Number(c.id)));
    const peopleById=new Map(people.map(p=>[Number(p.id),p]));
    const searchable=docs.map(c=>{const p=peopleById.get(Number(c.party_id));return normalize([c.title,c.contract_no,p?.first_name,p?.last_name,p?.national_code].join(' '));});
    const empty=document.createElement('tr');empty.hidden=true;empty.innerHTML='<td colspan="8">قراردادی با این فیلترها پیدا نشد.</td>';body.querySelector('.sy-contract-list tbody').append(empty);
