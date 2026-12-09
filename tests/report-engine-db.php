@@ -305,6 +305,62 @@ try{
     $review=ReportEngine::preview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
     reportCheck($review['items'][0]['documented_balance']===null&&(int)$review['items'][0]['duplicate_cash_count']===2,'Cross-channel duplicate blocks balance');
     echo "Reporting evidence: allocation versions, exact forecast, wallet observation, immutable archive and driver cash reconciliation: OK\n";
+    // Audit rows are documentary fixtures, isolated in this rollback transaction.
+    $auditClass=\ServiceYar\Reports\FinancialAuditReport::class;
+    $auditScope=['payrollId'=>(string)$payroll];
+    $missing=ReportEngine::preview($user,$agency,'fm-06',$auditScope);
+    reportCheck($missing['pagination']['total']===1&&$missing['items'][0]['audit_state']==='UNVERIFIED','Missing payroll evidence not inferred');
+    $p->prepare('INSERT INTO services(uuid,agency_id,title,driver_id) VALUES(?,?,?,?)')->execute([Uuid::v4(),$agency,'FM test service',$driver]);
+    $auditService=(int)$p->lastInsertId();
+    $snapshot=[['serviceId'=>$auditService,'title'=>'FM test service','members'=>[
+        ['id'=>$studentId,'name'=>'Recorded pupil','activeDays'=>30,'serviceDays'=>30,'distanceKm'=>6,'feeSource'=>'taxi','earnedGross'=>500,'deductibleGross'=>0,'periodDiscount'=>0,'tariffEvidence'=>['driver'=>500,'parent'=>620]]]]];
+    $p->prepare("INSERT INTO payroll_report_detail_snapshots(document_id,driver_id,source_mode,details_json) VALUES(?,?,'assignment_estimate',?)")
+        ->execute([$payroll,$driver,json_encode($snapshot,JSON_THROW_ON_ERROR)]);
+    $p->prepare("UPDATE payroll_document_lines SET total_deductions=0,net_earned=500,deductible_gross=0,exempt_gross=500,supervision_deduction=0,coordination_deduction=0,overhead_deduction=0,insurance_deduction=0,policy_version='source_aware_rational_v3' WHERE document_id=?")->execute([$payroll]);
+    $detail=ReportEngine::preview($user,$agency,'fm-03',$auditScope);
+    reportCheck($detail['pagination']['total']===1&&$detail['items'][0]['gross']==='500.00'&&(int)$detail['items'][0]['active_days']===30,'Stored member provenance');
+    $check=ReportEngine::preview($user,$agency,'fm-04',$auditScope);
+    reportCheck($check['items'][0]['audit_state']==='MATCHED'&&$check['items'][0]['difference']==='0.00','Exact snapshot to document conservation');
+    $p->prepare('UPDATE payroll_document_lines SET net_earned=499 WHERE document_id=?')->execute([$payroll]);
+    reportCheck(ReportEngine::preview($user,$agency,'fm-04',$auditScope)['items'][0]['audit_state']==='ERROR','Certain net conservation failure');
+    $p->prepare('UPDATE payroll_document_lines SET net_earned=500 WHERE document_id=?')->execute([$payroll]);
+    $hash=str_repeat('a',64);
+    $p->prepare("INSERT INTO financial_reconstruction_runs(agency_id,source_type,source_id,version,request_key,status,evidence_hash,options_json,preview_json,created_by) VALUES(?,'student_distance',?,1,?,'applied',?,'{}','{}',?)")->execute([$agency,$auditService,hash('sha256','audit-'.$tag),$hash,$user]);
+    $auditRun=(int)$p->lastInsertId();
+    $proof=['source'=>'approved_assignment_taxi_driver_share','policyVersion'=>'source_aware_rational_v3','evidence'=>['beforeExact'=>'1001/2','afterExact'=>'1401/2','days'=>30]];
+    $p->prepare('INSERT INTO financial_reconstruction_finalized_payroll_deltas(agency_id,run_id,document_id,service_id,student_id,driver_id,effective_from,effective_to,old_member_gross_irr,new_member_gross_irr,gross_delta_irr,deductions_delta_irr,net_delta_irr,evidence_json,recorded_by) VALUES(?,?,?,?,?,?,?, ?,501,701,200,0,200,?,?)')
+        ->execute([$agency,$auditRun,$payroll,$auditService,$studentId,$driver,'2026-10-23','2026-11-22',json_encode($proof,JSON_THROW_ON_ERROR),$user]);
+    $auditDelta=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO financial_reconstruction_lines(run_id,agency_id,service_id,student_id,driver_id,effective_from,effective_to,vehicle_class,distance_km,rate_source,parent_monthly_irr,driver_monthly_irr,parent_delta_irr,payroll_gross_irr,evidence_json) VALUES(?,?,?,?,?,'2026-10-23','2026-11-22',2,7,'documented_taxi',800,701,200,701,?)")
+        ->execute([$auditRun,$agency,$auditService,$studentId,$driver,json_encode(['grossExact'=>'1401/2','feeSource'=>'taxi'],JSON_THROW_ON_ERROR)]);
+    $scope=['runId'=>(string)$auditRun];
+    $comparison=ReportEngine::preview($user,$agency,'fm-01',$scope);
+    reportCheck($comparison['pagination']['total']===1&&(string)$comparison['items'][0]['gross_delta']==='200','Posted before-after delta');
+    $rounding=ReportEngine::preview($user,$agency,'fm-10',$scope);
+    reportCheck($rounding['items'][0]['audit_state']==='ALLOWED_ROUNDING'&&$rounding['items'][0]['rounding_note']==='EXACT_POLICY_MATCH','Use existing exact rounding policy');
+    $roundingPlan=ReportEngine::plan($user,$agency,'fm-10',$scope);
+    $roundingRows=iterator_to_array(ReportEngine::rows($p,$roundingPlan));
+    reportCheck($roundingRows[0]['audit_state']==='ALLOWED_ROUNDING'&&!isset($roundingRows[0]['__audit_before_exact']),'Export and preview same verified row');
+    $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute([json_encode(['evidence'=>['beforeExact'=>'1000/1','afterExact'=>'701/1']],JSON_THROW_ON_ERROR),$auditDelta]);
+    $badRound=ReportEngine::preview($user,$agency,'fm-10',$scope);
+    reportCheck($badRound['items'][0]['audit_state']==='ERROR','Wrong stored rounding detected');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-10',$scope+['summaryVersion'=>$rounding['summaryVersion']]),'REPORT_PREVIEW_STALE');
+    $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute(['{}',$auditDelta]);
+    reportCheck(ReportEngine::preview($user,$agency,'fm-10',$scope)['items'][0]['audit_state']==='UNVERIFIED','Missing exact fraction fails closed');
+    $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute([json_encode($proof,JSON_THROW_ON_ERROR),$auditDelta]);
+    $unpaid=ReportEngine::preview($user,$agency,'fm-07',$scope);
+    reportCheck((string)$unpaid['items'][0]['remaining']==='200'&&$unpaid['items'][0]['audit_state']==='REVIEW','Unsettled documented entitlement');
+    reportCheck(ReportEngine::preview($user,$agency,'fm-02',$scope)['pagination']['total']===1,'Historical segment projection');
+    $counts=static function()use($p,$agency){$out=[];foreach(['financial_reconstruction_runs','financial_reconstruction_lines','financial_reconstruction_finalized_payroll_deltas','financial_reconstruction_audit','accounting_documents','invoices','payroll_documents'] as $table)$out[$table]=(int)$p->query("SELECT COUNT(*) FROM $table WHERE agency_id=".(int)$agency)->fetchColumn();return $out;};
+    $beforeAudit=$counts();
+    foreach($auditClass::definitions() as $key=>$definition){
+        $filter=array_intersect_key($period,array_flip($definition['filters']));
+        $data=ReportEngine::preview($user,$agency,$key,$filter+['limit'=>'10']);
+        reportCheck(is_array($data['items'])&&is_array($data['totals']),'Execute audit report '.$key);
+    }
+    reportCheck($beforeAudit===$counts(),'Financial engine audit is read only');
+    reportReject(fn()=>ReportEngine::preview($user,$foreign,'fm-04',$auditScope),'SCOPE_FORBIDDEN');
+    echo "Financial engine audit FM-01..15: documentary rows, conservation, exact rounding, missing evidence and scope: OK\n";
     // All definitions must actually compile and execute, including reports
     // whose test dataset is empty. No report can silently write journal data.
     $countJournal=static function()use($p,$agency){return (int)$p->query('SELECT COUNT(*) FROM accounting_documents WHERE agency_id='.(int)$agency)->fetchColumn();};
@@ -334,6 +390,7 @@ try{
     reportCheck(!in_array('monthly_fee',array_column($catalog[0]['columns'],'key'),true),'Finance column leaked');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'students',['columns'=>'id,monthly_fee']),'INVALID_REPORT_QUERY');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'ledger',[]),'FORBIDDEN');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'fm-04',[]),'FORBIDDEN');
     // Explicit failure on a short source, never a successful truncated file.
     reportReject(fn()=>ReportOutput::build('csv',['id'=>'ID'],[['id'=>1]],2),'REPORT_EXPORT_FAILED');
     $p->rollBack();
