@@ -54,6 +54,22 @@ final class FleetReportSource
     }
     private static function today():string{return (new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');}
     private static function name(string $alias):string{return "CONCAT_WS(' ',$alias.first_name,$alias.last_name)";}
+    /** Shared registered-school schedule predicate for fleet and service reports. */
+    public static function slotStateSql(string $date,?string $anchor):string
+    {
+        $day=new \DateTimeImmutable($date);$weekday=((int)$day->format('w')+1)%7;
+        $week=$anchor===null?null:intdiv((int)(new \DateTimeImmutable($anchor))->diff($day)->days,7)+1;
+        $weekSql=$week===null?'NULL':(string)($week%2);
+        $dayKey=['sat','sun','mon','tue','wed','thu','fri'][$weekday];
+        return "CASE WHEN plan_count<>1 OR start_time IS NULL OR end_time IS NULL OR start_time NOT REGEXP '^[0-2][0-9]:[0-5][0-9]$'
+                OR end_time NOT REGEXP '^[0-2][0-9]:[0-5][0-9]$' OR start_time>='24:00' OR end_time>='24:00' OR start_time>=end_time
+                OR holidays IS NULL OR JSON_TYPE(holidays)<>'ARRAY' OR pattern IS NULL OR pattern NOT IN ('all','even_days','odd_days','even_weeks','odd_weeks','sat','sun','mon','tue','wed','thu','fri') THEN 'unknown'
+                WHEN JSON_CONTAINS(holidays,CAST($weekday AS CHAR),'$') THEN 'off'
+                WHEN pattern IN ('even_weeks','odd_weeks') AND $weekSql IS NULL THEN 'unknown'
+                WHEN pattern='all' OR (pattern='even_days' AND MOD($weekday,2)=0) OR (pattern='odd_days' AND MOD($weekday,2)=1)
+                    OR (pattern='even_weeks' AND $weekSql=0) OR (pattern='odd_weeks' AND $weekSql=1) OR pattern='$dayKey' THEN 'on'
+                ELSE 'off' END";
+    }
     /** Sweep exact half-open time intervals. Membership overlap is not resolved
      * by arbitrarily choosing one service. Unknown schedule never yields free seats. */
     private static function capacity(int $a,string $date,?string $anchor,bool $driver):string
@@ -102,14 +118,7 @@ final class FleetReportSource
                 pattern VARCHAR(24) PATH '$.pattern',holidays JSON PATH '$.holidays')) j ON BINARY j.name=BINARY l.shift
         ), slots AS (
             SELECT p.*,
-            CASE WHEN plan_count<>1 OR start_time IS NULL OR end_time IS NULL OR start_time NOT REGEXP '^[0-2][0-9]:[0-5][0-9]$'
-                OR end_time NOT REGEXP '^[0-2][0-9]:[0-5][0-9]$' OR start_time>='24:00' OR end_time>='24:00' OR start_time>=end_time
-                OR holidays IS NULL OR JSON_TYPE(holidays)<>'ARRAY' OR pattern IS NULL OR pattern NOT IN ('all','even_days','odd_days','even_weeks','odd_weeks','sat','sun','mon','tue','wed','thu','fri') THEN 'unknown'
-                WHEN JSON_CONTAINS(holidays,CAST($weekday AS CHAR),'$') THEN 'off'
-                WHEN pattern IN ('even_weeks','odd_weeks') AND $weekSql IS NULL THEN 'unknown'
-                WHEN pattern='all' OR (pattern='even_days' AND MOD($weekday,2)=0) OR (pattern='odd_days' AND MOD($weekday,2)=1)
-                    OR (pattern='even_weeks' AND $weekSql=0) OR (pattern='odd_weeks' AND $weekSql=1) OR pattern='$dayKey' THEN 'on'
-                ELSE 'off' END slot_state FROM plans p
+            ".self::slotStateSql($date,$anchor)." slot_state FROM plans p
         ), boundaries AS (
             SELECT vehicle_id,start_time boundary,used_count delta,1 service_delta FROM slots WHERE slot_state='on'
             UNION ALL SELECT vehicle_id,end_time,-used_count,-1 FROM slots WHERE slot_state='on'
