@@ -4,6 +4,7 @@ namespace ServiceYar\Reports;
 
 use ServiceYar\Auth\Authorization;
 use ServiceYar\Domain\StudentDebtors;
+use ServiceYar\Domain\Math\DecimalSum;
 use Shuchkin\SimpleXLSXGen;
 
 final class StudentDebtorsWorkbook
@@ -118,21 +119,21 @@ final class StudentDebtorsWorkbook
                 ['<center><b><style height="19" color="#005B35">'.$label(($report['agencyName']??'شرکت').' - سامانه سرویس یار').'</style></b></center>'],
                 array_merge(array_map(static fn($v)=>'<center><wraptext><b><style height="31" bgcolor="#087447" color="#FFFFFF"'.$border.'>'.$v.'</style></b></wraptext></center>',$head),$moneyHead),
             ];
-            $total=0;
+            $total='0.00';$debtNumeric=true;
             foreach ($group['items'] as $item) {
                 $row=array_map(static fn($key)=>self::value($item,$key),$columns);
-                $values=array_map(static fn($key)=>(string)($item[$key]??0),$moneyKeys);
+                $values=array_map(static function($key)use($item){$value=(string)($item[$key]??0);return DecimalSum::excelNumericSafe($value)?$value:chr(0).$value;},$moneyKeys);
                 $background=count($rows)%2===0?'#FFFFFF':'#F3F8F4';
                 $style='<style bgcolor="'.$background.'"'.$border.'>';
                 $row=array_map(static fn(string $value,int $index): string =>
                     ($index===0?'<right>':'<center>').$style.'<raw>'.$label(str_replace(["\r","\n"],' ',$value))
                     .'</raw></style>'.($index===0?'</right>':'</center>'),$row,array_keys($row));
-                $total+=(int)round((float)$item['debt']*100);
+                $debt=(string)$item['debt'];$total=DecimalSum::add($total,$debt);$debtNumeric=$debtNumeric&&DecimalSum::excelNumericSafe($debt);
                 $rows[]=array_merge($row,$values);
             }
             $last=count($rows);
             $end=self::col(count($head));
-            $number=number_format($total/100,2,'.','');
+            $number=$total;
             $footerStyle='<b><style bgcolor="#E8F5ED" color="#005B35"'.$border.'>';
             $footer=array_fill(0,count($head)+count($moneyKeys),$footerStyle.'</style></b>');
             $debtIndex=array_search('debt',$columns,true);
@@ -142,7 +143,7 @@ final class StudentDebtorsWorkbook
                 $rawIndex=count($head)+array_search('debt',$moneyKeys,true);
                 $debtColumn=self::col($rawIndex+1);
                 $formula=$last>4?"SUM({$debtColumn}5:{$debtColumn}{$last})":'0';
-                $footer[$rawIndex]='<f v="'.$number.'">'.$formula.'</f>';
+                $footer[$rawIndex]=$debtNumeric&&DecimalSum::excelNumericSafe($number)?'<f v="'.$number.'">'.$formula.'</f>':chr(0).$number;
             }
             $rows[]=$footer;
             $book->addSheet($rows,$name);
