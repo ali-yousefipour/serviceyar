@@ -47,7 +47,8 @@ final class FinancialReportSource
             'student-ledger-outflows'=>self::d('پرداخت‌های خروجی به دانش‌آموزان (بررسی استرداد)',['id'=>'شناسه دفتر مالی','source_date'=>'تاریخ','student'=>'دانش‌آموز','amount'=>'مبلغ خروجی','reference_no'=>'پیگیری','note'=>'شرح'],['amount'],[...self::PERIOD,'schoolId'],'خروج وجه معتبر ثبت‌شده به دانش‌آموز؛ بدون نوع صریح استرداد، همه خروج‌ها به‌عنوان استرداد قطعی طبقه‌بندی نمی‌شوند.'),
             'wallet-balances'=>self::d('مانده فعلی کیف پول',['id'=>'شناسه کیف پول','party_type'=>'نوع مالک','party_name'=>'نام مالک','balance'=>'مانده ثبت‌شده'],['balance'],['partyType'],'مانده فعلی جدول کیف پول؛ گردش تاریخی یا درآمد نیست.'),
             'cheque-history'=>self::d('رویدادهای وصول و برگشت چک',['id'=>'شناسه رویداد','cheque_id'=>'شناسه چک','serial_no'=>'شماره چک','event_date'=>'تاریخ رویداد','event_type'=>'نوع رویداد','due_date'=>'سررسید','status'=>'وضعیت فعلی چک','amount'=>'مبلغ اسمی چک','note'=>'شرح'],['amount'],[...self::PERIOD,'status'],'رویدادهای ثبت‌شده چک؛ مبلغ اسمی چک در چند رویداد تکرار می‌شود و قابل جمع نیست.'),
-            'monthly-results'=>self::d('مقایسه ماهانه درآمد و هزینه ثبت‌شده',['id'=>'شناسه ماه میلادی','period'=>'ماه میلادی','income'=>'درآمد','expense'=>'هزینه','profit'=>'سود ثبت‌شده','unclassified'=>'گردش طبقه‌بندی‌نشده'],['income','expense','profit','unclassified'],self::PERIOD,'گروه‌بندی ماه تقویم میلادی؛ مبنای اسناد تأییدشده و طبقه‌بندی فعلی. بازه گزارش قابل انتخاب است. نتیجه در ماه ناقص طبقه‌بندی‌شده خالی می‌ماند.'),
+            'monthly-results'=>self::d('مقایسه ماهانه درآمد و هزینه ثبت‌شده',['id'=>'شناسه دوره','period'=>'ماه شمسی','income'=>'درآمد','expense'=>'هزینه','profit'=>'سود ثبت‌شده','unclassified'=>'گردش طبقه‌بندی‌نشده'],['income','expense','profit','unclassified'],self::PERIOD,'گروه‌بندی ماه شمسی؛ مبنای اسناد تأییدشده و طبقه‌بندی فعلی. بازه گزارش قابل انتخاب است. نتیجه در ماه ناقص طبقه‌بندی‌شده خالی می‌ماند.'),
+            'yearly-results'=>self::d('مقایسه سالانه درآمد و هزینه ثبت‌شده',['id'=>'شناسه دوره','period'=>'سال شمسی','income'=>'درآمد','expense'=>'هزینه','profit'=>'سود ثبت‌شده','unclassified'=>'گردش طبقه‌بندی‌نشده'],['income','expense','profit','unclassified'],self::PERIOD,'گروه‌بندی ماه شمسی؛ مبنای اسناد تأییدشده و طبقه‌بندی فعلی. بازه گزارش قابل انتخاب است. نتیجه در سال ناقص طبقه‌بندی‌شده خالی می‌ماند.'),
         ];
     }
 
@@ -122,7 +123,7 @@ final class FinancialReportSource
             'ageBucket'=>['not_due','1_30','31_60','61_90','over_90','unknown_due','settled'],
             'balanceState'=>['debt','credit','settled']] as $name=>$allowed)
             if(isset($q[$name])&&!in_array($q[$name],$allowed,true))self::invalid();
-        if(in_array($key,['profit-loss','monthly-results','cash-flow'],true)&&(!isset($q['dateFrom'])||!isset($q['dateTo'])))
+        if(in_array($key,['profit-loss','monthly-results','yearly-results','cash-flow'],true)&&(!isset($q['dateFrom'])||!isset($q['dateTo'])))
             self::invalid('ابتدا و پایان دوره را انتخاب کنید.');
         if($key==='balance-sheet'&&!isset($q['dateTo']))self::invalid('تاریخ پایان ترازنامه را انتخاب کنید.');
         $totals=null;$noSum=in_array($key,['unposted-finance','cheque-history'],true);
@@ -130,7 +131,11 @@ final class FinancialReportSource
             $sql=self::accountBalances($uid,$aid,$q,$p);
             if(isset($q['dateFrom']))$p['credit_from']=$q['dateFrom'];
             if($key==='trial-balance')$sql="SELECT b.*,GREATEST(0,closing) closing_debit,GREATEST(0,-closing) closing_credit FROM ($sql) b";
-            if($key==='cash-flow')$outer[]="r.account_type='cash_asset'";
+            if($key==='cash-flow'){
+                if(!array_filter(ReportAccountClasses::get($uid,$aid),static fn($a)=>$a['classification']==='cash_asset'))
+                    throw new AuthException(422,'ابتدا حساب‌های نقد و بانک را طبقه‌بندی کنید.','REPORT_CASH_ACCOUNTS_REQUIRED');
+                $outer[]="r.account_type='cash_asset'";
+            }
             if($key==='profit-loss'){
                 $sql="SELECT b.id,b.code,b.account_name,b.account_type,
                  CASE WHEN account_type='income' THEN credit-debit ELSE 0 END income,
@@ -227,12 +232,28 @@ final class FinancialReportSource
             $p=['agency'=>$aid];$sql="SELECT e.id,c.id cheque_id,c.serial_no,e.event_date,e.event_type,c.due_date,c.status,c.amount,e.note
                 FROM cheque_events e JOIN cheque_receipts c ON c.id=e.cheque_id WHERE c.agency_id=:agency".self::range('e.event_date',$q,$p);
             if(isset($q['status'])){$sql.=' AND c.status=:status';$p['status']=$q['status'];}
-        }elseif($key==='monthly-results'){
+        }elseif(in_array($key,['monthly-results','yearly-results'],true)){
             $class=self::classSql($uid,$aid);$p=['agency'=>$aid];
-            $source="SELECT d.document_date,$class account_type,l.debit,l.credit FROM accounting_document_lines l
+            $start=new \DateTimeImmutable($q['dateFrom']);$end=new \DateTimeImmutable($q['dateTo']);
+            if($start->diff($end)->days>3660)self::invalid('برای مقایسه زمانی حداکثر بازه ده‌ساله انتخاب کنید.');
+            // Reuse the project's calendar conversion. Generate trusted,
+            // non-overlapping Gregorian boundaries for Persian periods.
+            $periods=[];$last=null;
+            for($day=$start;$day<=$end;$day=$day->modify('+1 day')){
+                $jalali=strtr(ExcelLocalization::jalali($day->format('Y-m-d')),array_combine(preg_split('//u','۰۱۲۳۴۵۶۷۸۹',-1,PREG_SPLIT_NO_EMPTY),range(0,9)));
+                $period=substr($jalali,0,$key==='yearly-results'?4:7);
+                if($period!==$last){$periods[]=['start'=>$day->format('Y-m-d'),'period'=>$period];$last=$period;}
+            }
+            $case='CASE';
+            foreach($periods as $i=>$period){
+                $next=$periods[$i+1]['start']??$end->modify('+1 day')->format('Y-m-d');
+                $case.=" WHEN d.document_date<'$next' THEN '{$period['period']}'";
+            }
+            $case.=' END';
+            $source="SELECT $case period,$class account_type,l.debit,l.credit FROM accounting_document_lines l
                 JOIN accounting_documents d ON d.id=l.document_id AND d.status='approved' JOIN accounting_accounts a ON a.id=l.account_id AND a.agency_id=d.agency_id
                 WHERE d.agency_id=:agency".self::range('d.document_date',$q,$p);
-            $sql="SELECT CAST(DATE_FORMAT(document_date,'%Y%m') AS UNSIGNED) id,DATE_FORMAT(document_date,'%Y-%m') period,
+            $sql="SELECT CAST(REPLACE(period,'/','') AS UNSIGNED) id,period,
                 SUM(CASE WHEN account_type='income' THEN credit-debit ELSE 0 END) income,
                 SUM(CASE WHEN account_type='expense' THEN debit-credit ELSE 0 END) expense,
                 CASE WHEN SUM(CASE WHEN account_type='unclassified' THEN debit+credit ELSE 0 END)=0
