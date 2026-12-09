@@ -139,6 +139,11 @@ const excel=await request(scoped(`/api/v1/reports/export?resource=students&schoo
 const reportCatalog=(await request(scoped('/api/v1/reports/catalog'))).data;
 assert.ok(reportCatalog.some(r=>r.key==='students'&&r.columns.some(c=>c.key==='school_name')));checks++;
 assert.ok(reportCatalog.some(r=>r.key==='trial-balance')&&reportCatalog.some(r=>r.key==='profit-loss'));checks++;
+assert.equal(reportCatalog.filter(r=>r.financialAudit).length,15);checks++;
+const health=(await request(scoped('/api/v1/reports/preview?resource=fm-15'))).data;
+assert.ok(health.items.length>=5&&health.items.every(row=>typeof row.audit_state==='string'));checks++;
+await request(scoped('/api/v1/reports/financial-audit/runs/2147483647'),{status:404});
+await request(scoped('/api/v1/reports/financial-audit/payroll/2147483647'),{status:404});
 const accountingReport=(await request(scoped('/api/v1/reports/preview?resource=trial-balance'))).data;
 assert.ok('opening' in accountingReport.totals&&'closing' in accountingReport.totals);
 assert.ok(accountingReport.note.includes('تأییدشده'));checks+=2;

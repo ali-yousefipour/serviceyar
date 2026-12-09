@@ -16,6 +16,7 @@ final class ReportEngine
     public static function plan(int $uid,int $aid,string $key,array $filter):array
     {
         $d=ReportRegistry::authorize($uid,$aid,$key);
+        if(!empty($d['financialAudit']))return FinancialAuditReport::plan($uid,$aid,$key,$d,$filter);
         if(!empty($d['financialSource']))return FinancialReportSource::plan($uid,$aid,$key,$d,$filter);
         $raw=$filter['columns']??implode(',',$d['default']);
         if(!is_string($raw))self::invalid();
@@ -146,7 +147,7 @@ final class ReportEngine
         $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);$q=null;
         try{
             $q=$pdo->prepare($plan['sql']);$q->execute($plan['params']);
-            while($row=$q->fetch(PDO::FETCH_ASSOC))yield $row;
+            while($row=$q->fetch(PDO::FETCH_ASSOC))yield isset($plan['rowTransform'])?($plan['rowTransform'])($row):$row;
         }finally{
             if($q)$q->closeCursor();
             $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,true);

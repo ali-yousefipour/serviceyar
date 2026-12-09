@@ -73,6 +73,14 @@ try{
  await page.locator('#reportResource').selectOption('profit-by-school');
  assert.ok(await page.locator('#reportEngineFilters [name=dateFrom]').count());
  console.log('Reporting evidence forecast, archive and cost-center UI: OK');
+ const auditResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=fm-15'));
+ await page.locator('#openFinancialAudit').click();
+ assert.equal((await auditResponse).status(),200);
+ await page.locator('#reportEngineResult table').waitFor();
+ assert.equal(await page.locator('#reportResource').inputValue(),'fm-15');
+ assert.equal(await page.locator('#reportResource optgroup option[value^="fm-"]').count(),15);
+ console.log('Financial engine audit center in real Chromium: OK');
+
 
  await page.evaluate(()=>location.hash='students');
  await page.locator('[data-student-distance="'+fixture.student+'"]').click();

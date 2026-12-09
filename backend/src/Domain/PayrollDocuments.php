@@ -256,6 +256,56 @@ final class PayrollDocuments
      */
     /** Explicit document-bound approval uses the original historical work.
      * Live payments must still reconcile; ordinary estimates remain unchanged. */
+    /** Read-only audit candidate: use the same documented authorization
+     * path and stored service-day overrides as draft verification. No approval,
+     * correction, document refresh or posting is performed. */
+    public static function auditComparisonBasis(PDO $p,int $uid,int $aid,int $id):array
+    {
+        Authorization::requireAgencyAccess($uid,$aid);
+        Authorization::requirePermission($uid,'reports.view');
+        Authorization::requirePermission($uid,'finance.view');
+        $q=$p->prepare('SELECT id,document_no,date_from,date_to,status,total_amount FROM payroll_documents WHERE agency_id=? AND id=?');
+        $q->execute([$aid,$id]);$doc=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$doc)throw new AuthException(404,'سند حقوق یافت نشد.','NOT_FOUND');
+        $q=$p->prepare('SELECT l.driver_id,l.earned,l.total_deductions,l.net_earned,l.salary,l.paid,l.policy_version,r.source_mode,CONCAT_WS(\' \',d.first_name,d.last_name) driver_name
+            FROM payroll_document_lines l LEFT JOIN drivers d ON d.id=l.driver_id AND d.agency_id=?
+            LEFT JOIN payroll_report_detail_snapshots r ON r.document_id=l.document_id AND r.driver_id=l.driver_id
+            WHERE l.document_id=? ORDER BY l.driver_id,l.id');
+        $q->execute([$aid,$id]);$posted=$q->fetchAll(PDO::FETCH_ASSOC);
+        $result=['document'=>$doc,'posted'=>$posted,'candidate'=>[],'basis'=>'unverified','blocking'=>[]];
+        if(!$posted){$result['blocking'][]=['code'=>'EMPTY_PAYROLL_DOCUMENT'];return $result;}
+        try{
+            $estimate=str_starts_with($doc['document_no'],'EST-');
+            $rows=null;$days=[];
+            if($estimate){
+                $rows=self::historicalAuthorizedRows($p,$aid,$id,$doc['date_from'],$doc['date_to']);
+                if($rows!==null)$result['basis']='document_authorized_basis';
+                else{
+                    $q=$p->prepare('SELECT service_id,service_days FROM payroll_service_day_snapshots WHERE document_id=? ORDER BY driver_id,service_id');
+                    $q->execute([$id]);
+                    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+                        $service=(int)$row['service_id'];$value=(int)$row['service_days'];
+                        if(isset($days[$service])&&$days[$service]!==$value)
+                            throw new AuthException(409,'روزهای ذخیره‌شده سرویس ناسازگار است.','PAYROLL_ESTIMATE_STALE');
+                        $days[$service]=$value;
+                    }
+                    if(!$days)throw new AuthException(409,'روزهای مستند سند موجود نیست.','PAYROLL_ESTIMATE_SNAPSHOT_MISSING');
+                }
+            }
+            if($rows===null){
+                $candidate=OperationsService::payroll($uid,$aid,['from'=>$doc['date_from'],'to'=>$doc['date_to'],
+                    'calculationMode'=>$estimate?'assignment_estimate':'recorded','serviceDays'=>$days],false);
+                $rows=$candidate['items'];$result['basis']=$estimate?'current_engine_estimate':'current_recorded_work';
+            }
+            $result['candidate']=$rows;
+        }catch(AuthException $e){
+            if(!in_array($e->status,[409,422],true))throw $e;
+            $result['basis']='unverified';$result['blocking'][]=['code'=>$e->codeName];
+            foreach($e->context['conflicts']??[] as $c)$result['blocking'][]=array_intersect_key($c,array_flip(['reasonCode','driverId','studentId','serviceId','affectedDriverIds']));
+        }
+        return $result;
+    }
+
     private static function historicalAuthorizedRows(PDO $p,int $aid,int $id,string $from,string $to):?array
     {
         $approved=PayrollAuthorizedBasis::load($p,$aid,$from,$to);

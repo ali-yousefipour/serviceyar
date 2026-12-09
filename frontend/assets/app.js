@@ -504,6 +504,30 @@ function reportArchiveDialog(agency,params,resource){
  };
 }
 
+async function financialAuditDrilldown(agency,kind,id){
+ const url='/api/v1/reports/financial-audit/'+kind+'/'+encodeURIComponent(id)+'?agencyId='+encodeURIComponent(agency);
+ try{
+  const data=await api(url);if(String(currentAgency?.id)!==agency)return;
+  const states={ERROR:'خطای قطعی',UNVERIFIED:'فاقد شواهد',REVIEW:'نیازمند بررسی',ALLOWED_ROUNDING:'گردکردن مجاز',MATCHED:'تطابق داخلی'};
+  const showValue=v=>esc(states[v]??v??'—');
+  const columns=kind==='runs'?{id:'ردیف',student_id:'دانش‌آموز',driver_id:'راننده',effective_from:'از',effective_to:'تا (غیرشامل)',gross_exact:'کسر دقیق',posted_gross:'مبلغ ثبت‌شده',expected_gross:'گردکردن موتور',gross_difference:'اختلاف',posted_parent:'اثر بدهی',expected_parent:'اثر مورد انتظار',parent_difference:'اختلاف بدهی',audit_state:'نتیجه'}:data.columns;
+  const rows=kind==='runs'?data.rows:data.items,entries=Object.entries(columns);
+  const title=kind==='runs'?'کنترل کامل گردکردن بازسازی':'تطبیق ردیف‌به‌ردیف موتور و سند حقوق';
+  const details=kind==='runs'?'<p>بازسازی '+esc(id)+' · '+showValue(data.audit_state)+' · '+esc(data.reason)+'</p><p>کنترل کسرها و تخصیص ذخیره‌شده؛ نه تأیید مستقل نرخ تاریخی.</p>':
+   '<p>سند '+esc(data.document.document_no)+' · '+esc(data.basis)+'</p><p>'+esc(data.note)+'</p>'+
+   '<p>'+Object.entries(data.counts).map(([k,v])=>esc(states[k]||k)+': '+esc(v)).join(' · ')+'</p>'+
+   (data.blocking.length?'<p class="error">'+esc([...new Set(data.blocking.map(x=>x.reasonCode||x.code))].join(' · '))+'</p>':'');
+  dialog(title,details+(kind==='payroll'?'<div class="member-actions"><button type="button" id="auditCompareExcel">Excel کامل</button><button type="button" id="auditComparePrint">چاپ / ذخیره PDF</button></div>':'')+
+   '<div class="table-wrap"><table><thead><tr>'+entries.map(([k,t])=>'<th>'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(0,200).map(row=>'<tr>'+entries.map(([k])=>'<td>'+showValue(row[k])+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
+   (rows.length>200?'<p>نمایش ۲۰۰ ردیف از '+esc(rows.length)+'؛ '+(kind==='payroll'?'خروجی شامل همه ردیف‌هاست.':'برای همه ردیف‌ها از FM-02 استفاده کنید.')+'</p>':'')+(rows.length?'':'<p>ردیف قابل تأیید موجود نیست.</p>'));
+  if(kind==='payroll'){
+   const downloadUrl=format=>url+'&format='+format+'&summaryVersion='+encodeURIComponent(data.summaryVersion);
+   $('auditCompareExcel').onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{await ServiceYarLoading.download(downloadUrl('xlsx'),'payroll-engine-audit-'+id+'.xlsx',{method:'GET'});}catch(err){notify(err.message,true);}finally{if(btn.isConnected)btn.disabled=false;}};
+   $('auditComparePrint').onclick=()=>window.open(downloadUrl('html'),'_blank','noopener');
+  }
+ }catch(e){notify(e.message,true);}
+}
+
 async function reportsPage(){
  const root=$('content'),agency=String(currentAgency?.id||'');
  if(!agency){root.innerHTML='<div class="error">ابتدا یک شرکت انتخاب کنید.</div>';return;}
@@ -513,8 +537,8 @@ async function reportsPage(){
  catch(e){if(root.isConnected&&String(currentAgency?.id)===agency)root.textContent=e.message;return;}
  if(String(currentAgency?.id)!==agency||!location.hash.startsWith('#reports'))return;
  if(!catalog.length){root.innerHTML='<p class="panel">گزارش قابل دسترس نیست.</p>';return;}
- root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+(catalog.some(r=>r.key==='cash-flow')?'<button type="button" id="openBankReconcile">مغایرت بانکی</button>':'')+(catalog.some(r=>r.key==='forecast-scenario')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="openReportForecast">ثبت سناریوی پیش‌بینی</button>':'')+'</section>'+
- '<section class="panel"><form id="reportEngineForm"><label>نوع گزارش<select id="reportResource">'+catalog.map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</select></label>'+
+ root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+(catalog.some(r=>r.key==='cash-flow')?'<button type="button" id="openBankReconcile">مغایرت بانکی</button>':'')+(catalog.some(r=>r.key==='forecast-scenario')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="openReportForecast">ثبت سناریوی پیش‌بینی</button>':'')+(catalog.some(r=>r.key==='fm-15')?'<button type="button" id="openFinancialAudit">مرکز ممیزی موتور مالی</button>':'')+'</section>'+
+ '<section class="panel"><form id="reportEngineForm"><label>نوع گزارش<select id="reportResource">'+catalog.filter(r=>!r.financialAudit).map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+(catalog.some(r=>r.financialAudit)?'<optgroup label="مرکز ممیزی موتور مالی">'+catalog.filter(r=>r.financialAudit).map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</optgroup>':'')+'</select></label>'+
  '<div class="report-filters" id="reportEngineFilters"></div><details><summary>تنظیم ستون‌های گزارش</summary><div id="reportEngineColumns" class="report-filters"></div></details>'+
  '<div class="report-filters"><label>مرتب‌سازی<select id="reportSortBy"></select></label><label>جهت<select id="reportSortDir"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label><label>تعداد در صفحه<select id="reportPageSize"><option>50</option><option>100</option><option>200</option></select></label></div>'+
  '<div class="member-actions"><button type="submit" class="primary" id="reportPreview">پیش‌نمایش گزارش</button><button type="button" id="clearReportFilters">پاک کردن فیلترها</button></div></form><p id="reportError" class="error" role="alert" hidden></p></section>'+
@@ -524,7 +548,7 @@ async function reportsPage(){
  if($('classifyReportAccounts'))$('classifyReportAccounts').onclick=reportAccountClassification;
  if($('openBankReconcile'))$('openBankReconcile').onclick=reportBankReconciliation;
  if($('openReportForecast'))$('openReportForecast').onclick=()=>reportForecastDialog(agency);
- const labels={scenarioId:'سناریوی پیش‌بینی',walletId:'شناسه کیف پول',accountId:'حساب',accountType:'طبقه حساب',balanceState:'وضعیت مانده',ageBucket:'گروه سررسید',search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
+ const labels={runId:'شناسه بازسازی',payrollId:'شناسه سند حقوق',studentId:'شناسه دانش‌آموز',scenarioId:'سناریوی پیش‌بینی',walletId:'شناسه کیف پول',accountId:'حساب',accountType:'طبقه حساب',balanceState:'وضعیت مانده',ageBucket:'گروه سررسید',search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
  const options={accountType:[['asset','دارایی'],['cash_asset','نقد و بانک'],['liability','بدهی'],['equity','سرمایه'],['income','درآمد'],['expense','هزینه'],['unclassified','طبقه‌بندی نشده']],balanceState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه']],ageBucket:[['not_due','سررسیدنشده'],['1_30','۱ تا ۳۰ روز'],['31_60','۳۱ تا ۶۰ روز'],['61_90','۶۱ تا ۹۰ روز'],['over_90','بیش از ۹۰ روز'],['unknown_due','بدون سررسید'],['settled','تسویه']],active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
  const live=()=>form.isConnected&&String(currentAgency?.id)===agency;
  const reset=()=>{revision++;applied=null;pages=0;buttons.forEach(b=>b.disabled=true);$('reportPrev').disabled=true;$('reportNext').disabled=true;$('reportPageLabel').textContent='';box.innerHTML='<p>فیلتر یا ستون تغییر کرده است؛ پیش‌نمایش را تازه کنید.</p>';error.hidden=true;$('reportPreview').disabled=false;};
@@ -533,11 +557,11 @@ async function reportsPage(){
  const setup=()=>{
   const d=selected();reset();
   $('reportEngineFilters').innerHTML=d.filters.map(key=>{
-   const type=['dateFrom','dateTo'].includes(key)?'date':/^(scenarioId|walletId|accountId|schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
+   const type=['dateFrom','dateTo'].includes(key)?'date':/^(runId|payrollId|studentId|scenarioId|walletId|accountId|schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
    return '<label>'+esc(labels[key]||key)+(options[key]?selectField(key,options[key]):'<input name="'+esc(key)+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' autocomplete="off">')+'</label>';
   }).join('');
   $('reportEngineColumns').innerHTML=d.columns.map(c=>'<label class="member-actions"><input type="checkbox" name="reportColumn" value="'+esc(c.key)+'" '+(d.defaultColumns.includes(c.key)?'checked':'')+'> '+esc(c.label)+'</label>').join('');
-  $('reportSortBy').innerHTML=d.columns.map(c=>'<option value="'+esc(c.key)+'">'+esc(c.label)+'</option>').join('');$('reportSortBy').value='id';
+  $('reportSortBy').innerHTML=d.columns.filter(c=>d.key!=='fm-10'||!['audit_state','rounding_note'].includes(c.key)).map(c=>'<option value="'+esc(c.key)+'">'+esc(c.label)+'</option>').join('');$('reportSortBy').value='id';
   if(d.key==='forecast-scenario'){
    const input=form.querySelector('[name="scenarioId"]'),n=revision;
    api('/api/v1/reports/forecast-scenarios?agencyId='+encodeURIComponent(agency)).then(rows=>{
@@ -561,8 +585,9 @@ async function reportsPage(){
  };
  const display=(v,key)=>{
   if(v===null||v===undefined)return '—';
+  if(key==='audit_state')return ({ERROR:'خطای قطعی',UNVERIFIED:'فاقد شواهد کافی',REVIEW:'نیازمند بررسی',ALLOWED_ROUNDING:'گردکردن مجاز',RECORDED:'مستند ثبت‌شده',MATCHED:'تطابق داخلی',NO_FINDINGS:'بدون مورد در کنترل'})[v]||String(v);
   if(key==='is_active')return String(v)==='1'?'فعال':'غیرفعال';
-  if(key.endsWith('_date')||key==='created_at'){if(typeof dateText==='function')return dateText(v);}
+  if(key.endsWith('_date')||['created_at','effective_from','effective_to'].includes(key)){if(typeof dateText==='function')return dateText(v);}
   const c=selected().columns.find(c=>c.key===key);
   // Format exact decimal strings without Number conversion.
   if(c?.money||['receipts','payments','balance'].includes(key)){
@@ -617,7 +642,14 @@ async function reportsPage(){
        first.append(document.createElement('br'),btn);
       }
      }
-     const refs=[['document_id','/api/v1/accounting/journal/','سند حسابداری'],['payroll_id','/api/v1/operations/payroll-documents/','سند حقوق'],['invoice_id','/api/v1/invoices/','فاکتور']];
+     if(selected().financialAudit){
+      for(const [field,kind,label] of [['run_id','runs','کنترل کامل کسرها'],['payroll_id','payroll','مقایسه با موتور مالی']]){
+       const id=row[field];if(!/^[1-9]\d*$/.test(String(id??''))||!trs[i]?.cells[0])continue;
+       const btn=document.createElement('button');btn.type='button';btn.className='link';btn.textContent=label;
+       btn.onclick=()=>financialAuditDrilldown(agency,kind,id);trs[i].cells[0].append(document.createElement('br'),btn);
+      }
+     }
+     const refs=[['contract_id','/api/v1/contracts/','قرارداد'],['document_id','/api/v1/accounting/journal/','سند حسابداری'],['payroll_id','/api/v1/operations/payroll-documents/','سند حقوق'],['invoice_id','/api/v1/invoices/','فاکتور']];
      if(['invoice-aging','installment-due','future-invoice-commitments'].includes(selected().key))refs.push(['id','/api/v1/invoices/','فاکتور']);
      for(const [key,path,label] of refs){
       if(!row[key]||!/^[1-9]\d*$/.test(String(row[key])))continue;
@@ -638,6 +670,7 @@ async function reportsPage(){
   }catch(e){if(live()&&version===revision){error.textContent=e.message;error.hidden=false;applied=null;}}
   finally{if(live()&&version===revision){box.removeAttribute('aria-busy');$('reportPreview').disabled=false;}}
  };
+ if($('openFinancialAudit'))$('openFinancialAudit').onclick=()=>{$('reportResource').value='fm-15';setup();form.requestSubmit();};
  $('reportResource').onchange=setup;
  form.addEventListener('change',e=>{if(e.target.id!=='reportResource')reset();});
  form.addEventListener('input',e=>{if(e.target.tagName==='INPUT'&&e.target.type!=='checkbox')reset();});

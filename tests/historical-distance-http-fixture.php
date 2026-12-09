@@ -22,7 +22,8 @@ function snapshot(PDO $p,array $s):array{
         'payment'=>rows($p,'SELECT amount,payment_date FROM payments WHERE agency_id=? AND id=?',[$s['agency'],$s['payment']]),
         'payroll'=>rows($p,'SELECT * FROM payroll_documents WHERE agency_id=? AND id=?',[$s['agency'],$s['payroll']]),
         'payrollLines'=>rows($p,'SELECT * FROM payroll_document_lines WHERE document_id=? ORDER BY id',[$s['payroll']]),
-        'payrollSnapshot'=>rows($p,'SELECT * FROM payroll_report_detail_snapshots WHERE document_id=? ORDER BY driver_id',[$s['payroll']])
+        'payrollSnapshot'=>rows($p,'SELECT * FROM payroll_report_detail_snapshots WHERE document_id=? ORDER BY driver_id',[$s['payroll']]),
+        'payrollServiceDays'=>rows($p,'SELECT * FROM payroll_service_day_snapshots WHERE document_id=? ORDER BY driver_id,service_id',[$s['payroll']])
     ];
 }
 function eq(mixed $actual,mixed $expected,string $message):void{
@@ -251,6 +252,9 @@ try{
         'monthlyGross'=>$oldGross,'days'=>30,'earnedGross'=>$oldGross,'deductibleGross'=>$agencyFee?$oldGross:0,'historicalAssignment'=>true,'members'=>$members];
     ins($p,'payroll_report_detail_snapshots',['document_id'=>$payroll,'driver_id'=>$drivers[0],'source_mode'=>'assignment_estimate',
         'details_json'=>json_encode([$detail],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+    ins($p,'payroll_service_day_snapshots',['document_id'=>$payroll,'driver_id'=>$drivers[0],'service_id'=>$source,
+        'service_title'=>$detail['title'],'fee_source'=>$feeSource,'student_count'=>count($members),'monthly_gross'=>$oldGross,
+        'service_days'=>30,'earned_gross'=>$oldGross]);
     if($agencyFee){
         \ServiceYar\Domain\ApprovedPayrollDeductionPolicy::capture($p,$aid,$payroll,$uid);
         // Current company settings deliberately differ from the approved vector.
