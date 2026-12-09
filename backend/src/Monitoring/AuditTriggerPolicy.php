@@ -19,6 +19,9 @@ final class AuditTriggerPolicy
         if(!$installed)return true;
         $engine=$pdo->query("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='supervision_change_events'")->fetchColumn();
         if(strtoupper((string)$engine)!=='INNODB')return false;
+        // A custom INSERT trigger on the audit sink could introduce external
+        // or nontransactional effects even if the source trigger matches.
+        if((int)$pdo->query("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE='supervision_change_events' AND EVENT_MANIPULATION='INSERT'")->fetchColumn()!==0)return false;
         // The published migration is the versioned source of truth.
         $file=dirname(__DIR__,3).'/database/migrations/0205_supervision_audit_trail.sql';
         if(!is_file($file))return false;
