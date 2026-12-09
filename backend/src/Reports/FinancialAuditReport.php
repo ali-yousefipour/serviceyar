@@ -340,6 +340,90 @@ final class FinancialAuditReport
         });
     }
 
+    /** Existing operational payroll API exposes some whole-rial amounts as
+     * floats. Accept only exactly representable integral values; never round
+     * an imprecise candidate into an apparently exact audit result. */
+    private static function wholeCandidate(mixed $v):?string
+    {
+        if(is_float($v)){
+            if(!is_finite($v)||abs($v)>9007199254740991||floor($v)!==$v)return null;
+            return (string)(int)$v;
+        }
+        if((is_int($v)||is_string($v))&&preg_match('/^(-?[0-9]{1,18})(?:\.0{1,2})?$/D',(string)$v,$m))return $m[1];
+        return null;
+    }
+    private const COMPARE_COLUMNS=['driver_id'=>'شناسه راننده','driver_name'=>'راننده','audit_state'=>'نتیجه','reason'=>'علت',
+        'stored_policy'=>'سیاست سند','candidate_policy'=>'سیاست موتور فعلی','stored_gross'=>'مبنای سند','candidate_gross'=>'مبنای موتور','gross_difference'=>'اختلاف مبنا',
+        'stored_deductions'=>'کسورات سند','candidate_deductions'=>'کسورات موتور','deduction_difference'=>'اختلاف کسورات',
+        'stored_net'=>'خالص سند','candidate_net'=>'خالص موتور','net_difference'=>'اختلاف خالص','stored_salary'=>'حقوق سند',
+        'stored_paid'=>'پرداخت در سند','candidate_paid'=>'پرداخت موتور','paid_difference'=>'اختلاف پرداخت'];
+    private const COMPARE_MONEY=['stored_gross','candidate_gross','gross_difference','stored_deductions','candidate_deductions','deduction_difference',
+        'stored_net','candidate_net','net_difference','stored_salary','stored_paid','candidate_paid','paid_difference'];
+
+    public static function comparePayroll(int $uid,int $aid,int $id):array
+    {
+        ReportRegistry::authorize($uid,$aid,'fm-04');
+        return ReportEngine::snapshot(static function(PDO $p)use($uid,$aid,$id){
+            $data=\ServiceYar\Domain\PayrollDocuments::auditComparisonBasis($p,$uid,$aid,$id);
+            $posted=[];$candidate=[];$items=[];$counts=['MATCHED'=>0,'REVIEW'=>0,'UNVERIFIED'=>0];
+            foreach($data['posted'] as $row){
+                $did=(int)$row['driver_id'];if(isset($posted[$did]))throw new AuthException(409,'شناسه راننده در سند تکراری است.','AUDIT_DUPLICATE_DRIVER');
+                $posted[$did]=$row;
+            }
+            foreach($data['candidate'] as $row){
+                $did=(int)$row['id'];if(isset($candidate[$did]))throw new AuthException(409,'شناسه راننده در برآورد تکراری است.','AUDIT_DUPLICATE_DRIVER');
+                // Drivers outside an intentionally selected document are not
+                // automatically missing liabilities. Show meaningful candidates.
+                if(isset($posted[$did])||!empty($row['service_details'])||!empty($row['earned'])||!empty($row['paid']))$candidate[$did]=$row;
+            }
+            $ids=array_unique([...array_keys($posted),...array_keys($candidate)]);sort($ids,SORT_NUMERIC);
+            foreach($ids as $did){
+                $old=$posted[$did]??null;$now=$candidate[$did]??null;
+                $policy=$now['policy_version']??$now['deduction_origin']??null;
+                $row=['driver_id'=>$did,'driver_name'=>$old['driver_name']??trim(($now['first_name']??'').' '.($now['last_name']??'')),
+                    'stored_policy'=>$old['policy_version']??null,'candidate_policy'=>$policy,
+                    'stored_salary'=>$old['salary']??null,'audit_state'=>'REVIEW','reason'=>'CURRENT_ENGINE_CANDIDATE'];
+                $safe=$old!==null&&$now!==null&&!$data['blocking']&&!empty($old['policy_version'])&&is_string($policy)
+                    &&empty($now['recorded_basis_review_required']);
+                if($data['basis']==='current_engine_estimate'&&empty($now['estimate_requires_confirmation']))$safe=false;
+                $different=false;
+                foreach(['gross'=>'earned','deductions'=>'total_deductions','net'=>'net_earned','paid'=>'paid'] as $label=>$field){
+                    $stored=$old[$field]??null;$computed=self::wholeCandidate($now[$field]??null);
+                    $row['stored_'.$label]=$stored;
+                    $row['candidate_'.$label]=$computed;
+                    $valid=$stored!==null&&preg_match('/^-?[0-9]+(?:\.[0-9]{1,2})?$/D',(string)$stored)&&$computed!==null;
+                    $safe=$safe&&$valid;
+                    $difference=$valid?DecimalSum::subtract($computed,(string)$stored):null;
+                    $row[match($label){'deductions'=>'deduction_difference',default=>$label.'_difference'}]=$difference;
+                    if($difference!==null&&!preg_match('/^0(?:\.0+)?$/D',$difference))$different=true;
+                }
+                if(!$safe){
+                    $row['audit_state']='UNVERIFIED';$row['reason']=$data['blocking']?'ENGINE_BLOCKED':($old===null?'NOT_IN_DOCUMENT':($now===null?'NO_ENGINE_CANDIDATE':'MISSING_EXACT_OR_POLICY_EVIDENCE'));
+                    // An unsafe comparison may show source values, never a
+                    // definitive difference or an inferred zero.
+                    foreach(['gross_difference','deduction_difference','net_difference','paid_difference'] as $field)$row[$field]=null;
+                }elseif($old['policy_version']!==$policy){
+                    $row['reason']='POLICY_VERSION_DIFFERS';
+                }elseif($different)$row['reason']='CURRENT_VALUES_DIFFER';
+                else{$row['audit_state']='MATCHED';$row['reason']='VALUES_MATCH_ONLY';}
+                $counts[$row['audit_state']]++;$items[]=$row;
+            }
+            $note='مقایسه مستقل با مسیر محاسبات فعلی یا مجوز مستند همان سند؛ تطابق عددی اثبات نرخ تاریخی یا کارکرد واقعی نیست. اختلاف، مجوز تغییر سند نیست. تعدیلات قطعی مستقل در FM-01 و FM-07 گزارش می‌شوند.';
+            $result=['document'=>$data['document'],'basis'=>$data['basis'],'blocking'=>$data['blocking'],'items'=>$items,'counts'=>$counts,'columns'=>self::COMPARE_COLUMNS,'note'=>$note];
+            $result['summaryVersion']=hash('sha256',json_encode([$aid,$result],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
+            return $result;
+        });
+    }
+    public static function downloadComparison(int $uid,int $aid,int $id,string $format,string $expected):never
+    {
+        if(!in_array($format,['xlsx','csv','html'],true))throw new AuthException(422,'فرمت گزارش معتبر نیست.','INVALID_REPORT_QUERY');
+        $data=self::comparePayroll($uid,$aid,$id);
+        if(!hash_equals($data['summaryVersion'],$expected))throw new AuthException(409,'اطلاعات ممیزی تغییر کرده است. پیش‌نمایش را تازه کنید.','REPORT_PREVIEW_STALE');
+        $file=ReportOutput::build($format,self::COMPARE_COLUMNS,$data['items'],count($data['items']),self::COMPARE_MONEY,[],
+            $data['note'].' | سند '.$id.' | '.$data['basis'].' | موارد مسدود: '.count($data['blocking']));
+        ReportOutput::download($file,'payroll-engine-audit-'.$id.'.'.$format,$format);
+    }
+
     public static function plan(int $uid,int $aid,string $key,array $d,array $filter):array
     {
         $invalid=static function():never{throw new AuthException(422,'فیلتر یا ستون ممیزی معتبر نیست.','INVALID_REPORT_QUERY');};
