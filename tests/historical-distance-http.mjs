@@ -81,6 +81,22 @@ if(agencyFee&&!negative){
 }
 assert.equal(saved.historical,true);assert.ok(saved.runId>0);
 assert.equal(saved.payrollReconciliationRequired,true);
+const auditSuffix='?agencyId='+fixture.agency;
+const auditProof=(await call('/api/v1/reports/financial-audit/runs/'+saved.runId+auditSuffix)).data;
+assert.ok(['MATCHED','ALLOWED_ROUNDING'].includes(auditProof.audit_state),JSON.stringify(auditProof));
+assert.equal(auditProof.rows.length,1);
+const auditDelta=(await call('/api/v1/reports/preview'+auditSuffix+'&resource=fm-10&runId='+saved.runId)).data;
+assert.equal(auditDelta.items.length,1);assert.ok(['MATCHED','ALLOWED_ROUNDING'].includes(auditDelta.items[0].audit_state));
+const auditComparison=(await call('/api/v1/reports/financial-audit/payroll/'+fixture.payroll+auditSuffix)).data;
+assert.equal(auditComparison.document.id,fixture.payroll);
+const auditDriver=auditComparison.items.find(row=>Number(row.driver_id)===fixture.oldDriver);
+assert.ok(auditDriver);
+assert.equal(Number(auditDriver.stored_gross),3000000);
+assert.equal(Number(auditDriver.candidate_gross),3000000+fixture.grossDelta);
+assert.equal(Number(auditDriver.gross_difference),fixture.grossDelta);
+assert.equal(auditDriver.audit_state,'REVIEW');
+console.log('Financial audit: actual historical correction, full-run rounding, stored document vs current engine: OK');
+
 const history=(await call(scoped('history'))).data;
 assert.equal(history.length,1);assert.equal(Number(history[0].adjustment_irr),fixture.parentDelta);
 const estimate=(await call('/api/v1/operations/payroll?agencyId='+fixture.agency+
