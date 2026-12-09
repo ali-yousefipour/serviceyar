@@ -85,6 +85,12 @@ final class DriverPaymentEvidence
             SELECT p.driver_id,p.paid,$periodPayment-(SELECT COALESCE(SUM(s.amount_irr),0)
                 FROM finalized_payroll_adjustment_settlements s WHERE s.agency_id=$a AND s.driver_id=p.driver_id
                 AND s.payment_date BETWEEN p.date_from AND p.date_to) current_paid FROM ($approved) p) x GROUP BY driver_id";
+        // Materialize the relevant driver IDs first. Drivers without any
+        // approved obligation or cash never trigger per-driver subplans.
+        $candidates="SELECT driver_id FROM ($approved) t
+            UNION SELECT driver_id FROM ($adjustments) t
+            UNION SELECT driver_id FROM ($cash) t WHERE cash_date<=$today
+            UNION SELECT driver_id FROM finalized_payroll_adjustment_settlements WHERE agency_id=$a AND payment_date<=$today";
         $combined="SELECT d.id,d.id driver_id,CONCAT_WS(' ',d.first_name,d.last_name) driver_name,
             COALESCE(e.approved_periods,0) approved_periods,COALESCE(e.approved_salary,0) approved_salary,
             COALESCE(e.snapshot_paid,0) snapshot_paid,COALESCE(c.ordinary_paid,0) ordinary_paid,
@@ -93,7 +99,8 @@ final class DriverPaymentEvidence
             COALESCE(o.overlap_count,0) overlap_count,COALESCE(c.overlapping_cash_count,0) overlapping_cash_count,
             COALESCE(c.duplicate_cash_count,0) duplicate_cash_count,COALESCE(s.invalid_settlements,0) invalid_settlements,
             COALESCE(sp.changed_periods,0) changed_periods
-            FROM drivers d LEFT JOIN ($entitlement) e ON e.driver_id=d.id
+            FROM ($candidates) candidates JOIN drivers d ON d.id=candidates.driver_id AND d.agency_id=$a
+            LEFT JOIN ($entitlement) e ON e.driver_id=d.id
             LEFT JOIN ($adjustmentTotals) a ON a.driver_id=d.id LEFT JOIN ($settlementTotals) s ON s.driver_id=d.id
             LEFT JOIN ($overlap) o ON o.driver_id=d.id LEFT JOIN ($cashTotals) c ON c.driver_id=d.id
             LEFT JOIN ($paidCheck) sp ON sp.driver_id=d.id WHERE d.agency_id=$a";
