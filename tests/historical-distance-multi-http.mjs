@@ -42,6 +42,12 @@ assert.deepEqual(p.finalizedPayrollAdjustments.map(r=>[r.oldMemberGrossIrr,r.new
  [[3800000,5066667,1266667,238133,1028534]]);
 const saved=(await call(path+'apply'+suffix,'POST',{...request,confirmed:true,requestKey:f.key,previewFingerprint:p.previewFingerprint})).data;
 assert.ok(saved.historical&&saved.runId>0);
+const proof=(await call('/api/v1/reports/financial-audit/runs/'+saved.runId+suffix)).data;
+assert.ok(['MATCHED','ALLOWED_ROUNDING'].includes(proof.audit_state),JSON.stringify(proof));
+assert.equal(proof.rows.length,2);
+assert.ok(proof.rows.every(row=>row.gross_difference==='0'&&row.parent_difference==='0'));
+console.log('Financial audit: actual multi-rate largest-remainder allocation and parent delta conservation: OK');
+
 const e=(await call('/api/v1/operations/payroll'+suffix+'&from=2026-10-23&to=2026-11-21&calculationMode=assignment_estimate')).data;
 const driver=e.items.find(x=>Number(x.id)===f.oldDriver);const target=e.items.find(x=>Number(x.id)===f.newDriver);
 assert.equal(Number(driver.gross_earned),5066667);
