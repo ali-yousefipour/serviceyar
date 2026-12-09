@@ -8,7 +8,7 @@ const html=read('frontend/index.html');
 const app=read('frontend/assets/app.js');
 const operations=read('frontend/assets/operations.js');
 const portal=read('frontend/assets/portal.js');
-const exported=read('backend/src/Reports/ExportService.php');
+const exported=read('backend/src/Reports/ExportService.php')+read('backend/src/Reports/ReportOutput.php');
 const statements=read('backend/src/Reports/MonthlyStatementWorkbook.php');
 const payroll=read('backend/src/Reports/PayrollWorkbook.php');
 assert.ok(html.indexOf('task-progress.js')<html.indexOf('app.js'),'Progress controller must load before app');
@@ -19,7 +19,7 @@ assert.match(loader,/!response\.headers\.get\('content-encoding'\)/,'Do not misr
 assert.match(loader,/percent:measurable\?Math\.min\(99,received\/length\*100\):null/,'Unknown download length must not produce fabricated percentages');
 assert.match(loader,/finally\{task\.finish\(\);\}/,'Progress state must clean up on failure');
 assert.match(app,/ServiceYarLoading\?\.begin/,'Admin API must show shared progress');
-assert.match(app,/ServiceYarLoading\.download\('\/api\/v1\/reports\/export/,'Main Excel export must use shared downloader');
+assert.match(app,/ServiceYarLoading\.download\('\/api\/v1\/reports\/download/,'Main Excel export must use shared downloader');
 assert.match(operations,/async function downloadFile\(url,name\)[\s\S]*?ServiceYarLoading\.download/,'Operations exports must use shared downloader');
 assert.match(operations,/onProgress\(\+\+completedPages,totalPages\)/,'PDF progress must count completed rendered pages');
 assert.match(operations,/percent:count>0\?Math\.min\(99,Math\.round\(index\/count\*100\)\):null/,'PDF percentage must use measured completed pages');
@@ -37,6 +37,6 @@ assert.match(style,/@media\(max-width:520px\)/,'Progress must fit mobile screens
 assert.match(style,/prefers-reduced-motion:reduce/,'Loading animation must respect reduced-motion');
 
 for(const [name,code] of [['general',exported],['monthly',statements],['payroll',payroll]]){
- assert.match(code,/header\('Content-Length: '\.filesize\(\$(?:tmp|path)\)\)/,'XLSX '+name+' must expose a real file size');
+ assert.match(code,/header\('Content-Length: '\.filesize\(\$(?:tmp|path|file)\)\)/,'XLSX '+name+' must expose a real file size');
 }
 console.log('Shared loading and real progress contract: OK');
