@@ -23,6 +23,7 @@ for(const invalidBody of ['[]','null','42','"text"','{invalid']){
 const guestStatus=(await request('/api/v1/auth/status')).data;
 assert.equal(guestStatus.authenticated,false,'Anonymous session check must return 200 with false');checks++;
 await request('/api/v1/auth/me',{status:401});
+for(const route of ['catalog','preview','download'])await request('/api/v1/reports/'+route+'?resource=students',{status:401});
 const remediationRoutes=['preview','apply','preview-batch','apply-batch','basis-preview','basis-apply',
  'historical-rate-preview','historical-rate-apply','historical-assignment-preview','historical-assignment-apply','mixed-preview','mixed-apply'];
 for(const route of remediationRoutes)
@@ -135,6 +136,23 @@ const preview=(await request(scoped('/api/v1/operations/import/preview'),{method
 assert.equal(preview.rows.length,1);checks++;
 await request(scoped('/api/v1/operations/import'),{method:'POST',body:{schoolId:school.id,rows:preview.rows},status:201});
 const excel=await request(scoped(`/api/v1/reports/export?resource=students&schoolId=${school.id}`),{raw:true});assert.equal(excel.response.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');assert.equal(String.fromCharCode(...excel.data.slice(0,2)),'PK');checks+=2;
+const reportCatalog=(await request(scoped('/api/v1/reports/catalog'))).data;
+assert.ok(reportCatalog.some(r=>r.key==='students'&&r.columns.some(c=>c.key==='school_name')));checks++;
+const reportQuery=new URLSearchParams({resource:'students',schoolId:String(school.id),columns:'id,first_name,last_name,school_name,monthly_fee',sortBy:'id',sortDir:'asc',limit:'200'});
+const reportPreview=(await request(scoped('/api/v1/reports/preview?'+reportQuery))).data;
+assert.equal(reportPreview.pagination.total,reportPreview.items.length);
+assert.ok(reportPreview.items.some(r=>Number(r.id)===Number(student.id)&&r.school_name===school.name));
+assert.equal(typeof reportPreview.totals.monthly_fee,'string');checks+=3;
+for(const format of ['xlsx','csv','html']){
+ const out=await request(scoped('/api/v1/reports/download?'+reportQuery+'&format='+format),{raw:true});
+ assert.equal(Number(out.response.headers.get('content-length')),out.data.length);
+ if(format==='xlsx')assert.equal(String.fromCharCode(...out.data.slice(0,2)),'PK');
+ else if(format==='csv')assert.equal(new TextDecoder().decode(out.data).trim().split(/\r?\n/).length,reportPreview.pagination.total+1);
+ else assert.ok(new TextDecoder().decode(out.data).includes('dir="rtl"'));
+ checks+=2;
+}
+await request(scoped('/api/v1/reports/preview?resource=students&columns=id,agency_id'),{status:422});
+await request(scoped('/api/v1/reports/preview?resource=students&sortBy=unknown'),{status:422});
 for(const path of ['/operations/dashboard','/operations/schools','/operations/payroll-documents','/integrations/status','/operations/payroll','/operations/ledger','/monitoring/activity','/monitoring/users','/operations/grouping?schoolId='+school.id,'/operations/distances','/integrations/bale/invoices'])await request(scoped('/api/v1'+path));
 await request(scoped('/api/v1/integrations/bale/invoices'),{method:'POST',body:{invoiceId:1,chatId:'123'},status:503});
 await request('/api/v1/integrations/bale/webhook/fake',{method:'POST',body:{},status:403});
