@@ -34,6 +34,7 @@ final class FleetReportSource
             'driver-temporary-activity'=>self::d('جایگزینی موقت و مدت مستند خدمت',$d+$v+$dates+['original_driver_id'=>'راننده اصلی','service_id'=>'سرویس','student_id'=>'دانش‌آموز','days_count'=>'روزهای تقویمی بازه','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['driverId','vehicleId','serviceId',...$period],'مدت بازه جایگزینی هر دانش‌آموز، نه حضور واقعی یا کارکرد قابل پرداخت. روزهای چند دانش‌آموز قابل جمع به عنوان روزهای راننده نیست.'),
             'driver-performance'=>self::d('کارنامه امتیاز مستند رانندگان',$d+['rating_count'=>'تعداد امتیاز معتبر','average_score'=>'میانگین از پنج','invalid_rating_count'=>'امتیاز نامعتبر','audit_state'=>'اعتبار داده'],['driverId',...$period],'امتیازهای فعال ثبت‌شده بین صفر تا پنج؛ فقدان امتیاز نامشخص است. گزارش والدین بدون انتساب مستند راننده به عنوان رضایت یا تخلف راننده محسوب نمی‌شود.'),
             'driver-work-summary'=>self::d('کارکرد ثبت‌شده روزانه، ماهانه و سالانه',$d+['period'=>'دوره شمسی','amount_basis'=>'نوع مبنای مبلغ','recorded_status'=>'وضعیت کارکرد','work_days'=>'روزهای دارای ثبت','work_count'=>'تعداد ردیف','amount'=>'مبلغ ثبت‌شده'],['driverId','serviceId','schoolId','periodKind','status',...$period],'فقط ردیف‌های ثبت‌شده، گروه‌بندی بر مبنای مبلغ و وضعیت؛ جمع مبانی متفاوت حقوق نیست. روزهای گروه‌های مختلف قابل جمع نیستند.',true,['amount']),
+            'driver-payroll-monthly'=>self::d('مقایسه ماهانه حقوق قطعی رانندگان',$d+['period'=>'ماه شمسی پایان سند','document_count'=>'تعداد اسناد قطعی','covered_days'=>'روزهای مستند بدون تداخل','overlap_count'=>'اسناد متداخل','cross_month_count'=>'اسناد عبوری از ماه','earned'=>'مبنای ناخالص سند','supervision_deduction'=>'کسور نظارت','coordination_deduction'=>'کسور هماهنگی','overhead_deduction'=>'کسور سربار','insurance_deduction'=>'کسور بیمه','total_deductions'=>'جمع کسور مستند','net_earned'=>'خالص محاسبه‌شده سند','salary'=>'حقوق قطعی','paid'=>'پرداخت در زمان سند','adjustment_net'=>'خالص تعدیلات ثبت‌شده','audit_state'=>'اعتبار تجمیع'],['driverId',...$period],'اسناد قطعی بر اساس ماه پایان سند؛ سند عبوری از ماه یا دوره متداخل قابل تجمیع ماهانه نیست. فقدان کسورات مستند با صفر جایگزین نمی‌شود. پرداخت زمان سند با وجه امروز متفاوت است؛ مانده از گزارش تطبیق مانده مستند.',true,['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','salary','paid','adjustment_net']),
             'vehicle-history'=>self::d('سوابق هویت خودرو و تغییر کلاس',$d+$v+$dates+['event_type'=>'نوع سابقه','service_id'=>'سرویس','student_id'=>'دانش‌آموز','old_class'=>'کلاس قبل','new_class'=>'کلاس بعد','old_model'=>'مدل قبل','new_model'=>'مدل بعد','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','audit_state'=>'اعتبار شواهد'],['driverId','vehicleId','serviceId',...$period],'دوره‌های هویت و تغییرات مستند؛ مدل و ظرفیت فعلی به گذشته تعمیم داده نمی‌شوند. آثار مالی نرخ و الحاقیه در FM-01، FM-08 و FM-11.'),
             'driver-dossier'=>self::d('پرونده جامع راننده',$d+$v+['section'=>'بخش پرونده','event_type'=>'نوع سابقه','effective_from'=>'تاریخ اثر','effective_to'=>'پایان بازه','service_id'=>'سرویس','document_id'=>'سند مرتبط','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','detail'=>'شرح مستند','amount'=>'مبلغ منبع','secondary_amount'=>'مبلغ دوم'],['driverId','section',...$period],'شناسه راننده الزامی است. مبالغ و سوابق مستقل و غیرقابل جمع؛ اطلاعات مالی فقط با مجوز مالی. مانده مستند از DriverPaymentEvidence.',false,['amount','secondary_amount']),
             'vehicle-dossier'=>self::d('پرونده جامع خودرو',$d+$v+['section'=>'بخش پرونده','event_type'=>'نوع سابقه','effective_from'=>'تاریخ اثر','effective_to'=>'پایان بازه','service_id'=>'سرویس','document_id'=>'سند مرتبط','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','detail'=>'شرح مستند','amount'=>'مبلغ منبع','secondary_amount'=>'مبلغ دوم'],['vehicleId','section',...$period],'شناسه خودرو الزامی است. سوابق هویت مستند با مالکیت فعلی تفکیک می‌شود؛ ارقام مستقل قابل جمع نیستند.',false,['amount','secondary_amount']),
@@ -153,7 +154,7 @@ final class FleetReportSource
     {
         // Older installations retain a read-only, explicit missing-evidence
         // fallback; there is never a read-time schema creation or backfill.
-        $types="SELECT 'insurance' document_type UNION ALL SELECT 'inspection'";
+        $types="SELECT CONVERT('insurance' USING utf8mb4) COLLATE utf8mb4_unicode_ci document_type UNION ALL SELECT CONVERT('inspection' USING utf8mb4) COLLATE utf8mb4_unicode_ci";
         if(!\ServiceYar\Domain\VehicleDocumentEvidence::ready(\ServiceYar\Database\Connection::get()))
             return "SELECT CONCAT(v.id,':',k.document_type) id,v.id vehicle_id,v.plate,v.model,k.document_type,
                 CASE WHEN k.document_type='insurance' THEN IF(NULLIF(TRIM(v.insurance_number),'') IS NULL,0,1) END reference_present,
@@ -161,7 +162,7 @@ final class FleetReportSource
                 NULL effective_from,NULL expires_at,NULL days_remaining,NULL recorded_at,NULL user_id
                 FROM vehicles v CROSS JOIN ($types) k WHERE v.agency_id=$a";
         $keys="SELECT v.id vehicle_id,k.document_type FROM vehicles v CROSS JOIN ($types) k WHERE v.agency_id=$a
-            UNION SELECT vehicle_id,document_type FROM vehicle_document_evidence WHERE agency_id=$a AND effective_from<='$date'";
+            UNION SELECT vehicle_id,CONVERT(document_type USING utf8mb4) COLLATE utf8mb4_unicode_ci FROM vehicle_document_evidence WHERE agency_id=$a AND effective_from<='$date'";
         $latest="SELECT x.*,ROW_NUMBER() OVER(PARTITION BY vehicle_id,document_type ORDER BY effective_from DESC,id DESC) rn
             FROM vehicle_document_evidence x WHERE agency_id=$a AND effective_from<='$date'";
         return "SELECT CONCAT(v.id,':',k.document_type) id,v.id vehicle_id,v.plate,v.model,k.document_type,
@@ -225,6 +226,44 @@ final class FleetReportSource
             FROM driver_work w JOIN drivers d ON d.id=w.driver_id AND d.agency_id=w.agency_id LEFT JOIN services s ON s.id=w.service_id AND s.agency_id=w.agency_id
             WHERE w.agency_id=$a".self::range('w.work_date',$q).$filter." GROUP BY w.driver_id,d.first_name,d.last_name,period,w.amount_basis,w.status";
     }
+    /** Approved documentary amounts, never a parallel wage calculator. */
+    private static function monthlyPayroll(int $a,array $q):string
+    {
+        if(!isset($q['dateFrom'],$q['dateTo']))self::invalid();
+        $start=new \DateTimeImmutable($q['dateFrom']);$end=new \DateTimeImmutable($q['dateTo']);
+        if($start->diff($end)->days>3660)self::invalid();
+        // Full Gregorian boundaries of Persian months, including the
+        // partial months at the selected filter edges.
+        $months=[];$lo=$start->modify('-31 days');$hi=$end->modify('+31 days');
+        for($d=$lo;$d<=$hi;$d=$d->modify('+1 day')){
+            $date=$d->format('Y-m-d');$label=strtr(ExcelLocalization::jalali($date),array_combine(preg_split('//u','۰۱۲۳۴۵۶۷۸۹',-1,PREG_SPLIT_NO_EMPTY),range(0,9)));
+            $key=substr($label,0,7);$months[$key]??=[$date,$date];$months[$key][1]=$date;
+        }
+        $parts=[];foreach($months as $label=>[$from,$to])if($to>=$q['dateFrom']&&$from<=$q['dateTo']){
+            if(!preg_match('~^[0-9]{4}/[0-9]{2}$~D',$label))self::invalid();
+            $parts[]="SELECT '$label' period,'$from' month_from,'$to' month_to";
+        }
+        $adjust="SELECT x.document_id,x.driver_id,SUM(x.net_delta_irr) adjustment_net
+            FROM financial_reconstruction_finalized_payroll_deltas x JOIN financial_reconstruction_runs r ON r.id=x.run_id AND r.agency_id=x.agency_id AND r.status='applied'
+            WHERE x.agency_id=$a GROUP BY x.document_id,x.driver_id";
+        $fields=['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','salary','paid','adjustment_net'];
+        $select=[];foreach($fields as $field)$select[]="CASE WHEN SUM(x.overlap_flag+x.cross_month)>0 OR COUNT(x.$field)<>COUNT(*) THEN NULL ELSE SUM(x.$field) END $field";
+        $base="SELECT m.period,l.driver_id, d.first_name,d.last_name,p.date_from,p.date_to,l.earned,l.supervision_deduction,l.coordination_deduction,l.overhead_deduction,l.insurance_deduction,l.total_deductions,l.net_earned,l.salary,l.paid,
+            COALESCE(adj.adjustment_net,0) adjustment_net,
+            CASE WHEN p.date_from<m.month_from OR p.date_to>m.month_to OR p.date_from>p.date_to THEN 1 ELSE 0 END cross_month,
+            CASE WHEN EXISTS(SELECT 1 FROM payroll_document_lines other JOIN payroll_documents op ON op.id=other.document_id AND op.agency_id=$a AND op.status='approved'
+                WHERE other.driver_id=l.driver_id AND op.id<>p.id AND op.date_from<=p.date_to AND op.date_to>=p.date_from) THEN 1 ELSE 0 END overlap_flag
+            FROM payroll_document_lines l JOIN payroll_documents p ON p.id=l.document_id AND p.agency_id=$a AND p.status='approved'
+            JOIN drivers d ON d.id=l.driver_id AND d.agency_id=$a
+            JOIN (".implode(' UNION ALL ',$parts).") m ON p.date_to BETWEEN m.month_from AND m.month_to
+            LEFT JOIN ($adjust) adj ON adj.document_id=p.id AND adj.driver_id=l.driver_id WHERE 1=1".self::range('p.date_to',$q);
+        return "SELECT CONCAT(x.driver_id,':',x.period) id,x.driver_id,".self::name('x')." driver_name,x.period,COUNT(*) document_count,
+            CASE WHEN SUM(x.overlap_flag+x.cross_month)=0 THEN SUM(DATEDIFF(x.date_to,x.date_from)+1) END covered_days,
+            SUM(x.overlap_flag) overlap_count,SUM(x.cross_month) cross_month_count,".implode(',',$select).",
+            CASE WHEN SUM(x.overlap_flag)>0 THEN 'ERROR' WHEN SUM(x.cross_month)>0 OR COUNT(x.total_deductions)<>COUNT(*) OR COUNT(x.net_earned)<>COUNT(*) THEN 'UNVERIFIED' ELSE 'RECORDED' END audit_state
+            FROM ($base) x GROUP BY x.driver_id,x.first_name,x.last_name,x.period";
+    }
+
     private static function history(int $a):string
     {
         return "SELECT CONCAT('identity:',x.id) id,x.driver_id,".self::name('d')." driver_name,x.vehicle_id,v.plate,v.model,x.effective_from,x.effective_to,
@@ -307,7 +346,7 @@ final class FleetReportSource
             'fleet-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,false),'driver-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,true),
             'driver-document-status'=>self::documents($a,$date),'vehicle-document-status'=>self::vehicleDocuments($a,$date),
             'driver-transitions'=>self::transitions($a),'driver-temporary-activity'=>self::temporary($a),'driver-performance'=>self::performance($a,$q),
-            'driver-work-summary'=>self::work($a,$q),'vehicle-history'=>self::history($a),
+            'driver-work-summary'=>self::work($a,$q),'driver-payroll-monthly'=>self::monthlyPayroll($a,$q),'vehicle-history'=>self::history($a),
             'driver-dossier'=>self::dossier($a,(int)$q['driverId'],true,$finance),'vehicle-dossier'=>self::dossier($a,(int)$q['vehicleId'],false,$finance),
             default=>throw new \LogicException('Unregistered fleet report')};
         if($capacity){
@@ -325,7 +364,7 @@ final class FleetReportSource
             }
         }
         if($dossier&&isset($q['section'])){$where[]='r.section=:section';$params['section']=$q['section'];}
-        if(!$capacity&&!in_array($key,['driver-performance','driver-work-summary','driver-document-status','vehicle-document-status'],true)){
+        if(!$capacity&&!in_array($key,['driver-performance','driver-work-summary','driver-payroll-monthly','driver-document-status','vehicle-document-status'],true)){
             if(isset($q['dateFrom'])){$where[]=$key==='vehicle-history'?'(r.event_type=\'vehicle_identity\' AND r.effective_to IS NULL OR COALESCE(r.effective_to,r.effective_from)>=:dateFrom)':'COALESCE(r.effective_to,r.effective_from)>=:dateFrom';$params['dateFrom']=$q['dateFrom'];}
             if(isset($q['dateTo'])){$where[]='r.effective_from<=:dateTo';$params['dateTo']=$q['dateTo'];}
         }
