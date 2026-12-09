@@ -1178,6 +1178,16 @@ try {
 
  if($method==='POST'&&$path==='/api/v1/reports/bank-reconciliation'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\BankReconciliationReport::compare($s['id'],$aid,Request::json())]);}
  if($method==='POST'&&$path==='/api/v1/reports/bank-reconciliation.xlsx'){$auth->requireCsrf($s);\ServiceYar\Reports\BankReconciliationReport::download($s['id'],$aid,Request::json());}
+ if(preg_match('#^/api/v1/reports/allocations/(\d+)$#D',$path,$m)){
+  if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportingEvidence::allocation($s['id'],$aid,(int)$m[1])]);
+  if($method==='PUT'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportingEvidence::saveAllocation($s['id'],$aid,(int)$m[1],Request::json())]);}
+ }
+ if($path==='/api/v1/reports/forecast-scenarios'){
+  if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportingEvidence::scenarios($s['id'],$aid)]);
+  if($method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportingEvidence::saveScenario($s['id'],$aid,Request::json())]);}
+ }
+ if($method==='POST'&&$path==='/api/v1/reports/archive'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportingEvidence::archive($s['id'],$aid,Request::json())]);}
+ if($method==='GET'&&preg_match('#^/api/v1/reports/archive/(\d+)$#D',$path,$m))\ServiceYar\Domain\ReportingEvidence::download($s['id'],$aid,(int)$m[1],(string)($_GET['format']??'xlsx'));
  if($method==='GET'&&$path==='/api/v1/reports/account-classes')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportAccountClasses::get($s['id'],$aid)]);
  if($method==='PUT'&&$path==='/api/v1/reports/account-classes'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportAccountClasses::save($s['id'],$aid,Request::json())]);}
  if($method==='GET'&&$path==='/api/v1/reports/catalog')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportRegistry::catalog($s['id'],$aid)]);

@@ -207,6 +207,27 @@ final class ReportEngine
         });
     }
 
+    /** Capture exactly the confirmed preview, with bounded archive size.
+     * The caller persists only an immutable report snapshot, not journal rows. */
+    public static function capture(int $uid,int $aid,string $key,array $filter,string $expected):array
+    {
+        unset($filter['page'],$filter['limit'],$filter['summaryVersion'],$filter['format']);
+        return self::snapshot(static function(PDO $pdo)use($uid,$aid,$key,$filter,$expected){
+            $plan=self::plan($uid,$aid,$key,$filter);$summary=self::summary($pdo,$plan);
+            if($summary['total']>20000)throw new AuthException(422,'حداکثر ۲۰۰۰۰ ردیف قابل بایگانی است؛ خروجی کامل فایل همچنان در دسترس است.','REPORT_ARCHIVE_LIMIT');
+            $ctx=self::versionContext($plan,$summary);$items=[];$bytes=0;
+            foreach(self::fingerprintRows($pdo,$plan,$ctx) as $row){
+                $bytes+=strlen(json_encode($row,JSON_THROW_ON_ERROR));
+                if($bytes>7500000)throw new AuthException(422,'حجم بایگانی بیش از حد مجاز است.','REPORT_ARCHIVE_LIMIT');
+                $items[]=$row;
+            }
+            if(count($items)!==$summary['total'])throw new \RuntimeException('Report snapshot row count mismatch');
+            self::verifiedVersion($expected,hash_final($ctx));
+            return ['resource'=>$key,'filter'=>$filter,'columns'=>$plan['columns'],'money'=>$plan['money'],
+                'items'=>$items,'totals'=>$summary['totals'],'note'=>$plan['note']??''];
+        });
+    }
+
     public static function export(int $uid,int $aid,string $key,array $filter):never
     {
         $plan=self::plan($uid,$aid,$key,$filter);

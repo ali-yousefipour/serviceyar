@@ -412,6 +412,77 @@ async function reportAccountClassification(){
  }catch(e){notify(e.message,true);}
 }
 
+// Reporting evidence writes require explicit authorization and confirmation.
+function reportEvidenceKey(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,'0')).join('');}
+async function reportAllocationDialog(lineId,agency){
+ const url='/api/v1/reports/allocations/'+encodeURIComponent(lineId)+'?agencyId='+encodeURIComponent(agency);
+ try{
+  const data=await api(url);
+  if(String(currentAgency?.id)!==agency)return;
+  const source=data.source;
+  dialog('تخصیص مستند ردیف حسابداری','<p>سند '+esc(source.document_no)+' · '+esc(source.account_name)+' · '+esc(source.description||'')+'</p><p>بدهکار: '+esc(source.debit)+' ریال · بستانکار: '+esc(source.credit)+' ریال</p><p>تمام مبلغ این ردیف فقط به یک مرکز در هر بُعد منتسب می‌شود. هیچ سند حسابداری تغییر نمی‌کند. برای حذف تخصیص، شناسه صفر را وارد کنید. برای هزینه مشترک به چند مرکز، ابتدا باید سند یا مستند تفکیکی معتبر موجود باشد.</p>'+
+   '<form id="reportAllocForm"><div class="report-filters"><label>بُعد<select name="dimension"><option value="school">مدرسه</option><option value="service">سرویس</option><option value="driver">راننده</option></select></label><label>مرکز هزینه<input name="dimensionId" list="reportAllocTargets" inputmode="numeric" pattern="[0-9]+" required><datalist id="reportAllocTargets"></datalist></label><label>مرجع و علت مستند<input name="evidenceReference" minlength="10" maxlength="500" required></label></div><p id="reportAllocCurrent"></p><label><input type="checkbox" required> تعلق کل ردیف به مرکز انتخابی و مستند آن را تأیید می‌کنم.</label><div class="member-actions"><button type="submit" class="primary">ثبت تخصیص</button><button type="button" id="cancelReportAlloc">بازگشت</button></div><p id="reportAllocError" role="alert" hidden></p></form>');
+  const form=$('reportAllocForm'),kind=form.elements.dimension,target=form.elements.dimensionId,list=$('reportAllocTargets'),info=$('reportAllocCurrent'),error=$('reportAllocError');let generation=0;
+  const load=async()=>{
+   const n=++generation,dim=kind.value,v=data.allocations[dim],resource={school:'schools',service:'services',driver:'drivers'}[dim];
+   target.value=String(v?.dimension_id||0);list.innerHTML='';info.textContent=v?'تخصیص ثبت‌شده: '+(v.dimension_label||'بدون تخصیص')+' · '+v.evidence_reference:'تخصیص قبلی ندارد.';
+   try{const rows=await lookup(resource);if(!form.isConnected||n!==generation||String(currentAgency?.id)!==agency)return;
+    list.innerHTML=rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name||r.title||[r.first_name,r.last_name].filter(Boolean).join(' '))+'</option>').join('');
+   }catch(_){/* Historic inactive targets may be entered by verified ID. */}
+  };
+  kind.onchange=load;await load();$('cancelReportAlloc').onclick=closeDialog;
+  form.onsubmit=async e=>{
+   e.preventDefault();const button=form.querySelector('button[type=submit]');button.disabled=true;error.hidden=true;
+   try{
+    if(String(currentAgency?.id)!==agency)throw new Error('شرکت فعال تغییر کرده است.');
+    const fd=new FormData(form),dimension=String(fd.get('dimension'));
+    await write(url,{dimension,dimensionId:String(fd.get('dimensionId')),evidenceReference:String(fd.get('evidenceReference')),expectedVersion:String(data.allocations[dimension]?.id||0),fingerprint:data.fingerprint,confirmed:true},'PUT');
+    notify('تخصیص مستند ثبت شد؛ پیش‌نمایش سودآوری را تازه کنید.');if(form.isConnected)closeDialog();
+   }catch(err){if(form.isConnected){error.textContent=err.message;error.hidden=false;}}
+   finally{if(button.isConnected)button.disabled=false;}
+  };
+ }catch(e){notify(e.message,true);}
+}
+
+async function reportForecastDialog(agency){
+ const kinds={income:'درآمد',expense:'هزینه',cash_in:'دریافت',cash_out:'پرداخت',commitment:'تعهد'};
+ dialog('سناریوی پیش‌بینی مالی','<p>این ارقام فرضی‌اند و به هیچ سند واقعی افزوده نمی‌شوند. مبنای هر مبلغ و مرجع مستند را مشخص کنید؛ درآمد و هزینه از دریافت و پرداخت جدا هستند.</p>'+
+  '<form id="forecastForm"><div class="report-filters"><label>عنوان سناریو<input name="title" minlength="3" maxlength="200" required></label><label>مرجع مفروضات و تاریخ تهیه<input name="evidenceReference" minlength="10" maxlength="500" required></label></div><div class="table-wrap"><table><thead><tr><th>تاریخ برآورد</th><th>نوع</th><th>مبلغ ریال</th><th>شرح فرض</th><th></th></tr></thead><tbody id="forecastRows"></tbody></table></div><button type="button" id="forecastAddRow">افزودن ردیف</button><label><input type="checkbox" required> مفروضات مستند را بررسی کرده‌ام و می‌دانم این مقادیر قطعی نیستند.</label><div class="member-actions"><button type="submit" class="primary">ثبت سناریو</button><button type="button" id="cancelForecast">بازگشت</button></div><p id="forecastError" role="alert" hidden></p></form>');
+ const form=$('forecastForm'),rows=$('forecastRows'),error=$('forecastError');const requestKey=reportEvidenceKey();
+ const add=()=>{
+  if(rows.children.length>=1000)return;
+  const tr=document.createElement('tr');tr.innerHTML='<td><input aria-label="تاریخ" name="date" type="date" required></td><td><select aria-label="نوع" name="kind">'+Object.entries(kinds).map(([v,t])=>'<option value="'+v+'">'+t+'</option>').join('')+'</select></td><td><input name="amount" aria-label="مبلغ" inputmode="numeric" required></td><td><input name="description" aria-label="شرح فرض" minlength="3" maxlength="500" required></td><td><button type="button">حذف</button></td>';
+  rows.append(tr);tr.querySelector('button').onclick=()=>{if(rows.children.length>1)tr.remove();};
+ };
+ add();$('forecastAddRow').onclick=add;$('cancelForecast').onclick=closeDialog;
+ form.onsubmit=async e=>{
+  e.preventDefault();const btn=form.querySelector('button[type=submit]');btn.disabled=true;error.hidden=true;
+  try{
+   if(String(currentAgency?.id)!==agency)throw new Error('شرکت فعال تغییر کرده است.');
+   const fd=new FormData(form),items=[...rows.querySelectorAll('tr')].map(tr=>({date:tr.querySelector('[name=date]').value,kind:tr.querySelector('[name=kind]').value,amount:ServiceYarDates.digits(tr.querySelector('[name=amount]').value.trim()),description:tr.querySelector('[name=description]').value.trim()}));
+   const data=await write('/api/v1/reports/forecast-scenarios?agencyId='+encodeURIComponent(agency),{title:String(fd.get('title')),evidenceReference:String(fd.get('evidenceReference')),items,requestKey,confirmed:true},'POST');
+   notify('سناریو '+data.id+' ثبت شد. از گزارش پیش‌بینی مالی آن را انتخاب کنید.');if(form.isConnected){closeDialog();await reportsPage();if($('reportResource')){$('reportResource').value='forecast-scenario';$('reportResource').dispatchEvent(new Event('change'));}}
+  }catch(err){if(form.isConnected){error.textContent=err.message;error.hidden=false;}}
+  finally{if(btn.isConnected)btn.disabled=false;}
+ };
+}
+
+function reportArchiveDialog(agency,params,resource){
+ const requestKey=reportEvidenceKey(),version=params.get('summaryVersion');
+ dialog('بایگانی تصویر گزارش مالی','<p>تصویر تمام ردیف‌ها و جمع‌های همین پیش‌نمایش، با زمان واقعی ثبت و اثر انگشت ذخیره می‌شود. بایگانی به معنی بازسازی وضعیت ناشناخته گذشته نیست و سند مالی را تغییر نمی‌دهد.</p><form id="reportArchiveForm"><label>عنوان بایگانی<input name="title" minlength="3" maxlength="200" required></label><label>مرجع و علت بایگانی<input name="evidenceReference" minlength="10" maxlength="500" required></label><label><input type="checkbox" required> تمام مقادیر و مبنای گزارش را بررسی کردم.</label><div class="member-actions"><button type="submit" class="primary">ثبت تصویر تغییرناپذیر</button><button type="button" id="cancelArchive">بازگشت</button></div><p id="archiveError" role="alert" hidden></p></form>');
+ const form=$('reportArchiveForm'),error=$('archiveError');$('cancelArchive').onclick=closeDialog;
+ form.onsubmit=async e=>{
+  e.preventDefault();const button=form.querySelector('button[type=submit]');button.disabled=true;error.hidden=true;
+  try{
+   if(String(currentAgency?.id)!==agency||!version)throw new Error('پیش‌نمایش معتبر لازم است.');
+   const fd=new FormData(form),filter=Object.fromEntries(params);
+   const data=await write('/api/v1/reports/archive?agencyId='+encodeURIComponent(agency),{resource,filter,summaryVersion:version,title:String(fd.get('title')),evidenceReference:String(fd.get('evidenceReference')),requestKey,confirmed:true},'POST');
+   notify('بایگانی شماره '+data.id+' ثبت شد.');if(form.isConnected){closeDialog();await reportsPage();if($('reportResource')){$('reportResource').value='financial-snapshot-list';$('reportResource').dispatchEvent(new Event('change'));}}
+  }catch(err){if(form.isConnected){error.textContent=err.message;error.hidden=false;}}
+  finally{if(button.isConnected)button.disabled=false;}
+ };
+}
+
 async function reportsPage(){
  const root=$('content'),agency=String(currentAgency?.id||'');
  if(!agency){root.innerHTML='<div class="error">ابتدا یک شرکت انتخاب کنید.</div>';return;}
@@ -421,7 +492,7 @@ async function reportsPage(){
  catch(e){if(root.isConnected&&String(currentAgency?.id)===agency)root.textContent=e.message;return;}
  if(String(currentAgency?.id)!==agency||!location.hash.startsWith('#reports'))return;
  if(!catalog.length){root.innerHTML='<p class="panel">گزارش قابل دسترس نیست.</p>';return;}
- root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+(catalog.some(r=>r.key==='cash-flow')?'<button type="button" id="openBankReconcile">مغایرت بانکی</button>':'')+'</section>'+
+ root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+(catalog.some(r=>r.key==='cash-flow')?'<button type="button" id="openBankReconcile">مغایرت بانکی</button>':'')+(catalog.some(r=>r.key==='forecast-scenario')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="openReportForecast">ثبت سناریوی پیش‌بینی</button>':'')+'</section>'+
  '<section class="panel"><form id="reportEngineForm"><label>نوع گزارش<select id="reportResource">'+catalog.map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</select></label>'+
  '<div class="report-filters" id="reportEngineFilters"></div><details><summary>تنظیم ستون‌های گزارش</summary><div id="reportEngineColumns" class="report-filters"></div></details>'+
  '<div class="report-filters"><label>مرتب‌سازی<select id="reportSortBy"></select></label><label>جهت<select id="reportSortDir"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label><label>تعداد در صفحه<select id="reportPageSize"><option>50</option><option>100</option><option>200</option></select></label></div>'+
@@ -431,7 +502,8 @@ async function reportsPage(){
  let revision=0,applied=null,currentPage=1,pages=0,confirmedCount=0;
  if($('classifyReportAccounts'))$('classifyReportAccounts').onclick=reportAccountClassification;
  if($('openBankReconcile'))$('openBankReconcile').onclick=reportBankReconciliation;
- const labels={accountId:'حساب',accountType:'طبقه حساب',balanceState:'وضعیت مانده',ageBucket:'گروه سررسید',search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
+ if($('openReportForecast'))$('openReportForecast').onclick=()=>reportForecastDialog(agency);
+ const labels={scenarioId:'سناریوی پیش‌بینی',walletId:'شناسه کیف پول',accountId:'حساب',accountType:'طبقه حساب',balanceState:'وضعیت مانده',ageBucket:'گروه سررسید',search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
  const options={accountType:[['asset','دارایی'],['cash_asset','نقد و بانک'],['liability','بدهی'],['equity','سرمایه'],['income','درآمد'],['expense','هزینه'],['unclassified','طبقه‌بندی نشده']],balanceState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه']],ageBucket:[['not_due','سررسیدنشده'],['1_30','۱ تا ۳۰ روز'],['31_60','۳۱ تا ۶۰ روز'],['61_90','۶۱ تا ۹۰ روز'],['over_90','بیش از ۹۰ روز'],['unknown_due','بدون سررسید'],['settled','تسویه']],active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
  const live=()=>form.isConnected&&String(currentAgency?.id)===agency;
  const reset=()=>{revision++;applied=null;pages=0;buttons.forEach(b=>b.disabled=true);$('reportPrev').disabled=true;$('reportNext').disabled=true;$('reportPageLabel').textContent='';box.innerHTML='<p>فیلتر یا ستون تغییر کرده است؛ پیش‌نمایش را تازه کنید.</p>';error.hidden=true;$('reportPreview').disabled=false;};
@@ -440,11 +512,19 @@ async function reportsPage(){
  const setup=()=>{
   const d=selected();reset();
   $('reportEngineFilters').innerHTML=d.filters.map(key=>{
-   const type=['dateFrom','dateTo'].includes(key)?'date':/^(accountId|schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
+   const type=['dateFrom','dateTo'].includes(key)?'date':/^(scenarioId|walletId|accountId|schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
    return '<label>'+esc(labels[key]||key)+(options[key]?selectField(key,options[key]):'<input name="'+esc(key)+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' autocomplete="off">')+'</label>';
   }).join('');
   $('reportEngineColumns').innerHTML=d.columns.map(c=>'<label class="member-actions"><input type="checkbox" name="reportColumn" value="'+esc(c.key)+'" '+(d.defaultColumns.includes(c.key)?'checked':'')+'> '+esc(c.label)+'</label>').join('');
   $('reportSortBy').innerHTML=d.columns.map(c=>'<option value="'+esc(c.key)+'">'+esc(c.label)+'</option>').join('');$('reportSortBy').value='id';
+  if(d.key==='forecast-scenario'){
+   const input=form.querySelector('[name="scenarioId"]'),n=revision;
+   api('/api/v1/reports/forecast-scenarios?agencyId='+encodeURIComponent(agency)).then(rows=>{
+    if(!live()||n!==revision||!input?.isConnected)return;
+    const select=document.createElement('select');select.name='scenarioId';select.required=true;
+    select.innerHTML='<option value="">انتخاب سناریو</option>'+rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.title)+' · '+esc(r.id)+'</option>').join('');input.replaceWith(select);
+   }).catch(()=>{});
+  }
   // Reuse tenant-scoped lookups only when the related module is available.
   for(const [key,resource] of [['schoolId','schools'],['driverId','drivers'],['serviceId','services'],['accountId','accounts']]){
    const input=form.querySelector('[name="'+key+'"]');
@@ -485,8 +565,12 @@ async function reportsPage(){
    applied=new URLSearchParams(params);applied.set('summaryVersion',data.summaryVersion);confirmedCount=data.pagination.total;currentPage=data.pagination.page;pages=data.pagination.pages;
    const columns=Object.entries(data.columns);
    box.innerHTML=(data.note?'<p class="panel">'+esc(data.note)+'</p>':'')+'<p>تعداد کل: <strong>'+esc(data.pagination.total.toLocaleString('fa-IR'))+'</strong></p>'+
-    (Object.keys(data.totals).length?'<div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(data.columns[k]||({receipts:'جمع دریافت',payments:'جمع پرداخت',balance:'مانده خالص',equation_difference:'اختلاف معادله حسابداری',profit:'سود ثبت‌شده',unclassified:'طبقه‌بندی‌نشده',income:'درآمد',expense:'هزینه'}[k])||k)+'</span><strong>'+esc(display(v,k))+'</strong><small>ریال · کل نتایج</small></article>').join('')+'</div>':'')+
+    (Object.keys(data.totals).length?'<div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(data.columns[k]||({receipts:'جمع دریافت',payments:'جمع پرداخت',balance:'مانده خالص',equation_difference:'اختلاف معادله حسابداری',profit:'سود ثبت‌شده',unclassified:'طبقه‌بندی‌نشده',income:'درآمد',expense:'هزینه',unallocated_income:'درآمد تخصیص‌نیافته',unallocated_expense:'هزینه تخصیص‌نیافته',projected_profit:'نتیجه برآوردی',documented_balance:'مانده محدوده اسناد'}[k])||k)+'</span><strong>'+esc(display(v,k))+'</strong><small>ریال · کل نتایج</small></article>').join('')+'</div>':'')+
     '<div class="table-wrap sy-report-table-wrap"><table class="sy-report-table"><thead><tr>'+columns.map(([k,t])=>'<th scope="col">'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+data.items.map(row=>'<tr>'+columns.map(([k,t])=>'<td data-label="'+esc(t)+'">'+esc(display(row[k],k))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+(data.items.length?'':'<p>رکوردی یافت نشد.</p>');
+   if(catalog.some(r=>r.key==='financial-snapshot-list')&&session?.permissions?.includes('finance.manage')&&['trial-balance','general-ledger','profit-loss','balance-sheet','cash-flow','monthly-results','yearly-results','profit-by-school','profit-by-service','profit-by-driver'].includes(selected().key)){
+    const archive=document.createElement('button');archive.type='button';archive.textContent='بایگانی همین تصویر گزارش';
+    archive.onclick=()=>{if(applied)reportArchiveDialog(agency,new URLSearchParams(applied),selected().key);};box.prepend(archive);
+   }
    if(selected().financialSource){
     const labels={income:'درآمد',expense:'هزینه',profit:'نتیجه ثبت‌شده',receivable:'مانده فاکتور',credit_balance:'مازاد پرداخت',debit:'بدهکار',credit:'بستانکار',assets:'دارایی',liabilities:'بدهی'};
     const values=Object.entries(data.totals).filter(([k,v])=>labels[k]&&v!==null&&/^-?\d+(?:\.\d+)?$/.test(String(v)));
@@ -499,6 +583,19 @@ async function reportsPage(){
     }
     const trs=box.querySelectorAll('tbody tr');
     data.items.forEach((row,i)=>{
+     const first=trs[i]?.cells[0],validId=/^[1-9]\d*$/.test(String(row.id??''));
+     if(first&&validId&&catalog.some(r=>r.key==='profit-by-school')&&session?.permissions?.includes('finance.manage')&&['accounting-journal','unallocated-profit'].includes(selected().key)){
+      const btn=document.createElement('button');btn.type='button';btn.className='link';btn.textContent='تخصیص مستند';btn.onclick=()=>reportAllocationDialog(row.id,agency);first.append(document.createElement('br'),btn);
+     }
+     if(first&&validId&&selected().key==='financial-snapshot-list'){
+      for(const [format,label] of [['xlsx','Excel بایگانی'],['csv','CSV بایگانی'],['html','چاپ بایگانی']]){
+       const btn=document.createElement('button');btn.type='button';btn.className='link';btn.textContent=label;
+       btn.onclick=async()=>{const url='/api/v1/reports/archive/'+encodeURIComponent(row.id)+'?agencyId='+encodeURIComponent(agency)+'&format='+format;
+        if(format==='html'){window.open(url,'_blank','noopener');return;}
+        btn.disabled=true;try{await ServiceYarLoading.download(url,'financial-snapshot-'+row.id+'.'+format,{method:'GET'});}catch(e){notify(e.message,true);}finally{if(btn.isConnected)btn.disabled=false;}};
+       first.append(document.createElement('br'),btn);
+      }
+     }
      const refs=[['document_id','/api/v1/accounting/journal/','سند حسابداری'],['payroll_id','/api/v1/operations/payroll-documents/','سند حقوق'],['invoice_id','/api/v1/invoices/','فاکتور']];
      if(['invoice-aging','installment-due','future-invoice-commitments'].includes(selected().key))refs.push(['id','/api/v1/invoices/','فاکتور']);
      for(const [key,path,label] of refs){

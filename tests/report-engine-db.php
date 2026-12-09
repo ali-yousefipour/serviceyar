@@ -202,12 +202,78 @@ try{
     reportCheck($installmentReport['pagination']['total']===3&&$installmentReport['totals']['billed']==='101.00','Installment reports follow actual generated invoice identifiers and conserve total');
     reportCheck(\ServiceYar\Domain\InstallmentPlan::create($user,$agency,$planBody)===$installment,'Repeated request does not duplicate installments');
     echo "Refund candidate, duplicate payment review and installment report conservation: OK\n";
+    // Reporting evidence is independent from real financial documents.
+    $evidence=\ServiceYar\Domain\ReportingEvidence::class;
+    reportCheck($evidence::ready($p),'0201 schema ready');
+    $q=$p->prepare("SELECT l.id FROM accounting_document_lines l JOIN accounting_documents d ON d.id=l.document_id WHERE d.agency_id=? AND d.document_no='INCOME' AND l.account_id=?");
+    $q->execute([$agency,$accounts['income']]);$incomeLine=(int)$q->fetchColumn();
+    $state=$evidence::allocation($user,$agency,$incomeLine);
+    $alloc=['dimension'=>'school','dimensionId'=>$school,'expectedVersion'=>0,'fingerprint'=>$state['fingerprint'],'evidenceReference'=>'Fixture documented school income','confirmed'=>true];
+    $allocated=$evidence::saveAllocation($user,$agency,$incomeLine,$alloc);
+    reportCheck((int)$allocated['allocations']['school']['dimension_id']===$school,'Explicit cost center');
+    reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$alloc),'REPORT_ALLOCATION_STALE');
+    $cross=array_replace($alloc,['dimensionId'=>$foreignSchool,'expectedVersion'=>(int)$allocated['allocations']['school']['id'],'fingerprint'=>$allocated['fingerprint']]);
+    reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$cross),'INVALID_REPORT_EVIDENCE');
+    $bySchool=ReportEngine::preview($user,$agency,'profit-by-school',$period);
+    reportCheck($bySchool['totals']['income']==='500.50'&&$bySchool['totals']['expense']==='100.10'
+        &&$bySchool['totals']['unallocated_income']==='0.00'&&$bySchool['totals']['unallocated_expense']==='100.10'
+        &&$bySchool['totals']['profit']===null,'Cost allocation and unclassified amounts conserve journal values');
+    $allocatedRow=array_values(array_filter($bySchool['items'],static fn($r)=>(int)$r['id']===$school))[0];
+    reportCheck($allocatedRow['income']==='500.50'&&$allocatedRow['dimension_name']==='Scale school','Named documented cost center');
+    $otherDimension=ReportEngine::preview($user,$agency,'profit-by-service',$period);
+    reportCheck($otherDimension['totals']['unallocated_income']==='500.50','Allocation does not propagate by current assignment');
+    $cleared=$evidence::saveAllocation($user,$agency,$incomeLine,array_replace($alloc,['dimensionId'=>0,'expectedVersion'=>(int)$allocated['allocations']['school']['id'],'fingerprint'=>$allocated['fingerprint']]));
+    reportCheck($cleared['allocations']['school']['dimension_id']===null,'Append-only clearing version');
+    reportCheck(ReportEngine::preview($user,$agency,'profit-by-school',$period)['totals']['unallocated_income']==='500.50','Cleared allocation remains unallocated');
+    $forecastBody=['title'=>'Fixture forecast','evidenceReference'=>'Fixture documented forecast assumptions','requestKey'=>'forecast-'.$tag,'confirmed'=>true,'items'=>[
+        ['date'=>'2027-01-01','kind'=>'income','amount'=>'999999999999999999','description'=>'Income assumption'],
+        ['date'=>'2027-01-01','kind'=>'expense','amount'=>'1','description'=>'Expense assumption'],
+        ['date'=>'2027-01-02','kind'=>'cash_in','amount'=>'30','description'=>'Cash assumption'],
+        ['date'=>'2027-01-02','kind'=>'commitment','amount'=>'70','description'=>'Commitment assumption']]];
+    $forecast=$evidence::saveScenario($user,$agency,$forecastBody);
+    reportCheck($evidence::saveScenario($user,$agency,$forecastBody)['alreadySaved'],'Forecast request retry');
+    $scenario=$forecast['id'];
+    $projected=ReportEngine::preview($user,$agency,'forecast-scenario',['scenarioId'=>(string)$scenario]);
+    reportCheck($projected['totals']['projected_profit']==='999999999999999998'&&$projected['totals']['cash_in']==='30'&&$projected['totals']['commitment']==='70','Forecast exact and separate');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'forecast-scenario',[]),'INVALID_REPORT_QUERY');
+    $wallet=\ServiceYar\Domain\DomainService::save($user,$agency,'wallets',['ownerType'=>'student','ownerId'=>$studentId,'balance'=>'100.25']);
+    \ServiceYar\Domain\DomainService::save($user,$agency,'wallets',['balance'=>'130.50'],(int)$wallet['id']);
+    $observed=ReportEngine::preview($user,$agency,'wallet-observations',['walletId'=>(string)$wallet['id'],'sortDir'=>'asc']);
+    reportCheck($observed['pagination']['total']===2&&$observed['items'][0]['before_balance']===null&&$observed['items'][0]['balance_change']===null
+        &&$observed['items'][1]['balance_change']==='30.25'&&$observed['totals']===[],'Wallet initial observation and exact change, not fabricated cash');
+    $classHistory=ReportEngine::preview($user,$agency,'account-class-history',[]);
+    reportCheck($classHistory['pagination']['total']===1,'Versioned account class evidence');
+    $baseReport=ReportEngine::preview($user,$agency,'trial-balance',$period);
+    $archiveBody=['resource'=>'trial-balance','filter'=>$period,'summaryVersion'=>$baseReport['summaryVersion'],'title'=>'Fixture approved report archive',
+        'evidenceReference'=>'Fixture observed accounting report','requestKey'=>'archive-'.$tag,'confirmed'=>true];
+    $archive=$evidence::archive($user,$agency,$archiveBody);
+    reportCheck($evidence::archive($user,$agency,$archiveBody)['alreadySaved'],'Archive request retry');
+    $frozen=$evidence::snapshot($user,$agency,$archive['id']);
+    reportCheck($frozen['totals']===$baseReport['totals']&&$frozen['items']===$baseReport['items'],'Archived exact report rows and totals');
+    $journal('ARCHIVE-LATER','2026-11-21','asset','income','3.25');
+    reportCheck($evidence::snapshot($user,$agency,$archive['id'])['totals']===$frozen['totals'],'Later journal does not change archive');
+    reportReject(fn()=>$evidence::archive($user,$agency,array_replace($archiveBody,['requestKey'=>'stale-archive-'.$tag])),'REPORT_PREVIEW_STALE');
+    reportReject(fn()=>$evidence::snapshot($user,$foreign,$archive['id']),'SCOPE_FORBIDDEN');
+    // Reconcile stored salary and original cash channels; outside-period cash
+    // and duplicate evidence never become automatic settlement.
+    $driver=(int)$driverIds[0];
+    $p->prepare("INSERT INTO payroll_documents(agency_id,document_no,date_from,date_to,status,total_amount,created_by) VALUES(?,'REPORT-APPROVED','2026-10-23','2026-11-21','approved',500,?)")->execute([$agency,$user]);
+    $payroll=(int)$p->lastInsertId();
+    $p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary) VALUES(?,?,500,0,100,500)')->execute([$payroll,$driver]);
+    $p->prepare("INSERT INTO driver_payments(agency_id,driver_id,amount,payment_date,reference_no) VALUES(?,?,100,'2026-11-01','REPORT-CASH')")->execute([$agency,$driver]);
+    $review=ReportEngine::preview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
+    reportCheck($review['pagination']['total']===1&&$review['items'][0]['documented_balance']==='400.00','Exact approved payroll less ordinary cash');
+    $p->prepare("INSERT INTO ledger_entries(agency_id,party_type,party_id,direction,amount,entry_date,reference_no,created_by,is_active) VALUES(?,'driver',?,'payment',100,'2026-11-01','REPORT-CASH',?,1)")->execute([$agency,$driver,$user]);
+    $review=ReportEngine::preview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
+    reportCheck($review['items'][0]['documented_balance']===null&&(int)$review['items'][0]['duplicate_cash_count']===2,'Cross-channel duplicate blocks balance');
+    echo "Reporting evidence: allocation versions, exact forecast, wallet observation, immutable archive and driver cash reconciliation: OK\n";
     // All definitions must actually compile and execute, including reports
     // whose test dataset is empty. No report can silently write journal data.
     $countJournal=static function()use($p,$agency){return (int)$p->query('SELECT COUNT(*) FROM accounting_documents WHERE agency_id='.(int)$agency)->fetchColumn();};
     $before=$countJournal();
     foreach(\ServiceYar\Reports\FinancialReportSource::definitions() as $key=>$definition){
         $filter=array_intersect_key($period,array_flip($definition['filters']));
+        if($key==='forecast-scenario')$filter['scenarioId']=(string)$scenario;
         $data=ReportEngine::preview($user,$agency,$key,$filter+['limit'=>'10']);
         reportCheck(is_array($data['items'])&&is_array($data['totals']),'Execute report '.$key);
     }

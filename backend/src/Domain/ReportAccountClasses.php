@@ -48,6 +48,7 @@ final class ReportAccountClasses
             ksort($normalized);
             $p->prepare('INSERT INTO agency_settings(agency_id,setting_key,setting_value,is_secret) VALUES(?,?,?,0) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value),is_secret=0')
                 ->execute([$aid,self::KEY,json_encode((object)$normalized,JSON_THROW_ON_ERROR)]);
+            ReportingEvidence::recordClasses($p,$uid,$aid,$normalized);
             OperationsService::audit($uid,$aid,'classify_reporting_accounts','agency_settings',$aid);
             return self::get($uid,$aid);
         });

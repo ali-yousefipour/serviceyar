@@ -117,6 +117,7 @@ final class ReportRegistry
         $permissions=Authorization::permissions($uid);
         if(!in_array('reports.view',$permissions,true)||!in_array($d['module'].'.view',$permissions,true))
             throw new AuthException(403,'مجوز مشاهده این گزارش وجود ندارد.','FORBIDDEN');
+        if(!empty($d['evidenceRequired']))\ServiceYar\Domain\ReportingEvidence::scope($uid,$aid);
         foreach($d['columns'] as $name=>$col)
             if(!empty($col['permission'])&&!in_array($col['permission'],$permissions,true))unset($d['columns'][$name]);
         $d['default']=array_values(array_intersect($d['default'],array_keys($d['columns'])));
@@ -131,7 +132,7 @@ final class ReportRegistry
         Authorization::requirePermission($uid,'reports.view');
         $out=[];
         foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(FinancialReportSource::definitions())] as $key){
-            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403)continue;throw $e;}
+            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||$e->codeName==='REPORT_EVIDENCE_SCHEMA_REQUIRED')continue;throw $e;}
             $columns=[];
             foreach($d['columns'] as $name=>$c)$columns[]=['key'=>$name,'label'=>$c['label'],'money'=>$c['money']];
             $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false];

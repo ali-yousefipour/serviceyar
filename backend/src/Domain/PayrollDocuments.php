@@ -267,11 +267,7 @@ final class PayrollDocuments
         };
         if(count($bound)!==count($approved))$reject();
         $q=$p->prepare("SELECT l.driver_id,l.earned,l.paid,l.policy_version,d.first_name,d.last_name,r.source_mode,r.details_json,
-          (SELECT COALESCE(SUM(dp.amount),0) FROM driver_payments dp
-            WHERE dp.driver_id=d.id AND dp.agency_id=d.agency_id AND dp.payment_date BETWEEN ? AND ?)
-          +(SELECT COALESCE(SUM(CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END),0)
-            FROM ledger_entries le WHERE le.party_type='driver' AND le.party_id=d.id
-              AND le.agency_id=d.agency_id AND le.is_active=1 AND le.entry_date BETWEEN ? AND ?) AS live_paid
+          ".DriverPaymentEvidence::direct('d.id','d.agency_id','?','?').'+'.DriverPaymentEvidence::ledger('d.id','d.agency_id','?','?')." AS live_paid
           FROM payroll_document_lines l
           JOIN payroll_documents pd ON pd.id=l.document_id AND pd.agency_id=?
           JOIN drivers d ON d.id=l.driver_id AND d.agency_id=pd.agency_id

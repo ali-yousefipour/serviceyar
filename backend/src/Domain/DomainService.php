@@ -795,7 +795,12 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    throw new AuthException(503,'برای فراخوانی راننده با کد ملی، ابتدا مهاجرت دیتابیس 0106_vehicle_owner_national_code.sql را اجرا کنید.','VEHICLE_OWNER_SCHEMA_UPDATE_REQUIRED');
   if($id)FinancialPosting::assertEditable($aid,$resource,$id);
   if($resource==='invoices'&&$id)ContractBilling::assertInvoiceEditable($pdo,$aid,$id);
-  $existing=$id?self::get($uid,$aid,$resource,$id):[];
+  // Capture the exact locked wallet state, not a stale directory snapshot.
+  if($id&&$resource==='wallets'){
+   $wallet=$pdo->prepare('SELECT * FROM wallets WHERE id=? AND agency_id=? FOR UPDATE');
+   $wallet->execute([$id,$aid]);$existing=$wallet->fetch(\PDO::FETCH_ASSOC);
+   if(!$existing)throw new AuthException(404,'کیف پول یافت نشد.','NOT_FOUND');
+  }else $existing=$id?self::get($uid,$aid,$resource,$id):[];
   // MySQL DECIMAL may return "5.00" while the browser submits "5". Compare
   // normalized numeric distances, not their textual representations.
   $distanceChanged=$resource==='students'&&$id&&array_key_exists('tariff_distance_km',$data)
@@ -1117,6 +1122,11 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   $wasCreate=!$id;
   if(!$id){$data['agency_id']=$aid;if(in_array('uuid',thisColumns($c['table'],$pdo),true))$data['uuid']=Uuid::v4();$cols=array_keys($data);$sql='INSERT INTO '.$c['table'].' ('.implode(',',$cols).') VALUES ('.implode(',',array_map(fn($x)=>':'.$x,$cols)).')';$st=$pdo->prepare($sql);$st->execute($data);$id=(int)$pdo->lastInsertId();}
   else{$sets=[];$params=['id'=>$id,'agency'=>$aid];foreach($data as $f=>$v){if($f==='agency_id'||$f==='uuid')continue;$sets[]="$f=:$f";$params[$f]=$v;}if(!$sets&&!$vehicleDriverSpecified)throw new AuthException(422,'تغییری ارسال نشده است.','VALIDATION_ERROR');if($sets)$pdo->prepare('UPDATE '.$c['table'].' SET '.implode(',',$sets).' WHERE id=:id AND agency_id=:agency')->execute($params);}
+  if($resource==='wallets'){
+   $wallet=$pdo->prepare('SELECT * FROM wallets WHERE id=? AND agency_id=? FOR UPDATE');
+   $wallet->execute([$id,$aid]);$afterWallet=$wallet->fetch(\PDO::FETCH_ASSOC);
+   ReportingEvidence::observeWallet($pdo,$uid,$aid,(int)$id,$wasCreate?null:$existing,$afterWallet);
+  }
   if($dependencyApproval!==null)FinancialDependencyReview::recordApproval(
    $pdo,$uid,$aid,$resource,(int)$id,$dependencyApproval);
   if($resource==='vehicles'&&$vehicleDriverSpecified){

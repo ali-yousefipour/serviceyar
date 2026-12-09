@@ -62,6 +62,18 @@ try{
  await page.locator('#bankReconcileForm').waitFor();
  await page.locator('#closeModal').click();
  console.log('Financial report center, account classification and bank statement UI: OK');
+ await page.locator('#openReportForecast').click();
+ await page.locator('#forecastForm').waitFor();
+ await page.locator('#forecastAddRow').click();
+ assert.equal(await page.locator('#forecastRows tr').count(),2);
+ await page.locator('#closeModal').click();
+ await page.getByRole('button',{name:'بایگانی همین تصویر گزارش'}).click();
+ await page.locator('#reportArchiveForm').waitFor();
+ await page.locator('#closeModal').click();
+ await page.locator('#reportResource').selectOption('profit-by-school');
+ assert.ok(await page.locator('#reportEngineFilters [name=dateFrom]').count());
+ console.log('Reporting evidence forecast, archive and cost-center UI: OK');
+
  await page.evaluate(()=>location.hash='students');
  await page.locator('[data-student-distance="'+fixture.student+'"]').click();
  const form=page.locator('#studentDistanceForm');
