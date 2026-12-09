@@ -565,7 +565,7 @@ async function reportsPage(){
   const d=selected();reset();
   $('reportEngineFilters').innerHTML=d.filters.map(key=>{
    const type=['dateFrom','dateTo','asOf'].includes(key)?'date':/^(runId|payrollId|contractId|invoiceId|studentId|scenarioId|walletId|accountId|schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
-   return '<label>'+esc(labels[key]||key)+(options[key]?selectField(key,key==='effectKind'&&d.key==='fm-01'?options[key].filter(([v])=>v!=='monthly_rate'):options[key]):'<input name="'+esc(key)+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' autocomplete="off">')+'</label>';
+   return '<label>'+esc(labels[key]||key)+(options[key]?selectField(key,key==='effectKind'&&d.key==='fm-01'?options[key].filter(([v])=>v!=='monthly_rate'):key==='section'&&!d.columns.some(c=>c.key==='amount')?options[key].filter(([v])=>['identity','service','audit'].includes(v)):options[key]):'<input name="'+esc(key)+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' autocomplete="off">')+'</label>';
   }).join('');
   if(d.key==='student-dossier')form.querySelector('[name="studentId"]').required=true;
   if(d.key==='student-monthly-movement')for(const name of ['dateFrom','dateTo'])form.querySelector('[name="'+name+'"]').required=true;
