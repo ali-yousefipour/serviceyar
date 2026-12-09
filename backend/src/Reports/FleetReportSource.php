@@ -29,7 +29,7 @@ final class FleetReportSource
             'fleet-capacity'=>self::d('ظرفیت و تداخل برنامه ناوگان',self::CAP+['vehicle_type'=>'نوع خودرو','make_year'=>'سال ساخت شمسی','age_years'=>'سن تقریبی خودرو','tariff_vehicle_class'=>'کلاس تعرفه'],[...$capFilters,'fleetState','vehicleClass','vehicleType','model','makeYear'],$note.' سن خودرو شاخص سنی است نه حکم قانونی فرسودگی.'),
             'driver-capacity'=>self::d('رانندگان بدون سرویس و ظرفیت آزاد',$d+['driver_state'=>'وضعیت راننده','driver_services'=>'تعداد سرویس فعلی راننده','driver_assignment'=>'تخصیص راننده']+self::CAP,[...$capFilters,'driverState','driverAssignment'],$note),
             'driver-document-status'=>self::d('مدارک رانندگان و هشدار انقضا',$d+['document_type'=>'نوع مدرک','expires_at'=>'تاریخ انقضا','recorded_status'=>'وضعیت ثبت','document_state'=>'اعتبار مدرک','days_remaining'=>'روز باقی‌مانده'],['driverId','documentState','documentType','asOf'],'کنترل مدارک ثبت‌شده، نه فهرست کامل الزامات قانونی؛ نبود نوع مدرک در پرونده به معنی اثبات انقضا نیست.'),
-            'vehicle-document-status'=>self::d('مستندات بیمه و معاینه فنی خودرو',$v+['document_type'=>'نوع مدرک','reference_present'=>'وجود شماره ثبت‌شده','document_state'=>'اعتبار مستند','expires_at'=>'تاریخ انقضا'],['vehicleId','documentState','documentType'],'در ساختار فعلی شماره بیمه موجود است اما تاریخ اعتبار مستقل بیمه و معاینه فنی ثبت نشده؛ اعتبار از شماره یا مدارک راننده حدس زده نمی‌شود.'),
+            'vehicle-document-status'=>self::d('مدارک خودرو و هشدار بیمه و معاینه فنی',$v+['document_type'=>'نوع مدرک','reference_present'=>'وجود شماره ثبت‌شده','document_state'=>'اعتبار مستند','effective_from'=>'تاریخ اثر مدرک','expires_at'=>'تاریخ انقضا','days_remaining'=>'روز باقی‌مانده','recorded_at'=>'تاریخ ثبت','user_id'=>'کاربر ثبت‌کننده'],['vehicleId','documentState','documentType','asOf'],'آخرین مدرک ثبت‌شده با تاریخ اثر حداکثر تاریخ انتخابی؛ مدارک سابق بدون تاریخ معتبر فرض نمی‌شوند. اعتبار بیمه از شماره یا مدارک راننده حدس زده نمی‌شود.'),
             'driver-transitions'=>self::d('تغییر و انتقال رانندگان',$d+['effective_from'=>'آخرین روز راننده پیشین','effective_to'=>'اولین روز راننده جدید']+['service_id'=>'سرویس مبدأ','target_service_id'=>'سرویس مقصد','old_driver_id'=>'راننده پیشین','new_driver_id'=>'راننده بعدی','student_id'=>'دانش‌آموز انتقال جزئی','event_type'=>'نوع تغییر','recorded_status'=>'وضعیت ثبت','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','audit_state'=>'اعتبار شواهد'],['driverId','serviceId',...$period],'تاریخ تأیید جایگزین تاریخ خدمت نیست. برای تغییر کامل یک ردیف، انتقال جزئی به تفکیک دانش‌آموز؛ فیلتر راننده هر دو طرف انتقال را پوشش می‌دهد.'),
             'driver-temporary-activity'=>self::d('جایگزینی موقت و مدت مستند خدمت',$d+$v+$dates+['original_driver_id'=>'راننده اصلی','service_id'=>'سرویس','student_id'=>'دانش‌آموز','days_count'=>'روزهای تقویمی بازه','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['driverId','vehicleId','serviceId',...$period],'مدت بازه جایگزینی هر دانش‌آموز، نه حضور واقعی یا کارکرد قابل پرداخت. روزهای چند دانش‌آموز قابل جمع به عنوان روزهای راننده نیست.'),
             'driver-performance'=>self::d('کارنامه امتیاز مستند رانندگان',$d+['rating_count'=>'تعداد امتیاز معتبر','average_score'=>'میانگین از پنج','invalid_rating_count'=>'امتیاز نامعتبر','audit_state'=>'اعتبار داده'],['driverId',...$period],'امتیازهای فعال ثبت‌شده بین صفر تا پنج؛ فقدان امتیاز نامشخص است. گزارش والدین بدون انتساب مستند راننده به عنوان رضایت یا تخلف راننده محسوب نمی‌شود.'),
@@ -92,7 +92,7 @@ final class FleetReportSource
             LEFT JOIN school_shift_plans sp ON sp.school_id=sc.id
             LEFT JOIN JSON_TABLE(CASE WHEN JSON_VALID(sp.plan_json) THEN sp.plan_json ELSE '[]' END,'$[*]' COLUMNS(
                 name VARCHAR(80) PATH '$.name',start_time VARCHAR(5) PATH '$.start',end_time VARCHAR(5) PATH '$.end',
-                pattern VARCHAR(24) PATH '$.pattern',holidays JSON PATH '$.holidays')) j ON j.name=l.shift
+                pattern VARCHAR(24) PATH '$.pattern',holidays JSON PATH '$.holidays')) j ON BINARY j.name=BINARY l.shift
         ), slots AS (
             SELECT p.*,
             CASE WHEN plan_count<>1 OR start_time IS NULL OR end_time IS NULL OR start_time NOT REGEXP '^[0-2][0-9]:[0-5][0-9]$'
@@ -144,17 +144,35 @@ final class FleetReportSource
     {
         return "SELECT CONCAT('doc:',d.id,':',COALESCE(x.id,0)) id,d.id driver_id,".self::name('d')." driver_name,x.document_type,x.expires_at,x.status recorded_status,
             CASE WHEN x.id IS NULL OR NULLIF(TRIM(x.document_no),'') IS NULL THEN 'missing'
-                WHEN x.status<>'valid' THEN 'invalid' WHEN x.expires_at IS NULL THEN 'unverified'
+                WHEN x.status='expired' THEN 'expired' WHEN x.status<>'valid' THEN 'invalid' WHEN x.expires_at IS NULL THEN 'unverified'
                 WHEN x.expires_at<'$date' THEN 'expired' WHEN x.expires_at<=DATE_ADD('$date',INTERVAL 30 DAY) THEN 'expiring' ELSE 'valid' END document_state,
             DATEDIFF(x.expires_at,'$date') days_remaining
             FROM drivers d LEFT JOIN driver_documents x ON x.driver_id=d.id WHERE d.agency_id=$a";
     }
-    private static function vehicleDocuments(int $a):string
+    private static function vehicleDocuments(int $a,string $date):string
     {
+        // Older installations retain a read-only, explicit missing-evidence
+        // fallback; there is never a read-time schema creation or backfill.
+        $types="SELECT 'insurance' document_type UNION ALL SELECT 'inspection'";
+        if(!\ServiceYar\Domain\VehicleDocumentEvidence::ready(\ServiceYar\Database\Connection::get()))
+            return "SELECT CONCAT(v.id,':',k.document_type) id,v.id vehicle_id,v.plate,v.model,k.document_type,
+                CASE WHEN k.document_type='insurance' THEN IF(NULLIF(TRIM(v.insurance_number),'') IS NULL,0,1) END reference_present,
+                CASE WHEN k.document_type='insurance' AND NULLIF(TRIM(v.insurance_number),'') IS NULL THEN 'missing' ELSE 'unverified' END document_state,
+                NULL effective_from,NULL expires_at,NULL days_remaining,NULL recorded_at,NULL user_id
+                FROM vehicles v CROSS JOIN ($types) k WHERE v.agency_id=$a";
+        $keys="SELECT v.id vehicle_id,k.document_type FROM vehicles v CROSS JOIN ($types) k WHERE v.agency_id=$a
+            UNION SELECT vehicle_id,document_type FROM vehicle_document_evidence WHERE agency_id=$a AND effective_from<='$date'";
+        $latest="SELECT x.*,ROW_NUMBER() OVER(PARTITION BY vehicle_id,document_type ORDER BY effective_from DESC,id DESC) rn
+            FROM vehicle_document_evidence x WHERE agency_id=$a AND effective_from<='$date'";
         return "SELECT CONCAT(v.id,':',k.document_type) id,v.id vehicle_id,v.plate,v.model,k.document_type,
-            CASE WHEN k.document_type='insurance' THEN IF(NULLIF(TRIM(v.insurance_number),'') IS NULL,0,1) END reference_present,
-            CASE WHEN k.document_type='insurance' AND NULLIF(TRIM(v.insurance_number),'') IS NULL THEN 'missing' ELSE 'unverified' END document_state,NULL expires_at
-            FROM vehicles v CROSS JOIN (SELECT 'insurance' document_type UNION ALL SELECT 'inspection') k WHERE v.agency_id=$a";
+            CASE WHEN x.id IS NOT NULL THEN 1 WHEN k.document_type='insurance' THEN IF(NULLIF(TRIM(v.insurance_number),'') IS NULL,0,1) END reference_present,
+            CASE WHEN x.id IS NULL AND k.document_type='insurance' AND NULLIF(TRIM(v.insurance_number),'') IS NULL THEN 'missing'
+                WHEN x.id IS NULL THEN 'unverified' WHEN x.status='expired' THEN 'expired' WHEN x.status<>'valid' THEN 'invalid'
+                WHEN x.expires_at IS NULL THEN 'unverified' WHEN x.expires_at<'$date' THEN 'expired'
+                WHEN x.expires_at<=DATE_ADD('$date',INTERVAL 30 DAY) THEN 'expiring' ELSE 'valid' END document_state,
+            x.effective_from,x.expires_at,DATEDIFF(x.expires_at,'$date') days_remaining,x.created_at recorded_at,x.recorded_by user_id
+            FROM ($keys) k JOIN vehicles v ON v.id=k.vehicle_id AND v.agency_id=$a
+            LEFT JOIN ($latest) x ON x.vehicle_id=v.id AND BINARY x.document_type=BINARY k.document_type AND x.rn=1";
     }
     private static function transitions(int $a):string
     {
@@ -247,8 +265,10 @@ final class FleetReportSource
                 $add("($balances) x WHERE x.id=$id",['id'=>"CONCAT('balance:',x.id)",'driver_id'=>'x.id','section'=>"'finance'",'event_type'=>"'documented_balance'",'detail'=>'x.review_state','amount'=>'x.documented_balance']);
             }
         }else{
-            $docs=self::vehicleDocuments($a);
-            $add("($docs) x WHERE x.vehicle_id=$id",['id'=>'x.id','vehicle_id'=>'x.vehicle_id','section'=>"'documents'",'event_type'=>'x.document_type','detail'=>'x.document_state']);
+            $docs=self::vehicleDocuments($a,self::today());
+            $add("($docs) x WHERE x.vehicle_id=$id",['id'=>'x.id','vehicle_id'=>'x.vehicle_id','section'=>"'documents'",'event_type'=>'x.document_type','effective_from'=>'x.effective_from','effective_to'=>'x.expires_at','recorded_at'=>'x.recorded_at','user_id'=>'x.user_id','detail'=>'x.document_state']);
+            if(\ServiceYar\Domain\VehicleDocumentEvidence::ready(\ServiceYar\Database\Connection::get()))
+                $add("vehicle_document_evidence x WHERE x.agency_id=$a AND x.vehicle_id=$id",['id'=>"CONCAT('vehicle-document:',x.id)",'vehicle_id'=>'x.vehicle_id','section'=>"'documents'",'event_type'=>'x.document_type','effective_from'=>'x.effective_from','effective_to'=>'x.expires_at','recorded_at'=>'x.created_at','user_id'=>'x.recorded_by','detail'=>'x.status']);
         }
         if($finance){
             $scope=$driver?"c.driver_id=$id":"c.vehicle_id=$id";
@@ -285,7 +305,7 @@ final class FleetReportSource
         if($dossier&&isset($q['section'])&&!in_array($q['section'],$finance?['identity','history','documents','performance','finance','audit']:['identity','history','documents','performance','audit'],true))self::invalid();
         $sql=match($key){
             'fleet-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,false),'driver-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,true),
-            'driver-document-status'=>self::documents($a,$date),'vehicle-document-status'=>self::vehicleDocuments($a),
+            'driver-document-status'=>self::documents($a,$date),'vehicle-document-status'=>self::vehicleDocuments($a,$date),
             'driver-transitions'=>self::transitions($a),'driver-temporary-activity'=>self::temporary($a),'driver-performance'=>self::performance($a,$q),
             'driver-work-summary'=>self::work($a,$q),'vehicle-history'=>self::history($a),
             'driver-dossier'=>self::dossier($a,(int)$q['driverId'],true,$finance),'vehicle-dossier'=>self::dossier($a,(int)$q['vehicleId'],false,$finance),
