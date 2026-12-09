@@ -22,6 +22,11 @@ final class ReportingEvidence
         $q=$p->prepare("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ($marks)");
         $q->execute(self::TABLES);return (int)$q->fetchColumn()===count(self::TABLES);
     }
+    public static function splitReady(PDO $p):bool
+    {
+        $q=$p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='report_line_allocation_parts'");
+        return (int)$q->fetchColumn()===1;
+    }
     public static function scope(int $uid,int $aid,bool $write=false):PDO
     {
         Authorization::requireAgencyAccess($uid,$aid);
@@ -70,7 +75,13 @@ final class ReportingEvidence
         $q=$p->prepare('SELECT v.* FROM report_line_allocation_versions v JOIN (SELECT MAX(id) id FROM report_line_allocation_versions WHERE agency_id=? AND line_id=? GROUP BY dimension) latest ON latest.id=v.id ORDER BY v.id DESC');
         $q->execute([$aid,$line]);$latest=[];
         while($v=$q->fetch(PDO::FETCH_ASSOC))if(!isset($latest[$v['dimension']]))$latest[$v['dimension']]=$v;
-        return ['source'=>$source,'allocations'=>$latest,'fingerprint'=>hash('sha256',json_encode([$source,$latest],JSON_THROW_ON_ERROR))];
+        $splitReady=self::splitReady($p);
+        if($splitReady){
+            $parts=$p->prepare('SELECT dimension_id,dimension_label,debit,credit FROM report_line_allocation_parts WHERE version_id=? ORDER BY dimension_id');
+            foreach($latest as &$v){$parts->execute([$v['id']]);$v['parts']=$parts->fetchAll(PDO::FETCH_ASSOC);}
+            unset($v);
+        }
+        return ['source'=>$source,'allocations'=>$latest,'splitReady'=>$splitReady,'fingerprint'=>hash('sha256',json_encode([$source,$latest],JSON_THROW_ON_ERROR))];
     }
     public static function saveAllocation(int $uid,int $aid,int $line,array $body):array
     {
@@ -78,12 +89,16 @@ final class ReportingEvidence
         $dimension=$body['dimension']??null;
         $targets=['school'=>['schools','name'],'service'=>['services','title'],'driver'=>['drivers',"CONCAT_WS(' ',first_name,last_name)"]];
         if(!is_string($dimension)||!isset($targets[$dimension])||($body['confirmed']??null)!==true)self::invalid();
+        $split=array_key_exists('parts',$body);
+        if($split&&array_key_exists('dimensionId',$body))self::invalid('تخصیص کامل و تفکیکی هم‌زمان مجاز نیست.');
         $target=self::id($body['dimensionId']??0,true);
+        $parts=$body['parts']??null;
+        if($split&&(!is_array($parts)||!array_is_list($parts)||count($parts)<2||count($parts)>200))self::invalid('حداقل دو و حداکثر دویست مرکز هزینه لازم است.');
         $expected=self::id($body['expectedVersion']??null,true);
         $reference=self::string($body['evidenceReference']??null,10,500);
         $fingerprint=$body['fingerprint']??null;
         if(!is_string($fingerprint)||!preg_match('/^[a-f0-9]{64}$/D',$fingerprint))self::invalid();
-        return OperationsService::transaction(static function(PDO $p)use($uid,$aid,$line,$dimension,$targets,$target,$expected,$reference,$fingerprint){
+        return OperationsService::transaction(static function(PDO $p)use($uid,$aid,$line,$dimension,$targets,$target,$expected,$reference,$fingerprint,$split,$parts){
             self::lock($p,$aid);$state=self::allocationState($p,$aid,$line,true);$source=$state['source'];
             if(!hash_equals($state['fingerprint'],$fingerprint)||(int)($state['allocations'][$dimension]['id']??0)!==$expected)
                 throw new AuthException(409,'نسخه تخصیص تغییر کرده است. دوباره ردیف را دریافت کنید.','REPORT_ALLOCATION_STALE');
@@ -92,12 +107,46 @@ final class ReportingEvidence
                 [$table,$expr]=$targets[$dimension];$q=$p->prepare("SELECT $expr FROM $table WHERE agency_id=? AND id=?");$q->execute([$aid,$target]);$label=$q->fetchColumn();
                 if($label===false)self::invalid('مرکز هزینه متعلق به شرکت نیست.');
             }
+            $normalized=[];
+            if($split){
+                if(!$state['splitReady'])throw new AuthException(503,'ابتدا میگریشن ۰۲۰۲ تسهیم را اجرا کنید.','REPORT_SPLIT_SCHEMA_REQUIRED');
+                [$table,$expr]=$targets[$dimension];
+                $q=$p->prepare("SELECT $expr FROM $table WHERE agency_id=? AND id=?");
+                $sumDebit='0.00';$sumCredit='0.00';
+                foreach($parts as $part){
+                    if(!is_array($part))self::invalid();
+                    $id=self::id($part['dimensionId']??null);
+                    if(isset($normalized[$id]))self::invalid('مرکز هزینه تکراری است.');
+                    $debit=self::allocationAmount($part['debit']??null);$credit=self::allocationAmount($part['credit']??null);
+                    if($debit==='0.00'&&$credit==='0.00')self::invalid('مبلغ هر جزء باید مثبت باشد.');
+                    $q->execute([$aid,$id]);$name=$q->fetchColumn();
+                    if($name===false)self::invalid('مرکز هزینه متعلق به شرکت نیست.');
+                    $normalized[$id]=[$id,$name,$debit,$credit];
+                    $sumDebit=Math\DecimalSum::add($sumDebit,$debit);
+                    $sumCredit=Math\DecimalSum::add($sumCredit,$credit);
+                }
+                if(Math\DecimalSum::subtract($sumDebit,(string)$source['debit'])!=='0.00'||Math\DecimalSum::subtract($sumCredit,(string)$source['credit'])!=='0.00')
+                    self::invalid('جمع بدهکار و بستانکار اجزا باید جداگانه با ردیف اصلی برابر باشد.');
+                ksort($normalized);
+            }
             $p->prepare('INSERT INTO report_line_allocation_versions(agency_id,line_id,document_id,account_id,document_date,debit,credit,dimension,dimension_id,dimension_label,evidence_reference,recorded_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
                 ->execute([$aid,$line,$source['document_id'],$source['account_id'],$source['document_date'],$source['debit'],$source['credit'],$dimension,$target?:null,$label,$reference,$uid]);
+            $version=(int)$p->lastInsertId();
+            if($split){
+                $insert=$p->prepare('INSERT INTO report_line_allocation_parts(version_id,dimension_id,dimension_label,debit,credit) VALUES(?,?,?,?,?)');
+                foreach($normalized as $part)$insert->execute([$version,...$part]);
+            }
             OperationsService::audit($uid,$aid,'record_report_allocation','accounting_document_lines',$line);
             return self::allocationState($p,$aid,$line);
         });
     }
+    private static function allocationAmount(mixed $value):string
+    {
+        if((!is_string($value)&&!is_int($value))||!preg_match('/^\d{1,16}(?:\.\d{1,2})?$/D',(string)$value))
+            self::invalid('مبلغ تسهیم باید ریال دقیق و غیرمنفی باشد.');
+        return Math\DecimalSum::add((string)$value,'0.00');
+    }
+
     public static function scenarios(int $uid,int $aid):array
     {
         $p=self::scope($uid,$aid);$q=$p->prepare('SELECT id,title,evidence_reference,recorded_at,recorded_by FROM report_forecast_scenarios WHERE agency_id=? ORDER BY id DESC');
