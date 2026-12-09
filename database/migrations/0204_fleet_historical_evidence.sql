@@ -1,0 +1,68 @@
+-- Additive evidence only. No operational or financial record is updated.
+CREATE TABLE IF NOT EXISTS fleet_capacity_evidence (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ agency_id BIGINT UNSIGNED NOT NULL,
+ vehicle_id BIGINT UNSIGNED NOT NULL,
+ service_date DATE NOT NULL,
+ nominal_capacity SMALLINT UNSIGNED NOT NULL,
+ roster_complete TINYINT(1) NOT NULL,
+ member_count INT UNSIGNED NOT NULL,
+ peak_used INT UNSIGNED NOT NULL,
+ overlap_peak INT UNSIGNED NOT NULL,
+ unknown_members INT UNSIGNED NOT NULL,
+ slots_json LONGTEXT NOT NULL,
+ evidence_reference VARCHAR(500) NOT NULL,
+ payload_hash CHAR(64) NOT NULL,
+ recorded_by BIGINT UNSIGNED NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ KEY idx_fleet_cap_latest(agency_id,vehicle_id,service_date,id),
+ CONSTRAINT fk_fleet_cap_agency FOREIGN KEY(agency_id) REFERENCES agencies(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_cap_vehicle FOREIGN KEY(vehicle_id) REFERENCES vehicles(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_cap_user FOREIGN KEY(recorded_by) REFERENCES users(id) ON DELETE RESTRICT,
+ CONSTRAINT ck_fleet_cap_capacity CHECK(nominal_capacity BETWEEN 1 AND 1000),
+ CONSTRAINT ck_fleet_cap_json CHECK(JSON_VALID(slots_json))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS fleet_condition_evidence (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ agency_id BIGINT UNSIGNED NOT NULL,
+ vehicle_id BIGINT UNSIGNED NOT NULL,
+ effective_from DATE NOT NULL,
+ operational_state VARCHAR(24) NOT NULL,
+ regulatory_state VARCHAR(24) NOT NULL,
+ evidence_reference VARCHAR(500) NOT NULL,
+ payload_hash CHAR(64) NOT NULL,
+ recorded_by BIGINT UNSIGNED NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ KEY idx_fleet_condition_latest(agency_id,vehicle_id,effective_from,id),
+ CONSTRAINT fk_fleet_condition_agency FOREIGN KEY(agency_id) REFERENCES agencies(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_condition_vehicle FOREIGN KEY(vehicle_id) REFERENCES vehicles(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_condition_user FOREIGN KEY(recorded_by) REFERENCES users(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS fleet_parent_feedback_evidence (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ agency_id BIGINT UNSIGNED NOT NULL,
+ parent_report_id BIGINT UNSIGNED NOT NULL,
+ student_id BIGINT UNSIGNED NOT NULL,
+ service_id BIGINT UNSIGNED NOT NULL,
+ driver_id BIGINT UNSIGNED NOT NULL,
+ service_date DATE NOT NULL,
+ score DECIMAL(2,1) NULL,
+ state VARCHAR(16) NOT NULL,
+ identity_id BIGINT UNSIGNED NOT NULL,
+ evidence_reference VARCHAR(500) NOT NULL,
+ payload_hash CHAR(64) NOT NULL,
+ recorded_by BIGINT UNSIGNED NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ KEY idx_fleet_feedback_latest(agency_id,parent_report_id,id),
+ KEY idx_fleet_feedback_driver(agency_id,driver_id,service_date),
+ CONSTRAINT fk_fleet_feedback_agency FOREIGN KEY(agency_id) REFERENCES agencies(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_feedback_report FOREIGN KEY(parent_report_id) REFERENCES parent_reports(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_feedback_student FOREIGN KEY(student_id) REFERENCES students(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_feedback_service FOREIGN KEY(service_id) REFERENCES services(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_feedback_driver FOREIGN KEY(driver_id) REFERENCES drivers(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_fleet_feedback_user FOREIGN KEY(recorded_by) REFERENCES users(id) ON DELETE RESTRICT,
+ CONSTRAINT ck_fleet_feedback_score CHECK(score IS NULL OR score BETWEEN 0 AND 5),
+ CONSTRAINT ck_fleet_feedback_state CHECK(state IN ('attributed','withdrawn'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
