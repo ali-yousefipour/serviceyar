@@ -1,0 +1,304 @@
+<?php
+declare(strict_types=1);
+namespace ServiceYar\Reports;
+
+use PDO;
+use ServiceYar\Auth\Authorization;
+use ServiceYar\Auth\AuthException;
+use ServiceYar\Database\Connection;
+use ServiceYar\Domain\OperationsService;
+
+final class SchoolOperationsReport
+{
+    private const SCHOOL=['school_id'=>'شناسه مدرسه','school_name'=>'نام فعلی مدرسه','region'=>'ناحیه فعلی'];
+    private const SERVICE=['service_id'=>'شناسه سرویس','service_name'=>'عنوان فعلی سرویس'];
+    private const DATES=['effective_from'=>'تاریخ اثر','effective_to'=>'پایان بازه'];
+    private static function d(string $title,string $module,array $fields,array $filters,string $note,array $permissions=[],array $money=[]):array
+    {
+        $columns=[];foreach(['id'=>'شناسه ردیف']+$fields as $key=>$label)$columns[$key]=['label'=>$label,'sql'=>'r.'.$key,'money'=>in_array($key,$money,true)];
+        return ['title'=>$title,'module'=>$module,'schoolOperations'=>true,'columns'=>$columns,'default'=>array_keys($columns),'filters'=>$filters,'note'=>$note,'additionalPermissions'=>$permissions];
+    }
+    public static function definitions():array
+    {
+        $school=self::SCHOOL;$service=self::SERVICE;$dates=self::DATES;$period=['dateFrom','dateTo'];
+        $coverage=['registered_count'=>'پرونده فعال','applicant_count'=>'متقاضی ثبت‌شده فعال','assigned_count'=>'متقاضی با تخصیص یکتا به سرویس فعال','unassigned_count'=>'متقاضی بدون تخصیص فعال','conflict_count'=>'متقاضی با تخصیص متعارض','coverage_percent'=>'پوشش تخصیص متقاضیان (درصد)'];
+        $note='آمار جاری پرونده‌های فعال و متقاضیان دارای وضعیت درخواست؛ تخصیص یکتا به سرویس فعال معیار پوشش تخصیص است، نه حضور واقعی یا پوشش کل جمعیت مدرسه. نبود متقاضی به معنی پوشش صددرصد نیست.';
+        $svcNote='برنامه فعلی در تاریخ امروز یا آینده؛ هر عضو فقط از مدرسه خودش و شیفت مستند استفاده می‌کند. ظرفیت اسمی سرویس با ظرفیت فیزیکی خودرو یکسان نیست. تداخل زمان ثبت‌شده اثبات تداخل مسیر یا زمان سفر نیست. شواهد ناقص مانع اعلام ظرفیت آزاد است.';
+        return [
+            'school-coverage'=>self::d('پوشش متقاضیان و ظرفیت مدارس','schools',$school+$coverage+['active_services'=>'سرویس فعال متمایز','exclusive_services'=>'سرویس اختصاصی','shared_services'=>'سرویس مشترک','exclusive_capacity'=>'ظرفیت اسمی سرویس اختصاصی','shared_capacity'=>'ظرفیت اسمی مشترک (غیرقابل جمع)','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز','school_state'=>'وضعیت مدرسه'],['schoolId','region','schoolState','coverageState','academicYear'],$note.' ظرفیت سرویس مشترک فقط برای اطلاع است و بین مدارس قابل جمع نیست. ظرفیت‌ها اسمی‌اند؛ ظرفیت آزاد واقعی در گزارش سرویس و ناوگان.', ['students.view','services.view','drivers.view']),
+            'school-grade-shift'=>self::d('متقاضیان مدارس به تفکیک پایه و شیفت','schools',$school+['grade'=>'پایه','shift'=>'شیفت فعلی','academic_year'=>'سال ثبت‌شده']+$coverage,['schoolId','region','grade','shift','academicYear'],$note,['students.view','services.view']),
+            'school-region-comparison'=>self::d('مقایسه نواحی آموزشی','schools',['region'=>'ناحیه فعلی','school_count'=>'مدارس فعال','active_services'=>'سرویس فعال متمایز','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز']+$coverage,['region','academicYear'],$note.' سرویس، راننده و خودرو در هر ناحیه یکتا هستند؛ نواحی دارای دارایی مشترک قابل جمع نیستند.',['students.view','services.view','drivers.view']),
+            'school-company-comparison'=>self::d('شرکت‌های خدمت‌رسان مدرسه مشترک (کاتالوگ)','schools',['catalog_school_id'=>'شناسه مدرسه مرجع','school_name'=>'مدرسه مرجع','region'=>'ناحیه مرجع','company_id'=>'شناسه شرکت','company_name'=>'شرکت','school_records'=>'مدارس متصل متمایز','active_services'=>'سرویس فعال متمایز']+$coverage,['catalogSchoolId','region','academicYear'],$note.' فقط شرکت‌هایی که کاربر مجوز دسترسی دارد؛ تطبیق مدرسه با پیوند کاتالوگ، نه نام مشابه. شمارش بین شرکت‌ها جمع نمی‌شود زیرا هویت دانش‌آموزان بین شرکت‌ها یکپارچه نیست.',['students.view','services.view']),
+            'service-operations'=>self::d('آمادگی، ظرفیت و بهره‌وری سرویس‌ها','services',$service+['as_of'=>'تاریخ برنامه','status'=>'وضعیت ثبت','is_active'=>'فعال بودن','driver_id'=>'راننده اصلی فعلی','vehicle_id'=>'خودروی اصلی فعلی','school_count'=>'مدارس مرتبط','shift'=>'شیفت سرویس','nominal_capacity'=>'ظرفیت اسمی سرویس','student_count'=>'اعضای فعال یکتا','documented_members'=>'اعضای دارای شواهد معتبر','unknown_members'=>'اعضای با نقص یا تعارض','peak_used'=>'اوج استفاده مستند','free_capacity'=>'ظرفیت اسمی آزاد در اوج','utilization_percent'=>'بهره‌گیری ظرفیت اسمی (درصد)','vehicle_overload'=>'خودرو با اضافه‌ظرفیت برنامه','conflict_count'=>'سرویس‌های دارای تداخل ثبت‌شده','capacity_state'=>'وضعیت ظرفیت','operation_state'=>'آمادگی عملیاتی'],['schoolId','region','serviceId','driverId','vehicleId','shift','status','capacityState','operationState','asOf','weekAnchor'],$svcNote,['students.view','schools.view','drivers.view']),
+            'service-shift-conflicts'=>self::d('تداخل برنامه ثبت‌شده سرویس‌ها','services',$service+['related_service_id'=>'سرویس دیگر','related_service_name'=>'عنوان سرویس دیگر','as_of'=>'تاریخ برنامه','driver_id'=>'راننده مشترک (در صورت وجود)','vehicle_id'=>'خودرو مشترک (در صورت وجود)','overlap_start'=>'آغاز تداخل','overlap_end'=>'پایان تداخل'],['serviceId','driverId','vehicleId','asOf','weekAnchor'],$svcNote.' هر زوج سرویس و بازه مشترک یک ردیف؛ زمان رفت‌وآمد و موقعیت مسیر بررسی نشده است.',['students.view','schools.view','drivers.view']),
+            'service-historical-identity'=>self::d('تاریخچه مستند هویت و وضعیت سرویس','services',$service+$dates+['student_id'=>'دانش‌آموز','driver_id'=>'راننده تاریخی','vehicle_id'=>'خودروی تاریخی','service_state'=>'وضعیت مستند','event_id'=>'رویداد تغییر','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['serviceId','driverId','vehicleId',...$period],'دوره‌های هویت ثبت‌شده؛ تخصیص فعلی به گذشته تعمیم داده نمی‌شود. گزارش انتقال و رویدادهای دانش‌آموزان برای جزئیات تکمیلی.',['students.view','drivers.view']),
+            'school-service-movements'=>self::d('رویدادهای ثبت‌نام، انتقال و توقف خدمت','schools',$school+$service+$dates+['student_id'=>'دانش‌آموز','event_type'=>'نوع رویداد','status'=>'وضعیت ثبت','target_service_id'=>'سرویس مقصد مستند','target_school_id'=>'مدرسه مقصد مستند','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['schoolId','region','serviceId','eventType',...$period],'ثبت پرونده با تقاضا یا آغاز خدمت یکی نیست؛ مدرسه ثبت‌نام تاریخی از مدرسه فعلی حدس زده نمی‌شود. مدرسه رویداد فقط از انتقال مستند؛ رویداد فاقد مدرسه مستند با شناسه خالی نمایش داده می‌شود.',['students.view','services.view']),
+            'school-parent-feedback'=>self::d('گزارش والدین به تفکیک مدرسه فعلی','schools',$school+['feedback_count'=>'گزارش فعال والدین','student_count'=>'دانش‌آموز متمایز','status'=>'وضعیت ثبت گزارش','parent_score_count'=>'تعداد امتیاز صریح معتبر','parent_average_score'=>'میانگین امتیاز صریح از پنج'],['schoolId','region','status',...$period],'مدرسه فعلی دانش‌آموز است نه مدرسه تاریخی واقعه. گزارش متنی امتیاز یا شکایت تأییدشده محسوب نمی‌شود. امتیازهای صریح تنها با انتساب تاریخی معتبر و جدا از شمارش گزارش‌ها.',['students.view','messages.view']),
+            'service-financial-evidence'=>self::d('آثار مستند مالی سرویس (نرخ و تعدیلات)','services',$service+$dates+['student_id'=>'دانش‌آموز مستند','driver_id'=>'راننده مستند','run_id'=>'شناسه بازسازی','rate_source'=>'مبنای نرخ','distance_km'=>'مسافت مستند','vehicle_class'=>'کلاس تاریخی','parent_monthly_irr'=>'نرخ ماهانه والدین','driver_monthly_irr'=>'نرخ ماهانه راننده','parent_delta_irr'=>'اختلاف محاسباتی والدین','payroll_gross_irr'=>'اختلاف محاسباتی ناخالص حقوق','recorded_at'=>'زمان اعمال بازسازی'],['serviceId','driverId',...$period],'فقط ردیف بازسازی اعمال‌شده؛ انتهای بازه انحصاری است. نرخ اسمی و اختلاف محاسباتی درآمد یا سود قطعی نیست؛ نسخه‌ها و بازه‌ها قابل جمع نیستند. برای تطبیق سند مالی به FM-01/07/08/11 و صورت‌وضعیت مراجعه کنید.',['finance.view','students.view','drivers.view'],['parent_monthly_irr','driver_monthly_irr','parent_delta_irr','payroll_gross_irr']),
+        ];
+    }
+    public static function requireSchema(PDO $p):void
+    {
+        $tables=['service_schools','agency_school_catalog','school_catalog','school_shift_plans','service_assignment_effective_dates','school_service_identity_periods','service_student_temporary_drivers','school_service_change_events','school_service_school_transfers','financial_reconstruction_lines','financial_reconstruction_runs'];
+        $q=$p->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('.implode(',',array_fill(0,count($tables),'?')).')');$q->execute($tables);
+        if((int)$q->fetchColumn()!==count($tables))throw new AuthException(503,'ساختار سوابق مدارس و سرویس‌ها کامل نیست.','SCHOOL_OPERATIONS_SCHEMA_REQUIRED');
+    }
+    private static function invalid():never{throw new AuthException(422,'فیلتر یا ستون گزارش مدارس و سرویس‌ها معتبر نیست.','INVALID_REPORT_QUERY');}
+    private static function today():string{return (new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');}
+    private static function relations(string $scope):string
+    {
+        return "SELECT s.agency_id,s.id service_id,sc.id school_id FROM services s JOIN schools sc ON sc.id=s.school_id AND sc.agency_id=s.agency_id WHERE s.agency_id IN ($scope)
+            UNION SELECT s.agency_id,s.id,sc.id FROM services s JOIN service_schools ss ON ss.service_id=s.id JOIN schools sc ON sc.id=ss.school_id AND sc.agency_id=s.agency_id WHERE s.agency_id IN ($scope)";
+    }
+    private static function countFields(string $x='p'):string
+    {
+        return "COUNT($x.student_id) registered_count,COALESCE(SUM($x.applicant),0) applicant_count,
+            COALESCE(SUM(CASE WHEN $x.applicant=1 AND $x.assignment_count=1 AND $x.valid_count=1 THEN 1 ELSE 0 END),0) assigned_count,
+            COALESCE(SUM(CASE WHEN $x.applicant=1 AND $x.assignment_count=0 THEN 1 ELSE 0 END),0) unassigned_count,
+            COALESCE(SUM(CASE WHEN $x.applicant=1 AND ($x.assignment_count>1 OR ($x.assignment_count=1 AND $x.valid_count<>1)) THEN 1 ELSE 0 END),0) conflict_count,
+            ROUND(100*SUM(CASE WHEN $x.applicant=1 AND $x.assignment_count=1 AND $x.valid_count=1 THEN 1 ELSE 0 END)/NULLIF(SUM($x.applicant),0),2) coverage_percent";
+    }
+    private static function schoolBase(string $scope,array $q,array &$params):string
+    {
+        $year='';if(isset($q['academicYear'])){$year=' AND st.academic_year=:coverage_year';$params['coverage_year']=$q['academicYear'];}
+        return "WITH relations AS (".self::relations($scope)."), membership AS (
+            SELECT st.id student_id,COUNT(DISTINCT s.id) assignment_count,COUNT(DISTINCT CASE WHEN rel.school_id IS NOT NULL THEN s.id END) valid_count
+            FROM students st JOIN service_students ss ON ss.student_id=st.id JOIN services s ON s.id=ss.service_id AND s.agency_id=st.agency_id AND s.is_active=1 AND s.status='active'
+            LEFT JOIN relations rel ON rel.agency_id=s.agency_id AND rel.service_id=s.id AND rel.school_id=st.school_id
+            WHERE st.agency_id IN ($scope) GROUP BY st.id
+        ), pupils AS (
+            SELECT st.id student_id,st.agency_id,st.school_id,st.grade,st.shift,st.academic_year,
+                CASE WHEN st.service_status IN ('pending','prepayment','waiting','assigned') THEN 1 ELSE 0 END applicant,
+                COALESCE(m.assignment_count,0) assignment_count,COALESCE(m.valid_count,0) valid_count
+            FROM students st JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
+            LEFT JOIN membership m ON m.student_id=st.id WHERE st.agency_id IN ($scope) AND st.is_active=1 $year
+        ), school_counts AS (
+            SELECT s.agency_id,s.id service_id,COUNT(DISTINCT rel.school_id) school_count FROM services s JOIN relations rel ON rel.service_id=s.id AND rel.agency_id=s.agency_id
+            WHERE s.agency_id IN ($scope) AND s.is_active=1 AND s.status='active' GROUP BY s.agency_id,s.id
+        ), assets AS (
+            SELECT DISTINCT rel.agency_id,rel.school_id,s.id service_id,s.capacity,sc.school_count,d.id driver_id,v.id vehicle_id
+            FROM relations rel JOIN services s ON s.id=rel.service_id AND s.agency_id=rel.agency_id AND s.is_active=1 AND s.status='active'
+            JOIN school_counts sc ON sc.service_id=s.id AND sc.agency_id=s.agency_id
+            LEFT JOIN drivers d ON d.id=s.driver_id AND d.agency_id=s.agency_id AND d.is_active=1 AND d.status='active'
+            LEFT JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=s.agency_id AND v.is_active=1
+        ) ";
+    }
+    private static function coverage(int $a,int $uid,string $key,array $q,array &$params):string
+    {
+        $scope=(string)$a;
+        if($key==='school-company-comparison'){
+            if(Authorization::isSuperAdmin($uid))$scope='SELECT id FROM agencies';
+            else $scope='SELECT agency_id FROM agency_users WHERE user_id='.(int)$uid;
+        }
+        $base=self::schoolBase($scope,$q,$params);$counts=self::countFields();
+        if($key==='school-grade-shift')return $base."SELECT CONCAT(sc.id,':',COALESCE(p.grade,''),':',COALESCE(p.shift,''),':',COALESCE(p.academic_year,'')) id,
+            sc.id school_id,sc.name school_name,sc.region,p.grade,p.shift,p.academic_year,$counts
+            FROM pupils p JOIN schools sc ON sc.id=p.school_id AND sc.agency_id=p.agency_id WHERE sc.is_active=1
+            GROUP BY sc.id,sc.name,sc.region,p.grade,p.shift,p.academic_year";
+        if($key==='school-region-comparison')return $base.", regional_assets AS (
+            SELECT sc.region,COUNT(DISTINCT x.service_id) active_services,COUNT(DISTINCT x.driver_id) driver_count,COUNT(DISTINCT x.vehicle_id) vehicle_count
+            FROM schools sc LEFT JOIN assets x ON x.school_id=sc.id AND x.agency_id=sc.agency_id WHERE sc.agency_id=$a AND sc.is_active=1 GROUP BY sc.region
+        ) SELECT COALESCE(sc.region,'') id,sc.region,COUNT(DISTINCT sc.id) school_count,MAX(x.active_services) active_services,MAX(x.driver_count) driver_count,MAX(x.vehicle_count) vehicle_count,$counts
+            FROM schools sc LEFT JOIN pupils p ON p.school_id=sc.id AND p.agency_id=sc.agency_id LEFT JOIN regional_assets x ON x.region<=>sc.region
+            WHERE sc.agency_id=$a AND sc.is_active=1 GROUP BY sc.region";
+        if($key==='school-company-comparison')return $base.", links AS (
+            SELECT DISTINCT l.agency_id,l.catalog_school_id,l.linked_school_id school_id FROM agency_school_catalog l
+            JOIN schools sc ON sc.id=l.linked_school_id AND sc.agency_id=l.agency_id AND sc.is_active=1 WHERE l.agency_id IN ($scope)
+        ), company_assets AS (
+            SELECT l.agency_id,l.catalog_school_id,COUNT(DISTINCT x.service_id) active_services FROM links l LEFT JOIN assets x ON x.agency_id=l.agency_id AND x.school_id=l.school_id GROUP BY l.agency_id,l.catalog_school_id
+        ) SELECT CONCAT(c.id,':',l.agency_id) id,c.id catalog_school_id,c.name school_name,c.region,l.agency_id company_id,a.name company_name,
+            COUNT(DISTINCT l.school_id) school_records,MAX(x.active_services) active_services,$counts
+            FROM links l JOIN school_catalog c ON c.id=l.catalog_school_id JOIN agencies a ON a.id=l.agency_id
+            LEFT JOIN pupils p ON p.agency_id=l.agency_id AND p.school_id=l.school_id LEFT JOIN company_assets x ON x.agency_id=l.agency_id AND x.catalog_school_id=l.catalog_school_id
+            GROUP BY c.id,c.name,c.region,l.agency_id,a.name";
+        return $base.", school_assets AS (
+            SELECT school_id,COUNT(*) active_services,COUNT(CASE WHEN school_count=1 THEN 1 END) exclusive_services,COUNT(CASE WHEN school_count>1 THEN 1 END) shared_services,
+            SUM(CASE WHEN school_count=1 THEN capacity ELSE 0 END) exclusive_capacity,SUM(CASE WHEN school_count>1 THEN capacity ELSE 0 END) shared_capacity,
+            COUNT(DISTINCT driver_id) driver_count,COUNT(DISTINCT vehicle_id) vehicle_count FROM assets GROUP BY school_id
+        ) SELECT sc.id,sc.id school_id,sc.name school_name,sc.region,$counts,
+            COALESCE(MAX(x.active_services),0) active_services,COALESCE(MAX(x.exclusive_services),0) exclusive_services,COALESCE(MAX(x.shared_services),0) shared_services,
+            COALESCE(MAX(x.exclusive_capacity),0) exclusive_capacity,COALESCE(MAX(x.shared_capacity),0) shared_capacity,
+            COALESCE(MAX(x.driver_count),0) driver_count,COALESCE(MAX(x.vehicle_count),0) vehicle_count,IF(sc.is_active=1,'active','inactive') school_state
+            FROM schools sc LEFT JOIN pupils p ON p.school_id=sc.id AND p.agency_id=sc.agency_id LEFT JOIN school_assets x ON x.school_id=sc.id
+            WHERE sc.agency_id=$a GROUP BY sc.id,sc.name,sc.region,sc.is_active";
+    }
+
+    private static function serviceBase(int $a,string $date,?string $anchor):string
+    {
+        $at="'$date'";
+        return "WITH relations AS (".self::relations((string)$a)."), assignments AS (
+            SELECT student_id,COUNT(*) n,MIN(service_id) service_id FROM service_assignment_effective_dates WHERE agency_id=$a AND effective_from<=$at AND (effective_to IS NULL OR effective_to>=$at) GROUP BY student_id
+        ), active_membership AS (
+            SELECT ss.student_id,COUNT(DISTINCT s.id) n FROM service_students ss JOIN services s ON s.id=ss.service_id AND s.agency_id=$a AND s.is_active=1 AND s.status='active' GROUP BY ss.student_id
+        ), replacements AS (
+            SELECT service_id,student_id,COUNT(*) n,MIN(temporary_driver_id) driver_id,MIN(temporary_vehicle_id) vehicle_id FROM service_student_temporary_drivers
+            WHERE agency_id=$a AND effective_from<=$at AND effective_to>=$at GROUP BY service_id,student_id
+        ), members AS (
+            SELECT s.id service_id,st.id student_id,st.school_id,
+                CASE WHEN s.shift='both' THEN st.shift WHEN st.shift IS NULL OR st.shift='' OR st.shift=s.shift THEN s.shift ELSE NULL END shift,
+                CASE WHEN t.n=1 THEN td.id ELSE d.id END driver_id,
+                CASE WHEN t.n=1 THEN tv.id ELSE v.id END vehicle_id,
+                CASE WHEN rel.school_id IS NULL OR COALESCE(h.n,0)<>1 OR h.service_id<>s.id OR COALESCE(am.n,0)<>1 OR COALESCE(t.n,0)>1
+                    OR EXISTS(SELECT 1 FROM service_driver_transitions tr WHERE tr.agency_id=$a AND tr.service_id=s.id AND tr.new_first_service_date>$at AND (tr.old_last_service_date<$at OR tr.old_driver_id<>s.driver_id))
+                    OR (t.n=1 AND (td.id IS NULL OR tv.id IS NULL)) OR (COALESCE(t.n,0)=0 AND (d.id IS NULL OR v.id IS NULL))
+                    THEN 1 ELSE 0 END uncertain
+            FROM services s JOIN service_students ss ON ss.service_id=s.id JOIN students st ON st.id=ss.student_id AND st.agency_id=s.agency_id AND st.is_active=1 AND st.service_status<>'cancelled'
+            LEFT JOIN relations rel ON rel.service_id=s.id AND rel.agency_id=s.agency_id AND rel.school_id=st.school_id
+            LEFT JOIN assignments h ON h.student_id=st.id LEFT JOIN active_membership am ON am.student_id=st.id LEFT JOIN replacements t ON t.student_id=st.id AND t.service_id=s.id
+            LEFT JOIN drivers d ON d.id=s.driver_id AND d.agency_id=s.agency_id AND d.is_active=1 AND d.status='active'
+            LEFT JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=s.agency_id AND v.is_active=1
+            LEFT JOIN drivers td ON td.id=t.driver_id AND td.agency_id=s.agency_id AND td.is_active=1 AND td.status='active'
+            LEFT JOIN vehicles tv ON tv.id=t.vehicle_id AND tv.agency_id=s.agency_id AND tv.is_active=1
+            WHERE s.agency_id=$a AND s.is_active=1 AND s.status='active'
+        ), loads AS (
+            SELECT service_id,school_id,shift,driver_id,vehicle_id,COUNT(*) member_count,SUM(uncertain) uncertain_count,COUNT(CASE WHEN uncertain=0 THEN 1 END) used_count
+            FROM members GROUP BY service_id,school_id,shift,driver_id,vehicle_id
+        ), plans AS (
+            SELECT l.*,j.start_time,j.end_time,j.pattern,j.holidays,
+                COUNT(j.name) OVER(PARTITION BY l.service_id,l.school_id,l.shift,l.driver_id,l.vehicle_id) plan_count
+            FROM loads l LEFT JOIN school_shift_plans sp ON sp.school_id=l.school_id
+            LEFT JOIN JSON_TABLE(CASE WHEN JSON_VALID(sp.plan_json) THEN sp.plan_json ELSE '[]' END,'$[*]' COLUMNS(
+                name VARCHAR(80) PATH '$.name',start_time VARCHAR(5) PATH '$.start',end_time VARCHAR(5) PATH '$.end',pattern VARCHAR(24) PATH '$.pattern',holidays JSON PATH '$.holidays')) j ON BINARY j.name=BINARY l.shift
+        ), slots AS (
+            SELECT p.*,".FleetReportSource::slotStateSql($date,$anchor)." slot_state FROM plans p
+        ), valid_slots AS (
+            SELECT DISTINCT service_id,school_id,shift,driver_id,vehicle_id,start_time,end_time,used_count FROM slots WHERE slot_state='on' AND used_count>0
+        ), conflicts AS (
+            SELECT DISTINCT x.service_id,y.service_id related_service_id,
+                CASE WHEN x.driver_id=y.driver_id THEN x.driver_id END driver_id,CASE WHEN x.vehicle_id=y.vehicle_id THEN x.vehicle_id END vehicle_id,
+                GREATEST(x.start_time,y.start_time) overlap_start,LEAST(x.end_time,y.end_time) overlap_end
+            FROM valid_slots x JOIN valid_slots y ON x.service_id<y.service_id AND (x.driver_id=y.driver_id OR x.vehicle_id=y.vehicle_id)
+                AND x.start_time<y.end_time AND y.start_time<x.end_time
+        ), conflict_pairs AS (
+            SELECT service_id,related_service_id FROM conflicts UNION SELECT related_service_id,service_id FROM conflicts
+        ), conflict_counts AS (SELECT service_id,COUNT(*) conflict_count FROM conflict_pairs GROUP BY service_id),
+        service_edges AS (
+            SELECT service_id,start_time boundary,used_count delta FROM valid_slots UNION ALL SELECT service_id,end_time,-used_count FROM valid_slots
+        ), service_steps AS (SELECT service_id,boundary,SUM(delta) delta FROM service_edges GROUP BY service_id,boundary),
+        service_running AS (SELECT service_id,SUM(delta) OVER(PARTITION BY service_id ORDER BY boundary) used_now FROM service_steps),
+        service_peaks AS (SELECT service_id,MAX(used_now) peak_used FROM service_running GROUP BY service_id),
+        vehicle_edges AS (
+            SELECT vehicle_id,start_time boundary,used_count delta FROM valid_slots UNION ALL SELECT vehicle_id,end_time,-used_count FROM valid_slots
+        ), vehicle_steps AS (SELECT vehicle_id,boundary,SUM(delta) delta FROM vehicle_edges GROUP BY vehicle_id,boundary),
+        vehicle_running AS (SELECT vehicle_id,SUM(delta) OVER(PARTITION BY vehicle_id ORDER BY boundary) used_now FROM vehicle_steps),
+        vehicle_peaks AS (SELECT vehicle_id,MAX(used_now) peak_used FROM vehicle_running GROUP BY vehicle_id),
+        overloaded AS (
+            SELECT DISTINCT s.service_id FROM valid_slots s JOIN vehicle_peaks p ON p.vehicle_id=s.vehicle_id JOIN vehicles v ON v.id=p.vehicle_id AND v.agency_id=$a
+            WHERE p.peak_used>v.capacity
+        ), member_counts AS (
+            SELECT service_id,COUNT(*) student_count,COUNT(CASE WHEN uncertain=0 THEN 1 END) documented_members,SUM(uncertain) unknown_members FROM members GROUP BY service_id
+        ), unknown_slots AS (
+            SELECT DISTINCT service_id FROM slots WHERE slot_state='unknown' OR uncertain_count>0
+        ) ";
+    }
+    private static function operations(int $a,string $key,string $date,?string $anchor):string
+    {
+        $base=self::serviceBase($a,$date,$anchor);
+        if($key==='service-shift-conflicts')return $base."SELECT CONCAT(c.service_id,':',c.related_service_id,':',COALESCE(c.driver_id,0),':',COALESCE(c.vehicle_id,0),':',c.overlap_start,':',c.overlap_end) id,
+            c.service_id,s.title service_name,c.related_service_id,y.title related_service_name,'$date' as_of,c.driver_id,c.vehicle_id,c.overlap_start,c.overlap_end
+            FROM conflicts c JOIN services s ON s.id=c.service_id AND s.agency_id=$a JOIN services y ON y.id=c.related_service_id AND y.agency_id=$a";
+        return $base.", school_counts AS (SELECT service_id,COUNT(*) school_count FROM relations GROUP BY service_id),
+        facts AS (
+            SELECT s.id,s.id service_id,s.title service_name,'$date' as_of,s.status,s.is_active,s.driver_id,d.vehicle_id,
+                COALESCE(sc.school_count,0) school_count,s.shift,s.capacity nominal_capacity,
+                COALESCE(m.student_count,0) student_count,COALESCE(m.documented_members,0) documented_members,COALESCE(m.unknown_members,0) unknown_members,
+                CASE WHEN s.is_active=1 AND s.status='active' THEN COALESCE(p.peak_used,0) END peak_used,
+                IF(o.service_id IS NULL,0,1) vehicle_overload,COALESCE(c.conflict_count,0) conflict_count,
+                CASE WHEN s.is_active<>1 OR s.status<>'active' THEN 'inactive'
+                    WHEN d.id IS NULL THEN 'no_driver' WHEN v.id IS NULL THEN 'no_vehicle' WHEN COALESCE(sc.school_count,0)=0 THEN 'missing_school'
+                    WHEN COALESCE(m.student_count,0)=0 THEN 'no_students' WHEN u.service_id IS NOT NULL OR s.capacity<=0 THEN 'unverified' ELSE 'ready' END operation_state
+            FROM services s LEFT JOIN drivers d ON d.id=s.driver_id AND d.agency_id=s.agency_id AND d.is_active=1 AND d.status='active'
+            LEFT JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=s.agency_id AND v.is_active=1
+            LEFT JOIN school_counts sc ON sc.service_id=s.id LEFT JOIN member_counts m ON m.service_id=s.id LEFT JOIN service_peaks p ON p.service_id=s.id
+            LEFT JOIN overloaded o ON o.service_id=s.id LEFT JOIN conflict_counts c ON c.service_id=s.id LEFT JOIN unknown_slots u ON u.service_id=s.id
+            WHERE s.agency_id=$a
+        ) SELECT f.*,
+            CASE WHEN operation_state='ready' THEN GREATEST(0,CAST(nominal_capacity AS SIGNED)-CAST(peak_used AS SIGNED)) END free_capacity,
+            CASE WHEN operation_state='ready' THEN ROUND(100*peak_used/NULLIF(nominal_capacity,0),2) END utilization_percent,
+            CASE WHEN operation_state='inactive' THEN 'inactive' WHEN peak_used>nominal_capacity OR vehicle_overload=1 THEN 'over_capacity'
+                WHEN operation_state<>'ready' THEN 'unverified' WHEN conflict_count>0 THEN 'overlap' WHEN peak_used=nominal_capacity THEN 'full' ELSE 'free' END capacity_state
+            FROM facts f";
+    }
+    private static function historical(int $a):string
+    {
+        return "SELECT i.id,i.service_id,s.title service_name,i.student_id,i.driver_id,i.vehicle_id,i.effective_from,i.effective_to,i.service_state,i.change_event_id event_id,i.created_at recorded_at,i.recorded_by user_id
+            FROM school_service_identity_periods i JOIN services s ON s.id=i.service_id AND s.agency_id=i.agency_id WHERE i.agency_id=$a";
+    }
+    private static function movements(int $a):string
+    {
+        return "SELECT CONCAT('registration:',st.id) id,NULL school_id,NULL school_name,NULL region,NULL service_id,NULL service_name,st.id student_id,
+            DATE(st.created_at) effective_from,NULL effective_to,'registration' event_type,'recorded' status,NULL target_service_id,NULL target_school_id,st.created_at recorded_at,NULL user_id
+            FROM students st WHERE st.agency_id=$a
+            UNION ALL SELECT CONCAT('event:',e.id),tr.old_school_id,sc.name,sc.region,e.service_id,s.title,e.student_id,e.effective_from,e.effective_to,e.event_type,e.status,
+            tr.target_service_id,tr.new_school_id,e.created_at,e.recorded_by
+            FROM school_service_change_events e JOIN services s ON s.id=e.service_id AND s.agency_id=e.agency_id
+            LEFT JOIN school_service_school_transfers tr ON tr.event_id=e.id AND tr.agency_id=e.agency_id
+            LEFT JOIN schools sc ON sc.id=tr.old_school_id AND sc.agency_id=e.agency_id WHERE e.agency_id=$a";
+    }
+    private static function feedback(int $a,array $q):string
+    {
+        $range='';foreach(['dateFrom'=>'>=','dateTo'=>'<='] as $name=>$op)if(isset($q[$name]))$range.=" AND DATE(p.created_at)$op'{$q[$name]}'";
+        // Reuse fleet verification predicate; score attribution uses service date,
+        // report count uses record date, so these metrics are not a combined rate.
+        $ready=\ServiceYar\Domain\FleetHistoricalEvidence::ready(Connection::get());
+        $join=$ready?" LEFT JOIN (".FleetReportSource::parentFeedbackSql($a,[]).") f ON f.parent_report_id=p.id AND f.verified=1":"";
+        $scores=$ready?'COUNT(f.score) parent_score_count,AVG(f.score) parent_average_score':'NULL parent_score_count,NULL parent_average_score';
+        return "SELECT CONCAT(sc.id,':',p.status) id,sc.id school_id,sc.name school_name,sc.region,p.status,
+            COUNT(*) feedback_count,COUNT(DISTINCT p.student_id) student_count,$scores
+            FROM parent_reports p JOIN students st ON st.id=p.student_id AND st.agency_id=p.agency_id JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=p.agency_id
+            $join WHERE p.agency_id=$a AND p.is_active=1 $range GROUP BY sc.id,sc.name,sc.region,p.status";
+    }
+    private static function finance(int $a):string
+    {
+        return "SELECT l.id,l.service_id,s.title service_name,l.student_id,l.driver_id,l.run_id,l.effective_from,l.effective_to,l.rate_source,l.distance_km,l.vehicle_class,
+            l.parent_monthly_irr,l.driver_monthly_irr,l.parent_delta_irr,l.payroll_gross_irr,r.applied_at recorded_at
+            FROM financial_reconstruction_lines l JOIN financial_reconstruction_runs r ON r.id=l.run_id AND r.agency_id=l.agency_id AND r.status='applied'
+            JOIN services s ON s.id=l.service_id AND s.agency_id=l.agency_id WHERE l.agency_id=$a";
+    }
+    public static function plan(int $uid,int $a,string $key,array $d,array $filter):array
+    {
+        $raw=$filter['columns']??implode(',',$d['default']);if(!is_string($raw))self::invalid();$cols=explode(',',$raw);
+        if(count(array_unique($cols))!==count($cols)||array_diff($cols,array_keys($d['columns'])))self::invalid();
+        $sort=$filter['sortBy']??'id';$dir=$filter['sortDir']??'desc';
+        if(!is_string($sort)||!isset($d['columns'][$sort])||!is_string($dir)||!in_array(strtolower($dir),['asc','desc'],true))self::invalid();
+        $q=[];$params=[];$where=[];
+        foreach($filter as $name=>$value){
+            if($value===''||in_array($name,['resource','agencyId','agency_id','format','columns','sortBy','sortDir','page','limit','summaryVersion'],true))continue;
+            if(!in_array($name,$d['filters'],true)||!is_scalar($value)||mb_strlen((string)$value)>100)self::invalid();$q[$name]=(string)$value;
+        }
+        foreach(['asOf','weekAnchor','dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))self::invalid();
+        foreach(['schoolId','serviceId','driverId','vehicleId','catalogSchoolId'] as $name)if(isset($q[$name])&&!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))self::invalid();
+        if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])self::invalid();
+        $date=$q['asOf']??self::today();$operations=in_array($key,['service-operations','service-shift-conflicts'],true);
+        if($operations&&($date<self::today()||$date>(new \DateTimeImmutable(self::today()))->modify('+366 days')->format('Y-m-d')))self::invalid();
+        if(isset($q['weekAnchor'])&&($q['weekAnchor']>$date||(new \DateTimeImmutable($q['weekAnchor']))->format('w')!=='6'))self::invalid();
+        $sql=match($key){
+            'school-coverage','school-grade-shift','school-region-comparison','school-company-comparison'=>self::coverage($a,$uid,$key,$q,$params),
+            'service-operations','service-shift-conflicts'=>self::operations($a,$key,$date,$q['weekAnchor']??null),
+            'service-historical-identity'=>self::historical($a),'school-service-movements'=>self::movements($a),'school-parent-feedback'=>self::feedback($a,$q),
+            'service-financial-evidence'=>self::finance($a),default=>throw new \LogicException('Unregistered school report')};
+        if($key==='service-operations'&&(isset($q['schoolId'])||isset($q['region']))){
+            $rel=self::relations((string)$a);$conditions=[];
+            if(isset($q['schoolId'])){$conditions[]='rel.school_id=:related_school';$params['related_school']=$q['schoolId'];unset($q['schoolId']);}
+            if(isset($q['region'])){$conditions[]='sc.region=:related_region';$params['related_region']=$q['region'];unset($q['region']);}
+            $where[]="EXISTS(SELECT 1 FROM ($rel) rel JOIN schools sc ON sc.id=rel.school_id AND sc.agency_id=rel.agency_id WHERE rel.service_id=r.service_id AND ".implode(' AND ',$conditions).")";
+        }
+        if($key==='school-coverage'&&isset($q['coverageState'])){
+            $where[]=match($q['coverageState']){'no_service'=>'r.active_services=0','unassigned'=>'r.unassigned_count>0','conflict'=>'r.conflict_count>0','complete'=>'r.applicant_count>0 AND r.assigned_count=r.applicant_count','no_applicants'=>'r.applicant_count=0',default=>self::invalid()};
+        }
+        foreach(['schoolId'=>'school_id','serviceId'=>'service_id','driverId'=>'driver_id','vehicleId'=>'vehicle_id','catalogSchoolId'=>'catalog_school_id','region'=>'region','grade'=>'grade','shift'=>'shift','status'=>'status','schoolState'=>'school_state','operationState'=>'operation_state','capacityState'=>'capacity_state','eventType'=>'event_type'] as $name=>$col){
+            if(!isset($q[$name]))continue;
+            if($key==='service-shift-conflicts'&&$name==='serviceId'){$where[]='(r.service_id=:service_first OR r.related_service_id=:service_second)';$params['service_first']=$q[$name];$params['service_second']=$q[$name];}
+            elseif($key==='school-service-movements'&&in_array($name,['schoolId','serviceId'],true)){$other=$name==='schoolId'?'target_school_id':'target_service_id';$where[]="(r.$col=:$name OR r.$other=:target_$name)";$params[$name]=$q[$name];$params['target_'.$name]=$q[$name];}
+            else{$where[]="r.$col=:$name";$params[$name]=$q[$name];}
+        }
+        if(in_array($key,['service-historical-identity','school-service-movements','service-financial-evidence'],true)){
+            if(isset($q['dateFrom'])){$where[]=$key==='service-financial-evidence'?'r.effective_to>:dateFrom':($key==='service-historical-identity'?'(r.effective_to IS NULL OR r.effective_to>=:dateFrom)':'COALESCE(r.effective_to,r.effective_from)>=:dateFrom');$params['dateFrom']=$q['dateFrom'];}
+            if(isset($q['dateTo'])){$where[]='r.effective_from<=:dateTo';$params['dateTo']=$q['dateTo'];}
+        }
+        $from=" FROM ($sql) r".($where?' WHERE '.implode(' AND ',$where):'');$labels=[];$money=[];$select=[];
+        foreach($cols as $col){$labels[$col]=$d['columns'][$col]['label'];$select[]='r.'.$col;if($d['columns'][$col]['money'])$money[]=$col;}
+        return ['sql'=>'SELECT r.id __report_id,'.implode(',',$select).$from.' ORDER BY r.'.$sort.' '.strtoupper($dir).',r.id DESC',
+            'summarySql'=>'SELECT COUNT(*) total'.$from,'params'=>$params,'columns'=>$labels,'money'=>$money,'key'=>$key,'title'=>$d['title'],'note'=>$d['note']];
+    }
+}
