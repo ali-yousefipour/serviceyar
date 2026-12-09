@@ -337,6 +337,26 @@ async function downloadReportPdf(params,filename,expectedCount){
  }finally{wrap.remove();task?.finish();}
 }
 
+async function reportAccountClassification(){
+ const agency=String(currentAgency?.id||'');
+ const types={asset:'دارایی',cash_asset:'نقد و بانک',liability:'بدهی',equity:'سرمایه',income:'درآمد',expense:'هزینه'};
+ try{
+  const rows=await api('/api/v1/reports/account-classes?agencyId='+encodeURIComponent(agency));
+  if(String(currentAgency?.id)!==agency)return;
+  dialog('طبقه‌بندی حساب‌ها برای گزارش مالی','<p>طبقه حساب را طبق سرفصل مصوب شرکت انتخاب کنید. این تنظیم هیچ سند مالی را تغییر نمی‌دهد. حساب فاقد طبقه در گزارش سود و زیان و ترازنامه به‌عنوان نقص داده نمایش داده می‌شود.</p><form id="reportAccountClassForm"><div class="table-wrap"><table><thead><tr><th>کد</th><th>عنوان حساب</th><th>طبقه</th></tr></thead><tbody>'+
+   rows.map(row=>'<tr><td>'+esc(row.code)+'</td><td>'+esc(row.title)+'</td><td><select data-account-class="'+esc(row.id)+'"><option value="">طبقه‌بندی نشده</option>'+Object.entries(types).map(([key,label])=>'<option value="'+key+'" '+(row.classification===key?'selected':'')+'>'+label+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div><label><input id="confirmReportAccountClass" type="checkbox" required> طبقه‌بندی با سرفصل مصوب شرکت تطبیق داده شده است.</label><button type="submit" class="primary">ذخیره طبقه‌بندی</button><p role="alert" id="reportAccountClassError" hidden></p></form>');
+  $('reportAccountClassForm').onsubmit=async e=>{
+   e.preventDefault();const form=e.currentTarget,button=form.querySelector('button'),error=$('reportAccountClassError');
+   if(String(currentAgency?.id)!==agency)return;
+   const classes=Object.fromEntries([...form.querySelectorAll('[data-account-class]')].filter(c=>c.value).map(c=>[c.dataset.accountClass,c.value]));
+   button.disabled=true;
+   try{await write('/api/v1/reports/account-classes?agencyId='+encodeURIComponent(agency),{classes},'PUT');notify('طبقه‌بندی حساب‌ها ذخیره شد. پیش‌نمایش را تازه کنید.');if(form.isConnected)await reportsPage();}
+   catch(err){error.textContent=err.message;error.hidden=false;}
+   finally{if(button.isConnected)button.disabled=false;}
+  };
+ }catch(e){notify(e.message,true);}
+}
+
 async function reportsPage(){
  const root=$('content'),agency=String(currentAgency?.id||'');
  if(!agency){root.innerHTML='<div class="error">ابتدا یک شرکت انتخاب کنید.</div>';return;}
@@ -346,7 +366,7 @@ async function reportsPage(){
  catch(e){if(root.isConnected&&String(currentAgency?.id)===agency)root.textContent=e.message;return;}
  if(String(currentAgency?.id)!==agency||!location.hash.startsWith('#reports'))return;
  if(!catalog.length){root.innerHTML='<p class="panel">گزارش قابل دسترس نیست.</p>';return;}
- root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div></section>'+
+ root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+'</section>'+
  '<section class="panel"><form id="reportEngineForm"><label>نوع گزارش<select id="reportResource">'+catalog.map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</select></label>'+
  '<div class="report-filters" id="reportEngineFilters"></div><details><summary>تنظیم ستون‌های گزارش</summary><div id="reportEngineColumns" class="report-filters"></div></details>'+
  '<div class="report-filters"><label>مرتب‌سازی<select id="reportSortBy"></select></label><label>جهت<select id="reportSortDir"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label><label>تعداد در صفحه<select id="reportPageSize"><option>50</option><option>100</option><option>200</option></select></label></div>'+
@@ -354,8 +374,9 @@ async function reportsPage(){
  '<section class="panel"><div class="member-actions"><button type="button" data-export="xlsx" disabled>Excel</button><button type="button" data-export="csv" disabled>CSV</button><button type="button" data-export="pdf" disabled>دریافت PDF</button><button type="button" data-export="html" disabled>چاپ / ذخیره PDF</button></div><div id="reportEngineResult" aria-live="polite"><p>برای مشاهده گزارش، پیش‌نمایش را انتخاب کنید.</p></div><div class="member-actions"><button type="button" id="reportPrev" disabled>صفحه قبل</button><span id="reportPageLabel"></span><button type="button" id="reportNext" disabled>صفحه بعد</button></div></section>';
  const form=$('reportEngineForm'),box=$('reportEngineResult'),error=$('reportError'),buttons=[...root.querySelectorAll('[data-export]')];
  let revision=0,applied=null,currentPage=1,pages=0,confirmedCount=0;
- const labels={search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
- const options={active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
+ if($('classifyReportAccounts'))$('classifyReportAccounts').onclick=reportAccountClassification;
+ const labels={accountId:'حساب',accountType:'طبقه حساب',balanceState:'وضعیت مانده',ageBucket:'گروه سررسید',search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
+ const options={accountType:[['asset','دارایی'],['cash_asset','نقد و بانک'],['liability','بدهی'],['equity','سرمایه'],['income','درآمد'],['expense','هزینه'],['unclassified','طبقه‌بندی نشده']],balanceState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه']],ageBucket:[['not_due','سررسیدنشده'],['1_30','۱ تا ۳۰ روز'],['31_60','۳۱ تا ۶۰ روز'],['61_90','۶۱ تا ۹۰ روز'],['over_90','بیش از ۹۰ روز'],['unknown_due','بدون سررسید'],['settled','تسویه']],active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
  const live=()=>form.isConnected&&String(currentAgency?.id)===agency;
  const reset=()=>{revision++;applied=null;pages=0;buttons.forEach(b=>b.disabled=true);$('reportPrev').disabled=true;$('reportNext').disabled=true;$('reportPageLabel').textContent='';box.innerHTML='<p>فیلتر یا ستون تغییر کرده است؛ پیش‌نمایش را تازه کنید.</p>';error.hidden=true;$('reportPreview').disabled=false;};
  const selected=()=>catalog.find(r=>r.key===$('reportResource').value);
@@ -363,13 +384,13 @@ async function reportsPage(){
  const setup=()=>{
   const d=selected();reset();
   $('reportEngineFilters').innerHTML=d.filters.map(key=>{
-   const type=['dateFrom','dateTo'].includes(key)?'date':/^(schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
+   const type=['dateFrom','dateTo'].includes(key)?'date':/^(accountId|schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
    return '<label>'+esc(labels[key]||key)+(options[key]?selectField(key,options[key]):'<input name="'+esc(key)+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' autocomplete="off">')+'</label>';
   }).join('');
   $('reportEngineColumns').innerHTML=d.columns.map(c=>'<label class="member-actions"><input type="checkbox" name="reportColumn" value="'+esc(c.key)+'" '+(d.defaultColumns.includes(c.key)?'checked':'')+'> '+esc(c.label)+'</label>').join('');
   $('reportSortBy').innerHTML=d.columns.map(c=>'<option value="'+esc(c.key)+'">'+esc(c.label)+'</option>').join('');$('reportSortBy').value='id';
   // Reuse tenant-scoped lookups only when the related module is available.
-  for(const [key,resource] of [['schoolId','schools'],['driverId','drivers'],['serviceId','services']]){
+  for(const [key,resource] of [['schoolId','schools'],['driverId','drivers'],['serviceId','services'],['accountId','accounts']]){
    const input=form.querySelector('[name="'+key+'"]');
    if(!input||typeof lookup!=='function'||typeof can!=='function'||!can(resource))continue;
    const version=revision;
@@ -407,8 +428,8 @@ async function reportsPage(){
    if(!live()||version!==revision)return;
    applied=new URLSearchParams(params);applied.set('summaryVersion',data.summaryVersion);confirmedCount=data.pagination.total;currentPage=data.pagination.page;pages=data.pagination.pages;
    const columns=Object.entries(data.columns);
-   box.innerHTML='<p>تعداد کل: <strong>'+esc(data.pagination.total.toLocaleString('fa-IR'))+'</strong></p>'+
-    (Object.keys(data.totals).length?'<div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(data.columns[k]||({receipts:'جمع دریافت',payments:'جمع پرداخت',balance:'مانده خالص'}[k])||k)+'</span><strong>'+esc(display(v,k))+'</strong><small>ریال · کل نتایج</small></article>').join('')+'</div>':'')+
+   box.innerHTML=(data.note?'<p class="panel">'+esc(data.note)+'</p>':'')+'<p>تعداد کل: <strong>'+esc(data.pagination.total.toLocaleString('fa-IR'))+'</strong></p>'+
+    (Object.keys(data.totals).length?'<div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(data.columns[k]||({receipts:'جمع دریافت',payments:'جمع پرداخت',balance:'مانده خالص',equation_difference:'اختلاف معادله حسابداری',profit:'سود ثبت‌شده',unclassified:'طبقه‌بندی‌نشده',income:'درآمد',expense:'هزینه'}[k])||k)+'</span><strong>'+esc(display(v,k))+'</strong><small>ریال · کل نتایج</small></article>').join('')+'</div>':'')+
     '<div class="table-wrap sy-report-table-wrap"><table class="sy-report-table"><thead><tr>'+columns.map(([k,t])=>'<th scope="col">'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+data.items.map(row=>'<tr>'+columns.map(([k,t])=>'<td data-label="'+esc(t)+'">'+esc(display(row[k],k))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+(data.items.length?'':'<p>رکوردی یافت نشد.</p>');
    $('reportPageLabel').textContent=String(currentPage)+' / '+String(Math.max(1,pages));$('reportPrev').disabled=currentPage<=1;$('reportNext').disabled=currentPage>=pages;buttons.forEach(b=>b.disabled=false);
   }catch(e){if(live()&&version===revision){error.textContent=e.message;error.hidden=false;applied=null;}}
