@@ -528,6 +528,75 @@ try{
     reportReject(fn()=>ReportEngine::preview($user,$foreign,'student-dossier',['studentId'=>(string)$moved]),'SCOPE_FORBIDDEN');
     echo "Student reporting: historical identity, transfer, overlap, suspension, cancelled and missing documents, monthly and yearly evidence, dossier export: OK\n";
 
+    // Fleet reports: same vehicle, two disjoint school shifts, then overlap.
+    // The test uses today's Tehran date, not fixture-dependent wall-clock dates.
+    $fleetDate=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+    $fleetStart=(new \DateTimeImmutable($fleetDate))->modify('-10 days')->format('Y-m-d');
+    $p->prepare("INSERT INTO vehicles(agency_id,plate,model,capacity,is_active,make_year,insurance_number) VALUES(?,?,'Fleet test',3,1,1400,'TEST-INS')")->execute([$agency,'fleet-'.$tag]);$fleetVehicle=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO vehicles(agency_id,plate,model,capacity,is_active) VALUES(?,?,'Temporary fleet',3,1)")->execute([$agency,'fleet-temp-'.$tag]);$tempVehicle=(int)$p->lastInsertId();
+    $fleetDrivers=[];
+    foreach([[$fleetVehicle,'A'],[$fleetVehicle,'B'],[$tempVehicle,'C']] as [$vid,$name]){
+        $p->prepare("INSERT INTO drivers(uuid,agency_id,first_name,last_name,status,is_active,vehicle_id) VALUES(?,?,'Fleet fixture',?,'active',1,?)")->execute([Uuid::v4(),$agency,$name,$vid]);$fleetDrivers[]=(int)$p->lastInsertId();
+    }
+    [$fd1,$fd2,$fd3]=$fleetDrivers;
+    $p->prepare('INSERT INTO schools(uuid,agency_id,name) VALUES(?,?,?)')->execute([Uuid::v4(),$agency,'Fleet school']);$fleetSchool=(int)$p->lastInsertId();
+    $plans=[['name'=>'morning','pattern'=>'all','start'=>'07:00','end'=>'12:00','holidays'=>[]],['name'=>'afternoon','pattern'=>'all','start'=>'12:00','end'=>'17:00','holidays'=>[]]];
+    $p->prepare('INSERT INTO school_shift_plans(school_id,plan_json) VALUES(?,?)')->execute([$fleetSchool,json_encode($plans,JSON_THROW_ON_ERROR)]);
+    $fleetServices=[];$fleetPupils=[];
+    foreach([[$fd1,'morning'],[$fd2,'afternoon']] as [$did,$shift]){
+        $p->prepare("INSERT INTO services(uuid,agency_id,title,school_id,driver_id,shift,status,is_active) VALUES(?,?,'Fleet shift',?,?,?,'active',1)")->execute([Uuid::v4(),$agency,$fleetSchool,$did,$shift]);$sid=(int)$p->lastInsertId();$fleetServices[]=$sid;
+        for($i=0;$i<2;$i++){
+            $p->prepare("INSERT INTO students(uuid,agency_id,school_id,first_name,last_name,academic_year,is_active) VALUES(?,?,?,'Fleet pupil',?,'1405-1406',1)")->execute([Uuid::v4(),$agency,$fleetSchool,$shift.$i]);$pid=(int)$p->lastInsertId();$fleetPupils[]=$pid;
+            $p->prepare('INSERT INTO service_students(service_id,student_id) VALUES(?,?)')->execute([$sid,$pid]);
+            $assignment->execute([$agency,$sid,$pid,$fleetStart,null,$user]);
+            $p->prepare("INSERT INTO school_service_identity_periods(agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,service_state,recorded_by) VALUES(?,?,?,?,?,?,'active',?)")->execute([$agency,$sid,$pid,$did,$fleetVehicle,$fleetStart,$user]);
+        }
+    }
+    [$fs1,$fs2]=$fleetServices;
+    $fleetFilter=['vehicleId'=>(string)$fleetVehicle,'asOf'=>$fleetDate];
+    $fleetRow=static fn(array $extra=[])=>ReportEngine::preview($user,$agency,'fleet-capacity',$fleetFilter+$extra)['items'][0];
+    $row=$fleetRow();reportCheck((int)$row['peak_used']===2&&(int)$row['free_capacity']===1&&(int)$row['overlap_peak']===1&&$row['capacity_state']==='free','Disjoint adjacent shifts do not double count seats');
+    $row=$fleetRow(['schoolId'=>(string)$fleetSchool,'shift'=>'morning']);reportCheck((int)$row['peak_used']===2,'Scope filters preserve vehicle-wide peak');
+    $plans[1]['start']='11:00';$p->prepare('UPDATE school_shift_plans SET plan_json=? WHERE school_id=?')->execute([json_encode($plans),$fleetSchool]);
+    $row=$fleetRow();reportCheck((int)$row['peak_used']===4&&$row['capacity_state']==='over_capacity'&&(int)$row['overlap_peak']===2,'Simultaneous shifts exceed nominal capacity');
+    $pid=$fleetPupils[0];
+    $event->execute([$agency,$fs1,$pid,'temporary_driver',$fleetDate,'{}',hash('sha256','fleet-temp-'.$tag),$user]);$tempEvent=(int)$p->lastInsertId();
+    $p->prepare('INSERT INTO service_student_temporary_drivers(agency_id,service_id,student_id,original_driver_id,temporary_driver_id,temporary_vehicle_id,effective_from,effective_to,temporary_monthly_irr,change_event_id,recorded_by) VALUES(?,?,?,?,?,?,?,?,100,?,?)')->execute([$agency,$fs1,$pid,$fd1,$fd3,$tempVehicle,$fleetDate,$fleetDate,$tempEvent,$user]);
+    $row=$fleetRow();reportCheck((int)$row['peak_used']===3&&$row['capacity_state']==='overlap','Temporary member moves to other vehicle, no double count');
+    $temp=ReportEngine::preview($user,$agency,'fleet-capacity',['vehicleId'=>(string)$tempVehicle,'asOf'=>$fleetDate])['items'][0];
+    reportCheck((int)$temp['peak_used']===1&&(int)$temp['free_capacity']===2,'Temporary vehicle carries exactly one assigned member');
+    $temp=ReportEngine::preview($user,$agency,'driver-temporary-activity',['driverId'=>(string)$fd3])['items'][0];reportCheck((int)$temp['days_count']===1,'Temporary duration inclusive');
+    $plans[1]['pattern']='odd_weeks';$p->prepare('UPDATE school_shift_plans SET plan_json=? WHERE school_id=?')->execute([json_encode($plans),$fleetSchool]);
+    $row=$fleetRow();reportCheck($row['free_capacity']===null&&$row['capacity_state']==='unverified','Missing rotating-week anchor suppresses free capacity');
+    $plans[1]['pattern']='all';$p->prepare('UPDATE school_shift_plans SET plan_json=? WHERE school_id=?')->execute([json_encode($plans),$fleetSchool]);
+    $p->prepare("INSERT INTO driver_documents(driver_id,document_type,document_no,expires_at,status) VALUES(?, 'license','L1',DATE_SUB(?,INTERVAL 1 DAY),'valid'),(?, 'medical','M1',DATE_ADD(?,INTERVAL 10 DAY),'valid'),(?, 'identity','I1',NULL,'valid')")->execute([$fd1,$fleetDate,$fd1,$fleetDate,$fd1]);
+    foreach(['expired','expiring','unverified'] as $state){
+        $docs=ReportEngine::preview($user,$agency,'driver-document-status',['driverId'=>(string)$fd1,'asOf'=>$fleetDate,'documentState'=>$state]);reportCheck($docs['pagination']['total']===1,'Driver document state '.$state);
+    }
+    $vd=ReportEngine::preview($user,$agency,'vehicle-document-status',['vehicleId'=>(string)$fleetVehicle]);
+    reportCheck($vd['pagination']['total']===2&&count(array_filter($vd['items'],static fn($r)=>$r['document_state']==='unverified'))===2,'Insurance number cannot certify vehicle document expiry');
+    $p->prepare("INSERT INTO driver_ratings(agency_id,driver_id,score,is_active) VALUES(?,?,4.5,1),(?,?,0,0)")->execute([$agency,$fd1,$agency,$fd1]);
+    $rating=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
+    reportCheck((int)$rating['rating_count']===1&&(float)$rating['average_score']===4.5,'Inactive rating excluded');
+    $rating=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd2])['items'][0];
+    reportCheck($rating['average_score']===null&&$rating['audit_state']==='UNVERIFIED','No rating is not zero performance');
+    $p->prepare("INSERT INTO driver_work(agency_id,driver_id,service_id,work_date,amount,amount_basis,status) VALUES(?,?,?,'2026-10-23',123,'gross_before_deductions','approved'),(?,?,?,'2026-10-24',45,'driver_share','approved')")->execute([$agency,$fd1,$fs1,$agency,$fd1,$fs1]);
+    $work=ReportEngine::preview($user,$agency,'driver-work-summary',['driverId'=>(string)$fd1,'periodKind'=>'monthly','dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21']);
+    reportCheck($work['pagination']['total']===2&&$work['items'][0]['period']==='1405/08'&&$work['totals']===[],'Recorded work bases stay independent in Persian month');
+    $history=ReportEngine::preview($user,$agency,'vehicle-history',['vehicleId'=>(string)$fleetVehicle]);reportCheck($history['pagination']['total']===4,'Historical vehicle identity visible');
+    foreach(['driver-dossier'=>['driverId'=>(string)$fd1],'vehicle-dossier'=>['vehicleId'=>(string)$fleetVehicle]] as $key=>$f){
+        $dossier=ReportEngine::preview($user,$agency,$key,$f);reportCheck($dossier['pagination']['total']>2&&$dossier['totals']===[],'Complete independent dossier '.$key);
+        $plan=ReportEngine::plan($user,$agency,$key,$f);$file=ReportOutput::build('xlsx',$plan['columns'],ReportEngine::rows($p,$plan),$dossier['pagination']['total'],$plan['money'],[]);reportCheck(filesize($file)>0,'Fleet dossier XLSX');@unlink($file);
+    }
+    // Every definition must execute, including an empty transition history.
+    foreach(\ServiceYar\Reports\FleetReportSource::definitions() as $key=>$definition){
+        $f=array_intersect_key(['driverId'=>(string)$fd1,'vehicleId'=>(string)$fleetVehicle,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'],array_flip($definition['filters']));
+        $result=ReportEngine::preview($user,$agency,$key,$f);reportCheck(is_array($result['items']),'Execute fleet report '.$key);
+    }
+    reportReject(fn()=>ReportEngine::preview($user,$foreign,'fleet-capacity',[]),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'driver-dossier',[]),'INVALID_REPORT_QUERY');
+    echo "Fleet reporting: disjoint/overlapping shifts, temporary replacement, unknown schedules, documents, performance, work and dossiers: OK\n";
+
     // Finance/report permissions must be independent of tenant membership.
     $p->prepare('INSERT INTO roles(name,title) VALUES(?,?)')->execute(['report_limited_'.$tag,'Limited report']);$limitedRole=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('reports.view','students.view')")->execute([$limitedRole]);
