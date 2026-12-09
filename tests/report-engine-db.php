@@ -113,6 +113,64 @@ try{
     reportCheck(\ServiceYar\Domain\Math\DecimalSum::subtract('0.01','100.10')==='-100.09','Exact signed subtraction');
     reportCheck(\ServiceYar\Domain\Math\DecimalSum::add('-0.01','0.01')==='0.00','Exact cancellation');
     echo "Imported report exact amounts, identity and decimal overflow: OK\n";
+    // Real financial documents in the disposable company; no production data.
+    $accounts=[];
+    foreach(['cash_asset','asset','liability','equity','income','expense','unknown'] as $i=>$type){
+        $p->prepare('INSERT INTO accounting_accounts(agency_id,code,title) VALUES(?,?,?)')->execute([$agency,'T'.$i,$type]);
+        $accounts[$type]=(int)$p->lastInsertId();
+    }
+    $classes=[];foreach($accounts as $type=>$id)if($type!=='unknown')$classes[$id]=$type;
+    \ServiceYar\Domain\ReportAccountClasses::save($user,$agency,['classes'=>$classes]);
+    $journal=static function(string $no,string $date,string $debit,string $credit,string $amount,bool $approve=true)use($user,$agency,$accounts):array{
+        $doc=\ServiceYar\Domain\AccountingJournal::save($user,$agency,['documentNo'=>$no,'documentDate'=>$date,'lines'=>[
+            ['accountId'=>$accounts[$debit],'debit'=>$amount,'credit'=>'0'],['accountId'=>$accounts[$credit],'debit'=>'0','credit'=>$amount]]]);
+        return $approve?\ServiceYar\Domain\AccountingJournal::approve($user,$agency,(int)$doc['id']):$doc;
+    };
+    $journal('OPEN','2026-10-22','cash_asset','equity','1000.00');
+    $journal('INCOME','2026-10-23','asset','income','500.50');
+    $journal('COLLECT','2026-11-01','cash_asset','asset','200.25');
+    $journal('COST','2026-11-11','expense','liability','100.10');
+    $journal('PAY','2026-11-21','liability','cash_asset','50.05');
+    $journal('DRAFT','2026-11-21','asset','income','999.99',false);
+    $period=['dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'];
+    $trial=ReportEngine::preview($user,$agency,'trial-balance',$period);
+    reportCheck($trial['totals']['debit']==='850.90'&&$trial['totals']['credit']==='850.90','Trial balance turnover and draft exclusion');
+    reportCheck($trial['totals']['opening']==='0.00'&&$trial['totals']['closing']==='0.00','Trial balance opening and closing');
+    $pl=ReportEngine::preview($user,$agency,'profit-loss',$period);
+    reportCheck($pl['totals']['income']==='500.50'&&$pl['totals']['expense']==='100.10'&&$pl['totals']['profit']==='400.40','Accrual result must not double count collection');
+    $balance=ReportEngine::preview($user,$agency,'balance-sheet',['dateTo'=>'2026-11-21']);
+    reportCheck($balance['totals']['assets']==='1450.45'&&$balance['totals']['liabilities']==='50.05'&&$balance['totals']['equation_difference']==='0.00','Balance sheet equation');
+    $cash=ReportEngine::preview($user,$agency,'cash-flow',$period);
+    reportCheck($cash['totals']['opening']==='1000.00'&&$cash['totals']['closing']==='1150.20'&&$cash['totals']['debit']==='200.25'&&$cash['totals']['credit']==='50.05','Cash movement opening and closing');
+    $monthly=ReportEngine::preview($user,$agency,'monthly-results',$period);
+    reportCheck($monthly['pagination']['total']===1&&$monthly['items'][0]['period']==='1405/08','Persian period comparison');
+    $yearly=ReportEngine::preview($user,$agency,'yearly-results',$period);
+    reportCheck($yearly['items'][0]['period']==='1405','Persian annual comparison');
+    $lines=ReportEngine::preview($user,$agency,'accounting-journal',$period+['accountId'=>(string)$accounts['cash_asset']]);
+    reportCheck($lines['pagination']['total']===2,'Account-level journal drilldown');
+    $journal('UNCLASS','2026-11-21','unknown','cash_asset','1.00');
+    $partial=ReportEngine::preview($user,$agency,'profit-loss',$period);
+    reportCheck($partial['totals']['profit']===null&&$partial['totals']['unclassified']==='1.00','Unclassified accounts must invalidate complete profit');
+    $plan=ReportEngine::plan($user,$agency,'profit-loss',$period);
+    $summary=ReportEngine::summary($p,$plan);
+    $file=ReportOutput::build('xlsx',$plan['columns'],ReportEngine::rows($p,$plan),$summary['total'],$plan['money'],$summary['totals']);
+    @unlink($file);
+    $studentId=(int)$p->query('SELECT MIN(id) FROM students WHERE agency_id='.(int)$agency)->fetchColumn();
+    $inv=$p->prepare("INSERT INTO invoices(agency_id,title,party_type,party_id,amount,status,issue_date,due_date) VALUES(?,'Financial report fixture','student',?,?,?,'2026-10-23','2026-11-21')");
+    $pay=$p->prepare("INSERT INTO payments(agency_id,invoice_id,amount,payment_date,reference_no) VALUES(?,?,?,'2026-11-01',?)");
+    foreach([['100','open','40'],['200','paid','200'],['50','open','75'],['900','cancelled','10']] as $i=>[$amount,$status,$received]){
+        $inv->execute([$agency,$studentId,$amount,$status]);$id=(int)$p->lastInsertId();
+        $pay->execute([$agency,$id,$received,'test-reference-'.$i]);
+    }
+    $aging=ReportEngine::preview($user,$agency,'invoice-aging',['schoolId'=>(string)$school]);
+    reportCheck($aging['totals']['billed']==='350.00'&&$aging['totals']['received']==='325.00'&&$aging['totals']['receivable']==='60.00'&&$aging['totals']['credit_balance']==='35.00','Partial, full, excess and cancelled invoice balances');
+    $unposted=ReportEngine::preview($user,$agency,'unposted-finance',$period);
+    reportCheck($unposted['pagination']['total']===6005,'Unposted records remain separate and read-only');
+    $audit=ReportEngine::preview($user,$agency,'journal-audit',$period);
+    reportCheck($audit['pagination']['total']===6&&$audit['totals']['difference']==='0.00','Journal audit includes draft, approved and source balance');
+    reportReject(fn()=>ReportEngine::preview($user,$foreign,'trial-balance',[]),'SCOPE_FORBIDDEN');
+    reportCheck(count(\ServiceYar\Reports\FinancialReportSource::definitions())>=16,'Financial catalog');
+    echo "Financial reports: exact trial balance, cash, accrual profit, balance equation, Jalali periods, payment cases, incomplete classification and scope: OK\n";
     // Finance/report permissions must be independent of tenant membership.
     $p->prepare('INSERT INTO roles(name,title) VALUES(?,?)')->execute(['report_limited_'.$tag,'Limited report']);$limitedRole=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('reports.view','students.view')")->execute([$limitedRole]);
