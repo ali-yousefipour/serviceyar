@@ -32,6 +32,13 @@ final class FinancialReportSource
     {
         $accountFilters=[...self::PERIOD,'accountId','accountType'];
         return [
+            'profit-by-school'=>self::dimension('school','سودآوری مستند به تفکیک مدرسه'),
+            'profit-by-service'=>self::dimension('service','سودآوری مستند به تفکیک سرویس'),
+            'profit-by-driver'=>self::dimension('driver','سودآوری مستند به تفکیک راننده'),
+            'forecast-scenario'=>self::d('پیش‌بینی مالی بر مبنای سناریوی مستند',['id'=>'شناسه ردیف','scenario_id'=>'شناسه سناریو','scenario_title'=>'سناریو','expected_date'=>'تاریخ برآورد','description'=>'شرح فرض','evidence_reference'=>'مستند فرض','kind'=>'نوع مبلغ','income'=>'درآمد برآوردی','expense'=>'هزینه برآوردی','cash_in'=>'دریافت برآوردی','cash_out'=>'پرداخت برآوردی','commitment'=>'تعهد برآوردی','projected_profit'=>'نتیجه برآوردی'],['income','expense','cash_in','cash_out','commitment','projected_profit'],[...self::PERIOD,'scenarioId'],'فقط فرضیات صریح سناریوی انتخابی؛ هیچ مبلغی قطعی نیست. سود برآوردی برابر درآمد منهای هزینه فرضی است؛ دریافت و پرداخت و تعهدات جدا هستند.', ['evidenceRequired'=>true]),
+            'wallet-observations'=>self::d('تاریخچه مشاهده و تغییر مانده کیف پول',['id'=>'شناسه رویداد','wallet_id'=>'کیف پول','party_type'=>'نوع مالک','party_name'=>'مالک فعلی در رویداد','prior_owner_type'=>'نوع مالک قبلی','prior_owner_id'=>'شناسه مالک قبلی','event_type'=>'نوع رویداد','recorded_at'=>'زمان ثبت','recorded_by'=>'کاربر ثبت‌کننده','before_balance'=>'مانده قبل','after_balance'=>'مانده بعد','balance_change'=>'تغییر مشاهده‌شده'],['before_balance','after_balance','balance_change'],[...self::PERIOD,'partyType','walletId'],'از زمان فعال شدن ثبت شواهد، فقط تغییرات واقعی مسیر ویرایش کیف پول ثبت می‌شود. مانده اولیه نامعلوم یا تغییر مالک، تراکنش نقدی محسوب نمی‌شود. مانده‌ها قابل جمع نیستند.', ['evidenceRequired'=>true]),
+            'financial-snapshot-list'=>self::d('بایگانی تصاویر تأییدشده گزارش‌های مالی',['id'=>'شناسه بایگانی','resource'=>'نوع گزارش','title'=>'عنوان بایگانی','evidence_reference'=>'مرجع','recorded_at'=>'زمان مشاهده','recorded_by'=>'کاربر ثبت‌کننده','row_count'=>'تعداد ردیف','payload_hash'=>'اثر انگشت SHA-256'],[],self::PERIOD,'تصویر تغییرناپذیر گزارش در زمان ثبت؛ تاریخ سند با زمان مشاهده یکسان نیست. بایگانی گذشته‌ای که ثبت نشده بازسازی نمی‌شود.', ['evidenceRequired'=>true]),
+            'account-class-history'=>self::d('تاریخچه ثبت طبقه‌بندی حساب‌ها',['id'=>'شناسه نسخه','recorded_at'=>'زمان ثبت نسخه','recorded_by'=>'کاربر ثبت‌کننده','classifications'=>'طبقه‌بندی‌های ثبت‌شده'],[],self::PERIOD,'تصویر طبقه‌بندی در زمان ثبت؛ وضعیت پیش از اولین ثبت قابل استنتاج نیست.', ['evidenceRequired'=>true]),
             'trial-balance'=>self::d('تراز آزمایشی',self::ACCOUNT+['opening'=>'مانده اول (بدهکار منهای بستانکار)','debit'=>'گردش بدهکار','credit'=>'گردش بستانکار','closing'=>'مانده پایان','closing_debit'=>'مانده بدهکار','closing_credit'=>'مانده بستانکار'],['opening','debit','credit','closing','closing_debit','closing_credit'],$accountFilters,'مبنای ثبت حسابداری (نه تأیید تکمیل همه ثبت‌های تعهدی): اسناد دارای وضعیت تأییدشده فعلی؛ مانده‌های تاریخی بر اساس تاریخ سند، نه تاریخ ثبت یا تأیید آن.'),
             'general-ledger'=>self::d('دفتر کل و گردش حساب‌ها',self::ACCOUNT+['opening'=>'مانده اول','debit'=>'گردش بدهکار','credit'=>'گردش بستانکار','closing'=>'مانده پایان'],['opening','debit','credit','closing'],$accountFilters,'مانده با علامت بدهکار مثبت؛ برای دفتر معین، حساب را در گزارش دفتر روزنامه انتخاب کنید.'),
             'accounting-journal'=>self::d('دفتر روزنامه و معین',self::JOURNAL,['debit','credit'],[...$accountFilters,'status'],'مبالغ فقط جمع ردیف‌های انتخاب‌شده‌اند. پیش‌فرض: اسناد تأییدشده.'),
@@ -56,6 +63,13 @@ final class FinancialReportSource
             'monthly-results'=>self::d('مقایسه ماهانه درآمد و هزینه ثبت‌شده',['id'=>'شناسه دوره','period'=>'ماه شمسی','income'=>'درآمد','expense'=>'هزینه','profit'=>'سود ثبت‌شده','unclassified'=>'گردش طبقه‌بندی‌نشده'],['income','expense','profit','unclassified'],self::PERIOD,'گروه‌بندی ماه شمسی؛ مبنای اسناد تأییدشده و طبقه‌بندی فعلی. بازه گزارش قابل انتخاب است. نتیجه در ماه ناقص طبقه‌بندی‌شده خالی می‌ماند.'),
             'yearly-results'=>self::d('مقایسه سالانه درآمد و هزینه ثبت‌شده',['id'=>'شناسه دوره','period'=>'سال شمسی','income'=>'درآمد','expense'=>'هزینه','profit'=>'سود ثبت‌شده','unclassified'=>'گردش طبقه‌بندی‌نشده'],['income','expense','profit','unclassified'],self::PERIOD,'گروه‌بندی ماه شمسی؛ مبنای اسناد تأییدشده و طبقه‌بندی فعلی. بازه گزارش قابل انتخاب است. نتیجه در سال ناقص طبقه‌بندی‌شده خالی می‌ماند.'),
         ];
+    }
+
+    private static function dimension(string $dimension,string $title):array
+    {
+        return self::d($title,['id'=>'شناسه مرکز','dimension_name'=>'مرکز هزینه','income'=>'درآمد تخصیص‌یافته','expense'=>'هزینه تخصیص‌یافته','profit'=>'نتیجه ثبت‌شده','unclassified'=>'گردش فاقد طبقه','line_count'=>'تعداد ردیف','allocation_state'=>'وضعیت تخصیص'],['income','expense','profit','unclassified'],self::PERIOD,
+            'هر ردیف سند معتبر در هر بُعد فقط یک‌بار و با آخرین مستند صریح تخصیص می‌یابد. ردیف بدون مستند معتبر در سرفصل تخصیص‌نیافته باقی می‌ماند. تخصیص کامل یک ردیف است، نه تسهیم نسبی. نتایج سه بُعد قابل جمع با هم نیستند. نتیجه صرفاً بر مبنای ثبت حسابداری است.',
+            ['evidenceRequired'=>true,'dimension'=>$dimension]);
     }
 
     private static function invalid(string $message='فیلتر گزارش مالی معتبر نیست.'):never
@@ -123,7 +137,7 @@ final class FinancialReportSource
         }
         foreach(['dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))self::invalid();
         if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])self::invalid();
-        foreach(['accountId','schoolId','driverId','serviceId'] as $name)
+        foreach(['accountId','schoolId','driverId','serviceId','scenarioId','walletId'] as $name)
             if(isset($q[$name])&&(!ctype_digit($q[$name])||(int)$q[$name]<1))self::invalid();
         foreach(['accountType'=>[...ReportAccountClasses::TYPES,'unclassified'],'partyType'=>['student','driver','school','agency'],
             'ageBucket'=>['not_due','1_30','31_60','61_90','over_90','unknown_due','settled'],
@@ -132,8 +146,60 @@ final class FinancialReportSource
         if(in_array($key,['profit-loss','monthly-results','yearly-results','cash-flow'],true)&&(!isset($q['dateFrom'])||!isset($q['dateTo'])))
             self::invalid('ابتدا و پایان دوره را انتخاب کنید.');
         if($key==='balance-sheet'&&!isset($q['dateTo']))self::invalid('تاریخ پایان ترازنامه را انتخاب کنید.');
-        $totals=null;$noSum=in_array($key,['unposted-finance','posting-audit','cheque-history','duplicate-transactions'],true);
-        if(in_array($key,['trial-balance','general-ledger','profit-loss','balance-sheet','cash-flow'],true)){
+        $totals=null;$noSum=in_array($key,['unposted-finance','posting-audit','cheque-history','duplicate-transactions','wallet-observations'],true);
+        if(isset($d['dimension'])){
+            if(!isset($q['dateFrom'],$q['dateTo']))self::invalid('ابتدا و پایان دوره را انتخاب کنید.');
+            $dim=$d['dimension'];$class=self::classSql($uid,$aid);$p=['agency'=>$aid,'alloc_agency'=>$aid];
+            // Choose the latest explicit version before joining. A stale
+            // allocation cannot silently be reused if any anchored source changed.
+            $base="SELECT l.id line_id,$class account_type,l.debit,l.credit,
+                CASE WHEN v.dimension_id IS NOT NULL AND v.document_id=d.id AND v.account_id=a.id AND v.document_date=d.document_date AND v.debit=l.debit AND v.credit=l.credit THEN v.dimension_id ELSE NULL END dimension_id,
+                CASE WHEN v.dimension_id IS NOT NULL AND v.document_id=d.id AND v.account_id=a.id AND v.document_date=d.document_date AND v.debit=l.debit AND v.credit=l.credit THEN v.dimension_label ELSE NULL END dimension_label
+                FROM accounting_document_lines l
+                JOIN accounting_documents d ON d.id=l.document_id AND d.agency_id=:agency AND d.status='approved'
+                JOIN accounting_accounts a ON a.id=l.account_id AND a.agency_id=d.agency_id
+                LEFT JOIN (SELECT line_id,MAX(id) latest FROM report_line_allocation_versions WHERE agency_id=:alloc_agency AND dimension='$dim' GROUP BY line_id) versions ON versions.line_id=l.id
+                LEFT JOIN report_line_allocation_versions v ON v.id=versions.latest
+                WHERE 1=1".self::range('d.document_date',$q,$p);
+            $sql="SELECT COALESCE(dimension_id,0) id,COALESCE(MAX(dimension_label),'تخصیص‌نیافته') dimension_name,
+                CASE WHEN dimension_id IS NULL THEN 'unallocated' ELSE 'documented' END allocation_state,
+                COUNT(*) line_count,
+                SUM(CASE WHEN account_type='income' THEN credit-debit ELSE 0 END) income,
+                SUM(CASE WHEN account_type='expense' THEN debit-credit ELSE 0 END) expense,
+                CASE WHEN SUM(CASE WHEN account_type='unclassified' THEN debit+credit ELSE 0 END)=0 THEN SUM(CASE WHEN account_type IN ('income','expense') THEN credit-debit ELSE 0 END) ELSE NULL END profit,
+                SUM(CASE WHEN account_type='unclassified' THEN debit+credit ELSE 0 END) unclassified
+                FROM ($base) x WHERE account_type IN ('income','expense','unclassified') GROUP BY dimension_id";
+            $totals="COALESCE(SUM(income),0) income,COALESCE(SUM(expense),0) expense,
+                CASE WHEN COALESCE(SUM(unclassified),0)=0 THEN COALESCE(SUM(profit),0) ELSE NULL END profit,
+                COALESCE(SUM(unclassified),0) unclassified,
+                COALESCE(SUM(CASE WHEN allocation_state='unallocated' THEN income ELSE 0 END),0) unallocated_income,
+                COALESCE(SUM(CASE WHEN allocation_state='unallocated' THEN expense ELSE 0 END),0) unallocated_expense";
+        }elseif($key==='forecast-scenario'){
+            if(!isset($q['scenarioId']))self::invalid('شناسه سناریوی مستند را انتخاب کنید.');
+            $p=['agency'=>$aid,'scenario'=>$q['scenarioId']];
+            $sql="SELECT i.id,s.id scenario_id,s.title scenario_title,s.evidence_reference,i.expected_date,i.description,i.kind,
+                CASE WHEN i.kind='income' THEN i.amount_irr ELSE 0 END income,
+                CASE WHEN i.kind='expense' THEN i.amount_irr ELSE 0 END expense,
+                CASE WHEN i.kind='cash_in' THEN i.amount_irr ELSE 0 END cash_in,
+                CASE WHEN i.kind='cash_out' THEN i.amount_irr ELSE 0 END cash_out,
+                CASE WHEN i.kind='commitment' THEN i.amount_irr ELSE 0 END commitment,
+                CASE WHEN i.kind='income' THEN i.amount_irr WHEN i.kind='expense' THEN -i.amount_irr ELSE 0 END projected_profit
+                FROM report_forecast_items i JOIN report_forecast_scenarios s ON s.id=i.scenario_id AND s.agency_id=:agency
+                WHERE s.id=:scenario".self::range('i.expected_date',$q,$p);
+            $totals="COALESCE(SUM(income),0) income,COALESCE(SUM(expense),0) expense,COALESCE(SUM(cash_in),0) cash_in,
+                COALESCE(SUM(cash_out),0) cash_out,COALESCE(SUM(commitment),0) commitment,COALESCE(SUM(projected_profit),0) projected_profit";
+        }elseif($key==='wallet-observations'){
+            $p=['agency'=>$aid];$party=self::party('w.owner_type','w.owner_id','w.agency_id');
+            $sql="SELECT w.id,w.wallet_id,w.owner_type party_type,$party party_name,w.prior_owner_type,w.prior_owner_id,w.event_type,
+                w.recorded_at,w.recorded_by,w.before_balance,w.after_balance,
+                CASE WHEN w.prior_owner_type=w.owner_type AND (w.prior_owner_id<=>w.owner_id) THEN w.after_balance-w.before_balance ELSE NULL END balance_change
+                FROM report_wallet_observations w WHERE w.agency_id=:agency".self::range('DATE(w.recorded_at)',$q,$p);
+            if(isset($q['walletId'])){$outer[]='r.wallet_id=:wallet';$p['wallet']=$q['walletId'];}
+        }elseif($key==='financial-snapshot-list'){
+            $p=['agency'=>$aid];$sql="SELECT id,resource,title,evidence_reference,recorded_at,recorded_by,row_count,payload_hash FROM report_saved_snapshots WHERE agency_id=:agency".self::range('DATE(recorded_at)',$q,$p);
+        }elseif($key==='account-class-history'){
+            $p=['agency'=>$aid];$sql="SELECT id,recorded_at,recorded_by,classes_json classifications FROM report_account_class_versions WHERE agency_id=:agency".self::range('DATE(recorded_at)',$q,$p);
+        }elseif(in_array($key,['trial-balance','general-ledger','profit-loss','balance-sheet','cash-flow'],true)){
             $sql=self::accountBalances($uid,$aid,$q,$p);
             if(isset($q['dateFrom']))$p['credit_from']=$q['dateFrom'];
             if($key==='trial-balance')$sql="SELECT b.*,GREATEST(0,closing) closing_debit,GREATEST(0,-closing) closing_credit FROM ($sql) b";
