@@ -141,6 +141,9 @@ final class ReportRegistry
             FleetReportSource::requireSchema(\ServiceYar\Database\Connection::get());
             if(!empty($d['fleetEvidenceRequired'])&&!\ServiceYar\Domain\FleetHistoricalEvidence::ready(\ServiceYar\Database\Connection::get()))
                 throw new AuthException(503,'میگریشن ۰۲۰۴ سوابق مستند ناوگان را وارد کنید.','FLEET_EVIDENCE_SCHEMA_REQUIRED');
+            $d['parentAllowed']=in_array('messages.view',$permissions,true);
+            if($key==='driver-performance'&&!$d['parentAllowed'])
+                foreach(['parent_feedback_count','parent_score_count','parent_average_score','parent_unverified_count'] as $field)unset($d['columns'][$field]);
             if(in_array($key,['driver-dossier','vehicle-dossier'],true)){
                 $d['financeAllowed']=in_array('finance.view',$permissions,true);
                 if(!$d['financeAllowed'])foreach(['amount','secondary_amount'] as $field)unset($d['columns'][$field]);
