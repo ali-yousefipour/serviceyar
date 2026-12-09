@@ -83,85 +83,17 @@ final class ExportService
         if (!class_exists(\ZipArchive::class)) self::jsonError(500, 'EXPORT_DEPENDENCY_MISSING', 'امکان ساخت فایل Excel روی سرور فعال نیست.');
 
         if ($resource === 'students') self::studentDirectory($uid,$aid,$_GET);
-        $schema = self::SCHEMAS[$resource];
-        $table = $schema['table'];
-        $columns = $schema['columns'];
-        $columnNames = array_keys($columns);
-        $where = ['agency_id = :agency'];
-        $params = ['agency' => $aid];
-        $filters = [
-            'dateFrom' => ['column' => $schema['date_column'] ?? 'created_at', 'operator' => '>=', 'suffix' => ' 00:00:00'],
-            'dateTo' => ['column' => $schema['date_column'] ?? 'created_at', 'operator' => '<=', 'suffix' => ' 23:59:59'],
-        ];
-        foreach ($resource === "driver-work" ? [] : $filters as $key => $filter) {
-            $value = trim((string)($_GET[$key] ?? ''));
-            $column = $filter['column'];
-            if ($value !== '' && in_array($column, $columnNames, true) && preg_match('/^\\d{4}-\\d{2}-\\d{2}$/', $value)) {
-                $param = $key === 'dateFrom' ? 'date_from' : 'date_to';
-                $where[] = $column . ' ' . $filter['operator'] . ' :' . $param;
-                $params[$param] = $value . $filter['suffix'];
-            }
-        }
-        if ($resource === 'services') {
-            [$serviceWhere, $serviceParams] = DomainService::serviceFilters($_GET,$uid);
-            $where = array_merge($where, $serviceWhere);
-            $params += $serviceParams;
-        }
-        if ($resource === 'driver-work') {
-            [$workWhere, $workParams] = DomainService::workDateFilters($_GET);
-            $where = array_merge($where, $workWhere);
-            $params += $workParams;
-        }
-        $search = $resource === 'services' ? '' : trim((string)($_GET['search'] ?? ''));
-        if ($search !== '' && $resource === 'driver-work') {
-            $where[] = 'note LIKE :work_note';
-            $params['work_note'] = '%' . $search . '%';
-        } elseif ($search !== '') {
-            $parts = [];
-            $escapedSearch = '%' . str_replace(['\\\\', '%', '_'], ['\\\\\\\\', '\\%', '\\_'], $search) . '%';
-            foreach ($columnNames as $index => $column) {
-                $param = 'search_' . $index;
-                $parts[] = 'CAST(' . $column . ' AS CHAR) LIKE :' . $param;
-                $params[$param] = $escapedSearch;
-            }
-            $where[] = '(' . implode(' OR ', $parts) . ')';
-        }
-        foreach ($resource === 'services' ? [] : ['schoolId'=>'school_id', 'driverId'=>'driver_id', 'serviceId'=>'service_id'] as $key => $column) {
-            $value = trim((string)($_GET[$key] ?? ''));
-            if ($value !== '' && in_array($column, $columnNames, true) && ctype_digit($value) && (int)$value > 0) {
-                $param = lcfirst($key);
-                $where[] = $column . ' = :' . $param;
-                $params[$param] = (int)$value;
-            }
-        }
-        if ($resource !== 'services' && in_array('status', $columnNames, true) && trim((string)($_GET['status'] ?? '')) !== '') {
-            $where[] = 'status = :status';
-            $params['status'] = trim((string)$_GET['status']);
-        }
-        foreach(['serviceStatus'=>'service_status','academicYear'=>'academic_year','mobile'=>'mobile'] as $key=>$column){
-            if(in_array($column,$columnNames,true)&&isset($_GET[$key])&&$_GET[$key]!==''){$where[]=$column.' = :extra_'.$column;$params['extra_'.$column]=(string)$_GET[$key];}
-        }
-        if ($resource !== 'services' && in_array('is_active', $columnNames, true) && in_array((string)($_GET['active'] ?? ''), ['0','1'], true)) {
-            $where[] = 'is_active = :active';
-            $params['active'] = (int)$_GET['active'];
-        }
-        if (in_array('amount', $columnNames, true)) {
-            foreach (['amountMin'=>'amount_min', 'amountMax'=>'amount_max'] as $key => $param) {
-                $value = trim((string)($_GET[$key] ?? ''));
-                if ($value !== '' && is_numeric($value) && (float)$value >= 0) {
-                    $where[] = 'amount ' . ($key === 'amountMin' ? '>=' : '<=') . ' :' . $param;
-                    $params[$param] = $value;
-                }
-            }
-        }
-        // Legacy filter semantics and column order remain unchanged.
-        $from=' FROM '.$table.' WHERE '.implode(' AND ',$where);
-        $plan=['sql'=>'SELECT '.implode(', ',$columnNames).$from.' ORDER BY id DESC',
-            'summarySql'=>'SELECT COUNT(*) AS total'.$from,'params'=>$params];
-        $money=array_values(array_intersect($columnNames,['amount','monthly_fee']));
-        $file=ReportEngine::snapshot(static function(\PDO $pdo)use($plan,$columns,$money){
+        $schema=self::SCHEMAS[$resource];
+        $definition=ReportRegistry::authorize($uid,$aid,$resource);
+        // Keep the legacy heading/order/filename contract. Filters now use
+        // the same domain predicates as directory preview and registry export.
+        $filter=array_intersect_key($_GET,array_flip([...$definition['filters'],'sortBy','sortDir']));
+        $columns=$schema['columns'];
+        $filter['columns']=implode(',',array_keys($columns));
+        $plan=ReportEngine::plan($uid,$aid,$resource,$filter);
+        $file=ReportEngine::snapshot(static function(\PDO $pdo)use($plan,$columns){
             $summary=ReportEngine::summary($pdo,$plan);
-            return ReportOutput::build('xlsx',$columns,ReportEngine::rows($pdo,$plan),$summary['total'],$money);
+            return ReportOutput::build('xlsx',$columns,ReportEngine::rows($pdo,$plan),$summary['total'],$plan['money'],$summary['totals']);
         });
         ReportOutput::download($file,$schema['filename'],'xlsx');
     }
@@ -208,6 +140,7 @@ final class ExportService
             'student_credit'=>'بستانکاری (ریال)'
         ];
         $default=['id','first_name','last_name','national_code','grade','mobile','school_id','school_name','region','academic_year','service_status','monthly_fee','is_active','created_at'];
+        $explicitColumns=isset($filter['columns']);
         $requested=$filter['columns']??implode(',',$default);
         if(!is_string($requested))self::jsonError(422,'INVALID_COLUMNS','ستون‌های گزارش معتبر نیست.');
         $keys=explode(',',$requested);
@@ -226,7 +159,7 @@ final class ExportService
         // Keep all existing directory filters and ordering. The registry
         // checks finance-sensitive columns on the server before projection.
         $definition=ReportRegistry::authorize($uid,$aid,'students');
-        if(!isset($filter['columns'])){
+        if(!$explicitColumns){
             // Defaults are adapted to the user's module permissions.
             $columns=array_intersect_key($columns,$definition['columns']);
         }
