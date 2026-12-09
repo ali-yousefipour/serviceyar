@@ -1624,6 +1624,19 @@ async function loadResource(key){
    <div class="pager sy-services-pager"><button id="prevPage" ${state.page<=1?'disabled':''}>صفحه قبل</button><span>صفحه ${number(state.page)} از ${number(Math.max(1,d.pagination.pages))} · ${number(d.pagination.total)} سرویس</span><button id="nextPage" ${state.page>=d.pagination.pages?'disabled':''}>صفحه بعد</button><label>تعداد در صفحه <select id="pageSize" aria-label="تعداد سرویس در صفحه">${[10,25,50,100].map(n=>`<option value="${n}" ${state.limit===n?'selected':''}>${number(n)}</option>`).join('')}</select></label></div>
   </section>`;
  }
+ if(['drivers','vehicles'].includes(key)){
+  const kind=key==='drivers'?'driver':'vehicle';
+  $('table').querySelectorAll('tbody tr').forEach((tr,i)=>{
+   const row=d.items[i],cell=tr.querySelector('.row-actions');if(!row||!cell)return;
+   if(can('reports')){
+    const button=document.createElement('button');button.type='button';button.textContent='پرونده جامع';button.dataset.fleetDossier=String(row.id);
+    button.onclick=()=>{window.serviceyarFleetDossierRequest={agency:String(currentAgency?.id||''),kind,id:row.id};location.hash='reports';};cell.append(button);
+   }
+   if(kind==='vehicle'){
+    const button=document.createElement('button');button.type='button';button.textContent='مدارک خودرو';button.onclick=()=>vehicleDocuments(row.id);cell.append(button);
+   }
+  });
+ }
  if(key==='vehicles'){
   // Keep the sortable desktop table and show a plate-first card layout on
   // narrow screens, so long VINs never hide the actual Iranian plate.
@@ -1637,8 +1650,10 @@ async function loadResource(key){
    '<div><dt>ظرفیت</dt><dd>'+number(vehicle.capacity)+'</dd></div>'+
    '<div><dt>VIN</dt><dd dir="ltr">'+esc(vehicle.vin||'—')+'</dd></div>'+
    '<div><dt>راننده</dt><dd>'+esc(vehicle.driver_name||'—')+'</dd></div></dl>'+
-   (can(key,'manage')?'<footer><button type="button" data-edit="'+Number(vehicle.id)+'">ویرایش</button><button type="button" class="danger" data-del="'+Number(vehicle.id)+'">'+(Number(vehicle.is_active)===0?'بازیابی':'غیرفعال')+'</button></footer>':'')+
+   '<footer><button type="button" data-vehicle-documents="'+Number(vehicle.id)+'">مدارک خودرو</button>'+(can('reports')?'<button type="button" data-vehicle-dossier="'+Number(vehicle.id)+'">پرونده جامع</button>':'')+(can(key,'manage')?'<button type="button" data-edit="'+Number(vehicle.id)+'">ویرایش</button><button type="button" class="danger" data-del="'+Number(vehicle.id)+'">'+(Number(vehicle.is_active)===0?'بازیابی':'غیرفعال')+'</button>':'')+'</footer>'+
    '</article>').join('')+'</section>');
+  $('table').querySelectorAll('[data-vehicle-documents]').forEach(b=>b.onclick=()=>vehicleDocuments(Number(b.dataset.vehicleDocuments)));
+  $('table').querySelectorAll('[data-vehicle-dossier]').forEach(b=>b.onclick=()=>{window.serviceyarFleetDossierRequest={agency:String(currentAgency?.id||''),kind:'vehicle',id:Number(b.dataset.vehicleDossier)};location.hash='reports';});
  }
  $('table').querySelectorAll('[data-grid-sort]').forEach(button=>button.onclick=()=>{
   const form=$('gridFilters');if(!form||!form.elements.sortBy)return;
@@ -4351,6 +4366,25 @@ async function operationPage(key,token){
  }
  if(token===pageToken&&current===request){status.textContent='دریافت گزارش ناموفق بود';result.removeAttribute('aria-busy');submit.disabled=false;result.innerHTML='<div class="sy-operation-error" role="alert"><strong>دریافت اطلاعات انجام نشد</strong><p>'+esc(e.message)+'</p><button type="button" id="operationRetry">تلاش مجدد</button></div>';$('operationRetry').onclick=load;}}finally{if(activeController===controller){activeController=null;activeQueryKey=null;}}};
  $('operationFilters').onsubmit=e=>{e.preventDefault();if(key==='payroll')payrollServiceDays={};load();};if(key==='payroll')payrollServiceDays={};if(!group||$('groupSchool').value)await load();
+}
+
+async function vehicleDocuments(id){
+ const agency=String(currentAgency?.id||'');
+ try{
+  const path='/api/v1/vehicles/'+encodeURIComponent(id)+'/documents',rows=await api(scoped(path));
+  if(String(currentAgency?.id||'')!==agency)return;
+  const types={insurance:'بیمه',inspection:'معاینه فنی',registration:'مدارک مالکیت و ثبت',other:'سایر'};
+  dialog('مدارک مستند خودرو','<p>هر تمدید یا اصلاح به صورت سابقه جدید ثبت می‌شود. هیچ سابقه قبلی حذف یا بازنویسی نمی‌شود.</p>'+
+   simpleTable(['نوع مدرک','شماره','تاریخ اثر','انقضا','وضعیت ثبت','مرجع مستند','کاربر'],rows.map(r=>[types[r.document_type]||r.document_type,r.document_no,dateText(r.effective_from),dateText(r.expires_at),({valid:'معتبر',expired:'منقضی',revoked:'لغو شده'})[r.status],r.evidence_reference,r.recorded_by]))+
+   (can('drivers','manage')?'<form id="vehicleDocumentForm" class="form-grid"><label>نوع مدرک<select name="documentType"><option value="insurance">بیمه</option><option value="inspection">معاینه فنی</option><option value="registration">مدارک ثبت</option><option value="other">سایر</option></select></label><label>شماره مدرک<input name="documentNo" maxlength="120" required></label><label>تاریخ اثر<input name="effectiveFrom" type="date" required></label><label>تاریخ انقضا<input name="expiresAt" type="date"></label><label>وضعیت ثبت<select name="status"><option value="valid">معتبر</option><option value="expired">منقضی</option><option value="revoked">لغو شده</option></select></label><label>مرجع مستند (شماره یا توضیح)<input name="evidenceReference" maxlength="255" required></label><label><input name="confirmed" type="checkbox" required> تاریخ‌ها و مدرک را بررسی و تأیید کردم</label><p class="error" id="vehicleDocError" hidden></p><button class="primary">ثبت سابقه جدید</button></form>':''));
+  const form=$('vehicleDocumentForm');if(!form)return;
+  form.onsubmit=async e=>{e.preventDefault();if(!form.reportValidity()||String(currentAgency?.id||'')!==agency)return;
+   const body=Object.fromEntries(new FormData(form));body.confirmed=form.elements.confirmed.checked;
+   const button=form.querySelector('button');button.disabled=true;$('vehicleDocError').hidden=true;
+   try{await write(path,body);if(form.isConnected&&String(currentAgency?.id||'')===agency)await vehicleDocuments(id);}
+   catch(err){if(form.isConnected){$('vehicleDocError').textContent=err.message;$('vehicleDocError').hidden=false;button.disabled=false;}}
+  };
+ }catch(e){notify(e.message,true);}
 }
 
 async function driverDocuments(id){
