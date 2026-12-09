@@ -139,6 +139,8 @@ final class ReportRegistry
         }
         if(!empty($d['fleetSource'])){
             FleetReportSource::requireSchema(\ServiceYar\Database\Connection::get());
+            if(!empty($d['fleetEvidenceRequired'])&&!\ServiceYar\Domain\FleetHistoricalEvidence::ready(\ServiceYar\Database\Connection::get()))
+                throw new AuthException(503,'میگریشن ۰۲۰۴ سوابق مستند ناوگان را وارد کنید.','FLEET_EVIDENCE_SCHEMA_REQUIRED');
             if(in_array($key,['driver-dossier','vehicle-dossier'],true)){
                 $d['financeAllowed']=in_array('finance.view',$permissions,true);
                 if(!$d['financeAllowed'])foreach(['amount','secondary_amount'] as $field)unset($d['columns'][$field]);
@@ -163,7 +165,7 @@ final class ReportRegistry
         Authorization::requirePermission($uid,'reports.view');
         $out=[];
         foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(StudentReportSource::definitions()),...array_keys(FleetReportSource::definitions()),...array_keys(FinancialReportSource::definitions()),...array_keys(FinancialAuditReport::definitions())] as $key){
-            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED','STUDENT_REPORT_SCHEMA_REQUIRED','FLEET_REPORT_SCHEMA_REQUIRED'],true))continue;throw $e;}
+            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED','STUDENT_REPORT_SCHEMA_REQUIRED','FLEET_REPORT_SCHEMA_REQUIRED','FLEET_EVIDENCE_SCHEMA_REQUIRED'],true))continue;throw $e;}
             $columns=[];
             foreach($d['columns'] as $name=>$c)$columns[]=['key'=>$name,'label'=>$c['label'],'money'=>$c['money']];
             $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false,'financialAudit'=>$d['financialAudit']??false,'studentSource'=>$d['studentSource']??false,'fleetSource'=>$d['fleetSource']??false];
