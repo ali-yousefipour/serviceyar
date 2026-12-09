@@ -299,7 +299,7 @@ async function reportsPage(){
  '<div class="report-filters" id="reportEngineFilters"></div><details><summary>تنظیم ستون‌های گزارش</summary><div id="reportEngineColumns" class="report-filters"></div></details>'+
  '<div class="report-filters"><label>مرتب‌سازی<select id="reportSortBy"></select></label><label>جهت<select id="reportSortDir"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label><label>تعداد در صفحه<select id="reportPageSize"><option>50</option><option>100</option><option>200</option></select></label></div>'+
  '<div class="member-actions"><button type="submit" class="primary" id="reportPreview">پیش‌نمایش گزارش</button><button type="button" id="clearReportFilters">پاک کردن فیلترها</button></div></form><p id="reportError" class="error" role="alert" hidden></p></section>'+
- '<section class="panel"><div class="member-actions"><button type="button" data-export="xlsx" disabled>Excel</button><button type="button" data-export="csv" disabled>CSV</button><button type="button" data-export="html" disabled>نسخه چاپ / PDF</button></div><div id="reportEngineResult" aria-live="polite"><p>برای مشاهده گزارش، پیش‌نمایش را انتخاب کنید.</p></div><div class="member-actions"><button type="button" id="reportPrev" disabled>صفحه قبل</button><span id="reportPageLabel"></span><button type="button" id="reportNext" disabled>صفحه بعد</button></div></section>';
+ '<section class="panel"><div class="member-actions"><button type="button" data-export="xlsx" disabled>Excel</button><button type="button" data-export="csv" disabled>CSV</button><button type="button" data-export="html" disabled>چاپ / ذخیره PDF</button></div><div id="reportEngineResult" aria-live="polite"><p>برای مشاهده گزارش، پیش‌نمایش را انتخاب کنید.</p></div><div class="member-actions"><button type="button" id="reportPrev" disabled>صفحه قبل</button><span id="reportPageLabel"></span><button type="button" id="reportNext" disabled>صفحه بعد</button></div></section>';
  const form=$('reportEngineForm'),box=$('reportEngineResult'),error=$('reportError'),buttons=[...root.querySelectorAll('[data-export]')];
  let revision=0,applied=null,currentPage=1,pages=0;
  const labels={search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
@@ -353,7 +353,7 @@ async function reportsPage(){
    const p=new URLSearchParams(params);p.set('page',String(page));
    const data=await api('/api/v1/reports/preview?'+p);
    if(!live()||version!==revision)return;
-   applied=new URLSearchParams(params);currentPage=data.pagination.page;pages=data.pagination.pages;
+   applied=new URLSearchParams(params);applied.set('summaryVersion',data.summaryVersion);currentPage=data.pagination.page;pages=data.pagination.pages;
    const columns=Object.entries(data.columns);
    box.innerHTML='<p>تعداد کل: <strong>'+esc(data.pagination.total.toLocaleString('fa-IR'))+'</strong></p>'+
     (Object.keys(data.totals).length?'<div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(data.columns[k]||({receipts:'جمع دریافت',payments:'جمع پرداخت',balance:'مانده خالص'}[k])||k)+'</span><strong>'+esc(display(v,k))+'</strong><small>ریال · کل نتایج</small></article>').join('')+'</div>':'')+
@@ -371,6 +371,10 @@ async function reportsPage(){
  $('reportNext').onclick=()=>{if(applied&&currentPage<pages)show(currentPage+1,applied);};
  for(const button of buttons)button.onclick=async()=>{
   if(!applied)return;const p=new URLSearchParams(applied),format=button.dataset.export;p.set('format',format);p.delete('limit');
+  if(format==='html'){
+   window.open('/api/v1/reports/download?'+p,'_blank','noopener');
+   return;
+  }
   button.disabled=true;
   try{await window.ServiceYarLoading.download('/api/v1/reports/download?'+p,selected().key+'-report.'+format,{method:'GET'});}
   catch(e){if(live()){error.textContent=e.message;error.hidden=false;}}
