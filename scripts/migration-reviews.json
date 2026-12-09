@@ -52,5 +52,11 @@
     "review": "Add one child table for exact cost-center split components. Foreign key references append-only allocation revision, unique version/center, nonnegative amount checks. No alteration of existing accounting records or backfill; schema gate retains full allocation until imported.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/commit/1759ac1ec9e0187f5464cbe12c60a67fec6d72ea",
     "validation": "SQL source digest verified locally. Database regression added for split conservation, stale/foreign/duplicate rejection and corrupt split fallback; CI execution required before merge."
+  },
+  "database/migrations/0203_vehicle_document_evidence.sql": {
+    "sha256": "eb7782495f620dcbf2fec7c3273b278e650b06fb8c64869a6df8585dd749b94b",
+    "review": "Additive append-only evidence store with restrictive agency/vehicle/user FKs, typed dates and indexed tenant lookup. No backfill, alteration, or deletion of existing records. Registration requires explicit confirmation, CSRF, tenant/role scope and vehicle lock; older installations have a read-only missing-evidence fallback.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/48364061580/job/148518127559",
+    "validation": "Disposable MariaDB applied 0203 and skipped it on rerun; 638 transport checks, 308 API checks and the original fleet capacity, document projection, work and dossier regression passed at SHA 84ecac998a3300792691cf45d94304e1ea23c3b0. Complete renewal, role, and final-head CI checks remain required before merge."
   }
 }
