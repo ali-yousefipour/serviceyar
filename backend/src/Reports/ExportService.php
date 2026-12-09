@@ -220,11 +220,24 @@ final class ExportService
         Authorization::requirePermission($uid,'reports.view');Authorization::requirePermission($uid,'drivers.view');
         $d=\ServiceYar\Domain\SchoolServiceStatement::importedReport($uid,$aid,$period);
         $schema=json_decode(file_get_contents(__DIR__.'/../Domain/school-statement-template-1405.json'),true,512,JSON_THROW_ON_ERROR);
-        $q=Connection::get()->prepare("SELECT CONCAT(first_name,' ',last_name) name,iban FROM drivers WHERE agency_id=? AND is_active=1");$q->execute([$aid]);$banks=[];foreach($q as $driver)$banks[trim($driver['name'])][]=$driver['iban'];
-        $group=[];foreach($d['items'] as $r){$name=trim($r['driver_name']);if(!isset($group[$name]))$group[$name]=['name'=>$name,'work'=>0,'management'=>0,'coordination'=>0,'company'=>0,'total'=>0];foreach(['work'=>'driver_fee','management'=>'oversight_fee','coordination'=>'education_fee','company'=>'company_fee','total'=>'statement_total'] as $to=>$from)$group[$name][$to]+=(float)$r[$from];}
-        $rows=[];$number=0;foreach($group as $name=>$r){$ibans=array_values(array_unique(array_filter($banks[$name]??[])));if(count($ibans)!==1||!\ServiceYar\Domain\PayrollDocuments::validIban($ibans[0]))throw new \ServiceYar\Auth\AuthException(422,'برای خروجی، نام و شبای یکتای معتبر تمام رانندگان باید تکمیل شود.','BANK_DETAILS_REQUIRED');$rows[]=['n'=>++$number,'name'=>$name,'iban'=>$ibans[0],'work'=>$r['work'],'management'=>$r['management'],'coordination'=>$r['coordination'],'company'=>$r['company'],'total'=>$r['total']];}
+        $q=Connection::get()->prepare("SELECT id,CONCAT(first_name,' ',last_name) name,iban FROM drivers WHERE agency_id=? AND is_active=1");$q->execute([$aid]);
+        $byId=[];$byName=[];
+        foreach($q as $driver){$byId[(int)$driver['id']]=$driver;$byName[trim($driver['name'])][]=$driver;}
+        $group=[];$driverIban=[];
+        foreach($d['drivers'] as $record){
+            $name=trim((string)$record['driver']);$id=(int)($record['driver_id']??0);
+            $candidates=$id>0?(isset($byId[$id])?[$byId[$id]]:[]):($byName[$name]??[]);
+            if(count($candidates)!==1||!\ServiceYar\Domain\PayrollDocuments::validIban((string)($candidates[0]['iban']??'')))
+                throw new \ServiceYar\Auth\AuthException(422,'شناسه یا نام یکتای راننده و شبای معتبر برای همه ردیف‌ها لازم است.','BANK_DETAILS_REQUIRED');
+            $driver=$candidates[0];$resolved=(int)$driver['id'];
+            $driverIban[$id>0?'id:'.$id:'name:'.$name]=(string)$driver['iban'];
+            $group[$resolved]??=['name'=>$name,'iban'=>(string)$driver['iban'],'work'=>'0','management'=>'0','coordination'=>'0','company'=>'0','total'=>'0'];
+            foreach(['work'=>'driver_fee','management'=>'oversight_fee','coordination'=>'education_fee','company'=>'company_fee','total'=>'statement_total'] as $to=>$from)
+                $group[$resolved][$to]=\ServiceYar\Domain\Math\DecimalSum::add($group[$resolved][$to],$record[$from]);
+        }
+        $rows=[];$number=0;foreach($group as $record)$rows[]=['n'=>++$number]+$record;
         if(!$rows)throw new \ServiceYar\Auth\AuthException(422,'صورت‌وضعیت واردشده برای این دوره موجود نیست.','STATEMENT_EMPTY');
-        self::downloadSchoolStatement($rows,$d['items'],$schema,$period,$aid);
+        self::downloadSchoolStatement($rows,$d['items'],$schema,$period,$aid,$driverIban);
     }
 
     /**
@@ -232,7 +245,7 @@ final class ExportService
      * Keep numeric cells numeric and use formula-driven totals; no personally
      * identifiable data from the source workbook is embedded in the template.
      */
-    private static function downloadSchoolStatement(array $drivers,array $students,array $schema,string $period,int $aid): never
+    private static function downloadSchoolStatement(array $drivers,array $students,array $schema,string $period,int $aid,array $driverIban): never
     {
         if(!class_exists(\ZipArchive::class))self::jsonError(500,'EXPORT_DEPENDENCY_MISSING','امکان ساخت فایل اکسل فعال نیست.');
         $pdo=Connection::get();
@@ -254,37 +267,39 @@ final class ExportService
           'جمع سهم‌ها','هزینه بیمه (۷٫۸٪)','جمع کل بهای خدمات برای اولیا',
           'جمع کل صورت وضعیت (بدون گواهی صلاحیت و بیمه)','شماره شبا'
         ];
-        $driverIban=[];foreach($drivers as $r)$driverIban[$r['name']]=$r['iban'];
         $schoolRegions=[];
         $q=$pdo->prepare('SELECT name,region FROM schools WHERE agency_id=?');$q->execute([$aid]);
         foreach($q as $r)$schoolRegions[trim((string)$r['name'])]=(string)$r['region'];
         $studentRows=[];
         foreach($students as $i=>$r){
           $name=trim((string)$r['driver_name']);
-          $base=(float)$r['driver_fee'];
-          $days=(float)$r['service_days'];
-          $rate=$days>0?$base*30/$days:0;
+          $id=(int)($r['driver_id']??0);
+          $key=$id>0?'id:'.$id:'name:'.($name!==''?$name:'راننده نامشخص');
           $studentRows[]=[
             $i+1,(string)$r['student_name'],(string)$r['student_national_code'],
             (string)$r['school_name'],$schoolRegions[trim((string)$r['school_name'])]??'',
-            $name,'',(float)$r['distance_km'],$rate,$days,$base,
-            (float)$r['oversight_fee'],(float)$r['municipality_fee'],
-            (float)$r['municipality_vat'],(float)$r['road_police_fee'],
-            (float)$r['education_fee'],(float)$r['company_fee'],
-            (float)$r['certificate_fee'],
-            (float)$r['oversight_fee']+(float)$r['municipality_fee']+(float)$r['municipality_vat']+(float)$r['road_police_fee']+(float)$r['education_fee']+(float)$r['company_fee'],
-            (float)$r['insurance_fee'],(float)$r['parent_total'],(float)$r['statement_total'],
-            $driverIban[$name]??''
+            $name,'',(string)($r['distance_km']??'0'),(string)$r['reference_monthly_rate'],(string)($r['service_days']??'0'),(string)($r['driver_fee']??'0'),
+            (string)($r['oversight_fee']??'0'),(string)($r['municipality_fee']??'0'),
+            (string)($r['municipality_vat']??'0'),(string)($r['road_police_fee']??'0'),
+            (string)($r['education_fee']??'0'),(string)($r['company_fee']??'0'),
+            (string)($r['certificate_fee']??'0'),(string)$r['statutory_shares_total'],
+            (string)($r['insurance_fee']??'0'),(string)($r['parent_total']??'0'),(string)($r['statement_total']??'0'),
+            $driverIban[$key]??''
           ];
         }
         $driverRows=array_map(static fn($r)=>array_values($r),$drivers);
         $esc=static fn($v)=>htmlspecialchars((string)$v,ENT_XML1|ENT_QUOTES,'UTF-8');
         $col=static function(int $n): string {$s='';while($n>0){$n--; $s=chr(65+$n%26).$s;$n=intdiv($n,26);}return $s;};
         require_once __DIR__.'/ExcelLocalization.php';
-        $cell=static function(string $ref,mixed $value,int $style=2,?string $formula=null)use($esc): string{
-          if($formula===null)$value=ExcelLocalization::value($value);
-          if($formula!==null)return '<c r="'.$ref.'" s="'.$style.'"><f>'.$esc($formula).'</f><v>'.$esc($value).'</v></c>';
-          if(is_int($value)||is_float($value))return '<c r="'.$ref.'" s="'.$style.'"><v>'.$esc($value).'</v></c>';
+        $cell=static function(string $ref,mixed $value,int $style=2,?string $formula=null,bool $numeric=false)use($esc): string{
+          if($numeric||is_int($value)){
+            $value=(string)$value;
+            if(\ServiceYar\Domain\Math\DecimalSum::excelNumericSafe($value)){
+              if($formula!==null)return '<c r="'.$ref.'" s="'.$style.'"><f>'.$esc($formula).'</f><v>'.$esc($value).'</v></c>';
+              return '<c r="'.$ref.'" s="'.$style.'"><v>'.$esc($value).'</v></c>';
+            }
+            // Preserve amounts beyond Excel's precision as literal exact text.
+          }else $value=ExcelLocalization::value($value);
           return '<c r="'.$ref.'" s="'.$style.'" t="inlineStr"><is><t xml:space="preserve">'.$esc($value).'</t></is></c>';
         };
         $build=static function(string $title,array $headers,array $data,int $headerRow,int $totalFrom,int $numericStart)use($cell,$col,$esc): string{
@@ -302,14 +317,24 @@ final class ExportService
           $xml.='</row>';
           foreach($data as $i=>$record){
             $r=$headerRow+$i+1;$xml.='<row r="'.$r.'" ht="26" customHeight="1">';
-            foreach($record as $j=>$value)$xml.=$cell($col($j+1).$r,$value,($j+1)>=$numericStart?3:2);
+            foreach($record as $j=>$value){
+              $numeric=($j+1)>=$numericStart&&!(count($headers)===23&&$j===22);
+              $xml.=$cell($col($j+1).$r,$value,$numeric?3:2,null,$numeric);
+            }
             $xml.='</row>';
           }
           $totalRow=$end+1;$xml.='<row r="'.$totalRow.'" ht="32" customHeight="1">'.$cell('A'.$totalRow,'جمع کل',4);
           for($j=$numericStart;$j<=count($headers);$j++){
             if($j===count($headers)&&count($headers)===23)continue;
             $letter=$col($j);$formula='SUM('.$letter.($headerRow+1).':'.$letter.$end.')';
-            $xml.=$cell($letter.$totalRow,array_sum(array_map(static fn($r)=>(float)($r[$j-1]??0),$data)),5,$formula);
+            $sum='0';$safe=true;
+            foreach($data as $record){
+              $value=(string)($record[$j-1]??'0');
+              $sum=\ServiceYar\Domain\Math\DecimalSum::add($sum,$value);
+              $safe=$safe&&\ServiceYar\Domain\Math\DecimalSum::excelNumericSafe($value);
+            }
+            if(!$safe||!\ServiceYar\Domain\Math\DecimalSum::excelNumericSafe($sum))$formula=null;
+            $xml.=$cell($letter.$totalRow,$sum,5,$formula,true);
           }
           $xml.='</row></sheetData><mergeCells count="1"><mergeCell ref="A1:'.$lastCol.'1"/></mergeCells>';
           $xml.='<autoFilter ref="A'.$headerRow.':'.$lastCol.$end.'"/>';
