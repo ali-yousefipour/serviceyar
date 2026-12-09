@@ -303,10 +303,10 @@ final class FleetReportSource
                 WHERE x.agency_id=v.agency_id AND x.vehicle_id=v.id AND x.effective_from<='$date' ORDER BY x.effective_from DESC,x.id DESC LIMIT 1)
             WHERE v.agency_id=$a";
     }
-    private static function feedback(int $a,array $q):string
+    public static function parentFeedbackSql(int $a,array $q):string
     {
         $range=self::range('f.service_date',$q);
-        return "SELECT f.id,f.driver_id,f.service_id,f.service_date,f.score,f.created_at,f.recorded_by,
+        return "SELECT f.id,f.parent_report_id,f.driver_id,f.service_id,f.service_date,f.score,f.created_at,f.recorded_by,
             CASE WHEN p.id IS NOT NULL AND p.is_active=1 AND p.student_id=f.student_id
               AND i.id IS NOT NULL AND i.student_id=f.student_id AND i.service_id=f.service_id AND i.driver_id=f.driver_id
               AND i.service_state='active' AND i.effective_from<=f.service_date AND (i.effective_to IS NULL OR i.effective_to>=f.service_date)
@@ -328,7 +328,7 @@ final class FleetReportSource
         $parentJoin=$ready?" LEFT JOIN (SELECT driver_id,COUNT(CASE WHEN verified=1 THEN 1 END) feedback_count,
             COUNT(CASE WHEN verified=1 AND score BETWEEN 0 AND 5 THEN 1 END) score_count,
             AVG(CASE WHEN verified=1 AND score BETWEEN 0 AND 5 THEN score END) average_score,
-            COUNT(CASE WHEN verified=0 THEN 1 END) invalid_count FROM (".self::feedback($a,$q).") f GROUP BY driver_id) f ON f.driver_id=d.id ":"";
+            COUNT(CASE WHEN verified=0 THEN 1 END) invalid_count FROM (".self::parentFeedbackSql($a,$q).") f GROUP BY driver_id) f ON f.driver_id=d.id ":"";
         $bad=$ready?" OR COALESCE(MAX(f.invalid_count),0)>0":"";
         $valid=$ready?" AND COALESCE(MAX(f.score_count),0)=0":"";
         return "SELECT d.id,d.id driver_id,".self::name('d')." driver_name,
@@ -432,7 +432,7 @@ final class FleetReportSource
             $add("($docs) x WHERE x.driver_id=$id",['id'=>'x.id','driver_id'=>'x.driver_id','section'=>"'documents'",'event_type'=>'x.document_type','effective_to'=>'x.expires_at','detail'=>'x.document_state']);
             $add("driver_ratings x WHERE x.agency_id=$a AND x.driver_id=$id AND x.is_active=1 AND x.score BETWEEN 0 AND 5",['id'=>"CONCAT('rating:',x.id)",'driver_id'=>'x.driver_id','section'=>"'performance'",'event_type'=>"'rating'",'effective_from'=>'DATE(x.created_at)','recorded_at'=>'x.created_at','detail'=>"CONCAT('امتیاز از پنج: ',x.score)"]);
             if($parent&&FleetHistoricalEvidence::ready(Connection::get())){
-                $feedback=self::feedback($a,[]);
+                $feedback=self::parentFeedbackSql($a,[]);
                 $add("($feedback) x WHERE x.driver_id=$id",['id'=>"CONCAT('parent-feedback:',x.id)",'driver_id'=>'x.driver_id','section'=>"'performance'",'event_type'=>"'parent_feedback'",'effective_from'=>'x.service_date','service_id'=>'x.service_id','recorded_at'=>'x.created_at','user_id'=>'x.recorded_by','detail'=>"CASE WHEN x.verified=0 THEN 'انتساب نیازمند بازبینی' WHEN x.score IS NULL THEN 'بازخورد بدون امتیاز صریح' ELSE CONCAT('امتیاز صریح والدین از پنج: ',x.score) END"]);
             }
             if($finance){
