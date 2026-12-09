@@ -577,7 +577,7 @@ async function reportsPage(){
   if(['driver-dossier','vehicle-dossier'].includes(d.key)){
    const field=form.querySelector('[name="'+(d.key==='driver-dossier'?'driverId':'vehicleId')+'"]');field.required=true;
   }
-  if(['driver-work-summary','driver-payroll-monthly'].includes(d.key))for(const name of ['dateFrom','dateTo'])form.querySelector('[name="'+name+'"]').required=true;
+  if(['driver-work-summary','driver-temporary-summary','driver-payroll-estimate','driver-payroll-monthly'].includes(d.key))for(const name of ['dateFrom','dateTo'])form.querySelector('[name="'+name+'"]').required=true;
   if(d.key==='student-monthly-movement')for(const name of ['dateFrom','dateTo'])form.querySelector('[name="'+name+'"]').required=true;
   $('reportEngineColumns').innerHTML=d.columns.map(c=>'<label class="member-actions"><input type="checkbox" name="reportColumn" value="'+esc(c.key)+'" '+(d.defaultColumns.includes(c.key)?'checked':'')+'> '+esc(c.label)+'</label>').join('');
   $('reportSortBy').innerHTML=d.columns.filter(c=>d.key!=='fm-10'||!['audit_state','rounding_note'].includes(c.key)).map(c=>'<option value="'+esc(c.key)+'">'+esc(c.label)+'</option>').join('');$('reportSortBy').value='id';
@@ -665,7 +665,7 @@ async function reportsPage(){
      }
     }
     const controls=document.createElement('div');controls.className='member-actions';
-    for(const [key,label] of [['driver-capacity','ظرفیت رانندگان'],['fleet-capacity','ظرفیت خودروها'],['fleet-historical-capacity','ظرفیت تاریخی مستند'],['fleet-condition','وضعیت و فرسودگی مستند'],['driver-performance','کارنامه و رضایت والدین'],['driver-document-status','اعتبار مدارک راننده'],['vehicle-document-status','اعتبار مدارک خودرو'],['driver-work-summary','کارکرد'],['driver-payroll-monthly','مقایسه ماهانه حقوق'],['payroll-snapshots','حقوق قطعی'],['payroll-adjustments','تعدیل حقوق'],['driver-payable-review','مانده مستند حقوق']]){
+    for(const [key,label] of [['driver-capacity','ظرفیت رانندگان'],['fleet-capacity','ظرفیت خودروها'],['fleet-historical-capacity','ظرفیت تاریخی مستند'],['fleet-condition','وضعیت و فرسودگی مستند'],['driver-performance','کارنامه و رضایت والدین'],['driver-document-status','اعتبار مدارک راننده'],['vehicle-document-status','اعتبار مدارک خودرو'],['driver-work-summary','کارکرد'],['driver-temporary-summary','مدت یکتای جایگزینی'],['driver-payroll-estimate','برآورد مستقیم حقوق'],['driver-payroll-monthly','مقایسه ماهانه حقوق'],['payroll-snapshots','حقوق قطعی'],['payroll-adjustments','تعدیل حقوق'],['driver-payable-review','مانده مستند حقوق']]){
      if(!catalog.some(r=>r.key===key)||key===selected().key)continue;
      const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=()=>{$('reportResource').value=key;setup();};controls.append(button);
     }
