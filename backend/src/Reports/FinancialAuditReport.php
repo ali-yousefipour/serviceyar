@@ -161,21 +161,24 @@ final class FinancialAuditReport
         // before joining; multiple payments must not multiply either amount.
         $expected=self::num('c.change_snapshot','$.residualDeltaIrr');
         return "SELECT CONCAT('amendment:',c.id) id,c.run_id,c.student_id,c.contract_id,i.id invoice_id,c.effective_from,ct.status contract_status,i.status invoice_status,
-            $expected expected_contract_delta,COALESCE(debt.amount,0) expected_delta,COALESCE(adj.amount,0) posted_delta,
-            COALESCE(debt.amount,0)-COALESCE(adj.amount,0) difference,
-            (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.agency_id=c.agency_id AND p.invoice_id=i.id) received,
+            $expected expected_contract_delta,
+            CASE WHEN ac.n=1 AND ct.id IS NOT NULL THEN COALESCE(debt.amount,0) END expected_delta,
+            CASE WHEN ac.n=1 AND i.id IS NOT NULL THEN COALESCE(adj.amount,0) END posted_delta,
+            CASE WHEN ac.n=1 AND ct.id IS NOT NULL AND i.id IS NOT NULL THEN COALESCE(debt.amount,0)-COALESCE(adj.amount,0) END difference,
+            CASE WHEN i.id IS NOT NULL THEN (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.agency_id=c.agency_id AND p.invoice_id=i.id) END received,
             (SELECT COUNT(*) FROM financial_reconstruction_finalized_payroll_deltas d WHERE d.agency_id=c.agency_id AND d.run_id=c.run_id AND d.student_id=c.student_id) payroll_count,
             (SELECT COUNT(DISTINCT j.id) FROM payments p JOIN financial_postings f ON f.agency_id=p.agency_id AND f.resource='payments' AND f.source_id=p.id
              JOIN accounting_documents j ON j.id=f.document_id AND j.agency_id=p.agency_id AND j.status='approved' WHERE p.agency_id=c.agency_id AND p.invoice_id=i.id) journal_count,
-            CASE WHEN ct.id IS NULL OR i.id IS NULL THEN 'UNVERIFIED' WHEN ct.status='cancelled' OR i.status='cancelled' THEN 'REVIEW'
+            CASE WHEN ac.n<>1 OR ct.id IS NULL OR i.id IS NULL THEN 'UNVERIFIED' WHEN ct.status='cancelled' OR i.status='cancelled' THEN 'REVIEW'
              WHEN COALESCE(debt.amount,0)<>COALESCE(adj.amount,0) OR ($expected IS NOT NULL AND $expected<>COALESCE(debt.amount,0)) THEN 'ERROR'
              WHEN $expected IS NULL THEN 'UNVERIFIED' ELSE 'MATCHED' END audit_state,
-            CASE WHEN ct.id IS NULL OR i.id IS NULL THEN 'MISSING_DOCUMENT_LINK' WHEN ct.status='cancelled' OR i.status='cancelled' THEN 'CANCELLED_SOURCE'
+            CASE WHEN ac.n<>1 THEN 'AMBIGUOUS_CONTRACT_SCOPE' WHEN ct.id IS NULL OR i.id IS NULL THEN 'MISSING_DOCUMENT_LINK' WHEN ct.status='cancelled' OR i.status='cancelled' THEN 'CANCELLED_SOURCE'
              WHEN COALESCE(debt.amount,0)<>COALESCE(adj.amount,0) THEN 'DEBT_INVOICE_DELTA_MISMATCH'
              WHEN $expected IS NULL THEN 'MISSING_PREVIEW_DELTA' WHEN $expected<>COALESCE(debt.amount,0) THEN 'PREVIEW_DEBT_MISMATCH'
              ELSE 'POSTED_DELTA_MATCH_ONLY' END reason
             FROM financial_reconstruction_contract_amendments c".self::runJoin('c')."
-            LEFT JOIN contracts ct ON ct.id=c.contract_id AND ct.agency_id=c.agency_id
+            JOIN (SELECT run_id,student_id,COUNT(*) n FROM financial_reconstruction_contract_amendments WHERE agency_id=$a GROUP BY run_id,student_id) ac ON ac.run_id=c.run_id AND ac.student_id=c.student_id
+            LEFT JOIN contracts ct ON ct.id=c.contract_id AND ct.agency_id=c.agency_id AND ct.party_type='student' AND ct.party_id=c.student_id
             LEFT JOIN (SELECT agency_id,contract_id,student_id,MIN(invoice_id) invoice_id,COUNT(*) links FROM student_contract_invoices WHERE agency_id=$a GROUP BY agency_id,contract_id,student_id) m ON m.agency_id=c.agency_id AND m.contract_id=c.contract_id AND m.student_id=c.student_id AND m.links=1
             LEFT JOIN invoices i ON i.id=m.invoice_id AND i.agency_id=c.agency_id AND i.party_type='student' AND i.party_id=c.student_id
             LEFT JOIN (SELECT run_id,student_id,SUM(amount_irr) amount FROM financial_reconstruction_student_debt_adjustments WHERE agency_id=$a GROUP BY run_id,student_id) debt ON debt.run_id=c.run_id AND debt.student_id=c.student_id
@@ -255,11 +258,11 @@ final class FinancialAuditReport
             CASE WHEN b.invoice_id IS NULL THEN NULL ELSE COALESCE(c.cash_error_count,0) END cash_error_count,
             COALESCE(d.issues,0) payroll_issue_count,
             CASE WHEN b.audit_state='ERROR' OR COALESCE(c.cash_error_count,0)>0 OR COALESCE(d.errors,0)>0 THEN 'ERROR'
-                WHEN b.audit_state='UNVERIFIED' OR COALESCE(c.unverified_cash_count,0)>0 OR COALESCE(d.issues,0)>0 THEN 'UNVERIFIED'
+                WHEN b.audit_state='UNVERIFIED' OR COALESCE(c.unverified_cash_count,0)>0 OR COALESCE(d.issues,0)>0 OR COALESCE(b.payroll_count,0)=0 THEN 'UNVERIFIED'
                 WHEN b.audit_state='REVIEW' THEN 'REVIEW' ELSE 'MATCHED' END audit_state,
             CASE WHEN b.audit_state<>'MATCHED' THEN b.reason WHEN COALESCE(c.cash_error_count,0)>0 THEN 'CASH_JOURNAL_MISMATCH'
                 WHEN COALESCE(c.unverified_cash_count,0)>0 THEN 'CASH_JOURNAL_UNVERIFIED' WHEN COALESCE(d.issues,0)>0 THEN 'PAYROLL_DELTA_UNVERIFIED'
-                ELSE 'EXPLICIT_LINKS_ONLY' END reason
+                WHEN COALESCE(b.payroll_count,0)=0 THEN 'NO_FINALIZED_PAYROLL_LINK' ELSE 'EXPLICIT_LINKS_ONLY' END reason
             FROM ($base) b LEFT JOIN ($summary) c ON c.invoice_id=b.invoice_id
             LEFT JOIN (SELECT run_id,student_id,SUM(audit_state IN ('ERROR','UNVERIFIED')) issues,SUM(audit_state='ERROR') errors FROM ($delta) dd GROUP BY run_id,student_id) d ON d.run_id=b.run_id AND d.student_id=b.student_id";
     }
