@@ -27,11 +27,13 @@ final class SchoolOperationsReport
         return [
             'school-agency-overview'=>self::d('خلاصه یکتای عملیاتی شرکت','schools',['company_name'=>'شرکت','school_count'=>'مدارس فعال','active_services'=>'سرویس فعال متمایز','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز','temporary_driver_count'=>'رانندگان جایگزین مستند امروز','temporary_vehicle_count'=>'خودروهای جایگزین مستند امروز','unique_driver_count'=>'رانندگان اصلی و موقت یکتا','unique_vehicle_count'=>'خودروهای اصلی و موقت یکتا']+$coverage,['academicYear'],$note.' دارایی‌های اصلی و جایگزین در ستون‌های یکتا یک‌بار شمرده می‌شوند. فیلتر سال فقط بر آمار دانش‌آموزان اثر دارد.',['students.view','services.view','drivers.view']),
             'school-coverage'=>self::d('پوشش متقاضیان و ظرفیت مدارس','schools',$school+$coverage+['active_services'=>'سرویس فعال متمایز','exclusive_services'=>'سرویس اختصاصی','shared_services'=>'سرویس مشترک','exclusive_capacity'=>'ظرفیت اسمی سرویس اختصاصی','shared_capacity'=>'ظرفیت اسمی مشترک (غیرقابل جمع)','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز','school_state'=>'وضعیت مدرسه'],['schoolId','region','schoolState','coverageState','academicYear'],$note.' ظرفیت سرویس مشترک فقط برای اطلاع است و بین مدارس قابل جمع نیست. ظرفیت‌ها اسمی‌اند؛ ظرفیت آزاد واقعی در گزارش سرویس و ناوگان.', ['students.view','services.view','drivers.view']),
+            'school-capacity-status'=>self::d('ظرفیت تکمیل‌شده و آزاد مدارس','schools',$school+['as_of'=>'تاریخ برنامه','active_services'=>'سرویس‌های فعال','free_services'=>'سرویس‌های با ظرفیت آزاد','full_services'=>'سرویس‌های تکمیل ظرفیت','over_capacity_services'=>'سرویس‌های اضافه‌ظرفیت','conflict_services'=>'سرویس‌های دارای تداخل','unverified_services'=>'سرویس‌های با شواهد ناقص','exclusive_free_capacity'=>'جمع ظرفیت اسمی آزاد سرویس اختصاصی','shared_services'=>'سرویس‌های مشترک'],['schoolId','region','asOf','weekAnchor'],$svcNote.' شمارش سرویس‌ها در هر مدرسه یکتا است؛ سرویس مشترک و خودرو مشترک بین مدارس قابل جمع نیست. جمع ظرفیت آزاد فقط ظرفیت اسمی سرویس اختصاصی با شواهد کافی است، نه صندلی فیزیکی مستقل.', ['students.view','services.view','drivers.view']),
             'school-grade-shift'=>self::d('متقاضیان مدارس به تفکیک پایه و شیفت','schools',$school+['grade'=>'پایه','shift'=>'شیفت فعلی','academic_year'=>'سال ثبت‌شده']+$coverage,['schoolId','region','grade','shift','academicYear'],$note,['students.view','services.view']),
             'school-region-comparison'=>self::d('مقایسه نواحی آموزشی','schools',['region'=>'ناحیه فعلی','school_count'=>'مدارس فعال','active_services'=>'سرویس فعال متمایز','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز']+$coverage,['region','academicYear'],$note.' سرویس، راننده و خودرو در هر ناحیه یکتا هستند؛ نواحی دارای دارایی مشترک قابل جمع نیستند.',['students.view','services.view','drivers.view']),
             'school-company-comparison'=>self::d('شرکت‌های خدمت‌رسان مدرسه مشترک (کاتالوگ)','schools',['catalog_school_id'=>'شناسه مدرسه مرجع','school_name'=>'مدرسه مرجع','region'=>'ناحیه مرجع','company_id'=>'شناسه شرکت','company_name'=>'شرکت','school_records'=>'مدارس متصل متمایز','active_services'=>'سرویس فعال متمایز']+$coverage,['catalogSchoolId','companyId','region','academicYear'],$note.' فقط شرکت‌هایی که کاربر مجوز دسترسی دارد؛ تطبیق مدرسه با پیوند کاتالوگ، نه نام مشابه. شمارش بین شرکت‌ها جمع نمی‌شود زیرا هویت دانش‌آموزان بین شرکت‌ها یکپارچه نیست.',['students.view','services.view']),
             'service-operations'=>self::d('آمادگی، ظرفیت و بهره‌وری سرویس‌ها','services',$service+['as_of'=>'تاریخ برنامه','status'=>'وضعیت ثبت','is_active'=>'فعال بودن','driver_id'=>'راننده اصلی فعلی','vehicle_id'=>'خودروی اصلی فعلی','school_count'=>'مدارس مرتبط','shift'=>'شیفت سرویس','nominal_capacity'=>'ظرفیت اسمی سرویس','student_count'=>'اعضای فعال یکتا','documented_members'=>'اعضای دارای شواهد معتبر','unknown_members'=>'اعضای با نقص یا تعارض','peak_used'=>'اوج استفاده مستند','free_capacity'=>'ظرفیت اسمی آزاد در اوج','utilization_percent'=>'بهره‌گیری ظرفیت اسمی (درصد)','vehicle_overload'=>'خودرو با اضافه‌ظرفیت برنامه','conflict_count'=>'سرویس‌های دارای تداخل ثبت‌شده','capacity_state'=>'وضعیت ظرفیت','operation_state'=>'آمادگی عملیاتی'],['schoolId','region','serviceId','driverId','vehicleId','shift','status','capacityState','operationState','asOf','weekAnchor'],$svcNote,['students.view','schools.view','drivers.view']),
             'service-shift-conflicts'=>self::d('تداخل برنامه ثبت‌شده سرویس‌ها','services',$service+['related_service_id'=>'سرویس دیگر','related_service_name'=>'عنوان سرویس دیگر','as_of'=>'تاریخ برنامه','driver_id'=>'راننده مشترک (در صورت وجود)','vehicle_id'=>'خودرو مشترک (در صورت وجود)','overlap_start'=>'آغاز تداخل','overlap_end'=>'پایان تداخل'],['serviceId','driverId','vehicleId','asOf','weekAnchor'],$svcNote.' هر زوج سرویس و بازه مشترک یک ردیف؛ زمان رفت‌وآمد و موقعیت مسیر بررسی نشده است.',['students.view','schools.view','drivers.view']),
+            'service-activity-history'=>self::d('سوابق فعال‌سازی، توقف و عملیات سرویس','services',$service+['event_type'=>'عملیات ثبت‌شده','effective_from'=>'تاریخ ثبت (نه تاریخ اثر)','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','status'=>'وضعیت صریح در عملیات'],['serviceId','eventType',...$period],'دفتر عملیات کاربران؛ فقط عملیات صریح تغییر وضعیت به عنوان وضعیت ثبت‌شده تفسیر می‌شود. ثبت یا ویرایش عمومی تاریخ اثر یا وضعیت پیشین را اثبات نمی‌کند.'),
             'service-historical-identity'=>self::d('تاریخچه مستند هویت و وضعیت سرویس','services',$service+$dates+['student_id'=>'دانش‌آموز','driver_id'=>'راننده تاریخی','vehicle_id'=>'خودروی تاریخی','service_state'=>'وضعیت مستند','event_id'=>'رویداد تغییر','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['serviceId','driverId','vehicleId',...$period],'دوره‌های هویت ثبت‌شده؛ تخصیص فعلی به گذشته تعمیم داده نمی‌شود. گزارش انتقال و رویدادهای دانش‌آموزان برای جزئیات تکمیلی.',['students.view','drivers.view']),
             'school-service-movements'=>self::d('رویدادهای ثبت‌نام، انتقال و توقف خدمت','schools',$school+$service+$dates+['student_id'=>'دانش‌آموز','event_type'=>'نوع رویداد','status'=>'وضعیت ثبت','target_service_id'=>'سرویس مقصد مستند','target_school_id'=>'مدرسه مقصد مستند','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['schoolId','region','serviceId','eventType',...$period],'ثبت پرونده با تقاضا یا آغاز خدمت یکی نیست؛ مدرسه ثبت‌نام تاریخی از مدرسه فعلی حدس زده نمی‌شود. مدرسه رویداد فقط از انتقال مستند؛ رویداد فاقد مدرسه مستند با شناسه خالی نمایش داده می‌شود.',['students.view','services.view']),
             'school-parent-feedback'=>self::d('گزارش والدین به تفکیک مدرسه فعلی','schools',$school+['feedback_count'=>'گزارش فعال والدین','student_count'=>'دانش‌آموز متمایز','status'=>'وضعیت ثبت گزارش','parent_score_count'=>'تعداد امتیاز صریح معتبر','parent_average_score'=>'میانگین امتیاز صریح از پنج'],['schoolId','region','status',...$period],'مدرسه فعلی دانش‌آموز است نه مدرسه تاریخی واقعه. گزارش متنی امتیاز یا شکایت تأییدشده محسوب نمی‌شود. امتیازهای صریح تنها با انتساب تاریخی معتبر و جدا از شمارش گزارش‌ها.',['students.view','messages.view']),
@@ -241,6 +243,30 @@ final class SchoolOperationsReport
                 WHEN operation_state<>'ready' THEN 'unverified' WHEN conflict_count>0 THEN 'overlap' WHEN peak_used=nominal_capacity THEN 'full' ELSE 'free' END capacity_state
             FROM facts f";
     }
+    private static function schoolCapacity(int $a,string $date,?string $anchor):string
+    {
+        $rel=self::relations((string)$a);$ops=self::operations($a,'service-operations',$date,$anchor);
+        return "SELECT sc.id,sc.id school_id,sc.name school_name,sc.region,'$date' as_of,
+            COUNT(CASE WHEN o.operation_state<>'inactive' THEN 1 END) active_services,
+            COUNT(CASE WHEN o.capacity_state='free' THEN 1 END) free_services,
+            COUNT(CASE WHEN o.capacity_state='full' THEN 1 END) full_services,
+            COUNT(CASE WHEN o.capacity_state='over_capacity' THEN 1 END) over_capacity_services,
+            COUNT(CASE WHEN o.conflict_count>0 THEN 1 END) conflict_services,
+            COUNT(CASE WHEN o.capacity_state='unverified' THEN 1 END) unverified_services,
+            CASE WHEN COUNT(CASE WHEN o.operation_state<>'inactive' AND o.school_count=1 AND o.free_capacity IS NULL THEN 1 END)=0
+                THEN COALESCE(SUM(CASE WHEN o.school_count=1 THEN o.free_capacity END),0) END exclusive_free_capacity,
+            COUNT(CASE WHEN o.operation_state<>'inactive' AND o.school_count>1 THEN 1 END) shared_services
+            FROM schools sc LEFT JOIN ($rel) rel ON rel.school_id=sc.id AND rel.agency_id=sc.agency_id
+            LEFT JOIN ($ops) o ON o.service_id=rel.service_id WHERE sc.agency_id=$a AND sc.is_active=1
+            GROUP BY sc.id,sc.name,sc.region";
+    }
+    private static function serviceActivity(int $a):string
+    {
+        return "SELECT l.id,s.id service_id,s.title service_name,l.action event_type,DATE(l.created_at) effective_from,l.created_at recorded_at,l.user_id,
+            CASE l.action WHEN 'bulk_status_active' THEN 'active' WHEN 'bulk_status_inactive' THEN 'inactive' WHEN 'bulk_status_draft' THEN 'draft' END status
+            FROM activity_logs l JOIN services s ON s.id=l.entity_id AND s.agency_id=l.agency_id WHERE l.agency_id=$a AND l.entity_type='services'";
+    }
+
     private static function historical(int $a):string
     {
         return "SELECT i.id,i.service_id,s.title service_name,i.student_id,i.driver_id,i.vehicle_id,i.effective_from,i.effective_to,i.service_state,i.change_event_id event_id,i.created_at recorded_at,i.recorded_by user_id
@@ -323,12 +349,13 @@ final class SchoolOperationsReport
         foreach(['asOf','weekAnchor','dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))self::invalid();
         foreach(['schoolId','serviceId','driverId','vehicleId','catalogSchoolId','companyId'] as $name)if(isset($q[$name])&&!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))self::invalid();
         if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])self::invalid();
-        $date=$q['asOf']??self::today();$operations=in_array($key,['service-operations','service-shift-conflicts'],true);
+        $date=$q['asOf']??self::today();$operations=in_array($key,['service-operations','service-shift-conflicts','school-capacity-status'],true);
         if($operations&&($date<self::today()||$date>(new \DateTimeImmutable(self::today()))->modify('+366 days')->format('Y-m-d')))self::invalid();
         if(isset($q['weekAnchor'])&&($q['weekAnchor']>$date||(new \DateTimeImmutable($q['weekAnchor']))->format('w')!=='6'))self::invalid();
         $sql=match($key){
             'school-agency-overview','school-coverage','school-grade-shift','school-region-comparison','school-company-comparison'=>self::coverage($a,$uid,$key,$q,$params),
             'service-operations','service-shift-conflicts'=>self::operations($a,$key,$date,$q['weekAnchor']??null),
+            'school-capacity-status'=>self::schoolCapacity($a,$date,$q['weekAnchor']??null),'service-activity-history'=>self::serviceActivity($a),
             'service-historical-identity'=>self::historical($a),'school-service-movements'=>self::movements($a),'school-parent-feedback'=>self::feedback($a,$q),
             'service-tariff-review'=>self::tariff($a,$q,$params),'service-financial-evidence'=>self::finance($a),default=>throw new \LogicException('Unregistered school report')};
         if($key==='service-operations'&&(isset($q['schoolId'])||isset($q['region']))){
@@ -355,8 +382,8 @@ final class SchoolOperationsReport
             else{$where[]="r.$col=:$name";$params[$name]=$q[$name];}
         }
         if($key==='service-tariff-review'&&isset($q['academicYear'])){$where[]='r.academic_year=:tariff_year';$params['tariff_year']=$q['academicYear'];}
-        if(in_array($key,['service-historical-identity','school-service-movements','service-financial-evidence'],true)){
-            if(isset($q['dateFrom'])){$where[]=$key==='service-financial-evidence'?'r.effective_to>:dateFrom':($key==='service-historical-identity'?'(r.effective_to IS NULL OR r.effective_to>=:dateFrom)':'COALESCE(r.effective_to,r.effective_from)>=:dateFrom');$params['dateFrom']=$q['dateFrom'];}
+        if(in_array($key,['service-historical-identity','service-activity-history','school-service-movements','service-financial-evidence'],true)){
+            if(isset($q['dateFrom'])){$where[]=$key==='service-financial-evidence'?'r.effective_to>:dateFrom':($key==='service-historical-identity'?'(r.effective_to IS NULL OR r.effective_to>=:dateFrom)':($key==='service-activity-history'?'r.effective_from>=:dateFrom':'COALESCE(r.effective_to,r.effective_from)>=:dateFrom'));$params['dateFrom']=$q['dateFrom'];}
             if(isset($q['dateTo'])){$where[]='r.effective_from<=:dateTo';$params['dateTo']=$q['dateTo'];}
         }
         $from=" FROM ($sql) r".($where?' WHERE '.implode(' AND ',$where):'');$labels=[];$money=[];$select=[];
