@@ -47,7 +47,8 @@ final class FinancialAuditReport
     private const EFFECT=['effect_kind'=>'نوع اثر (مستقل)','contract_id'=>'شناسه قرارداد','invoice_id'=>'شناسه فاکتور',
         'school_snapshot'=>'نام مدرسه در سند قرارداد','school_evidence'=>'نوع مستند مدرسه',
         'parent_delta'=>'اصلاح مستند بدهی والدین','parent_posted'=>'اصلاح ثبت‌شده بدهی','old_parent_monthly'=>'نرخ ماهانه قبل والدین','new_parent_monthly'=>'نرخ ماهانه بعد والدین',
-        'old_driver_monthly'=>'نرخ ماهانه قبل راننده','new_driver_monthly'=>'نرخ ماهانه بعد راننده','reason'=>'علت'];
+        'old_driver_monthly'=>'نرخ ماهانه قبل راننده','new_driver_monthly'=>'نرخ ماهانه بعد راننده','reason'=>'علت',
+        'group_dimension'=>'سطح نمایش','effect_count'=>'تعداد ردیف‌های منشأ'];
     public static function definitions():array
     {
         $line=self::PARTY+self::RUN+self::DATES+['calendar_days'=>'روز تقویمی (نه الزاماً روز قابل پرداخت)','vehicle_class'=>'کلاس مستند خودرو','distance_km'=>'مسافت ثبت‌شده','rate_source'=>'منشأ نرخ','fee_source'=>'نوع نرخ','parent_monthly'=>'نرخ ماهانه والدین','driver_monthly'=>'نرخ ماهانه راننده','parent_delta'=>'اختلاف ثبت‌شده والدین','gross'=>'مبنای ثبت‌شده راننده','gross_exact'=>'کسر دقیق ثبت‌شده'];
@@ -55,7 +56,7 @@ final class FinancialAuditReport
         $pay=self::PAY+['driver_id'=>'شناسه راننده','driver_name'=>'راننده','effective_from'=>'ابتدای دوره','effective_to'=>'پایان دوره (غیرشامل)'];
         $scope=['studentId','serviceId','driverId','runId'];
         return [
-            'fm-01'=>self::d('FM-01 · مقایسه قبل و بعد اصلاحات مالی',$delta+self::EFFECT,['old_amount','new_amount','gross_delta','deduction_delta','net_delta','parent_delta','parent_posted','old_parent_monthly','new_parent_monthly','old_driver_monthly','new_driver_monthly'],[...$scope,'payrollId','contractId','invoiceId','schoolName','effectKind'],'حقوق قطعی و اصلاح بدهی والدین دو نوع اثر مستقل هستند؛ جمع آنها به عنوان درآمد یا حقوق ممنوع است. نام مدرسه از سند قرارداد است، نه الزاماً مدرسه در تاریخ خدمت. جمع تغییرات ثبت‌شده فقط برای یک بازسازی نمایش داده می‌شود.'),
+            'fm-01'=>self::d('FM-01 · مقایسه قبل و بعد اصلاحات مالی',$delta+self::EFFECT,['old_amount','new_amount','gross_delta','deduction_delta','net_delta','parent_delta','parent_posted','old_parent_monthly','new_parent_monthly','old_driver_monthly','new_driver_monthly'],[...$scope,'payrollId','contractId','invoiceId','schoolName','effectKind','groupDimension'],'حقوق قطعی و اصلاح بدهی والدین دو نوع اثر مستقل هستند؛ جمع آنها به عنوان درآمد یا حقوق ممنوع است. نام مدرسه از سند قرارداد است، نه الزاماً مدرسه در تاریخ خدمت. گروه‌بندی و جمع تغییرات فقط برای یک بازسازی است؛ مبالغ مطلق قبل/بعد در گروه چندردیفی جمع نمی‌شوند.'),
             'fm-02'=>self::d('FM-02 · ریز محاسبات تاریخی دانش‌آموز',$line,['parent_monthly','driver_monthly','parent_delta','gross'],$scope,'بازه نیمه‌باز مستند بازسازی؛ نسخه‌های بازسازی ممکن است هم‌پوشان باشند و مقادیر مبنا قابل جمع بین نسخه‌ها نیستند. نام‌ها فقط برای شناسایی فعلی‌اند.'),
             'fm-03'=>self::d('FM-03 · ریز حقوق تاریخی رانندگان',$pay+self::PARTY+['active_days'=>'روز خدمت ذخیره‌شده','service_days'=>'مبنای روز سرویس','distance_km'=>'مسافت ذخیره‌شده','fee_source'=>'منشأ نرخ','gross'=>'مبلغ عضو','deductible'=>'مبنای مشمول','discount'=>'تخفیف دوره','reference_gross'=>'مبنای مرجع قبل از مجوز','gross_evidence'=>'مرجع مبنای مصوب','tariff_evidence'=>'نرخ مستند ذخیره‌شده','deduction_evidence'=>'کسورات تخصیص‌یافته ذخیره‌شده'],['gross','deductible','discount','reference_gross'],['studentId','driverId','serviceId','payrollId'],'فقط Snapshot ثبت‌شده، بدون بازیابی از تعرفه امروز. نبود سند نرخ یا سیاست به معنای UNVERIFIED است؛ مبلغ ذخیره‌شده به‌تنهایی اثبات صحت تاریخی نیست.'),
             'fm-04'=>self::d('FM-04 · تطبیق ریز حقوق و سند',$pay+['gross'=>'مبنای سند','detail_gross'=>'جمع اعضای ذخیره‌شده','difference'=>'اختلاف سند و اعضا','deductions'=>'کسورات سند','net'=>'خالص سند','salary'=>'حقوق مصوب','document_difference'=>'اختلاف کل حقوق با جمع ردیف‌ها'],['gross','detail_gross','difference','deductions','net','salary','document_difference'],['driverId','payrollId'],'تطبیق داخلی Snapshot و سند، نه محاسبه مجدد حقوق. اختلاف حقوق توافقی یا مبنای ثبت دستی نیازمند بررسی است.'),
@@ -233,6 +234,29 @@ final class FinancialAuditReport
             LEFT JOIN drivers dr ON dr.id=l.driver_id AND dr.agency_id=$a";
     }
 
+    private const EFFECT_GROUPS=['student'=>'student_id','driver'=>'driver_id','service'=>'service_id','school'=>'school_snapshot','contract'=>'contract_id','invoice'=>'invoice_id','payroll'=>'payroll_id'];
+
+    /** Group only within one selected run, keeping receivables and salary
+     * independent. A missing group identity is an unverified allocation. */
+    private static function effectGroups(string $filtered,string $dimension):string
+    {
+        $key=self::EFFECT_GROUPS[$dimension];
+        $school=$dimension==='school';
+        $group="run_id,effect_kind,$key".($school?',school_evidence':'');
+        $id="CONCAT('group:',run_id,':',effect_kind,':','$dimension',':',COALESCE(CAST($key AS CHAR),'unknown')".($school?",':',school_evidence":'').")";
+        $fields=["$id id",'run_id','effect_kind',"'$dimension' group_dimension",'COUNT(*) effect_count'];
+        foreach(['student_id','service_id','driver_id','student_name','service_name','driver_name','source_type','source_id','run_status','version','payroll_id','document_no','document_status','policy_version','source_mode','contract_id','invoice_id','school_snapshot','school_evidence'] as $field)
+            $fields[]="CASE WHEN COUNT($field)=COUNT(*) AND COUNT(DISTINCT $field)=1 THEN MIN($field) END $field";
+        foreach(['effective_from','effective_to','old_amount','new_amount','before_exact','after_exact','old_parent_monthly','new_parent_monthly','old_driver_monthly','new_driver_monthly'] as $field)
+            $fields[]="CASE WHEN COUNT(*)=1 THEN MIN($field) END $field";
+        foreach(['gross_delta','deduction_delta','net_delta','parent_delta','parent_posted'] as $field)
+            $fields[]="CASE WHEN SUM(audit_state IN ('ERROR','UNVERIFIED'))>0 OR COUNT($field)<>COUNT(*) OR $key IS NULL THEN NULL ELSE SUM($field) END $field";
+        $fields[]="CASE WHEN SUM(audit_state='ERROR')>0 THEN 'ERROR' WHEN SUM(audit_state='UNVERIFIED')>0 OR $key IS NULL THEN 'UNVERIFIED'
+            WHEN SUM(audit_state='REVIEW')>0 THEN 'REVIEW' ELSE 'RECORDED' END audit_state";
+        $fields[]="CASE WHEN $key IS NULL THEN 'GROUP_IDENTITY_UNVERIFIED' WHEN SUM(audit_state IN ('ERROR','UNVERIFIED','REVIEW'))>0 THEN 'GROUP_CONTAINS_FINDINGS' ELSE 'SCOPED_EFFECT_SUM' END reason";
+        return 'SELECT '.implode(',',$fields)." FROM ($filtered) e GROUP BY $group";
+    }
+
     /** Aggregate only after checking each explicitly linked cash and journal. */
     private static function chain(int $a):string
     {
@@ -282,7 +306,7 @@ final class FinancialAuditReport
     private static function source(int $a,string $key):string
     {
         switch($key){
-        case 'fm-01': return self::effects($a);
+        case 'fm-01': return "SELECT e.*,1 effect_count,'detail' group_dimension FROM (".self::effects($a).") e";
         case 'fm-10': return self::delta($a);
         case 'fm-02':
             return "SELECT x.id,x.student_id,x.service_id,x.driver_id,".self::names('x').",".self::run('x').",
@@ -581,7 +605,8 @@ final class FinancialAuditReport
         foreach(['studentId'=>'student_id','serviceId'=>'service_id','driverId'=>'driver_id','runId'=>'run_id','payrollId'=>'payroll_id','contractId'=>'contract_id','invoiceId'=>'invoice_id'] as $name=>$col)
             if(isset($q[$name])){if(!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))$invalid();$where[]="r.$col=:$name";$params[$name]=$q[$name];}
         if(isset($q['schoolName'])){if(mb_strlen($q['schoolName'])>255)$invalid();$where[]='r.school_snapshot=:schoolName';$params['schoolName']=$q['schoolName'];}
-        if(isset($q['effectKind'])){if(!in_array($q['effectKind'],['payroll_adjustment','parent_receivable','monthly_rate'],true))$invalid();$where[]='r.effect_kind=:effectKind';$params['effectKind']=$q['effectKind'];}
+        if(isset($q['effectKind'])){if(!in_array($q['effectKind'],$key==='fm-01'?['payroll_adjustment','parent_receivable']:['payroll_adjustment','parent_receivable','monthly_rate'],true))$invalid();$where[]='r.effect_kind=:effectKind';$params['effectKind']=$q['effectKind'];}
+        if(isset($q['groupDimension'])&&($key!=='fm-01'||!isset($q['runId'])||!isset(self::EFFECT_GROUPS[$q['groupDimension']])))$invalid();
         if($key!=='fm-15'){
             $interval=in_array($key,['fm-01','fm-02','fm-03','fm-04','fm-06','fm-07','fm-10','fm-12'],true);
             if(isset($q['dateFrom'])){$where[]=in_array($key,['fm-01','fm-11'],true)?'COALESCE(r.effective_to,DATE_ADD(r.effective_from,INTERVAL 1 DAY))>:dateFrom':($interval?'(r.effective_to IS NULL OR r.effective_to>:dateFrom)':'r.effective_from>=:dateFrom');$params['dateFrom']=$q['dateFrom'];}
@@ -608,6 +633,10 @@ final class FinancialAuditReport
                 $resolved="SELECT $i id,'EXACT_ROUNDING_POLICY' check_name,$total issue_count,{$c['ERROR']} error_count,{$c['UNVERIFIED']} unverified_count,{$c['REVIEW']} review_count,'$state' audit_state,'EXISTING_ROUNDING_POLICY_CHECK' reason";
                 return str_replace($original,$resolved,$sql);
             };
+        }
+        if(isset($q['groupDimension'])){
+            $sql=self::effectGroups("SELECT r.* FROM ($sql) r".($where?' WHERE '.implode(' AND ',$where):''),$q['groupDimension']);
+            $where=[];
         }
         $from=" FROM ($sql) r".($where?' WHERE '.implode(' AND ',$where):'');
         $labels=[];$money=[];$select=[];
