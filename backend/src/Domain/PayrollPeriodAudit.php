@@ -38,21 +38,30 @@ final class PayrollPeriodAudit
     {
         if(!$reference||!$posted)throw new \InvalidArgumentException('Both actual document and independent reference required');
         $a=self::index($posted,false);$b=self::index($reference,true);
-        $totals=[];$diffs=[];$matched=0;
+        $totals=[];$diffs=[];$items=[];$matched=0;$unverified=0;
         foreach(self::MAP as $field=>$unused)$totals[$field]=['posted'=>0,'reference'=>0,'delta'=>0];
-        foreach(array_unique(array_merge(array_keys($a),array_keys($b))) as $id){
-            $x=$a[$id]??null;$y=$b[$id]??null;$delta=[];
+        $ids=array_unique(array_merge(array_keys($a),array_keys($b)));sort($ids,SORT_NUMERIC);
+        foreach($ids as $id){
+            $x=$a[$id]??null;$y=$b[$id]??null;$delta=[];$allDelta=[];
             foreach(self::MAP as $field=>$unused){
-                $v=$x[$field]??0;$w=$y[$field]??0;
-                $totals[$field]['posted']=Guard::add($totals[$field]['posted'],$v);
-                $totals[$field]['reference']=Guard::add($totals[$field]['reference'],$w);
-                $totals[$field]['delta']=Guard::add($totals[$field]['delta'],$v-$w);
-                if($v!==$w)$delta[$field]=$v-$w;
+                if($x!==null)$totals[$field]['posted']=Guard::add($totals[$field]['posted'],$x[$field]);
+                if($y!==null)$totals[$field]['reference']=Guard::add($totals[$field]['reference'],$y[$field]);
+                // A missing driver is not proof of zero entitlement. Retain
+                // observed source totals, but suppress the unmatched delta.
+                $allDelta[$field]=$x===null||$y===null?null:$x[$field]-$y[$field];
+                if($allDelta[$field]!==null&&$allDelta[$field]!==0)$delta[$field]=$allDelta[$field];
             }
-            if($x===null||$y===null||$delta)$diffs[]=['driverId'=>$id,'status'=>$x===null?'missing_posted':($y===null?'missing_reference':'amount_mismatch'),'delta'=>$delta];
-            else $matched++;
+            $status=$x===null?'missing_posted':($y===null?'missing_reference':($delta?'amount_mismatch':'matched'));
+            $state=$x===null||$y===null?'UNVERIFIED':($delta?'REVIEW':'MATCHED');
+            if($state==='UNVERIFIED')$unverified++;
+            if($state==='MATCHED')$matched++;
+            else $diffs[]=['driverId'=>$id,'status'=>$status,'audit_state'=>$state,'delta'=>$state==='UNVERIFIED'?null:$delta];
+            $items[]=['driverId'=>$id,'status'=>$status,'audit_state'=>$state,'posted'=>$x,'reference'=>$y,'delta'=>$allDelta];
         }
-        return ['pass'=>!$diffs,'readOnly'=>true,'postedCount'=>count($a),'referenceCount'=>count($b),'matchedCount'=>$matched,
-            'mismatchCount'=>count($diffs),'totals'=>$totals,'differences'=>$diffs];
+        foreach($totals as &$total)$total['delta']=$unverified?null:$total['posted']-$total['reference'];
+        unset($total);
+        return ['pass'=>!$diffs,'readOnly'=>true,'audit_state'=>$unverified?'UNVERIFIED':($diffs?'REVIEW':'MATCHED'),
+            'postedCount'=>count($a),'referenceCount'=>count($b),'matchedCount'=>$matched,'unverifiedCount'=>$unverified,
+            'mismatchCount'=>count($diffs),'totals'=>$totals,'differences'=>$diffs,'items'=>$items];
     }
 }
