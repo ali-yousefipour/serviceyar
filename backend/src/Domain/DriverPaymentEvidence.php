@@ -14,14 +14,14 @@ final class DriverPaymentEvidence
     {
         return "(SELECT COALESCE(SUM(CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END),0) FROM ledger_entries le WHERE le.party_type='driver' AND le.party_id=$driver AND le.agency_id=$agency AND le.is_active=1 AND le.entry_date BETWEEN $from AND $to)";
     }
-    public static function union():string
+    public static function union(int $agency):string
     {
-        return "SELECT 'driver-payments' resource,dp.id source_id,dp.agency_id,dp.driver_id,dp.payment_date cash_date,dp.amount signed_amount,dp.reference_no
-            FROM driver_payments dp
+        return "SELECT CONVERT('driver-payments' USING utf8mb4) COLLATE utf8mb4_unicode_ci resource,dp.id source_id,dp.agency_id,dp.driver_id,dp.payment_date cash_date,dp.amount signed_amount,CONVERT(dp.reference_no USING utf8mb4) COLLATE utf8mb4_unicode_ci reference_no
+            FROM driver_payments dp WHERE dp.agency_id=$agency
             UNION ALL
-            SELECT 'ledger',le.id,le.agency_id,le.party_id,le.entry_date,
-                CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END,le.reference_no
-            FROM ledger_entries le WHERE le.party_type='driver' AND le.is_active=1";
+            SELECT CONVERT('ledger' USING utf8mb4) COLLATE utf8mb4_unicode_ci,le.id,le.agency_id,le.party_id,le.entry_date,
+                CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END,CONVERT(le.reference_no USING utf8mb4) COLLATE utf8mb4_unicode_ci
+            FROM ledger_entries le WHERE le.agency_id=$agency AND le.party_type='driver' AND le.is_active=1";
     }
     /** Each source row remains independent until an explicit settlement
      * proves its allocation. Overlap and duplicate candidates block the
@@ -30,7 +30,7 @@ final class DriverPaymentEvidence
     {
         // Agency is an already authorized integer, never arbitrary SQL.
         $a=$agency;
-        $cash=self::union();
+        $cash=self::union($a);
         return "WITH approved AS (
             SELECT l.id,l.driver_id,pd.id document_id,pd.date_from,pd.date_to,l.salary,l.paid
             FROM payroll_document_lines l JOIN payroll_documents pd ON pd.id=l.document_id
@@ -56,8 +56,8 @@ final class DriverPaymentEvidence
             FROM finalized_payroll_adjustment_settlements s
             LEFT JOIN adjustment_rows ar ON ar.id=s.adjustment_id
             LEFT JOIN accounting_documents j ON j.id=s.accounting_document_id AND j.agency_id=s.agency_id AND j.status='approved'
-            LEFT JOIN raw_cash c ON c.resource=s.source_resource AND c.source_id=s.source_id
-            LEFT JOIN financial_postings fp ON fp.agency_id=s.agency_id AND fp.resource=s.source_resource AND fp.source_id=s.source_id
+            LEFT JOIN raw_cash c ON BINARY c.resource=BINARY s.source_resource AND c.source_id=s.source_id
+            LEFT JOIN financial_postings fp ON fp.agency_id=s.agency_id AND BINARY fp.resource=BINARY s.source_resource AND fp.source_id=s.source_id
             WHERE s.agency_id=$a
         ), adjustments AS (
             SELECT driver_id,SUM(net_delta_irr) adjustment_net FROM adjustment_rows GROUP BY driver_id
@@ -67,12 +67,12 @@ final class DriverPaymentEvidence
         ), cash_context AS (
             SELECT c.*,
                 (SELECT COUNT(*) FROM approved x WHERE x.driver_id=c.driver_id AND c.cash_date BETWEEN x.date_from AND x.date_to) period_count,
-                CASE WHEN EXISTS(SELECT 1 FROM settlements s WHERE s.source_resource=c.resource AND s.source_id=c.source_id AND s.valid=1) THEN 1 ELSE 0 END dedicated_adjustment,
+                CASE WHEN EXISTS(SELECT 1 FROM settlements s WHERE BINARY s.source_resource=BINARY c.resource AND s.source_id=c.source_id AND s.valid=1) THEN 1 ELSE 0 END dedicated_adjustment,
                 CASE WHEN NULLIF(TRIM(c.reference_no),'') IS NULL THEN 0
                     ELSE COUNT(*) OVER (PARTITION BY c.driver_id,c.cash_date,c.signed_amount,c.reference_no) END reference_matches,
                 fp.document_id,
                 CASE WHEN fp.document_id IS NULL THEN 0 ELSE COUNT(*) OVER (PARTITION BY fp.document_id) END journal_matches
-            FROM raw_cash c LEFT JOIN financial_postings fp ON fp.agency_id=c.agency_id AND fp.resource=c.resource AND fp.source_id=c.source_id
+            FROM raw_cash c LEFT JOIN financial_postings fp ON fp.agency_id=c.agency_id AND BINARY fp.resource=BINARY c.resource AND fp.source_id=c.source_id
         ), cash_totals AS (
             SELECT driver_id,
                 SUM(CASE WHEN dedicated_adjustment=0 AND period_count=1 THEN signed_amount ELSE 0 END) ordinary_paid,
