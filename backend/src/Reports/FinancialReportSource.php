@@ -36,6 +36,7 @@ final class FinancialReportSource
             'general-ledger'=>self::d('دفتر کل و گردش حساب‌ها',self::ACCOUNT+['opening'=>'مانده اول','debit'=>'گردش بدهکار','credit'=>'گردش بستانکار','closing'=>'مانده پایان'],['opening','debit','credit','closing'],$accountFilters,'مانده با علامت بدهکار مثبت؛ برای دفتر معین، حساب را در گزارش دفتر روزنامه انتخاب کنید.'),
             'accounting-journal'=>self::d('دفتر روزنامه و معین',self::JOURNAL,['debit','credit'],[...$accountFilters,'status'],'مبالغ فقط جمع ردیف‌های انتخاب‌شده‌اند. پیش‌فرض: اسناد تأییدشده.'),
             'profit-loss'=>self::d('سود و زیان ثبت‌شده',self::ACCOUNT+['income'=>'درآمد ثبت‌شده','expense'=>'هزینه ثبت‌شده','profit'=>'اثر در سود','unclassified'=>'گردش طبقه‌بندی‌نشده'],['income','expense','profit','unclassified'],self::PERIOD,'فقط ثبت‌های تأییدشده؛ سود فقط نتیجه دفتر حسابداری است، نه تأیید کامل بودن ثبت عملیات. در صورت گردش طبقه‌بندی‌نشده، نتیجه خالی است. طبقه‌بندی حساب‌ها مربوط به تنظیم فعلی است.'),
+            'unallocated-profit'=>self::d('درآمد و هزینه فاقد تخصیص مستند به سرویس',self::JOURNAL+['account_type'=>'طبقه حساب','income'=>'درآمد ثبت‌شده','expense'=>'هزینه ثبت‌شده'],['income','expense'],self::PERIOD,'در ساختار فعلی ردیف‌های حسابداری، تخصیص جامع و تاریخ‌دار به مدرسه، سرویس و راننده وجود ندارد؛ این ارقام به هیچ‌کدام منتسب نشده‌اند و سودآوری تفکیکی محاسبه نمی‌شود.'),
             'balance-sheet'=>self::d('ترازنامه و معادله حسابداری',self::ACCOUNT+['assets'=>'دارایی','liabilities'=>'بدهی','equity'=>'سرمایه ثبت‌شده','retained_result'=>'نتیجه انباشته ثبت‌شده','unclassified'=>'مانده طبقه‌بندی‌نشده'],['assets','liabilities','equity','retained_result','unclassified'],['dateTo'],'مانده تجمعی تا تاریخ پایان؛ در صورت مانده طبقه‌بندی‌نشده، ترازنامه کامل نیست. نتیجه انباشته شامل حساب‌های درآمد و هزینه بسته‌نشده است.'),
             'cash-flow'=>self::d('گردش و مانده نقد و بانک',self::ACCOUNT+['opening'=>'مانده اول','debit'=>'ورود به حساب نقد','credit'=>'خروج از حساب نقد','closing'=>'مانده پایان'],['opening','debit','credit','closing'],self::PERIOD,'گردش حساب‌های صریحاً طبقه‌بندی‌شده نقد و بانک؛ انتقال داخلی در گردش ورودی و خروجی دیده می‌شود، نه درآمد یا هزینه. این گزارش طبقه‌بندی استاندارد عملیاتی/سرمایه‌گذاری/تأمین مالی نیست.'),
             'unposted-finance'=>self::d('سوابق عملیاتی فاقد ثبت تأییدشده',['id'=>'شناسه سابقه','resource'=>'نوع منشأ','source_date'=>'تاریخ منشأ','amount'=>'مبلغ منشأ','reference_no'=>'پیگیری','document_id'=>'شناسه سند مرتبط','posting_status'=>'وضعیت ثبت'],['amount'],self::PERIOD,'فهرست کنترل، نه جمع بدهی یا درآمد؛ منابع مستقل ممکن است یک رخداد واحد را نمایش دهند. نگاشت‌های موجود financial_postings و وضعیت سند بررسی می‌شوند.'),
@@ -50,6 +51,7 @@ final class FinancialReportSource
             'student-ledger-outflows'=>self::d('پرداخت‌های خروجی به دانش‌آموزان (بررسی استرداد)',['id'=>'شناسه دفتر مالی','source_date'=>'تاریخ','student'=>'دانش‌آموز','amount'=>'مبلغ خروجی','reference_no'=>'پیگیری','note'=>'شرح'],['amount'],[...self::PERIOD,'schoolId'],'خروج وجه معتبر ثبت‌شده به دانش‌آموز؛ بدون نوع صریح استرداد، همه خروج‌ها به‌عنوان استرداد قطعی طبقه‌بندی نمی‌شوند.'),
             'wallet-balances'=>self::d('مانده فعلی کیف پول',['id'=>'شناسه کیف پول','party_type'=>'نوع مالک','party_name'=>'نام مالک','balance'=>'مانده ثبت‌شده'],['balance'],['partyType'],'مانده فعلی جدول کیف پول؛ گردش تاریخی یا درآمد نیست.'),
             'cheque-history'=>self::d('رویدادهای وصول و برگشت چک',['id'=>'شناسه رویداد','cheque_id'=>'شناسه چک','serial_no'=>'شماره چک','event_date'=>'تاریخ رویداد','event_type'=>'نوع رویداد','due_date'=>'سررسید','status'=>'وضعیت فعلی چک','amount'=>'مبلغ اسمی چک','note'=>'شرح'],['amount'],[...self::PERIOD,'status'],'رویدادهای ثبت‌شده چک؛ مبلغ اسمی چک در چند رویداد تکرار می‌شود و قابل جمع نیست.'),
+            'future-invoice-commitments'=>self::d('سررسیدهای آتی مستند (نه پیش‌بینی درآمد)',['id'=>'شناسه فاکتور','title'=>'عنوان','party_type'=>'نوع طرف حساب','party_name'=>'طرف حساب','due_date'=>'سررسید','billed'=>'مبلغ مؤثر','received'=>'پرداخت منتسب','receivable'=>'مانده سررسید آتی'],['billed','received','receivable'],['partyType','schoolId'],'تعهدات وصول آتی فاکتورهای موجود؛ نه درآمد تحقق‌یافته، نه تضمین وصول و نه پیش‌بینی سود. '.self::CURRENT),
             'monthly-results'=>self::d('مقایسه ماهانه درآمد و هزینه ثبت‌شده',['id'=>'شناسه دوره','period'=>'ماه شمسی','income'=>'درآمد','expense'=>'هزینه','profit'=>'سود ثبت‌شده','unclassified'=>'گردش طبقه‌بندی‌نشده'],['income','expense','profit','unclassified'],self::PERIOD,'گروه‌بندی ماه شمسی؛ مبنای اسناد تأییدشده و طبقه‌بندی فعلی. بازه گزارش قابل انتخاب است. نتیجه در ماه ناقص طبقه‌بندی‌شده خالی می‌ماند.'),
             'yearly-results'=>self::d('مقایسه سالانه درآمد و هزینه ثبت‌شده',['id'=>'شناسه دوره','period'=>'سال شمسی','income'=>'درآمد','expense'=>'هزینه','profit'=>'سود ثبت‌شده','unclassified'=>'گردش طبقه‌بندی‌نشده'],['income','expense','profit','unclassified'],self::PERIOD,'گروه‌بندی ماه شمسی؛ مبنای اسناد تأییدشده و طبقه‌بندی فعلی. بازه گزارش قابل انتخاب است. نتیجه در سال ناقص طبقه‌بندی‌شده خالی می‌ماند.'),
         ];
@@ -160,7 +162,7 @@ final class FinancialReportSource
                     COALESCE(SUM(retained_result),0) retained_result,COALESCE(SUM(unclassified),0) unclassified,
                     CASE WHEN COALESCE(SUM(unclassified),0)=0 THEN COALESCE(SUM(assets-liabilities-equity-retained_result),0) ELSE NULL END equation_difference";
             }
-        }elseif($key==='accounting-journal'){
+        }elseif(in_array($key,['accounting-journal','unallocated-profit'],true)){
             $p=['agency'=>$aid,'status'=>$q['status']??'approved'];
             $class=self::classSql($uid,$aid);
             $sql="SELECT l.id,d.id document_id,d.document_no,d.document_date,d.status,a.id account_id,a.code,a.title account_name,$class account_type,
@@ -168,6 +170,11 @@ final class FinancialReportSource
                 JOIN accounting_documents d ON d.id=l.document_id
                 JOIN accounting_accounts a ON a.id=l.account_id AND a.agency_id=d.agency_id
                 WHERE d.agency_id=:agency AND d.status=:status".self::range('d.document_date',$q,$p);
+            if($key==='unallocated-profit'){
+                $sql="SELECT b.*,CASE WHEN account_type='income' THEN credit-debit ELSE 0 END income,
+                    CASE WHEN account_type='expense' THEN debit-credit ELSE 0 END expense FROM ($sql) b";
+                $outer[]="r.account_type IN ('income','expense')";
+            }
         }elseif($key==='journal-audit'){
             $p=['agency'=>$aid];$sql="SELECT d.id,d.id document_id,d.document_no,d.document_date,d.status,d.total_amount amount,d.reference_no,d.subsidiary_no,
                 COALESCE(SUM(l.debit),0) debit,COALESCE(SUM(l.credit),0) credit,COALESCE(SUM(l.debit-l.credit),0) difference,COUNT(l.id) line_count,
@@ -211,7 +218,7 @@ final class FinancialReportSource
                 (SELECT students.id,students.school_id,CONCAT_WS(' ',students.first_name,students.last_name) student,s.name school_name,
                  $billed billed,$received received FROM students LEFT JOIN schools s ON s.id=students.school_id AND s.agency_id=students.agency_id WHERE students.agency_id=:agency) x";
             if(isset($q['balanceState']))$outer[]=match($q['balanceState']){'debt'=>'r.receivable>0','credit'=>'r.credit_balance>0','settled'=>'r.receivable=0 AND r.credit_balance=0'};
-        }elseif(in_array($key,['invoice-aging','installment-due'],true)){
+        }elseif(in_array($key,['invoice-aging','installment-due','future-invoice-commitments'],true)){
             $p=['agency'=>$aid];$pdo=Connection::get();
             $class=VehicleClassSchema::exists($pdo)?"(SELECT COALESCE(SUM(a.amount_irr),0) FROM student_contract_invoices m JOIN vehicle_class_debt_adjustments a
                 ON a.agency_id=m.agency_id AND a.student_id=m.student_id AND ".StudentBalance::yearSql('a.academic_year')."=".StudentBalance::yearSql('m.academic_year')."
@@ -227,6 +234,7 @@ final class FinancialReportSource
                 COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id AND p.agency_id=i.agency_id),0) received
                 FROM invoices i LEFT JOIN students s ON i.party_type='student' AND s.id=i.party_id AND s.agency_id=i.agency_id
                 WHERE i.agency_id=:agency AND (i.status<>'cancelled' OR EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id=i.id AND p.agency_id=i.agency_id))) x";
+            if($key==='future-invoice-commitments')$outer[]="r.age_bucket='not_due' AND r.receivable>0";
             if($key==='installment-due'){
                 $p['installment_agency']=$aid;
                 $sql="SELECT b.*,(SELECT MIN(ip.id) FROM installment_plans ip
