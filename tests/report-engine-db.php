@@ -185,6 +185,23 @@ try{
     reportReject(fn()=>\ServiceYar\Reports\BankReconciliationReport::compare($user,$agency,array_replace($bankInput,['closing'=>'0'])),'INVALID_BANK_STATEMENT');
     reportCheck(ReportEngine::preview($user,$agency,'posting-audit',[])['pagination']['total']===0,'Empty posting discrepancy report');
     reportCheck(ReportEngine::preview($user,$agency,'installment-due',[])['pagination']['total']===0,'No inferred installment lineage');
+    $pay->execute([$agency,$id,'10','test-reference-3']);
+    $duplicates=ReportEngine::preview($user,$agency,'duplicate-transactions',$period);
+    reportCheck($duplicates['pagination']['total']===2&&$duplicates['totals']===[],'Duplicate candidate rows are not aggregated as valid cash');
+    $p->prepare("INSERT INTO ledger_entries(agency_id,party_type,party_id,direction,amount,entry_date,created_by,is_active) VALUES(?,'student',?,'payment',15.25,'2026-11-02',?,1)")->execute([$agency,$studentId,$user]);
+    $balanceReport=ReportEngine::preview($user,$agency,'student-balances',['balanceState'=>'debt']);
+    // 350 valid invoice amount - (335 registered payments - 15.25 outgoing).
+    reportCheck($balanceReport['totals']['receivable']==='30.25','Student balance includes recorded outflow without treating cancelled charge as debt');
+    $outflow=ReportEngine::preview($user,$agency,'student-ledger-outflows',$period);
+    reportCheck($outflow['totals']['amount']==='15.25','Recorded refund candidate outflow');
+    $installStudent=(int)$p->query('SELECT MAX(id) FROM students WHERE agency_id='.(int)$agency)->fetchColumn();
+    $planBody=['studentId'=>$installStudent,'issueDate'=>'2026-10-23','total'=>'101','advance'=>'20','count'=>2,'dates'=>['2026-11-21','2026-12-21'],'requestKey'=>'report-installment-'.$tag];
+    $planBody['approvalDigest']=\ServiceYar\Domain\InstallmentPlan::preview($planBody)['approvalDigest'];
+    $installment=\ServiceYar\Domain\InstallmentPlan::create($user,$agency,$planBody);
+    $installmentReport=ReportEngine::preview($user,$agency,'installment-due',[]);
+    reportCheck($installmentReport['pagination']['total']===3&&$installmentReport['totals']['billed']==='101.00','Installment reports follow actual generated invoice identifiers and conserve total');
+    reportCheck(\ServiceYar\Domain\InstallmentPlan::create($user,$agency,$planBody)===$installment,'Repeated request does not duplicate installments');
+    echo "Refund candidate, duplicate payment review and installment report conservation: OK\n";
     // All definitions must actually compile and execute, including reports
     // whose test dataset is empty. No report can silently write journal data.
     $countJournal=static function()use($p,$agency){return (int)$p->query('SELECT COUNT(*) FROM accounting_documents WHERE agency_id='.(int)$agency)->fetchColumn();};
