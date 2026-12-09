@@ -202,8 +202,8 @@ final class FleetReportSource
     private static function historicalCapacity(int $a,string $date):string
     {
         return "SELECT v.id,v.id vehicle_id,v.plate,v.model,'$date' as_of,e.id version_id,e.nominal_capacity,e.member_count,e.peak_used,e.overlap_peak,
-            CASE WHEN e.roster_complete=1 AND e.unknown_members=0 THEN GREATEST(0,e.nominal_capacity-e.peak_used) END free_capacity,e.unknown_members,
-            CASE WHEN e.id IS NULL THEN 'unverified' WHEN e.peak_used>e.nominal_capacity THEN 'over_capacity'
+            CASE WHEN SHA2(e.slots_json,256)=e.payload_hash AND e.roster_complete=1 AND e.unknown_members=0 THEN GREATEST(0,e.nominal_capacity-e.peak_used) END free_capacity,e.unknown_members,
+            CASE WHEN e.id IS NULL OR SHA2(e.slots_json,256)<>e.payload_hash THEN 'unverified' WHEN e.peak_used>e.nominal_capacity THEN 'over_capacity'
                 WHEN e.roster_complete<>1 OR e.unknown_members<>0 THEN 'unverified' WHEN e.overlap_peak>1 THEN 'overlap'
                 WHEN e.overlap_peak=0 THEN 'no_service' WHEN e.peak_used=e.nominal_capacity THEN 'full' ELSE 'free' END capacity_state,
             e.created_at recorded_at,e.recorded_by user_id
@@ -237,10 +237,10 @@ final class FleetReportSource
             LEFT JOIN school_service_identity_periods i ON i.id=f.identity_id AND i.agency_id=f.agency_id
             WHERE f.agency_id=$a AND f.state='attributed' $range";
     }
-    private static function performance(int $a,array $q):string
+    private static function performance(int $a,array $q,bool $parent):string
     {
         $range=self::range('DATE(x.created_at)',$q);
-        $ready=FleetHistoricalEvidence::ready(Connection::get());
+        $ready=$parent&&FleetHistoricalEvidence::ready(Connection::get());
         $parentFields=$ready?"COALESCE(MAX(f.feedback_count),0) parent_feedback_count,COALESCE(MAX(f.score_count),0) parent_score_count,MAX(f.average_score) parent_average_score,COALESCE(MAX(f.invalid_count),0) parent_unverified_count,":"NULL parent_feedback_count,NULL parent_score_count,NULL parent_average_score,NULL parent_unverified_count,";
         $parentJoin=$ready?" LEFT JOIN (SELECT driver_id,COUNT(CASE WHEN verified=1 THEN 1 END) feedback_count,
             COUNT(CASE WHEN verified=1 AND score BETWEEN 0 AND 5 THEN 1 END) score_count,
@@ -331,7 +331,7 @@ final class FleetReportSource
             FROM vehicle_class_changes x LEFT JOIN drivers d ON d.id=x.driver_id AND d.agency_id=x.agency_id
             LEFT JOIN vehicles v ON v.id=x.vehicle_id AND v.agency_id=x.agency_id WHERE x.agency_id=$a AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(x.decision_snapshot,'$.source')),'')<>'student_distance'";
     }
-    private static function dossier(int $a,int $id,bool $driver,bool $finance):string
+    private static function dossier(int $a,int $id,bool $driver,bool $finance,bool $parent):string
     {
         $cols=['id','driver_id','vehicle_id','section','event_type','effective_from','effective_to','service_id','document_id','recorded_at','user_id','detail','amount','secondary_amount'];$parts=[];
         $add=static function(string $from,array $values)use(&$parts,$cols):void{$select=[];foreach($cols as $col)$select[]=($values[$col]??'NULL').' '.$col;$parts[]='SELECT '.implode(',',$select).' FROM '.$from;};
@@ -348,7 +348,7 @@ final class FleetReportSource
             $docs=self::documents($a,self::today());
             $add("($docs) x WHERE x.driver_id=$id",['id'=>'x.id','driver_id'=>'x.driver_id','section'=>"'documents'",'event_type'=>'x.document_type','effective_to'=>'x.expires_at','detail'=>'x.document_state']);
             $add("driver_ratings x WHERE x.agency_id=$a AND x.driver_id=$id AND x.is_active=1 AND x.score BETWEEN 0 AND 5",['id'=>"CONCAT('rating:',x.id)",'driver_id'=>'x.driver_id','section'=>"'performance'",'event_type'=>"'rating'",'effective_from'=>'DATE(x.created_at)','recorded_at'=>'x.created_at','detail'=>"CONCAT('امتیاز از پنج: ',x.score)"]);
-            if(FleetHistoricalEvidence::ready(Connection::get())){
+            if($parent&&FleetHistoricalEvidence::ready(Connection::get())){
                 $feedback=self::feedback($a,[]);
                 $add("($feedback) x WHERE x.driver_id=$id",['id'=>"CONCAT('parent-feedback:',x.id)",'driver_id'=>'x.driver_id','section'=>"'performance'",'event_type'=>"'parent_feedback'",'effective_from'=>'x.service_date','service_id'=>'x.service_id','recorded_at'=>'x.created_at','user_id'=>'x.recorded_by','detail'=>"CASE WHEN x.verified=0 THEN 'انتساب نیازمند بازبینی' WHEN x.score IS NULL THEN 'بازخورد بدون امتیاز صریح' ELSE CONCAT('امتیاز صریح والدین از پنج: ',x.score) END"]);
             }
@@ -409,9 +409,9 @@ final class FleetReportSource
             'fleet-historical-capacity'=>self::historicalCapacity($a,$date),'fleet-condition'=>self::condition($a,$date),
             'fleet-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,false),'driver-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,true),
             'driver-document-status'=>self::documents($a,$date,isset($q['documentType'])),'vehicle-document-status'=>self::vehicleDocuments($a,$date),
-            'driver-transitions'=>self::transitions($a),'driver-temporary-activity'=>self::temporary($a),'driver-performance'=>self::performance($a,$q),
+            'driver-transitions'=>self::transitions($a),'driver-temporary-activity'=>self::temporary($a),'driver-performance'=>self::performance($a,$q,!empty($d['parentAllowed'])),
             'driver-work-summary'=>self::work($a,$q),'driver-payroll-monthly'=>self::monthlyPayroll($a,$q),'vehicle-history'=>self::history($a),
-            'driver-dossier'=>self::dossier($a,(int)$q['driverId'],true,$finance),'vehicle-dossier'=>self::dossier($a,(int)$q['vehicleId'],false,$finance),
+            'driver-dossier'=>self::dossier($a,(int)$q['driverId'],true,$finance,!empty($d['parentAllowed'])),'vehicle-dossier'=>self::dossier($a,(int)$q['vehicleId'],false,$finance,false),
             default=>throw new \LogicException('Unregistered fleet report')};
         if($key==='driver-document-status'&&isset($q['documentType'])){
             $params['expected_doc_label']=$q['documentType'];$params['expected_doc_type']=$q['documentType'];unset($q['documentType']);
