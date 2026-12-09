@@ -13,28 +13,48 @@ final class StudentBalance {
    $expr="REPLACE($expr,'$from','$to')";
   return "CONVERT($expr USING utf8mb4) COLLATE utf8mb4_unicode_ci";
  }
- public static function invoicesSql(): string {
-  $base="(SELECT COALESCE(SUM(i.amount),0) FROM invoices i WHERE i.party_type='student' AND i.party_id=students.id AND i.agency_id=students.agency_id AND i.status<>'cancelled')";
-  if(VehicleClassSchema::exists())$base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0) FROM vehicle_class_debt_adjustments adj WHERE adj.student_id=students.id AND adj.agency_id=students.agency_id AND adj.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
-  if(StudentDiscountSchema::exists())$base="($base - (SELECT COALESCE(SUM(CASE WHEN sd.event_type='create' THEN sd.student_discount_irr ELSE -sd.student_discount_irr END),0) FROM student_discount_financial_effects sd WHERE sd.student_id=students.id AND sd.agency_id=students.agency_id AND sd.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
+ /**
+  * One canonical list of posted student balance facts. Correlated directory
+  * expressions and the grouped reporting projection share these predicates.
+  */
+ private static function sources(bool $receipts): array {
+  if($receipts)return [
+   ['payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id','p.agency_id','i.party_id','p.amount',"i.party_type='student'"],
+   ['ledger_entries le','le.agency_id','le.party_id',"CASE WHEN le.direction='receipt' THEN le.amount ELSE -le.amount END","le.party_type='student' AND le.is_active=1"],
+  ];
+  $date='DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)';
+  $sources=[['invoices i','i.agency_id','i.party_id','i.amount',"i.party_type='student' AND i.status<>'cancelled'"]];
+  if(VehicleClassSchema::exists())$sources[]=['vehicle_class_debt_adjustments adj','adj.agency_id','adj.student_id','adj.amount_irr',"adj.effective_date<=$date"];
+  if(StudentDiscountSchema::exists())$sources[]=['student_discount_financial_effects sd','sd.agency_id','sd.student_id',"(CASE WHEN sd.event_type='create' THEN -sd.student_discount_irr ELSE sd.student_discount_irr END)","sd.effective_date<=$date"];
   if(SchoolServiceChangeCenter::schemaReady(\ServiceYar\Database\Connection::get()))
-   $base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0)
-     FROM school_service_change_adjustments adj
-     JOIN school_service_change_events ev ON ev.id=adj.change_event_id
-       AND ev.agency_id=adj.agency_id
-     WHERE adj.agency_id=students.agency_id AND adj.student_id=students.id
-       AND adj.status='approved' AND adj.adjustment_kind<>'payroll_correction'
-       AND ev.status='applied' AND ev.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
+   $sources[]=['school_service_change_adjustments adj JOIN school_service_change_events ev ON ev.id=adj.change_event_id AND ev.agency_id=adj.agency_id','adj.agency_id','adj.student_id','adj.amount_irr',
+    "adj.status='approved' AND adj.adjustment_kind<>'payroll_correction' AND ev.status='applied' AND ev.effective_from<=$date"];
   if(FinancialReconstructionService::schemaReady(\ServiceYar\Database\Connection::get()))
-   $base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0)
-     FROM financial_reconstruction_student_debt_adjustments adj
-     JOIN financial_reconstruction_runs r ON r.id=adj.run_id AND r.agency_id=adj.agency_id
-     WHERE adj.agency_id=students.agency_id AND adj.student_id=students.id
-       AND r.status='applied' AND adj.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
-  return $base;
+   $sources[]=['financial_reconstruction_student_debt_adjustments adj JOIN financial_reconstruction_runs r ON r.id=adj.run_id AND r.agency_id=adj.agency_id','adj.agency_id','adj.student_id','adj.amount_irr',
+    "r.status='applied' AND adj.effective_from<=$date"];
+  return $sources;
  }
- public static function receiptsSql(): string {
-  return "((SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE i.party_type='student' AND i.party_id=students.id AND p.agency_id=students.agency_id) + (SELECT COALESCE(SUM(CASE WHEN le.direction='receipt' THEN le.amount ELSE -le.amount END),0) FROM ledger_entries le WHERE le.agency_id=students.agency_id AND le.party_type='student' AND le.party_id=students.id AND le.is_active=1))";
+ private static function correlated(bool $receipts):string {
+  $parts=[];
+  foreach(self::sources($receipts) as [$from,$agency,$student,$amount,$where])
+   $parts[]="(SELECT COALESCE(SUM($amount),0) FROM $from WHERE $agency=students.agency_id AND $student=students.id AND $where)";
+  return '('.implode(' + ',$parts).')';
+ }
+ public static function invoicesSql(): string {return self::correlated(false);}
+ public static function receiptsSql(): string {return self::correlated(true);}
+ /** Aggregate each source once for a previously authorized company. No
+  * student-by-student financial scans or parallel financial formula. */
+ public static function groupedSql(int $agency): string {
+  if($agency<1)throw new \InvalidArgumentException('Invalid agency');
+  $facts=[];
+  foreach([false,true] as $receipts){
+   foreach(self::sources($receipts) as [$from,$scope,$student,$amount,$where]){
+    $billed=$receipts?'0':"COALESCE(SUM($amount),0)";
+    $received=$receipts?"COALESCE(SUM($amount),0)":'0';
+    $facts[]="SELECT $student student_id,$billed billed,$received received FROM $from WHERE $scope=$agency AND $where GROUP BY $student";
+   }
+  }
+  return 'SELECT student_id,SUM(billed) billed,SUM(received) received FROM ('.implode(' UNION ALL ',$facts).') facts GROUP BY student_id';
  }
  /** Explicit contract/legacy invoice year; unknown documents remain unallocated. */
  public static function invoiceYearSql(string $alias='i'): string {
