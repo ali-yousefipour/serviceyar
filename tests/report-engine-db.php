@@ -859,6 +859,19 @@ try{
         $filter=$key==='supervision-history'||$key==='supervision-sensitive'?['entityType'=>'students','entityId'=>(string)$auditStudent]:[];
         $result=ReportEngine::preview($user,$agency,$key,$filter);reportCheck(is_array($result['items']),'Execute supervision '.$key);
     }
+    // Exercise global audit and session query paths with a disposable super admin.
+    $superRole=(int)$p->query("SELECT id FROM roles WHERE name='super_admin' LIMIT 1")->fetchColumn();
+    reportCheck($superRole>0,'Super admin role exists');
+    $p->prepare('INSERT INTO users(uuid,username,password_hash,is_active) VALUES(?,?,?,1)')->execute([Uuid::v4(),'report_audit_admin_'.$tag,password_hash('test-only',PASSWORD_DEFAULT)]);
+    $superUser=(int)$p->lastInsertId();
+    $p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$superUser,$superRole]);
+    $global=ReportEngine::preview($superUser,$agency,'supervision-auth',['entityType'=>'user_roles','entityId'=>(string)$superUser]);
+    reportCheck($global['pagination']['total']>=1,'Global role change available to authorized super admin');
+    $sessionReport=ReportEngine::preview($superUser,$agency,'supervision-sessions',[]);
+    reportCheck(!array_key_exists('token_hash',$sessionReport['columns'])&&!array_key_exists('csrf_token',$sessionReport['columns'])&&!array_key_exists('ip_address',$sessionReport['columns']),'Global session report excludes secrets and addresses');
+    $globalRequests=ReportEngine::preview($superUser,$agency,'supervision-auth-requests',[]);
+    reportCheck(is_array($globalRequests['items']),'Authorized global request report');
+    echo "Global supervision: authorized role changes, session metadata, request report, and restricted columns: OK\n";
     $capture=ReportEngine::capture($user,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent],$history['summaryVersion']);
     $auditExport=ReportOutput::build('xlsx',$capture['columns'],$capture['items'],5,$capture['money'],[]);
     reportCheck(is_file($auditExport)&&filesize($auditExport)>0,'Complete historical audit Excel');@unlink($auditExport);
