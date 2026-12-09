@@ -28,7 +28,7 @@ final class FleetReportSource
         return [
             'fleet-capacity'=>self::d('ظرفیت و تداخل برنامه ناوگان',self::CAP+['vehicle_type'=>'نوع خودرو','make_year'=>'سال ساخت شمسی','age_years'=>'سن تقریبی خودرو','tariff_vehicle_class'=>'کلاس تعرفه'],[...$capFilters,'fleetState','vehicleClass','vehicleType','model','makeYear'],$note.' سن خودرو شاخص سنی است نه حکم قانونی فرسودگی.'),
             'driver-capacity'=>self::d('رانندگان بدون سرویس و ظرفیت آزاد',$d+['driver_state'=>'وضعیت راننده','driver_services'=>'تعداد سرویس فعلی راننده','driver_assignment'=>'تخصیص راننده']+self::CAP,[...$capFilters,'driverState','driverAssignment'],$note),
-            'driver-document-status'=>self::d('مدارک رانندگان و هشدار انقضا',$d+['document_type'=>'نوع مدرک','expires_at'=>'تاریخ انقضا','recorded_status'=>'وضعیت ثبت','document_state'=>'اعتبار مدرک','days_remaining'=>'روز باقی‌مانده'],['driverId','documentState','documentType','asOf'],'کنترل مدارک ثبت‌شده، نه فهرست کامل الزامات قانونی؛ نبود نوع مدرک در پرونده به معنی اثبات انقضا نیست.'),
+            'driver-document-status'=>self::d('مدارک رانندگان و هشدار انقضا',$d+['document_type'=>'نوع مدرک','expires_at'=>'تاریخ انقضا','recorded_status'=>'وضعیت ثبت','document_state'=>'اعتبار مدرک','days_remaining'=>'روز باقی‌مانده'],['driverId','documentState','documentType','asOf'],'کنترل مدارک ثبت‌شده، نه فهرست کامل الزامات قانونی؛ برای یافتن رانندگان فاقد نوع مشخص، نوع مدرک را وارد کنید. وضعیت ثبت فعلی است و تاریخ انتخابی فقط برای سنجش انقضاست.'),
             'vehicle-document-status'=>self::d('مدارک خودرو و هشدار بیمه و معاینه فنی',$v+['document_type'=>'نوع مدرک','reference_present'=>'وجود شماره ثبت‌شده','document_state'=>'اعتبار مستند','effective_from'=>'تاریخ اثر مدرک','expires_at'=>'تاریخ انقضا','days_remaining'=>'روز باقی‌مانده','recorded_at'=>'تاریخ ثبت','user_id'=>'کاربر ثبت‌کننده'],['vehicleId','documentState','documentType','asOf'],'آخرین مدرک ثبت‌شده با تاریخ اثر حداکثر تاریخ انتخابی؛ مدارک سابق بدون تاریخ معتبر فرض نمی‌شوند. اعتبار بیمه از شماره یا مدارک راننده حدس زده نمی‌شود.'),
             'driver-transitions'=>self::d('تغییر و انتقال رانندگان',$d+['effective_from'=>'آخرین روز راننده پیشین','effective_to'=>'اولین روز راننده جدید']+['service_id'=>'سرویس مبدأ','target_service_id'=>'سرویس مقصد','old_driver_id'=>'راننده پیشین','new_driver_id'=>'راننده بعدی','student_id'=>'دانش‌آموز انتقال جزئی','event_type'=>'نوع تغییر','recorded_status'=>'وضعیت ثبت','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','audit_state'=>'اعتبار شواهد'],['driverId','serviceId',...$period],'تاریخ تأیید جایگزین تاریخ خدمت نیست. برای تغییر کامل یک ردیف، انتقال جزئی به تفکیک دانش‌آموز؛ فیلتر راننده هر دو طرف انتقال را پوشش می‌دهد.'),
             'driver-temporary-activity'=>self::d('جایگزینی موقت و مدت مستند خدمت',$d+$v+$dates+['original_driver_id'=>'راننده اصلی','service_id'=>'سرویس','student_id'=>'دانش‌آموز','days_count'=>'روزهای تقویمی بازه','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['driverId','vehicleId','serviceId',...$period],'مدت بازه جایگزینی هر دانش‌آموز، نه حضور واقعی یا کارکرد قابل پرداخت. روزهای چند دانش‌آموز قابل جمع به عنوان روزهای راننده نیست.'),
@@ -141,14 +141,16 @@ final class FleetReportSource
             COALESCE(f.capacity_state,'unverified') capacity_state,COALESCE(f.fleet_state,'no_vehicle') fleet_state
             FROM drivers d LEFT JOIN fleet f ON f.vehicle_id=d.vehicle_id WHERE d.agency_id=$a";
     }
-    private static function documents(int $a,string $date):string
+    private static function documents(int $a,string $date,bool $expected=false):string
     {
-        return "SELECT CONCAT('doc:',d.id,':',COALESCE(x.id,0)) id,d.id driver_id,".self::name('d')." driver_name,x.document_type,x.expires_at,x.status recorded_status,
+        $type=$expected?'COALESCE(x.document_type,:expected_doc_label)':'x.document_type';
+        $condition=$expected?' AND BINARY x.document_type=BINARY :expected_doc_type':'';
+        return "SELECT CONCAT('doc:',d.id,':',COALESCE(x.id,0)) id,d.id driver_id,".self::name('d')." driver_name,$type document_type,x.expires_at,x.status recorded_status,
             CASE WHEN x.id IS NULL OR NULLIF(TRIM(x.document_no),'') IS NULL THEN 'missing'
                 WHEN x.status='expired' THEN 'expired' WHEN x.status<>'valid' THEN 'invalid' WHEN x.expires_at IS NULL THEN 'unverified'
                 WHEN x.expires_at<'$date' THEN 'expired' WHEN x.expires_at<=DATE_ADD('$date',INTERVAL 30 DAY) THEN 'expiring' ELSE 'valid' END document_state,
             DATEDIFF(x.expires_at,'$date') days_remaining
-            FROM drivers d LEFT JOIN driver_documents x ON x.driver_id=d.id WHERE d.agency_id=$a";
+            FROM drivers d LEFT JOIN driver_documents x ON x.driver_id=d.id$condition WHERE d.agency_id=$a";
     }
     private static function vehicleDocuments(int $a,string $date):string
     {
@@ -344,16 +346,26 @@ final class FleetReportSource
         if($dossier&&isset($q['section'])&&!in_array($q['section'],$finance?['identity','history','documents','performance','finance','audit']:['identity','history','documents','performance','audit'],true))self::invalid();
         $sql=match($key){
             'fleet-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,false),'driver-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,true),
-            'driver-document-status'=>self::documents($a,$date),'vehicle-document-status'=>self::vehicleDocuments($a,$date),
+            'driver-document-status'=>self::documents($a,$date,isset($q['documentType'])),'vehicle-document-status'=>self::vehicleDocuments($a,$date),
             'driver-transitions'=>self::transitions($a),'driver-temporary-activity'=>self::temporary($a),'driver-performance'=>self::performance($a,$q),
             'driver-work-summary'=>self::work($a,$q),'driver-payroll-monthly'=>self::monthlyPayroll($a,$q),'vehicle-history'=>self::history($a),
             'driver-dossier'=>self::dossier($a,(int)$q['driverId'],true,$finance),'vehicle-dossier'=>self::dossier($a,(int)$q['vehicleId'],false,$finance),
             default=>throw new \LogicException('Unregistered fleet report')};
+        if($key==='driver-document-status'&&isset($q['documentType'])){
+            $params['expected_doc_label']=$q['documentType'];$params['expected_doc_type']=$q['documentType'];unset($q['documentType']);
+        }
         if($capacity){
             $conditions=[];
             foreach(['schoolId'=>'s.school_id','serviceId'=>'s.id','shift'=>'s.shift'] as $name=>$col)if(isset($q[$name])){$conditions[]="$col=:related_$name";$params['related_'.$name]=$q[$name];}
             if(isset($q['academicYear'])){$conditions[]="EXISTS(SELECT 1 FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=$a WHERE ss.service_id=s.id AND st.academic_year=:related_academicYear)";$params['related_academicYear']=$q['academicYear'];}
-            if($conditions)$where[]="EXISTS(SELECT 1 FROM services s JOIN drivers d ON d.id=s.driver_id AND d.agency_id=s.agency_id WHERE s.agency_id=$a AND s.is_active=1 AND s.status<>'cancelled' AND ".($key==='driver-capacity'?'d.id=r.driver_id':'d.vehicle_id=r.vehicle_id')." AND ".implode(' AND ',$conditions).")";
+            if($conditions){
+                $owner=$key==='driver-capacity'?'d.id=r.driver_id':'d.vehicle_id=r.vehicle_id';
+                $replacement=$key==='driver-capacity'?'tr.temporary_driver_id=r.driver_id':'tr.temporary_vehicle_id=r.vehicle_id';
+                $where[]="EXISTS(SELECT 1 FROM services s LEFT JOIN drivers d ON d.id=s.driver_id AND d.agency_id=s.agency_id
+                    WHERE s.agency_id=$a AND s.is_active=1 AND s.status<>'cancelled' AND ($owner OR EXISTS(
+                        SELECT 1 FROM service_student_temporary_drivers tr WHERE tr.agency_id=$a AND tr.service_id=s.id AND tr.effective_from<='$date' AND tr.effective_to>='$date' AND $replacement
+                    )) AND ".implode(' AND ',$conditions).")";
+            }
             if($key==='fleet-capacity'&&isset($q['driverId'])){$where[]="EXISTS(SELECT 1 FROM drivers d WHERE d.agency_id=$a AND d.vehicle_id=r.vehicle_id AND d.id=:owner_driver)";$params['owner_driver']=$q['driverId'];unset($q['driverId']);}
         }
         if($key!=='driver-work-summary'&&!$dossier){
