@@ -267,11 +267,20 @@ final class ExportService
     public static function accountStatement(int $uid,int $aid,array $filter): never
     {
         Authorization::requirePermission($uid,'reports.view');
-        $d=\ServiceYar\Domain\AccountStatement::report($uid,$aid,$filter,true);
-        $rows=[['description'=>'مانده ابتدای بازه','balance'=>$d['opening']]];
-        foreach($d['items'] as $row)$rows[]=$row;
-        $rows[]=['description'=>'جمع بازه / مانده پایان','debit'=>$d['debit'],'credit'=>$d['credit'],'balance'=>$d['closing']];
-        self::downloadRows(['document_date'=>'تاریخ شمسی','document_no'=>'شماره سند','row_no'=>'ردیف','description'=>'شرح','tracking_no'=>'پیگیری','debit'=>'بدهکار · ریال','credit'=>'بستانکار · ریال','balance'=>'مانده بدهکار · ریال'],$rows,'account-statement.xlsx');
+        $columns=['document_date'=>'تاریخ شمسی','document_no'=>'شماره سند','row_no'=>'ردیف','description'=>'شرح','tracking_no'=>'پیگیری','debit'=>'بدهکار · ریال','credit'=>'بستانکار · ریال','balance'=>'مانده بدهکار · ریال'];
+        $out=ReportEngine::snapshot(static function()use($uid,$aid,$filter,$columns){
+            return \ServiceYar\Domain\AccountStatement::report($uid,$aid,$filter,true,
+                static function(\PDO $p,array $plan,array $meta)use($columns){
+                    $rows=(static function()use($p,$plan,$meta){
+                        yield ['description'=>'مانده ابتدای بازه','balance'=>$meta['opening']];
+                        yield from ReportEngine::rows($p,$plan);
+                        yield ['description'=>'جمع بازه / مانده پایان','debit'=>$meta['debit'],'credit'=>$meta['credit'],'balance'=>$meta['closing']];
+                    })();
+                    return ['file'=>ReportOutput::build('xlsx',$columns,$rows,$meta['pagination']['total']+2,
+                        ['debit','credit','balance'],['debit'=>$meta['debit'],'credit'=>$meta['credit'],'balance'=>$meta['closing']])];
+                });
+        });
+        ReportOutput::download($out['file'],'account-statement.xlsx','xlsx');
     }
 
     public static function schoolWorkbook(int $uid,int $aid,string $period): never {
