@@ -18,7 +18,7 @@ Open Reports → مرکز ممیزی موتور مالی. The catalog is scoped 
 | FM-12 | Overlapping recorded assignments and gaps requiring review |
 | FM-13 | Recorded reconstruction audit events |
 | FM-14 | Explicit contract/invoice/debt/payment/payroll/journal links; cash-to-journal amount, date, uniqueness, line conservation and tenant checks |
-| FM-15 | Fourteen independent documentary check families, severity-preserving counts; exact allocation proof remains in FM-10 |
+| FM-15 | Fifteen independent documentary check families, severity-preserving counts including the exact rounding policy; whole-run allocation proof remains in FM-10 |
 
 ERROR means a demonstrated conservation/structural failure. UNVERIFIED means evidence is absent or incompatible; do not infer zero. REVIEW means the finding requires a person to establish the correct scope/basis. MATCHED means internal consistency, not independent historical verification. ALLOWED_ROUNDING is based on the stored fractions and the existing MoneyRoundingPolicy, not a numeric tolerance. RECORDED denotes a stored source record. No unrelated versions or nominal rates are summed.
 
