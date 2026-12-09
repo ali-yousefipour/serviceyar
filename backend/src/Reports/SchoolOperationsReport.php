@@ -35,6 +35,7 @@ final class SchoolOperationsReport
             'service-historical-identity'=>self::d('تاریخچه مستند هویت و وضعیت سرویس','services',$service+$dates+['student_id'=>'دانش‌آموز','driver_id'=>'راننده تاریخی','vehicle_id'=>'خودروی تاریخی','service_state'=>'وضعیت مستند','event_id'=>'رویداد تغییر','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['serviceId','driverId','vehicleId',...$period],'دوره‌های هویت ثبت‌شده؛ تخصیص فعلی به گذشته تعمیم داده نمی‌شود. گزارش انتقال و رویدادهای دانش‌آموزان برای جزئیات تکمیلی.',['students.view','drivers.view']),
             'school-service-movements'=>self::d('رویدادهای ثبت‌نام، انتقال و توقف خدمت','schools',$school+$service+$dates+['student_id'=>'دانش‌آموز','event_type'=>'نوع رویداد','status'=>'وضعیت ثبت','target_service_id'=>'سرویس مقصد مستند','target_school_id'=>'مدرسه مقصد مستند','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['schoolId','region','serviceId','eventType',...$period],'ثبت پرونده با تقاضا یا آغاز خدمت یکی نیست؛ مدرسه ثبت‌نام تاریخی از مدرسه فعلی حدس زده نمی‌شود. مدرسه رویداد فقط از انتقال مستند؛ رویداد فاقد مدرسه مستند با شناسه خالی نمایش داده می‌شود.',['students.view','services.view']),
             'school-parent-feedback'=>self::d('گزارش والدین به تفکیک مدرسه فعلی','schools',$school+['feedback_count'=>'گزارش فعال والدین','student_count'=>'دانش‌آموز متمایز','status'=>'وضعیت ثبت گزارش','parent_score_count'=>'تعداد امتیاز صریح معتبر','parent_average_score'=>'میانگین امتیاز صریح از پنج'],['schoolId','region','status',...$period],'مدرسه فعلی دانش‌آموز است نه مدرسه تاریخی واقعه. گزارش متنی امتیاز یا شکایت تأییدشده محسوب نمی‌شود. امتیازهای صریح تنها با انتساب تاریخی معتبر و جدا از شمارش گزارش‌ها.',['students.view','messages.view']),
+            'service-tariff-review'=>self::d('مسافت و مقایسه نرخ جاری با نرخ مرجع','services',$school+$service+['student_id'=>'دانش‌آموز','driver_id'=>'راننده اصلی فعلی','academic_year'=>'سال ثبت‌شده','distance_km'=>'مسافت تعرفه','vehicle_class'=>'کلاس ثبت‌شده','rate_source'=>'منشأ نرخ اعمال‌شده','applied_parent'=>'شهریه ماهانه ثبت‌شده','applied_driver'=>'مبنای ماهانه راننده ثبت‌شده','reference_parent'=>'نرخ مرجع جاری والدین','reference_driver'=>'نرخ مرجع جاری راننده','parent_difference'=>'اختلاف نرخ والدین','driver_difference'=>'اختلاف نرخ راننده','audit_state'=>'اعتبار مقایسه'],['schoolId','region','serviceId','driverId','academicYear'],'مقایسه صرفاً با نرخ‌نامه جاری و خدمت عادی، نه بازسازی نرخ تاریخی یا تشخیص تخلف؛ نرخ توافقی، خدمت ویژه، تخفیف و تغییرات تاریخی نیاز به بررسی مستند مستقل دارند. تخصیص متعارض وارد مقایسه نمی‌شود.',['finance.view','students.view','schools.view','drivers.view'],['applied_parent','applied_driver','reference_parent','reference_driver','parent_difference','driver_difference']),
             'service-financial-evidence'=>self::d('آثار مستند مالی سرویس (نرخ و تعدیلات)','services',$service+$dates+['student_id'=>'دانش‌آموز مستند','driver_id'=>'راننده مستند','run_id'=>'شناسه بازسازی','rate_source'=>'مبنای نرخ','distance_km'=>'مسافت مستند','vehicle_class'=>'کلاس تاریخی','parent_monthly_irr'=>'نرخ ماهانه والدین','driver_monthly_irr'=>'نرخ ماهانه راننده','parent_delta_irr'=>'اختلاف محاسباتی والدین','payroll_gross_irr'=>'اختلاف محاسباتی ناخالص حقوق','recorded_at'=>'زمان اعمال بازسازی'],['serviceId','driverId',...$period],'فقط ردیف بازسازی اعمال‌شده؛ انتهای بازه انحصاری است. نرخ اسمی و اختلاف محاسباتی درآمد یا سود قطعی نیست؛ نسخه‌ها و بازه‌ها قابل جمع نیستند. برای تطبیق سند مالی به FM-01/07/08/11 و صورت‌وضعیت مراجعه کنید.',['finance.view','students.view','drivers.view'],['parent_monthly_irr','driver_monthly_irr','parent_delta_irr','payroll_gross_irr']),
         ];
     }
@@ -260,6 +261,38 @@ final class SchoolOperationsReport
             FROM parent_reports p JOIN students st ON st.id=p.student_id AND st.agency_id=p.agency_id JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=p.agency_id
             $join WHERE p.agency_id=$a AND p.is_active=1 $range GROUP BY sc.id,sc.name,sc.region,p.status";
     }
+    /** Quote each distinct standard tariff bracket once using the existing
+     * canonical rate engine. Values are reference comparisons, not charges. */
+    private static function tariff(int $a,array $q,array &$params):string
+    {
+        $p=Connection::get();$rate=\ServiceYar\Domain\TaxiOrganizationTariffs::class;
+        $year=$rate::YEAR;
+        $base="SELECT st.id,st.id student_id,sc.id school_id,sc.name school_name,sc.region,s.id service_id,s.title service_name,s.driver_id,st.academic_year,
+            st.tariff_distance_km distance_km,st.tariff_vehicle_class vehicle_class,st.fee_source rate_source,st.monthly_fee applied_parent,st.driver_base_monthly applied_driver,
+            CASE WHEN st.tariff_distance_km>0 AND st.tariff_distance_km<=200 THEN GREATEST(3,CEIL(st.tariff_distance_km)) END bracket
+            FROM students st JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
+            JOIN (SELECT ss.student_id,MIN(s.id) service_id FROM service_students ss JOIN services s ON s.id=ss.service_id AND s.agency_id=$a AND s.is_active=1 AND s.status='active' GROUP BY ss.student_id HAVING COUNT(*)=1) h ON h.student_id=st.id
+            JOIN services s ON s.id=h.service_id AND s.agency_id=st.agency_id
+            WHERE st.agency_id=$a AND st.is_active=1 AND st.service_status<>'cancelled'";
+        $keys=$p->query("SELECT DISTINCT region,vehicle_class,bracket FROM ($base) x WHERE academic_year='$year' AND rate_source='taxi' AND bracket IS NOT NULL")->fetchAll(PDO::FETCH_ASSOC);
+        $quotes=[];$cache=[];
+        foreach($keys as $k){
+            try{
+                $district=$rate::district($k['region']);$cacheKey=$district.':'.$k['vehicle_class'].':'.$k['bracket'];
+                if(!isset($cache[$cacheKey]))$cache[$cacheKey]=$rate::quote($p,$district,$k['vehicle_class'],$k['bracket']);
+                $ref=$cache[$cacheKey];$quotes[]=['region'=>$k['region'],'class'=>(string)$k['vehicle_class'],'bracket'=>(int)$k['bracket'],'parent'=>$ref['parentMonthly'],'driver'=>$ref['driverMonthly']];
+            }catch(AuthException $e){if($e->status!==422)throw $e;}
+        }
+        $params['tariff_quotes']=json_encode($quotes,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        return "SELECT x.*,j.parent reference_parent,j.driver reference_driver,
+            CASE WHEN j.parent IS NOT NULL AND x.applied_parent>0 THEN x.applied_parent-j.parent END parent_difference,
+            CASE WHEN j.driver IS NOT NULL AND x.applied_driver>0 THEN x.applied_driver-j.driver END driver_difference,
+            CASE WHEN x.rate_source<>'taxi' THEN 'REVIEW' WHEN j.parent IS NULL OR x.applied_parent IS NULL OR x.applied_parent<=0 OR x.applied_driver IS NULL OR x.applied_driver<=0 THEN 'UNVERIFIED'
+                WHEN x.applied_parent=j.parent AND x.applied_driver=j.driver THEN 'MATCHED' ELSE 'REVIEW' END audit_state
+            FROM ($base) x LEFT JOIN JSON_TABLE(:tariff_quotes,'$[*]' COLUMNS(region VARCHAR(100) PATH '$.region',class VARCHAR(40) PATH '$.class',bracket INT PATH '$.bracket',parent DECIMAL(20,2) PATH '$.parent',driver DECIMAL(20,2) PATH '$.driver')) j
+              ON BINARY j.region=BINARY x.region AND BINARY j.class=BINARY CAST(x.vehicle_class AS CHAR) AND j.bracket=x.bracket AND x.academic_year='$year' AND x.rate_source='taxi'";
+    }
+
     private static function finance(int $a):string
     {
         return "SELECT l.id,l.service_id,s.title service_name,l.student_id,l.driver_id,l.run_id,l.effective_from,l.effective_to,l.rate_source,l.distance_km,l.vehicle_class,
@@ -288,7 +321,7 @@ final class SchoolOperationsReport
             'school-agency-overview','school-coverage','school-grade-shift','school-region-comparison','school-company-comparison'=>self::coverage($a,$uid,$key,$q,$params),
             'service-operations','service-shift-conflicts'=>self::operations($a,$key,$date,$q['weekAnchor']??null),
             'service-historical-identity'=>self::historical($a),'school-service-movements'=>self::movements($a),'school-parent-feedback'=>self::feedback($a,$q),
-            'service-financial-evidence'=>self::finance($a),default=>throw new \LogicException('Unregistered school report')};
+            'service-tariff-review'=>self::tariff($a,$q,$params),'service-financial-evidence'=>self::finance($a),default=>throw new \LogicException('Unregistered school report')};
         if($key==='service-operations'&&(isset($q['schoolId'])||isset($q['region']))){
             $rel=self::relations((string)$a);$conditions=[];
             if(isset($q['schoolId'])){$conditions[]='rel.school_id=:related_school';$params['related_school']=$q['schoolId'];unset($q['schoolId']);}
@@ -304,6 +337,7 @@ final class SchoolOperationsReport
             elseif($key==='school-service-movements'&&in_array($name,['schoolId','serviceId'],true)){$other=$name==='schoolId'?'target_school_id':'target_service_id';$where[]="(r.$col=:$name OR r.$other=:target_$name)";$params[$name]=$q[$name];$params['target_'.$name]=$q[$name];}
             else{$where[]="r.$col=:$name";$params[$name]=$q[$name];}
         }
+        if($key==='service-tariff-review'&&isset($q['academicYear'])){$where[]='r.academic_year=:tariff_year';$params['tariff_year']=$q['academicYear'];}
         if(in_array($key,['service-historical-identity','school-service-movements','service-financial-evidence'],true)){
             if(isset($q['dateFrom'])){$where[]=$key==='service-financial-evidence'?'r.effective_to>:dateFrom':($key==='service-historical-identity'?'(r.effective_to IS NULL OR r.effective_to>=:dateFrom)':'COALESCE(r.effective_to,r.effective_from)>=:dateFrom');$params['dateFrom']=$q['dateFrom'];}
             if(isset($q['dateTo'])){$where[]='r.effective_from<=:dateTo';$params['dateTo']=$q['dateTo'];}
