@@ -171,6 +171,17 @@ try{
     $agreedRow=array_column($agreedPayroll['items'],null,'id')[$driver];
     $expected=OperationsService::driverDeductions(1000000,$agency);
     requireInvariant((int)$agreedRow['net_earned']===(int)$expected['net_earned'],'Agreed gross applies current policy once');
+    $estimateFilter=['dateFrom'=>$from,'dateTo'=>$to,'driverId'=>(string)$driver];
+    $estimateReport=\ServiceYar\Reports\ReportEngine::preview($user,$agency,'driver-payroll-estimate',$estimateFilter);
+    $estimateLine=$estimateReport['items'][0]??null;
+    requireInvariant($estimateLine!==null&&$estimateReport['pagination']['total']===1&&(int)$estimateLine['gross']===(int)$agreedRow['gross_earned']
+        &&(int)$estimateLine['net_earned']===(int)$agreedRow['net_earned']&&(int)$estimateLine['total_deductions']===(int)$agreedRow['total_deductions']
+        &&$estimateLine['calculation_state']==='estimate'&&$estimateReport['totals']===[],'Live estimate report must use the exact same main engine result');
+    $estimateCapture=\ServiceYar\Reports\ReportEngine::capture($user,$agency,'driver-payroll-estimate',$estimateFilter,$estimateReport['summaryVersion']);
+    requireInvariant($estimateCapture['items']===$estimateReport['items'],'Estimate report preview and export capture must agree');
+    $estimateFile=\ServiceYar\Reports\ReportOutput::build('xlsx',$estimateCapture['columns'],$estimateCapture['items'],1,$estimateCapture['money'],[]);
+    requireInvariant(is_file($estimateFile)&&filesize($estimateFile)>0,'Main engine estimate XLSX');@unlink($estimateFile);
+    echo "Main engine estimate report and exact XLSX capture: OK\n";
     $p->exec('ROLLBACK TO SAVEPOINT source_deduction_fixture');$p->exec('RELEASE SAVEPOINT source_deduction_fixture');
     $good=OperationsService::payroll($user,$agency,$filter);
     $row=array_values(array_filter($good['items'],static fn($r)=>(int)$r['id']===$driver))[0]??null;

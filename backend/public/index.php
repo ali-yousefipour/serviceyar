@@ -866,6 +866,20 @@ try {
  if($method==='GET'&&preg_match('#^/api/v1/services/(\d+)/map$#',$path,$m))Response::json(['ok'=>true,'data'=>MapService::points($s['id'],$aid,(int)$m[1])]);
  if($method==='POST'&&$path==='/api/v1/integrations/bale/invoices'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>BalePaymentService::create($s['id'],$aid,Request::json())],201);}
  if($method==='GET'&&$path==='/api/v1/integrations/bale/invoices')Response::json(['ok'=>true,'data'=>BalePaymentService::status($s['id'],$aid)]);
+ if(preg_match('#^/api/v1/vehicles/(\d+)/(capacity-evidence|condition-evidence)$#D',$path,$m)){
+  if($method==='GET'){
+   $data=$m[2]==='capacity-evidence'?\ServiceYar\Domain\FleetHistoricalEvidence::capacityPreview($s['id'],$aid,(int)$m[1],$_GET['date']??null):\ServiceYar\Domain\FleetHistoricalEvidence::conditionHistory($s['id'],$aid,(int)$m[1]);
+   Response::json(['ok'=>true,'data'=>$data]);
+  }
+  if($method==='POST'){$auth->requireCsrf($s);$body=Request::json();
+   $data=$m[2]==='capacity-evidence'?\ServiceYar\Domain\FleetHistoricalEvidence::recordCapacity($s['id'],$aid,(int)$m[1],$body):\ServiceYar\Domain\FleetHistoricalEvidence::recordCondition($s['id'],$aid,(int)$m[1],$body);
+   Response::json(['ok'=>true,'data'=>$data],201);
+  }
+ }
+ if(preg_match('#^/api/v1/parent-reports/(\d+)/driver-evidence$#D',$path,$m)){
+  if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\FleetHistoricalEvidence::feedbackPreview($s['id'],$aid,(int)$m[1],$_GET['date']??null)]);
+  if($method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\FleetHistoricalEvidence::recordFeedback($s['id'],$aid,(int)$m[1],Request::json())],201);}
+ }
  if(preg_match('#^/api/v1/vehicles/(\d+)/documents$#D',$path,$m)){
   if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\VehicleDocumentEvidence::list($s['id'],$aid,(int)$m[1])]);
   if($method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\VehicleDocumentEvidence::record($s['id'],$aid,(int)$m[1],Request::json())],201);}

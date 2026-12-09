@@ -6,6 +6,8 @@ use PDO;
 use ServiceYar\Auth\AuthException;
 use ServiceYar\Domain\OperationsService;
 use ServiceYar\Domain\DriverPaymentEvidence;
+use ServiceYar\Domain\FleetHistoricalEvidence;
+use ServiceYar\Database\Connection;
 
 /** Read-only projections. Current plans are not historical vehicle assignments;
  * recorded cash, approved payroll and nominal tariff effects stay separate. */
@@ -27,13 +29,17 @@ final class FleetReportSource
         $note='برنامه فعلی برای تاریخ امروز یا آینده؛ برنامه تاریخی شیفت و ظرفیت اسمی گذشته بایگانی نشده است. اوج مستند در صورت شواهد ناقص حد پایین است؛ ظرفیت آزاد فقط با شواهد کامل تعیین می‌شود. مدرسه/شیفت/سال، خودرو یا راننده را انتخاب می‌کند؛ اوج کل خودرو تغییر نمی‌کند. ظرفیت خودرو مشترک بین رانندگان قابل جمع نیست.';
         return [
             'fleet-capacity'=>self::d('ظرفیت و تداخل برنامه ناوگان',self::CAP+['vehicle_type'=>'نوع خودرو','make_year'=>'سال ساخت شمسی','age_years'=>'سن تقریبی خودرو','tariff_vehicle_class'=>'کلاس تعرفه'],[...$capFilters,'fleetState','vehicleClass','vehicleType','model','makeYear'],$note.' سن خودرو شاخص سنی است نه حکم قانونی فرسودگی.'),
+            'fleet-historical-capacity'=>self::d('ظرفیت تاریخی مستند خودرو',$v+['as_of'=>'تاریخ خدمت','version_id'=>'شناسه نسخه مستند','nominal_capacity'=>'ظرفیت اسمی ثبت‌شده','member_count'=>'تعداد اعضای مستند','peak_used'=>'اوج استفاده مستند','overlap_peak'=>'اوج سرویس همزمان','free_capacity'=>'ظرفیت آزاد مستند','unknown_members'=>'اعضای دارای تعارض','capacity_state'=>'وضعیت ظرفیت','recorded_at'=>'زمان بایگانی','user_id'=>'کاربر ثبت‌کننده'],['asOf','vehicleId','capacityState'],'برای هر خودرو آخرین نسخه همان روز؛ نبود سند، نامشخص است. ظرفیت آزاد فقط با تأیید کامل بودن فهرست مستقل و فقدان تعارض در هویت تاریخی. ظرفیت اسمی و ساعت‌های امروز جایگزین سابقه نمی‌شوند.')+['fleetEvidenceRequired'=>true],
+            'fleet-condition'=>self::d('وضعیت مستند بهره‌برداری و فرسودگی',$v+['as_of'=>'تاریخ بررسی','effective_from'=>'تاریخ اثر مستند','version_id'=>'شناسه نسخه','operational_state'=>'وضعیت بهره‌برداری مستند','regulatory_state'=>'نظر مرجع ذی‌صلاح','recorded_at'=>'زمان ثبت','user_id'=>'کاربر ثبت‌کننده'],['asOf','vehicleId','operationalState','regulatoryState'],'آخرین سند مؤثر تا روز انتخابی. وضعیت قانونی فقط نظر مستند ثبت‌شده است؛ سن خودرو یا غیرفعال بودن به معنی فرسودگی قانونی نیست.')+['fleetEvidenceRequired'=>true],
             'driver-capacity'=>self::d('رانندگان بدون سرویس و ظرفیت آزاد',$d+['driver_state'=>'وضعیت راننده','driver_services'=>'تعداد سرویس فعلی راننده','driver_assignment'=>'تخصیص راننده']+self::CAP,[...$capFilters,'driverState','driverAssignment'],$note),
             'driver-document-status'=>self::d('مدارک رانندگان و هشدار انقضا',$d+['document_type'=>'نوع مدرک','expires_at'=>'تاریخ انقضا','recorded_status'=>'وضعیت ثبت','document_state'=>'اعتبار مدرک','days_remaining'=>'روز باقی‌مانده'],['driverId','documentState','documentType','asOf'],'کنترل مدارک ثبت‌شده، نه فهرست کامل الزامات قانونی؛ برای یافتن رانندگان فاقد نوع مشخص، نوع مدرک را وارد کنید. وضعیت ثبت فعلی است و تاریخ انتخابی فقط برای سنجش انقضاست.'),
             'vehicle-document-status'=>self::d('مدارک خودرو و هشدار بیمه و معاینه فنی',$v+['document_type'=>'نوع مدرک','reference_present'=>'وجود شماره ثبت‌شده','document_state'=>'اعتبار مستند','effective_from'=>'تاریخ اثر مدرک','expires_at'=>'تاریخ انقضا','days_remaining'=>'روز باقی‌مانده','recorded_at'=>'تاریخ ثبت','user_id'=>'کاربر ثبت‌کننده'],['vehicleId','documentState','documentType','asOf'],'آخرین مدرک ثبت‌شده با تاریخ اثر حداکثر تاریخ انتخابی؛ مدارک سابق بدون تاریخ معتبر فرض نمی‌شوند. اعتبار بیمه از شماره یا مدارک راننده حدس زده نمی‌شود.'),
             'driver-transitions'=>self::d('تغییر و انتقال رانندگان',$d+['effective_from'=>'آخرین روز راننده پیشین','effective_to'=>'اولین روز راننده جدید']+['service_id'=>'سرویس مبدأ','target_service_id'=>'سرویس مقصد','old_driver_id'=>'راننده پیشین','new_driver_id'=>'راننده بعدی','student_id'=>'دانش‌آموز انتقال جزئی','event_type'=>'نوع تغییر','recorded_status'=>'وضعیت ثبت','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','audit_state'=>'اعتبار شواهد'],['driverId','serviceId',...$period],'تاریخ تأیید جایگزین تاریخ خدمت نیست. برای تغییر کامل یک ردیف، انتقال جزئی به تفکیک دانش‌آموز؛ فیلتر راننده هر دو طرف انتقال را پوشش می‌دهد.'),
             'driver-temporary-activity'=>self::d('جایگزینی موقت و مدت مستند خدمت',$d+$v+$dates+['original_driver_id'=>'راننده اصلی','service_id'=>'سرویس','student_id'=>'دانش‌آموز','days_count'=>'روزهای تقویمی بازه','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['driverId','vehicleId','serviceId',...$period],'مدت بازه جایگزینی هر دانش‌آموز، نه حضور واقعی یا کارکرد قابل پرداخت. روزهای چند دانش‌آموز قابل جمع به عنوان روزهای راننده نیست.'),
-            'driver-performance'=>self::d('کارنامه امتیاز مستند رانندگان',$d+['rating_count'=>'تعداد امتیاز معتبر','average_score'=>'میانگین از پنج','invalid_rating_count'=>'امتیاز نامعتبر','audit_state'=>'اعتبار داده'],['driverId',...$period],'امتیازهای فعال ثبت‌شده بین صفر تا پنج؛ فقدان امتیاز نامشخص است. گزارش والدین بدون انتساب مستند راننده به عنوان رضایت یا تخلف راننده محسوب نمی‌شود.'),
+            'driver-temporary-summary'=>self::d('خلاصه مدت جایگزینی بدون دوباره‌شماری',$d+['date_from'=>'ابتدای بازه گزارش','date_to'=>'پایان بازه گزارش','student_count'=>'دانش‌آموزان متمایز','service_count'=>'سرویس‌های متمایز','vehicle_count'=>'خودروهای متمایز','documented_days'=>'روزهای تقویمی یکتای جایگزینی','recorded_work_days'=>'روز دارای کارکرد تأییدشده مرتبط'],['driverId','vehicleId','serviceId',...$period],'بازه‌های جایگزینی هر راننده به‌صورت اجتماع بازه‌ها محاسبه می‌شوند؛ همزمانی چند دانش‌آموز روز اضافی ایجاد نمی‌کند. ثبت کارکرد تأییدشده در همان سرویس و بازه، شاهد کارکرد ثبت‌شده است نه تأیید حضور فیزیکی.'),
+            'driver-performance'=>self::d('کارنامه امتیاز مستند رانندگان',$d+['rating_count'=>'تعداد امتیاز معتبر','average_score'=>'میانگین از پنج','invalid_rating_count'=>'امتیاز نامعتبر','parent_feedback_count'=>'بازخورد منتسب معتبر','parent_score_count'=>'تعداد امتیاز صریح والدین','parent_average_score'=>'میانگین امتیاز صریح والدین','parent_unverified_count'=>'انتساب نیازمند بازبینی','audit_state'=>'اعتبار داده'],['driverId',...$period],'امتیازهای فعال ثبت‌شده بین صفر تا پنج؛ فقدان امتیاز نامشخص است. بازخورد والدین فقط با هویت یکتای تاریخی و مدرک صریح امتیاز وارد میانگین مستقل می‌شود؛ پیام بدون امتیاز و فقدان شواهد، صفر نیست.'),
             'driver-work-summary'=>self::d('کارکرد ثبت‌شده روزانه، ماهانه و سالانه',$d+['period'=>'دوره شمسی','amount_basis'=>'نوع مبنای مبلغ','recorded_status'=>'وضعیت کارکرد','work_days'=>'روزهای دارای ثبت','work_count'=>'تعداد ردیف','amount'=>'مبلغ ثبت‌شده'],['driverId','serviceId','schoolId','periodKind','status',...$period],'فقط ردیف‌های ثبت‌شده، گروه‌بندی بر مبنای مبلغ و وضعیت؛ جمع مبانی متفاوت حقوق نیست. روزهای گروه‌های مختلف قابل جمع نیستند.',true,['amount']),
+            'driver-payroll-estimate'=>self::d('پیش‌نمایش برآورد حقوق از موتور اصلی',$d+['date_from'=>'ابتدای دوره','date_to'=>'پایان دوره','calculation_state'=>'مبنای محاسبه','gross'=>'ناخالص محاسبه‌شده','supervision_deduction'=>'کسور نظارت','coordination_deduction'=>'کسور هماهنگی','overhead_deduction'=>'کسور سربار','insurance_deduction'=>'کسور بیمه','total_deductions'=>'جمع کسور','net_earned'=>'خالص محاسبه‌شده','ordinary_paid'=>'پرداخت عادی دوره طبق موتور','provisional_balance'=>'مانده محاسباتی غیرقطعی','audit_state'=>'اعتبار مبلغ'],['driverId',...$period],'خروجی مستقیم موتور اصلی برآورد حقوق با تنظیم پیش‌فرض روزهای خدمت، بدون ایجاد سند. ردیف فاقد مبنای معتبر یا مبلغ قابل نمایش دقیق، نامشخص است. مجموع مستقل گزارش قطعی نیست و پرداخت عادی با تسویه تعدیلات تاریخی یکی نیست.',true,['gross','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','ordinary_paid','provisional_balance']),
             'driver-payroll-monthly'=>self::d('مقایسه ماهانه حقوق قطعی رانندگان',$d+['period'=>'ماه شمسی پایان سند','document_count'=>'تعداد اسناد قطعی','covered_days'=>'روزهای مستند بدون تداخل','overlap_count'=>'اسناد متداخل','cross_month_count'=>'اسناد عبوری از ماه','earned'=>'مبنای ناخالص سند','supervision_deduction'=>'کسور نظارت','coordination_deduction'=>'کسور هماهنگی','overhead_deduction'=>'کسور سربار','insurance_deduction'=>'کسور بیمه','total_deductions'=>'جمع کسور مستند','net_earned'=>'خالص محاسبه‌شده سند','salary'=>'حقوق قطعی','paid'=>'پرداخت در زمان سند','adjustment_net'=>'خالص تعدیلات ثبت‌شده','audit_state'=>'اعتبار تجمیع'],['driverId',...$period],'اسناد قطعی بر اساس ماه پایان سند؛ سند عبوری از ماه یا دوره متداخل قابل تجمیع ماهانه نیست. فقدان کسورات مستند با صفر جایگزین نمی‌شود. پرداخت زمان سند با وجه امروز متفاوت است؛ مانده از گزارش تطبیق مانده مستند.',true,['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','salary','paid','adjustment_net']),
             'vehicle-history'=>self::d('سوابق هویت خودرو و تغییر کلاس',$d+$v+$dates+['event_type'=>'نوع سابقه','service_id'=>'سرویس','student_id'=>'دانش‌آموز','old_class'=>'کلاس قبل','new_class'=>'کلاس بعد','old_model'=>'مدل قبل','new_model'=>'مدل بعد','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','audit_state'=>'اعتبار شواهد'],['driverId','vehicleId','serviceId',...$period],'دوره‌های هویت و تغییرات مستند؛ مدل و ظرفیت فعلی به گذشته تعمیم داده نمی‌شوند. آثار مالی نرخ و الحاقیه در FM-01، FM-08 و FM-11.'),
             'driver-dossier'=>self::d('پرونده جامع راننده',$d+$v+['section'=>'بخش پرونده','event_type'=>'نوع سابقه','effective_from'=>'تاریخ اثر','effective_to'=>'پایان بازه','service_id'=>'سرویس','document_id'=>'سند مرتبط','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','detail'=>'شرح مستند','amount'=>'مبلغ منبع','secondary_amount'=>'مبلغ دوم'],['driverId','section',...$period],'شناسه راننده الزامی است. مبالغ و سوابق مستقل و غیرقابل جمع؛ اطلاعات مالی فقط با مجوز مالی. مانده مستند از DriverPaymentEvidence.',false,['amount','secondary_amount']),
@@ -195,15 +201,135 @@ final class FleetReportSource
             FROM service_student_temporary_drivers t JOIN drivers d ON d.id=t.temporary_driver_id AND d.agency_id=t.agency_id
             JOIN vehicles v ON v.id=t.temporary_vehicle_id AND v.agency_id=t.agency_id WHERE t.agency_id=$a";
     }
-    private static function performance(int $a,array $q):string
+    private static function temporarySummary(int $a,array $q,bool $finance):string
+    {
+        if(!isset($q['dateFrom'],$q['dateTo']))self::invalid();
+        $from=$q['dateFrom'];$to=$q['dateTo'];$filters='';
+        foreach(['driverId'=>'temporary_driver_id','vehicleId'=>'temporary_vehicle_id','serviceId'=>'service_id'] as $name=>$col)
+            if(isset($q[$name]))$filters.=" AND t.$col=".(int)$q[$name];
+        $work=$finance?"(SELECT COUNT(DISTINCT w.work_date) FROM driver_work w
+            WHERE w.agency_id=$a AND w.driver_id=x.driver_id AND w.status='approved'
+              AND EXISTS(SELECT 1 FROM periods p WHERE p.driver_id=w.driver_id AND p.service_id=w.service_id AND w.work_date BETWEEN p.date_start AND p.date_end))":"NULL";
+        return "WITH periods AS (
+            SELECT t.id,t.temporary_driver_id driver_id,t.student_id,t.service_id,t.temporary_vehicle_id vehicle_id,
+                GREATEST(t.effective_from,'$from') date_start,LEAST(t.effective_to,'$to') date_end
+            FROM service_student_temporary_drivers t WHERE t.agency_id=$a AND t.effective_from<='$to' AND t.effective_to>='$from' $filters
+        ), ordered AS (
+            SELECT p.*,MAX(date_end) OVER(PARTITION BY driver_id ORDER BY date_start,date_end,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) prior_end FROM periods p
+        ), blocks AS (
+            SELECT o.*,SUM(CASE WHEN prior_end IS NULL OR DATEDIFF(date_start,prior_end)>1 THEN 1 ELSE 0 END)
+                OVER(PARTITION BY driver_id ORDER BY date_start,date_end,id ROWS UNBOUNDED PRECEDING) block_no FROM ordered o
+        ), merged AS (
+            SELECT driver_id,block_no,MIN(date_start) date_start,MAX(date_end) date_end FROM blocks GROUP BY driver_id,block_no
+        ), days AS (
+            SELECT driver_id,SUM(DATEDIFF(date_end,date_start)+1) documented_days FROM merged GROUP BY driver_id
+        ), metrics AS (
+            SELECT driver_id,COUNT(DISTINCT student_id) student_count,COUNT(DISTINCT service_id) service_count,COUNT(DISTINCT vehicle_id) vehicle_count
+            FROM periods GROUP BY driver_id
+        )
+        SELECT x.driver_id id,x.driver_id,".self::name('d')." driver_name,'$from' date_from,'$to' date_to,x.student_count,x.service_count,x.vehicle_count,
+            y.documented_days,$work recorded_work_days FROM metrics x JOIN days y ON y.driver_id=x.driver_id JOIN drivers d ON d.id=x.driver_id AND d.agency_id=$a";
+    }
+    /** Export only decimal values that faithfully represent the main engine
+     * output. Do not recalculate or silently round legacy fractional values. */
+    private static function estimateAmount(mixed $v):?string
+    {
+        if(is_int($v)||is_string($v)){
+            $s=(string)$v;return preg_match('/^-?[0-9]{1,15}(?:\.[0-9]{1,2})?$/D',$s)?$s:null;
+        }
+        if(!is_float($v)||!is_finite($v)||abs($v)>999999999999999)return null;
+        if(floor($v)===$v)return (string)(int)$v;
+        $s=sprintf('%.2F',$v);
+        return abs($v)<=1000000000000&&(float)$s===$v?$s:null;
+    }
+    private static function estimate(int $uid,int $a,array $q,array &$params):string
+    {
+        if(!isset($q['dateFrom'],$q['dateTo']))self::invalid();
+        $result=OperationsService::payroll($uid,$a,['from'=>$q['dateFrom'],'to'=>$q['dateTo'],'calculationMode'=>'assignment_estimate']);
+        $fields=['gross'=>'gross_earned','supervision_deduction'=>'supervision_deduction','coordination_deduction'=>'coordination_deduction','overhead_deduction'=>'overhead_deduction','insurance_deduction'=>'insurance_deduction','total_deductions'=>'total_deductions','net_earned'=>'net_earned','ordinary_paid'=>'paid','provisional_balance'=>'balance'];
+        $rows=[];
+        foreach($result['items'] as $r){
+            if(isset($q['driverId'])&&(int)$q['driverId']!==(int)$r['id'])continue;
+            if(empty($r['service_details'])&&empty($r['recorded_work_count'])&&(float)($r['paid']??0)===0.0)continue;
+            $estimate=!empty($r['estimate_requires_confirmation']);
+            $authorized=($r['gross_basis_type']??null)==='authorized_period_gross';
+            $invalid=!empty($r['recorded_basis_review_required'])||(!$estimate&&!$authorized&&empty($r['recorded_work_count']));
+            $row=['id'=>(int)$r['id'],'driver_id'=>(int)$r['id'],'driver_name'=>trim($r['first_name'].' '.$r['last_name']),
+                'date_from'=>$q['dateFrom'],'date_to'=>$q['dateTo'],'calculation_state'=>$invalid?'unverified':($authorized?'authorized_basis':($estimate?'estimate':'recorded'))];
+            foreach($fields as $key=>$field){
+                $row[$key]=self::estimateAmount($r[$field]??null);
+                if($row[$key]===null)$invalid=true;
+            }
+            if($invalid){
+                $row['calculation_state']='unverified';
+                foreach($fields as $key=>$field)if($key!=='ordinary_paid')$row[$key]=null;
+            }
+            $row['audit_state']=$invalid?'UNVERIFIED':'REVIEW';$rows[]=$row;
+        }
+        $params['estimate_payload']=json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $columns=["id BIGINT PATH '$.id'","driver_id BIGINT PATH '$.driver_id'","driver_name VARCHAR(255) PATH '$.driver_name'",
+            "date_from DATE PATH '$.date_from'","date_to DATE PATH '$.date_to'","calculation_state VARCHAR(16) PATH '$.calculation_state'","audit_state VARCHAR(16) PATH '$.audit_state'"];
+        foreach(array_keys($fields) as $key)$columns[]="$key DECIMAL(20,2) PATH '$.$key'";
+        return "SELECT j.* FROM JSON_TABLE(:estimate_payload,'$[*]' COLUMNS(".implode(',',$columns).")) j";
+    }
+
+    private static function historicalCapacity(int $a,string $date):string
+    {
+        return "SELECT v.id,v.id vehicle_id,v.plate,v.model,'$date' as_of,e.id version_id,e.nominal_capacity,e.member_count,e.peak_used,e.overlap_peak,
+            CASE WHEN SHA2(e.slots_json,256)=e.payload_hash AND e.roster_complete=1 AND e.unknown_members=0 THEN GREATEST(0,CAST(e.nominal_capacity AS SIGNED)-CAST(e.peak_used AS SIGNED)) END free_capacity,e.unknown_members,
+            CASE WHEN e.id IS NULL OR SHA2(e.slots_json,256)<>e.payload_hash THEN 'unverified' WHEN e.peak_used>e.nominal_capacity THEN 'over_capacity'
+                WHEN e.roster_complete<>1 OR e.unknown_members<>0 THEN 'unverified' WHEN e.overlap_peak>1 THEN 'overlap'
+                WHEN e.overlap_peak=0 THEN 'no_service' WHEN e.peak_used=e.nominal_capacity THEN 'full' ELSE 'free' END capacity_state,
+            e.created_at recorded_at,e.recorded_by user_id
+            FROM vehicles v LEFT JOIN fleet_capacity_evidence e ON e.id=(SELECT MAX(x.id) FROM fleet_capacity_evidence x
+                WHERE x.agency_id=v.agency_id AND x.vehicle_id=v.id AND x.service_date='$date')
+            WHERE v.agency_id=$a";
+    }
+    private static function condition(int $a,string $date):string
+    {
+        return "SELECT v.id,v.id vehicle_id,v.plate,v.model,'$date' as_of,e.effective_from,e.id version_id,
+            COALESCE(e.operational_state,'unknown') operational_state,COALESCE(e.regulatory_state,'unknown') regulatory_state,
+            e.created_at recorded_at,e.recorded_by user_id
+            FROM vehicles v LEFT JOIN fleet_condition_evidence e ON e.id=(SELECT x.id FROM fleet_condition_evidence x
+                WHERE x.agency_id=v.agency_id AND x.vehicle_id=v.id AND x.effective_from<='$date' ORDER BY x.effective_from DESC,x.id DESC LIMIT 1)
+            WHERE v.agency_id=$a";
+    }
+    private static function feedback(int $a,array $q):string
+    {
+        $range=self::range('f.service_date',$q);
+        return "SELECT f.id,f.driver_id,f.service_id,f.service_date,f.score,f.created_at,f.recorded_by,
+            CASE WHEN p.id IS NOT NULL AND p.is_active=1 AND p.student_id=f.student_id
+              AND i.id IS NOT NULL AND i.student_id=f.student_id AND i.service_id=f.service_id AND i.driver_id=f.driver_id
+              AND i.service_state='active' AND i.effective_from<=f.service_date AND (i.effective_to IS NULL OR i.effective_to>=f.service_date)
+              AND (SELECT COUNT(*) FROM school_service_identity_periods k WHERE k.agency_id=f.agency_id AND k.student_id=f.student_id AND k.effective_from<=f.service_date AND (k.effective_to IS NULL OR k.effective_to>=f.service_date))=1
+              AND (SELECT COUNT(*) FROM service_assignment_effective_dates h WHERE h.agency_id=f.agency_id AND h.student_id=f.student_id AND h.effective_from<=f.service_date AND (h.effective_to IS NULL OR h.effective_to>=f.service_date))=1
+              AND EXISTS(SELECT 1 FROM service_assignment_effective_dates h WHERE h.agency_id=f.agency_id AND h.student_id=f.student_id AND h.service_id=f.service_id AND h.effective_from<=f.service_date AND (h.effective_to IS NULL OR h.effective_to>=f.service_date))
+              THEN 1 ELSE 0 END verified
+            FROM fleet_parent_feedback_evidence f
+            JOIN (SELECT MAX(id) id FROM fleet_parent_feedback_evidence WHERE agency_id=$a GROUP BY parent_report_id) latest ON latest.id=f.id
+            LEFT JOIN parent_reports p ON p.id=f.parent_report_id AND p.agency_id=f.agency_id
+            LEFT JOIN school_service_identity_periods i ON i.id=f.identity_id AND i.agency_id=f.agency_id
+            WHERE f.agency_id=$a AND f.state='attributed' $range";
+    }
+    private static function performance(int $a,array $q,bool $parent):string
     {
         $range=self::range('DATE(x.created_at)',$q);
+        $ready=$parent&&FleetHistoricalEvidence::ready(Connection::get());
+        $parentFields=$ready?"COALESCE(MAX(f.feedback_count),0) parent_feedback_count,COALESCE(MAX(f.score_count),0) parent_score_count,MAX(f.average_score) parent_average_score,COALESCE(MAX(f.invalid_count),0) parent_unverified_count,":"NULL parent_feedback_count,NULL parent_score_count,NULL parent_average_score,NULL parent_unverified_count,";
+        $parentJoin=$ready?" LEFT JOIN (SELECT driver_id,COUNT(CASE WHEN verified=1 THEN 1 END) feedback_count,
+            COUNT(CASE WHEN verified=1 AND score BETWEEN 0 AND 5 THEN 1 END) score_count,
+            AVG(CASE WHEN verified=1 AND score BETWEEN 0 AND 5 THEN score END) average_score,
+            COUNT(CASE WHEN verified=0 THEN 1 END) invalid_count FROM (".self::feedback($a,$q).") f GROUP BY driver_id) f ON f.driver_id=d.id ":"";
+        $bad=$ready?" OR COALESCE(MAX(f.invalid_count),0)>0":"";
+        $valid=$ready?" AND COALESCE(MAX(f.score_count),0)=0":"";
         return "SELECT d.id,d.id driver_id,".self::name('d')." driver_name,
             COUNT(CASE WHEN x.score BETWEEN 0 AND 5 THEN 1 END) rating_count,
             AVG(CASE WHEN x.score BETWEEN 0 AND 5 THEN x.score END) average_score,
             COUNT(CASE WHEN x.score NOT BETWEEN 0 AND 5 THEN 1 END) invalid_rating_count,
-            CASE WHEN COUNT(CASE WHEN x.score BETWEEN 0 AND 5 THEN 1 END)=0 THEN 'UNVERIFIED' WHEN COUNT(CASE WHEN x.score NOT BETWEEN 0 AND 5 THEN 1 END)>0 THEN 'REVIEW' ELSE 'RECORDED' END audit_state
-            FROM drivers d LEFT JOIN driver_ratings x ON x.driver_id=d.id AND x.agency_id=d.agency_id AND x.is_active=1 $range WHERE d.agency_id=$a GROUP BY d.id,d.first_name,d.last_name";
+            $parentFields
+            CASE WHEN COUNT(CASE WHEN x.score NOT BETWEEN 0 AND 5 THEN 1 END)>0 $bad THEN 'REVIEW'
+                WHEN COUNT(CASE WHEN x.score BETWEEN 0 AND 5 THEN 1 END)=0 $valid THEN 'UNVERIFIED' ELSE 'RECORDED' END audit_state
+            FROM drivers d LEFT JOIN driver_ratings x ON x.driver_id=d.id AND x.agency_id=d.agency_id AND x.is_active=1 $range $parentJoin WHERE d.agency_id=$a GROUP BY d.id,d.first_name,d.last_name";
     }
     private static function range(string $col,array $q):string
     {
@@ -279,7 +405,7 @@ final class FleetReportSource
             FROM vehicle_class_changes x LEFT JOIN drivers d ON d.id=x.driver_id AND d.agency_id=x.agency_id
             LEFT JOIN vehicles v ON v.id=x.vehicle_id AND v.agency_id=x.agency_id WHERE x.agency_id=$a AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(x.decision_snapshot,'$.source')),'')<>'student_distance'";
     }
-    private static function dossier(int $a,int $id,bool $driver,bool $finance):string
+    private static function dossier(int $a,int $id,bool $driver,bool $finance,bool $parent):string
     {
         $cols=['id','driver_id','vehicle_id','section','event_type','effective_from','effective_to','service_id','document_id','recorded_at','user_id','detail','amount','secondary_amount'];$parts=[];
         $add=static function(string $from,array $values)use(&$parts,$cols):void{$select=[];foreach($cols as $col)$select[]=($values[$col]??'NULL').' '.$col;$parts[]='SELECT '.implode(',',$select).' FROM '.$from;};
@@ -296,6 +422,10 @@ final class FleetReportSource
             $docs=self::documents($a,self::today());
             $add("($docs) x WHERE x.driver_id=$id",['id'=>'x.id','driver_id'=>'x.driver_id','section'=>"'documents'",'event_type'=>'x.document_type','effective_to'=>'x.expires_at','detail'=>'x.document_state']);
             $add("driver_ratings x WHERE x.agency_id=$a AND x.driver_id=$id AND x.is_active=1 AND x.score BETWEEN 0 AND 5",['id'=>"CONCAT('rating:',x.id)",'driver_id'=>'x.driver_id','section'=>"'performance'",'event_type'=>"'rating'",'effective_from'=>'DATE(x.created_at)','recorded_at'=>'x.created_at','detail'=>"CONCAT('امتیاز از پنج: ',x.score)"]);
+            if($parent&&FleetHistoricalEvidence::ready(Connection::get())){
+                $feedback=self::feedback($a,[]);
+                $add("($feedback) x WHERE x.driver_id=$id",['id'=>"CONCAT('parent-feedback:',x.id)",'driver_id'=>'x.driver_id','section'=>"'performance'",'event_type'=>"'parent_feedback'",'effective_from'=>'x.service_date','service_id'=>'x.service_id','recorded_at'=>'x.created_at','user_id'=>'x.recorded_by','detail'=>"CASE WHEN x.verified=0 THEN 'انتساب نیازمند بازبینی' WHEN x.score IS NULL THEN 'بازخورد بدون امتیاز صریح' ELSE CONCAT('امتیاز صریح والدین از پنج: ',x.score) END"]);
+            }
             if($finance){
                 $add("payroll_document_lines l JOIN payroll_documents p ON p.id=l.document_id WHERE p.agency_id=$a AND l.driver_id=$id AND p.status='approved'",['id'=>"CONCAT('payroll:',l.id)",'driver_id'=>'l.driver_id','section'=>"'finance'",'event_type'=>"'approved_payroll'",'effective_from'=>'p.date_from','effective_to'=>'p.date_to','document_id'=>'p.id','recorded_at'=>'p.created_at','user_id'=>'p.created_by','detail'=>"'حقوق مصوب / پرداخت در زمان سند'",'amount'=>'l.salary','secondary_amount'=>'l.paid']);
                 $add("driver_work x WHERE x.agency_id=$a AND x.driver_id=$id",['id'=>"CONCAT('work:',x.id)",'driver_id'=>'x.driver_id','section'=>"'finance'",'event_type'=>"'recorded_work'",'effective_from'=>'x.work_date','service_id'=>'x.service_id','recorded_at'=>'x.created_at','detail'=>"CONCAT_WS(' | ',x.amount_basis,x.status)",'amount'=>'x.amount']);
@@ -306,6 +436,10 @@ final class FleetReportSource
                 $add("($balances) x WHERE x.id=$id",['id'=>"CONCAT('balance:',x.id)",'driver_id'=>'x.id','section'=>"'finance'",'event_type'=>"'documented_balance'",'detail'=>'x.review_state','amount'=>'x.documented_balance']);
             }
         }else{
+            if(FleetHistoricalEvidence::ready(Connection::get())){
+                $add("fleet_capacity_evidence x WHERE x.agency_id=$a AND x.vehicle_id=$id",['id'=>"CONCAT('capacity-evidence:',x.id)",'vehicle_id'=>'x.vehicle_id','section'=>"'history'",'event_type'=>"'historical_capacity'",'effective_from'=>'x.service_date','recorded_at'=>'x.created_at','user_id'=>'x.recorded_by','detail'=>"CONCAT_WS(' | ',CONCAT('ظرفیت اسمی مستند: ',x.nominal_capacity),CONCAT('اوج مستند: ',x.peak_used),IF(x.roster_complete=1 AND x.unknown_members=0,'فهرست تأییدشده','شواهد ناقص'))"]);
+                $add("fleet_condition_evidence x WHERE x.agency_id=$a AND x.vehicle_id=$id",['id'=>"CONCAT('condition-evidence:',x.id)",'vehicle_id'=>'x.vehicle_id','section'=>"'history'",'event_type'=>"'vehicle_condition'",'effective_from'=>'x.effective_from','recorded_at'=>'x.created_at','user_id'=>'x.recorded_by','detail'=>"CONCAT_WS(' | ',x.operational_state,x.regulatory_state)"]);
+            }
             $docs=self::vehicleDocuments($a,self::today());
             $add("($docs) x WHERE x.vehicle_id=$id",['id'=>'x.id','vehicle_id'=>'x.vehicle_id','section'=>"'documents'",'event_type'=>'x.document_type','effective_from'=>'x.effective_from','effective_to'=>'x.expires_at','recorded_at'=>'x.recorded_at','user_id'=>'x.user_id','detail'=>'x.document_state']);
             if(\ServiceYar\Domain\VehicleDocumentEvidence::ready(\ServiceYar\Database\Connection::get()))
@@ -322,7 +456,7 @@ final class FleetReportSource
         return "SELECT x.*,".self::name('d')." driver_name,v.plate,v.model FROM (".implode(' UNION ALL ',$parts).") x LEFT JOIN drivers d ON d.id=x.driver_id AND d.agency_id=$a LEFT JOIN vehicles v ON v.id=x.vehicle_id AND v.agency_id=$a";
     }
     private static function invalid():never{throw new AuthException(422,'فیلتر یا ستون گزارش ناوگان معتبر نیست.','INVALID_REPORT_QUERY');}
-    public static function plan(int $a,string $key,array $d,array $filter):array
+    public static function plan(int $a,string $key,array $d,array $filter,int $uid=0):array
     {
         $raw=$filter['columns']??implode(',',$d['default']);if(!is_string($raw))self::invalid();$cols=explode(',',$raw);
         if(count(array_unique($cols))!==count($cols)||array_diff($cols,array_keys($d['columns'])))self::invalid();
@@ -335,21 +469,23 @@ final class FleetReportSource
         }
         foreach(['asOf','weekAnchor','dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))self::invalid();
         foreach(['driverId','vehicleId','serviceId','schoolId'] as $name)if(isset($q[$name])&&!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))self::invalid();
-        foreach(['periodKind'=>['daily','monthly','yearly'],'driverAssignment'=>['assigned','unassigned'],'status'=>['pending','approved','rejected','cancelled','draft'],'capacityState'=>['free','full','over_capacity','overlap','unverified','no_service','inactive'],'documentState'=>['valid','invalid','missing','unverified','expired','expiring']] as $name=>$allowed)
+        foreach(['periodKind'=>['daily','monthly','yearly'],'driverAssignment'=>['assigned','unassigned'],'status'=>['pending','approved','rejected','cancelled','draft'],'capacityState'=>['free','full','over_capacity','overlap','unverified','no_service','inactive'],'documentState'=>['valid','invalid','missing','unverified','expired','expiring'],'operationalState'=>['operational','maintenance','out_of_service','retired','unknown'],'regulatoryState'=>['eligible','restricted','retirement_required','unknown']] as $name=>$allowed)
             if(isset($q[$name])&&!in_array($q[$name],$allowed,true))self::invalid();
         if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])self::invalid();
         $date=$q['asOf']??self::today();$capacity=in_array($key,['fleet-capacity','driver-capacity'],true);
+        if(in_array($key,['fleet-historical-capacity','fleet-condition'],true)&&$date>self::today())self::invalid();
         if($capacity&&($date<self::today()||$date>(new \DateTimeImmutable(self::today()))->modify('+366 days')->format('Y-m-d')))self::invalid();
         if(isset($q['weekAnchor'])&&($q['weekAnchor']>$date||(new \DateTimeImmutable($q['weekAnchor']))->format('w')!=='6'))self::invalid();
         $finance=!empty($d['financeAllowed']);$dossier=in_array($key,['driver-dossier','vehicle-dossier'],true);
         if($dossier&&!isset($q[$key==='driver-dossier'?'driverId':'vehicleId']))self::invalid();
         if($dossier&&isset($q['section'])&&!in_array($q['section'],$finance?['identity','history','documents','performance','finance','audit']:['identity','history','documents','performance','audit'],true))self::invalid();
         $sql=match($key){
+            'fleet-historical-capacity'=>self::historicalCapacity($a,$date),'fleet-condition'=>self::condition($a,$date),
             'fleet-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,false),'driver-capacity'=>self::capacity($a,$date,$q['weekAnchor']??null,true),
             'driver-document-status'=>self::documents($a,$date,isset($q['documentType'])),'vehicle-document-status'=>self::vehicleDocuments($a,$date),
-            'driver-transitions'=>self::transitions($a),'driver-temporary-activity'=>self::temporary($a),'driver-performance'=>self::performance($a,$q),
-            'driver-work-summary'=>self::work($a,$q),'driver-payroll-monthly'=>self::monthlyPayroll($a,$q),'vehicle-history'=>self::history($a),
-            'driver-dossier'=>self::dossier($a,(int)$q['driverId'],true,$finance),'vehicle-dossier'=>self::dossier($a,(int)$q['vehicleId'],false,$finance),
+            'driver-transitions'=>self::transitions($a),'driver-temporary-activity'=>self::temporary($a),'driver-temporary-summary'=>self::temporarySummary($a,$q,$finance),'driver-performance'=>self::performance($a,$q,!empty($d['parentAllowed'])),
+            'driver-work-summary'=>self::work($a,$q),'driver-payroll-estimate'=>self::estimate($uid,$a,$q,$params),'driver-payroll-monthly'=>self::monthlyPayroll($a,$q),'vehicle-history'=>self::history($a),
+            'driver-dossier'=>self::dossier($a,(int)$q['driverId'],true,$finance,!empty($d['parentAllowed'])),'vehicle-dossier'=>self::dossier($a,(int)$q['vehicleId'],false,$finance,false),
             default=>throw new \LogicException('Unregistered fleet report')};
         if($key==='driver-document-status'&&isset($q['documentType'])){
             $params['expected_doc_label']=$q['documentType'];$params['expected_doc_type']=$q['documentType'];unset($q['documentType']);
@@ -368,15 +504,15 @@ final class FleetReportSource
             }
             if($key==='fleet-capacity'&&isset($q['driverId'])){$where[]="EXISTS(SELECT 1 FROM drivers d WHERE d.agency_id=$a AND d.vehicle_id=r.vehicle_id AND d.id=:owner_driver)";$params['owner_driver']=$q['driverId'];unset($q['driverId']);}
         }
-        if($key!=='driver-work-summary'&&!$dossier){
-            foreach(['driverId'=>'driver_id','vehicleId'=>'vehicle_id','serviceId'=>'service_id','capacityState'=>'capacity_state','fleetState'=>'fleet_state','driverState'=>'driver_state','driverAssignment'=>'driver_assignment','vehicleClass'=>'tariff_vehicle_class','vehicleType'=>'vehicle_type','model'=>'model','makeYear'=>'make_year','documentType'=>'document_type','documentState'=>'document_state'] as $name=>$col){
+        if(!in_array($key,['driver-work-summary','driver-temporary-summary','driver-payroll-estimate'],true)&&!$dossier){
+            foreach(['driverId'=>'driver_id','vehicleId'=>'vehicle_id','serviceId'=>'service_id','capacityState'=>'capacity_state','fleetState'=>'fleet_state','driverState'=>'driver_state','driverAssignment'=>'driver_assignment','vehicleClass'=>'tariff_vehicle_class','vehicleType'=>'vehicle_type','model'=>'model','makeYear'=>'make_year','documentType'=>'document_type','documentState'=>'document_state','operationalState'=>'operational_state','regulatoryState'=>'regulatory_state'] as $name=>$col){
                 if(!isset($q[$name])||($capacity&&$name==='serviceId'))continue;
                 if($key==='driver-transitions'&&$name==='driverId'){$where[]='(r.old_driver_id=:driver_old OR r.new_driver_id=:driver_new)';$params['driver_old']=$q[$name];$params['driver_new']=$q[$name];}
                 else{$where[]="r.$col=:$name";$params[$name]=$q[$name];}
             }
         }
         if($dossier&&isset($q['section'])){$where[]='r.section=:section';$params['section']=$q['section'];}
-        if(!$capacity&&!in_array($key,['driver-performance','driver-work-summary','driver-payroll-monthly','driver-document-status','vehicle-document-status'],true)){
+        if(!$capacity&&!in_array($key,['driver-performance','driver-work-summary','driver-temporary-summary','driver-payroll-estimate','driver-payroll-monthly','driver-document-status','vehicle-document-status'],true)){
             if(isset($q['dateFrom'])){$where[]=$key==='vehicle-history'?'(r.event_type=\'vehicle_identity\' AND r.effective_to IS NULL OR COALESCE(r.effective_to,r.effective_from)>=:dateFrom)':'COALESCE(r.effective_to,r.effective_from)>=:dateFrom';$params['dateFrom']=$q['dateFrom'];}
             if(isset($q['dateTo'])){$where[]='r.effective_from<=:dateTo';$params['dateTo']=$q['dateTo'];}
         }
