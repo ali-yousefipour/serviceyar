@@ -93,7 +93,11 @@ try{
  assert.ok(schoolDossier.items.some(r=>r.section==='identity'));
  await page.locator('#reportEngineResult table').waitFor();
  assert.equal(await page.locator('#reportResource').inputValue(),'school-dossier');
- const schoolExportQuery='resource=school-dossier&schoolId='+schoolCoverage.items[0].school_id+'&agencyId='+fixture.agency+'&summaryVersion='+encodeURIComponent(schoolDossier.summaryVersion)+'&columns='+encodeURIComponent(Object.keys(schoolDossier.columns).join(','))+'&sortBy=id&sortDir=desc';
+ // Preserve the actual confirmed sort direction and filters, including
+ // the ASC direction selected by the earlier stale-filter regression.
+ const schoolParams=new URL(schoolDossierResult.url()).searchParams;
+ schoolParams.set('summaryVersion',schoolDossier.summaryVersion);
+ const schoolExportQuery=schoolParams.toString();
  const schoolXlsx=await context.request.get(base+'/api/v1/reports/download?'+schoolExportQuery+'&format=xlsx');assert.equal(schoolXlsx.status(),200);
  const schoolPrint=await context.request.get(base+'/api/v1/reports/download?'+schoolExportQuery+'&format=html');assert.equal(schoolPrint.status(),200);
  assert.ok((await schoolPrint.text()).includes('dir="rtl"'));
