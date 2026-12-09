@@ -133,7 +133,11 @@ final class ReportRegistry
         if(!empty($d['requiresFinance'])&&!in_array('finance.view',$permissions,true))
             throw new AuthException(403,'مجوز مشاهده اطلاعات مالی این گزارش وجود ندارد.','FORBIDDEN');
         foreach($d['additionalPermissions']??[] as $permission)if(!in_array($permission,$permissions,true))throw new AuthException(403,'مجوز مشاهده اطلاعات مرتبط گزارش وجود ندارد.','FORBIDDEN');
-        if(!empty($d['schoolOperations']))SchoolOperationsReport::requireSchema(\ServiceYar\Database\Connection::get());
+        if(!empty($d['schoolOperations'])){
+            SchoolOperationsReport::requireSchema(\ServiceYar\Database\Connection::get());
+            if(in_array($key,['school-dossier','service-dossier'],true)&&!in_array('finance.view',$permissions,true))
+                foreach(['amount','secondary_amount'] as $field)unset($d['columns'][$field]);
+        }
         if($key==='student-dossier'){
             $d['financeAllowed']=in_array('finance.view',$permissions,true);
             if(!$d['financeAllowed']){
