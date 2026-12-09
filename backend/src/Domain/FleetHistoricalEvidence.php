@@ -94,7 +94,13 @@ final class FleetHistoricalEvidence
     {
         $p=self::scope($uid,$aid,false);self::vehicle($p,$aid,$v);$date=self::date($raw);
         $r=self::roster($p,$aid,$v,$date);unset($r['members']);
-        $latest=self::row($p,'SELECT id,nominal_capacity,roster_complete,member_count,peak_used,overlap_peak,unknown_members,evidence_reference,created_at FROM fleet_capacity_evidence WHERE agency_id=? AND vehicle_id=? AND service_date=? ORDER BY id DESC LIMIT 1',[$aid,$v,$date]);
+        $latest=self::row($p,'SELECT id,nominal_capacity,roster_complete,member_count,peak_used,overlap_peak,unknown_members,evidence_reference,recorded_by,created_at,slots_json,payload_hash FROM fleet_capacity_evidence WHERE agency_id=? AND vehicle_id=? AND service_date=? ORDER BY id DESC LIMIT 1',[$aid,$v,$date]);
+        if($latest){
+            if(!hash_equals($latest['payload_hash'],hash('sha256',$latest['slots_json'])))throw new AuthException(409,'تمامیت نسخه بایگانی ظرفیت تأیید نشد.','FLEET_EVIDENCE_CORRUPT');
+            $proof=json_decode($latest['slots_json'],true,512,JSON_THROW_ON_ERROR);
+            $latest['slots']=$proof['slots'];$latest['expectedMemberCount']=$proof['expectedMemberCount']??null;
+            unset($latest['slots_json'],$latest['payload_hash']);
+        }
         return $r+['date'=>$date,'latest'=>$latest,'expectedVersion'=>$latest?(int)$latest['id']:0];
     }
     /** Sum boundaries at identical times before measuring peak, so adjacent
@@ -115,6 +121,9 @@ final class FleetHistoricalEvidence
     public static function recordCapacity(int $uid,int $aid,int $v,array $body):array
     {
         self::scope($uid,$aid,true);$date=self::date($body['date']??null);$capacity=self::positive($body['nominalCapacity']??null,1000);$reference=self::reference($body);
+        if($body['rosterComplete']??false){
+            if(!is_int($body['expectedMemberCount']??null)||$body['expectedMemberCount']<0||$body['expectedMemberCount']>10000)self::invalid('تعداد مستقل اعضای فهرست کامل الزامی است.');
+        }
         if(!is_bool($body['rosterComplete']??null)||!is_array($body['slots']??null)||!array_is_list($body['slots'])||count($body['slots'])>1000||!is_string($body['rosterHash']??null))self::invalid();
         return OperationsService::transaction(static function(PDO $p)use($uid,$aid,$v,$body,$date,$capacity,$reference){
             self::vehicle($p,$aid,$v,true);$r=self::roster($p,$aid,$v,$date);
@@ -131,8 +140,10 @@ final class FleetHistoricalEvidence
             }
             if(count($slots)!==count($groups))self::invalid('همه سرویس‌های مستند باید تعیین تکلیف شوند.');
             ksort($slots,SORT_STRING);$slots=array_values($slots);$peak=self::sweep($slots);
+            $expected=$body['rosterComplete']?$body['expectedMemberCount']:null;
+            if($expected!==null&&$expected!==count($r['members']))self::invalid('تعداد اعضای مستند سامانه با تعداد مستقل اعلام‌شده برابر نیست؛ فهرست کامل تأیید نمی‌شود.');
             $complete=$body['rosterComplete']&&$r['unknownMembers']===0;
-            $proof=['rosterHash'=>$r['rosterHash'],'members'=>$r['members'],'slots'=>$slots,'rosterComplete'=>$complete,'nominalCapacity'=>$capacity,'reference'=>$reference,'unknownMembers'=>$r['unknownMembers']];
+            $proof=['rosterHash'=>$r['rosterHash'],'members'=>$r['members'],'slots'=>$slots,'rosterComplete'=>$complete,'expectedMemberCount'=>$expected,'nominalCapacity'=>$capacity,'reference'=>$reference,'unknownMembers'=>$r['unknownMembers']];
             $json=self::json($proof);$hash=hash('sha256',$json);
             $latest=self::row($p,'SELECT id,payload_hash FROM fleet_capacity_evidence WHERE agency_id=? AND vehicle_id=? AND service_date=? ORDER BY id DESC LIMIT 1 FOR UPDATE',[$aid,$v,$date]);
             if($retry=self::checkVersion($body,$latest,$hash))return $retry;
@@ -164,7 +175,7 @@ final class FleetHistoricalEvidence
     }
     private static function parentReport(PDO $p,int $a,int $report,bool $lock=false):array
     {
-        $row=self::row($p,'SELECT r.id,r.student_id,r.is_active FROM parent_reports r JOIN students s ON s.id=r.student_id AND s.agency_id=r.agency_id WHERE r.agency_id=? AND r.id=?'.($lock?' FOR UPDATE':''),[$a,$report]);
+        $row=self::row($p,'SELECT r.id,r.student_id,r.is_active,DATE(r.created_at) report_date FROM parent_reports r JOIN students s ON s.id=r.student_id AND s.agency_id=r.agency_id WHERE r.agency_id=? AND r.id=?'.($lock?' FOR UPDATE':''),[$a,$report]);
         if(!$row)throw new AuthException(404,'گزارش والدین یافت نشد.','NOT_FOUND');return $row;
     }
     private static function parentIdentity(PDO $p,int $a,int $student,string $date):?array
@@ -182,7 +193,7 @@ final class FleetHistoricalEvidence
     {
         $p=self::scope($uid,$aid,false,true);$r=self::parentReport($p,$aid,$report);$date=self::date($raw);
         $latest=self::row($p,'SELECT id,driver_id,service_date,score,state,evidence_reference FROM fleet_parent_feedback_evidence WHERE agency_id=? AND parent_report_id=? ORDER BY id DESC LIMIT 1',[$aid,$report]);
-        return ['identity'=>(int)$r['is_active']===1?self::parentIdentity($p,$aid,(int)$r['student_id'],$date):null,'latest'=>$latest,'expectedVersion'=>$latest?(int)$latest['id']:0];
+        return ['identity'=>(int)$r['is_active']===1&&$date<=$r['report_date']?self::parentIdentity($p,$aid,(int)$r['student_id'],$date):null,'latest'=>$latest,'expectedVersion'=>$latest?(int)$latest['id']:0];
     }
     public static function recordFeedback(int $uid,int $aid,int $report,array $body):array
     {
@@ -195,7 +206,7 @@ final class FleetHistoricalEvidence
             if($state==='withdrawn'){
                 if(!$latest)self::invalid('انتساب قبلی وجود ندارد.');$identity=$latest;$identity['identity_id']=$latest['identity_id'];$at=$latest['service_date'];
             }else{
-                if((int)$r['is_active']!==1)self::invalid('گزارش والدین فعال نیست.');
+                if((int)$r['is_active']!==1||$date>$r['report_date'])self::invalid('گزارش والدین فعال نیست یا تاریخ خدمت پس از ثبت گزارش است.');
                 $identity=self::parentIdentity($p,$aid,(int)$r['student_id'],$date);$at=$date;
                 if(!$identity||self::positive($body['identityId']??null)!==(int)$identity['identity_id'])self::stale();
             }
