@@ -323,9 +323,10 @@ async function downloadReportPdf(params,filename,expectedCount){
    if(!pdf){
     pdf=await worker.toPdf().get('pdf');
     // Use a single scaled image per logical page, avoiding auto-split rows.
-    while(pdf.getNumberOfPages()>0)pdf.deletePage(1);
-   }
-   pdf.addPage('a4','landscape');
+    const generated=pdf.getNumberOfPages();
+    pdf.addPage('a4','landscape');
+    for(let n=0;n<generated;n++)pdf.deletePage(1);
+   }else pdf.addPage('a4','landscape');
    const width=Math.min(281,194*canvas.width/canvas.height);
    pdf.addImage(canvas.toDataURL('image/jpeg',0.9),'JPEG',(297-width)/2,8,width,width*canvas.height/canvas.width);
    canvas.width=0;canvas.height=0;
