@@ -23,15 +23,51 @@ final class StudentReportSource
     public static function definitions():array
     {
         $person=self::PERSON;$dates=self::DATES;
-        return [
+        $definitions=[
             'student-effective-roster'=>self::d('وضعیت مستند دانش‌آموزان در تاریخ انتخابی',$person+['as_of'=>'تاریخ اثر','service_id'=>'سرویس مستند','driver_id'=>'راننده مستند','driver_name'=>'نام فعلی راننده','school_id'=>'مدرسه مستند انتقال','school_name'=>'نام فعلی مدرسه مستند','assignment_count'=>'تعداد تخصیص در تاریخ','service_state'=>'وضعیت مستند','audit_state'=>'اعتبار شواهد'],['asOf','studentId','serviceId','driverId','schoolId','serviceState'],'هر دانش‌آموز یک ردیف؛ نبود سابقه به معنای انصراف نیست. مدرسه تاریخی فقط از انتقال مستند و راننده از دوره هویت/انتقال مستند تعیین می‌شود.'),
             'student-service-events'=>self::d('ثبت‌نام و رویدادهای خدمت دانش‌آموزان',$person+$dates+['event_type'=>'نوع رویداد','service_id'=>'سرویس مبدأ','target_service_id'=>'سرویس مقصد','status'=>'وضعیت ثبت','recorded_at'=>'زمان ثبت','user_id'=>'کاربر ثبت‌کننده'],['studentId','serviceId','eventType','dateFrom','dateTo'],'ثبت پرونده با شروع خدمت یکسان نیست؛ رویدادهای مؤثر از دفتر تغییر خدمت خوانده می‌شوند. پایان بازه تخصیص شامل است.'),
             'student-monthly-movement'=>self::d('ثبت‌نام و ریزش ماهانه دانش‌آموزان',['period'=>'ماه شمسی','registered_count'=>'پرونده ثبت‌شده','terminated_count'=>'خاتمه خدمت (افراد یکتا)','detached_count'=>'حذف تخصیص (افراد یکتا)','suspended_count'=>'توقف موقت','resumed_count'=>'بازگشت','transfer_count'=>'انتقال','event_count'=>'تعداد رویداد'],['dateFrom','dateTo'],'ثبت پرونده بر اساس زمان ثبت؛ سایر شمارش‌ها بر اساس تاریخ اثر رویداد اعمال‌شده. خاتمه و حذف تخصیص الزاماً خروج از شرکت نیست؛ شمارش دسته‌ها مستقل است و نباید جمع شود.'),
             'student-data-quality'=>self::d('کنترل نقص و ناسازگاری پرونده دانش‌آموز',$person+['school_id'=>'مدرسه فعلی','academic_year'=>'سال ثبت‌شده','missing_identity'=>'نقص اطلاعات هویتی','missing_school'=>'مدرسه نامعتبر','missing_service_history'=>'عضویت بدون تاریخ مستند','duplicate_count'=>'تعداد کد ملی همسان','audit_state'=>'نتیجه'],['studentId','schoolId','academicYear'],'فقط نشانه‌های قابل مشاهده، بدون نمایش کد ملی و بدون حذف خودکار. کد ملی تکراری نامزد بررسی است.'),
             'student-year-comparison'=>self::d('مقایسه سال‌های تحصیلی مستند',['academic_year'=>'سال تحصیلی','current_records'=>'پرونده با سال فعلی ثبت‌شده','contract_records'=>'افراد دارای پیوند قرارداد سال','invoice_records'=>'افراد دارای پیوند فاکتور سال','documented_students'=>'افراد یکتا در شواهد سال'],['academicYear'],'شواهد ثبت‌شده از پرونده و پیوند اسناد؛ سال قبل از روی تاریخ امروز یا مدرسه فعلی حدس زده نمی‌شود. این اعداد شمارش قطعی ثبت‌نام تاریخی نیستند.',true),
             'student-contract-status'=>self::d('قراردادها و فاکتورهای دانش‌آموزان',$person+['contract_id'=>'قرارداد','contract_no'=>'شماره قرارداد','contract_status'=>'وضعیت فعلی قرارداد','start_date'=>'شروع قرارداد','end_date'=>'پایان قرارداد','academic_year'=>'سال مستند قرارداد','invoice_id'=>'فاکتور مرتبط','invoice_status'=>'وضعیت فاکتور','validity'=>'اعتبار فعلی','amendment_count'=>'الحاقیه بازسازی ثبت‌شده','issue'=>'نتیجه کنترل'],['studentId','academicYear','contractState','validity','dateFrom','dateTo'],'وضعیت فعلی سند با دوره معتبر آن جداست؛ قرارداد یا فاکتور ابطال‌شده تعهد معتبر نیست. گزارش FM-08 برای کنترل الحاقیه استفاده شود.',true),
-            'student-dossier'=>self::d('پرونده جامع عملیاتی و مالی دانش‌آموز',$person+['section'=>'بخش پرونده','event_type'=>'نوع سابقه','effective_from'=>'تاریخ اثر / ثبت','effective_to'=>'پایان بازه','recorded_at'=>'زمان ثبت','service_id'=>'سرویس','driver_id'=>'راننده','contract_id'=>'قرارداد','invoice_id'=>'فاکتور','document_id'=>'سند حسابداری','user_id'=>'کاربر','status'=>'وضعیت','detail'=>'شرح مستند','amount'=>'مبلغ منبع (ریال)','secondary_amount'=>'مبلغ دوم (ریال)'],['studentId','section','dateFrom','dateTo'],'شناسه دانش‌آموز الزامی است. ارقام انواع منابع مستقل‌اند و جمع کل ندارند؛ مانده از StudentBalance و وضعیت اسناد فعلی است. سوابق مالی ابطال‌شده فقط برای تاریخچه نمایش داده می‌شوند.',true,['amount','secondary_amount']),
+            'student-dossier'=>self::d('پرونده جامع عملیاتی و مالی دانش‌آموز',$person+['section'=>'بخش پرونده','event_type'=>'نوع سابقه','effective_from'=>'تاریخ اثر / ثبت','effective_to'=>'پایان بازه','recorded_at'=>'زمان ثبت','service_id'=>'سرویس','driver_id'=>'راننده','contract_id'=>'قرارداد','invoice_id'=>'فاکتور','document_id'=>'سند حسابداری','user_id'=>'کاربر','status'=>'وضعیت','detail'=>'شرح مستند','amount'=>'مبلغ منبع (ریال)','secondary_amount'=>'مبلغ دوم (ریال)','national_code'=>'کد ملی (اطلاعات فعلی)','mobile'=>'همراه (اطلاعات فعلی)','address'=>'نشانی (اطلاعات فعلی)'],['studentId','section','dateFrom','dateTo'],'شناسه دانش‌آموز الزامی است. ارقام انواع منابع مستقل‌اند و جمع کل ندارند؛ مانده از StudentBalance و وضعیت اسناد فعلی است. سوابق مالی ابطال‌شده فقط برای تاریخچه نمایش داده می‌شوند.',true,['amount','secondary_amount']),
         ];
+        foreach(['national_code','mobile','address'] as $field){
+            $definitions['student-dossier']['columns'][$field]['permission']='students.manage';
+            $definitions['student-dossier']['default']=array_values(array_diff($definitions['student-dossier']['default'],[$field]));
+        }
+        return $definitions;
+    }
+
+    public static function requireSchema(PDO $pdo):void
+    {
+        $tables=['service_assignment_effective_dates','school_service_identity_periods','service_student_temporary_drivers','service_driver_transitions','school_service_change_events','school_service_school_transfers','student_contract_invoices','student_service_debt_invoices','student_discounts','student_discount_financial_effects','financial_reconstruction_lines','financial_reconstruction_contract_amendments','financial_reconstruction_runs','school_service_change_adjustments','vehicle_class_rate_periods','vehicle_class_changes'];
+        $q=$pdo->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('.implode(',',array_fill(0,count($tables),'?')).')');
+        $q->execute($tables);if((int)$q->fetchColumn()!==count($tables))throw new AuthException(503,'ساختار سوابق دانش‌آموز کامل نیست.','STUDENT_REPORT_SCHEMA_REQUIRED');
+    }
+
+    /** Current-directory flags, separate from dated evidence. */
+    public static function currentAssignmentSql():string
+    {
+        $all="(SELECT COUNT(*) FROM service_students ss JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=students.agency_id WHERE ss.student_id=students.id)";
+        $active="EXISTS(SELECT 1 FROM service_students ss JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=students.agency_id WHERE ss.student_id=students.id AND sv.is_active=1 AND sv.status<>'cancelled')";
+        return "(CASE WHEN $all>1 THEN 'overlap' WHEN $all=0 THEN 'unassigned' WHEN $active THEN 'assigned' ELSE 'inactive_service' END)";
+    }
+    public static function currentContractSql():string
+    {
+        $base="c.agency_id=students.agency_id AND c.party_type='student' AND c.party_id=students.id";
+        $today="DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE)";
+        return "(CASE WHEN EXISTS(SELECT 1 FROM contracts c WHERE $base AND c.status='active' AND c.start_date<=$today AND c.end_date>=$today) THEN 'valid'
+            WHEN NOT EXISTS(SELECT 1 FROM contracts c WHERE $base) THEN 'missing'
+            WHEN EXISTS(SELECT 1 FROM contracts c WHERE $base AND c.status='active' AND (c.start_date IS NULL OR c.end_date IS NULL OR c.start_date>c.end_date)) THEN 'unverified' ELSE 'invalid' END)";
+    }
+    public static function currentInvoiceSql():string
+    {
+        $base="i.agency_id=students.agency_id AND i.party_type='student' AND i.party_id=students.id";
+        $year=StudentBalance::invoiceYearSql('i');$current=StudentBalance::yearSql('students.academic_year');
+        return "(CASE WHEN EXISTS(SELECT 1 FROM invoices i WHERE $base AND i.status<>'cancelled' AND $year=$current AND NULLIF($current,'') IS NOT NULL AND i.amount>=0) THEN 'valid'
+            WHEN NOT EXISTS(SELECT 1 FROM invoices i WHERE $base) THEN 'missing'
+            WHEN EXISTS(SELECT 1 FROM invoices i WHERE $base AND i.status<>'cancelled' AND ($year IS NULL OR NULLIF($current,'') IS NULL)) THEN 'unverified' ELSE 'invalid' END)";
     }
 
     private static function roster(int $a,string $date):string
@@ -165,13 +201,20 @@ final class StudentReportSource
         $add("ledger_entries x WHERE x.agency_id=$a AND x.party_type='student' AND x.party_id=$id",['id'=>"CONCAT('ledger:',x.id)",'student_id'=>'x.party_id','section'=>"'finance'",'event_type'=>'x.direction','effective_from'=>'x.entry_date','recorded_at'=>'x.created_at','user_id'=>'x.created_by','status'=>"IF(x.is_active=1,'active','inactive')",'amount'=>'x.amount']);
         $add("student_discounts x WHERE x.$scope",['id'=>"CONCAT('discount:',x.id)",'student_id'=>'x.student_id','section'=>"'discount'",'event_type'=>"'discount_period'",'effective_from'=>'x.effective_from','effective_to'=>'x.effective_to','recorded_at'=>'x.created_at','contract_id'=>'x.contract_id','user_id'=>'x.created_by','status'=>'x.status','detail'=>"CONCAT('نرخ هزارم درصد: ',x.rate_milli_percent,'؛ پایان غیرشامل')"]);
         $add("student_discount_financial_effects x WHERE x.$scope",['id'=>"CONCAT('discount-effect:',x.id)",'student_id'=>'x.student_id','section'=>"'discount'",'event_type'=>'x.event_type','effective_from'=>'x.effective_date','recorded_at'=>'x.created_at','service_id'=>'x.service_id','driver_id'=>'x.driver_id','contract_id'=>'x.contract_id','invoice_id'=>'x.invoice_id','document_id'=>'x.journal_document_id','amount'=>'x.student_discount_irr','secondary_amount'=>'x.driver_discount_irr','detail'=>"'اثر والدین / راننده؛ نوع رویداد تعیین‌کننده علامت است'"]);
+        $add("vehicle_class_rate_periods x JOIN vehicle_class_changes c ON c.id=x.change_id AND c.agency_id=x.agency_id WHERE x.agency_id=$a AND x.subject_id=$id AND x.subject_type IN ('student_debt','driver_pay')",[
+            'id'=>"CONCAT('rate:',x.id)",'student_id'=>'x.subject_id','section'=>"'correction'",'event_type'=>'x.subject_type','effective_from'=>'x.effective_date','recorded_at'=>'x.applied_at','service_id'=>'x.service_id','driver_id'=>'c.driver_id',
+            'status'=>"IF(x.applied_at IS NULL,'pending','applied')",'detail'=>"CONCAT('نرخ ماهانه قبل / بعد؛ منشأ ',x.fee_source,'؛ کلاس ',x.old_class,' ← ',x.new_class)",'amount'=>'x.old_monthly_irr','secondary_amount'=>'x.new_monthly_irr']);
         $add("financial_reconstruction_lines x JOIN financial_reconstruction_runs r ON r.id=x.run_id AND r.agency_id=x.agency_id AND r.status='applied' WHERE x.agency_id=$a AND x.student_id=$id",['id'=>"CONCAT('reconstruction:',x.id)",'student_id'=>'x.student_id','section'=>"'correction'",'event_type'=>'r.source_type','effective_from'=>'x.effective_from','effective_to'=>'DATE_SUB(x.effective_to,INTERVAL 1 DAY)','recorded_at'=>'r.applied_at','service_id'=>'x.service_id','driver_id'=>'x.driver_id','user_id'=>'r.applied_by','status'=>'r.status','detail'=>"CONCAT('بازسازی ',x.run_id,'؛ مسافت ',COALESCE(x.distance_km,'—'),'؛ منشأ ',x.rate_source)",'amount'=>'x.parent_delta_irr','secondary_amount'=>'x.payroll_gross_irr']);
         $add("financial_reconstruction_contract_amendments x JOIN financial_reconstruction_runs r ON r.id=x.run_id AND r.agency_id=x.agency_id AND r.status='applied' WHERE x.agency_id=$a AND x.student_id=$id",['id'=>"CONCAT('amendment:',x.id)",'student_id'=>'x.student_id','section'=>"'contract'",'event_type'=>"'amendment'",'effective_from'=>'x.effective_from','recorded_at'=>'x.created_at','contract_id'=>'x.contract_id','user_id'=>'r.applied_by','detail'=>"CONCAT('بازسازی ',x.run_id)"]);
         $add("school_service_change_adjustments x JOIN school_service_change_events e ON e.id=x.change_event_id AND e.agency_id=x.agency_id WHERE x.agency_id=$a AND x.student_id=$id",['id'=>"CONCAT('adjustment:',x.id)",'student_id'=>'x.student_id','section'=>"'correction'",'event_type'=>'x.adjustment_kind','effective_from'=>'e.effective_from','recorded_at'=>'x.created_at','service_id'=>'e.service_id','user_id'=>'x.approved_by','status'=>'x.status','amount'=>'x.amount_irr']);
         $add("activity_logs x WHERE x.agency_id=$a AND ((x.entity_type='students' AND x.entity_id=$id) OR (x.entity_type='contracts' AND EXISTS(SELECT 1 FROM contracts c WHERE c.agency_id=$a AND c.party_type='student' AND c.party_id=$id AND c.id=x.entity_id)) OR (x.entity_type='invoices' AND EXISTS(SELECT 1 FROM invoices i WHERE i.agency_id=$a AND i.party_type='student' AND i.party_id=$id AND i.id=x.entity_id)))",['id'=>"CONCAT('activity:',x.id)",'student_id'=>(string)$id,'section'=>"'audit'",'event_type'=>'x.action','effective_from'=>'DATE(x.created_at)','recorded_at'=>'x.created_at','user_id'=>'x.user_id','detail'=>"CONCAT(x.entity_type,' #',x.entity_id)"]);
         $balances=StudentBalance::groupedSql($a);
         $add("students s LEFT JOIN ($balances) b ON b.student_id=s.id WHERE s.agency_id=$a AND s.id=$id",['id'=>"CONCAT('balance:',s.id)",'student_id'=>'s.id','section'=>"'balance'",'event_type'=>"'current_balance'",'status'=>"'current'",'detail'=>"'بدهی / بستانکاری فعلی (نه مانده تاریخی)'",'amount'=>'GREATEST(0,COALESCE(b.billed,0)-COALESCE(b.received,0))','secondary_amount'=>'GREATEST(0,COALESCE(b.received,0)-COALESCE(b.billed,0))']);
-        return "SELECT x.*,CONCAT_WS(' ',s.first_name,s.last_name) student_name FROM (".implode(' UNION ALL ',$parts).") x JOIN students s ON s.id=x.student_id AND s.agency_id=$a";
+        return "SELECT x.*,CONCAT_WS(' ',s.first_name,s.last_name) student_name,
+            CASE WHEN x.section='identity' THEN s.national_code END national_code,
+            CASE WHEN x.section='identity' THEN s.mobile END mobile,
+            CASE WHEN x.section='identity' THEN s.address END address
+            FROM (".implode(' UNION ALL ',$parts).") x JOIN students s ON s.id=x.student_id AND s.agency_id=$a";
     }
 
     private static function monthly(int $a,string $from,string $to):string
