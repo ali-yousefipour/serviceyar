@@ -163,6 +163,7 @@ jobs:
           php tests/transport-integration.php
           php tests/seed-preview.php
           php tests/payroll-basis-db-integration.php
+          php tests/report-engine-db.php
       - name: HTTP contracts and CSRF
         run: |
           SERVICEYAR_FINANCIAL_RECONSTRUCTION=1 php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-http.log 2>&1 &

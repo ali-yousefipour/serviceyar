@@ -24,6 +24,24 @@ try{
  await page.locator('#loginSubmit').click();
  await page.locator('#app').waitFor({state:'visible'});
  await page.waitForFunction(()=>window.__serviceYarOperationsReady===true);
+ // Real report center: server metadata, preview, export and filter invalidation.
+ await page.evaluate(()=>location.hash='reports');
+ await page.locator('#reportResource').selectOption('students');
+ const previewResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?'));
+ await page.locator('#reportPreview').click();
+ const reportResponse=await previewResponse;assert.equal(reportResponse.status(),200);
+ const reportData=(await reportResponse.json()).data;
+ await page.locator('#reportEngineResult table').waitFor();
+ assert.equal(await page.locator('#reportEngineResult tbody tr').count(),reportData.items.length);
+ const exportResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/download?')&&r.url().includes('format=csv'));
+ const downloaded=page.waitForEvent('download');
+ await page.locator('[data-export="csv"]').click();
+ const exportResult=await exportResponse;assert.equal(exportResult.status(),200);
+ const reportFile=await downloaded;assert.ok(reportFile.suggestedFilename().endsWith('.csv'));
+ await page.locator('#reportSortDir').selectOption('asc');
+ assert.equal(await page.locator('[data-export="csv"]').isDisabled(),true);
+ await page.screenshot({path:join(out,'00-report-center.png'),fullPage:true});
+ console.log('Real browser report catalog, preview, CSV download and stale filter guard: OK');
  await page.evaluate(()=>location.hash='students');
  await page.locator('[data-student-distance="'+fixture.student+'"]').click();
  const form=page.locator('#studentDistanceForm');

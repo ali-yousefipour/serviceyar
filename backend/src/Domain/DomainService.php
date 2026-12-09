@@ -236,9 +236,9 @@ final class DomainService {
    return ['vehicle'=>$vehicle,'driver'=>$driver,'imported'=>true,'linked'=>true];
   });
  }
- public static function list(int $uid,int $aid,string $resource,array $q): array {
+ public static function list(int $uid,int $aid,string $resource,array $q,bool $reportPlan=false): array {
   $c=self::cfg($resource); self::scope($uid,$aid,$c['permission']);
-  if($resource==='services')self::refreshServiceCapacity(Connection::get(),$aid);
+  if($resource==='services'&&!$reportPlan)self::refreshServiceCapacity(Connection::get(),$aid);
   $where='agency_id=:agency';$params=['agency'=>$aid];
   if($resource==='invoices'){
    $term=trim((string)($q['search']??''));
@@ -405,7 +405,8 @@ final class DomainService {
   if($resource==='students'&&!empty($q['eligibleServiceId'])){self::get($uid,$aid,'services',(int)$q['eligibleServiceId']);$where.=" AND students.service_status<>'cancelled' AND EXISTS(SELECT 1 FROM services sv LEFT JOIN service_schools ss ON ss.service_id=sv.id WHERE sv.id=:eligible_service AND sv.agency_id=students.agency_id AND (sv.school_id=students.school_id OR ss.school_id=students.school_id))";$params['eligible_service']=(int)$q['eligibleServiceId'];}
   $limit=min(max((int)($q['limit']??50),1),200);$page=max((int)($q['page']??1),1);$off=($page-1)*$limit;
   $pdo=Connection::get();
-  if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entries',$pdo),true))throw new AuthException(503,'ساختار حساب‌های شرکت به‌روزرسانی نشده است؛ مهاجرت دیتابیس 0031 باید اجرا شود.','FINANCE_SCHEMA_UPDATE_REQUIRED');$count=$pdo->prepare("SELECT COUNT(*) FROM {$c['table']} WHERE $where");$count->execute($params);
+  if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entries',$pdo),true))throw new AuthException(503,'ساختار حساب‌های شرکت به‌روزرسانی نشده است؛ مهاجرت دیتابیس 0031 باید اجرا شود.','FINANCE_SCHEMA_UPDATE_REQUIRED');if(!$reportPlan){$count=$pdo->prepare("SELECT COUNT(*) FROM {$c['table']} WHERE $where");$count->execute($params);}
+  if($reportPlan&&$resource!=='ledger')return ['table'=>$c['table'],'where'=>$where,'params'=>$params];
   $select='*';
   if($resource==='invoices')$select="invoices.*, CASE invoices.party_type WHEN 'student' THEN (SELECT CONCAT_WS(' ',s.first_name,s.last_name) FROM students s WHERE s.id=invoices.party_id AND s.agency_id=invoices.agency_id) WHEN 'driver' THEN (SELECT CONCAT_WS(' ',d.first_name,d.last_name) FROM drivers d WHERE d.id=invoices.party_id AND d.agency_id=invoices.agency_id) WHEN 'school' THEN (SELECT s.name FROM schools s WHERE s.id=invoices.party_id AND s.agency_id=invoices.agency_id) WHEN 'agency' THEN (SELECT a.name FROM agencies a WHERE a.id=invoices.party_id AND a.id=invoices.agency_id) END AS party_name, CASE invoices.party_type WHEN 'student' THEN (SELECT sc.name FROM students s JOIN schools sc ON sc.id=s.school_id AND sc.agency_id=s.agency_id WHERE s.id=invoices.party_id AND s.agency_id=invoices.agency_id) WHEN 'driver' THEN (SELECT v.plate FROM drivers d JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=d.agency_id WHERE d.id=invoices.party_id AND d.agency_id=invoices.agency_id) END AS party_meta, (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.invoice_id=invoices.id AND p.agency_id=invoices.agency_id) AS paid_amount, CASE WHEN invoices.status='cancelled' THEN 0 ELSE GREATEST(0,invoices.amount-(SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.invoice_id=invoices.id AND p.agency_id=invoices.agency_id)) END AS remaining_amount, CASE WHEN invoices.status='cancelled' THEN 'cancelled' WHEN (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.invoice_id=invoices.id AND p.agency_id=invoices.agency_id)>=invoices.amount THEN 'paid' WHEN (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.invoice_id=invoices.id AND p.agency_id=invoices.agency_id)>0 THEN 'partial' WHEN invoices.due_date<CURRENT_DATE() THEN 'overdue' ELSE 'open' END AS display_status, (SELECT c.contract_no FROM student_contract_invoices m JOIN contracts c ON c.id=m.contract_id AND c.agency_id=m.agency_id WHERE m.invoice_id=invoices.id AND m.agency_id=invoices.agency_id AND m.student_id=invoices.party_id AND invoices.party_type='student' LIMIT 1) AS contract_no";
   if($resource==='ledger')$select="ledger_entries.*,
@@ -441,6 +442,9 @@ final class DomainService {
    ".self::studentInvoiceTotalSql()." invoice_total,
    ".self::studentPaidTotalSql()." paid_total";
   $ordering=self::listOrdering($resource,$q);
+  // Internal trusted report plan: use the very same tenant and directory
+  // predicates, but do not refresh capacities, paginate or hydrate in PHP.
+  if($reportPlan)return ['table'=>$c['table'],'where'=>$where,'params'=>$params,'select'=>$select,'ordering'=>$ordering];
   $s=$pdo->prepare("SELECT $select FROM {$c['table']} WHERE $where ORDER BY $ordering LIMIT $limit OFFSET $off");$s->execute($params);
    $total=(int)$count->fetchColumn();$items=$s->fetchAll();if($resource==='invoices'){
    // Issued invoice.amount is immutable. A separate, signed change-class

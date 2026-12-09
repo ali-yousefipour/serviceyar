@@ -1,0 +1,185 @@
+<?php
+declare(strict_types=1);
+namespace ServiceYar\Reports;
+
+use ServiceYar\Auth\AuthException;
+
+/** Stage the complete export on disk, verify the record count, and only then
+ * send headers. Disk/ZIP failures cannot appear as a successful partial file. */
+final class ReportOutput
+{
+    private static function fail(string $message='ساخت فایل گزارش ناموفق بود.'):never
+    {throw new AuthException(500,$message,'REPORT_EXPORT_FAILED');}
+
+    private static function temp():string
+    {
+        $path=tempnam(sys_get_temp_dir(),'sy-report-');
+        if($path===false)self::fail();
+        return $path;
+    }
+    private static function write($stream,string $value):void
+    {
+        $length=strlen($value);
+        for($offset=0;$offset<$length;){
+            $n=fwrite($stream,substr($value,$offset));
+            if($n===false||$n===0)self::fail();
+            $offset+=$n;
+        }
+    }
+    private static function esc(mixed $value):string
+    {
+        $value=preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u','',(string)($value??''))??'';
+        return htmlspecialchars($value,ENT_QUOTES|ENT_XML1|ENT_SUBSTITUTE,'UTF-8');
+    }
+    private static function label(int $n):string
+    {
+        $s='';while($n){$n--; $s=chr(65+$n%26).$s;$n=intdiv($n,26);}
+        return $s;
+    }
+    private static function localized(mixed $value,string $field,bool $money):string
+    {
+        if($value===null)return '';
+        if($money)return self::decimal($value);
+        if($field==='has_contract')return (string)$value==='1'?'دارای قرارداد':'فاقد قرارداد';
+        if(in_array($field,['national_code','guardian_national_code','mobile','emergency_phone','phone','bank_account','reference_no','serial_no','iban'],true))return (string)$value;
+        return (string)ExcelLocalization::value($value,$field,false);
+    }
+    private static function decimal(mixed $value):string
+    {
+        // PDO DECIMAL is a string. Never cast financial values to float.
+        if(!is_string($value)&&!is_int($value))throw new \UnexpectedValueException('Non-exact report amount');
+        $s=(string)$value;
+        if(!preg_match('/^-?\d+(?:\.\d+)?$/D',$s))throw new \UnexpectedValueException('Invalid report amount');
+        return $s;
+    }
+    private static function cell(string $ref,string $value,bool $number=false,bool $header=false):string
+    {
+        // Excel numbers have 15 significant decimal digits. Preserve
+        // larger exact values as text rather than silently round them.
+        if($number&&$value!==''&&strlen(ltrim(str_replace('.','',ltrim($value,'-')),'0'))<=15)
+            return '<c r="'.$ref.'" s="2"><v>'.self::esc($value).'</v></c>';
+        return '<c r="'.$ref.'"'.($header?' s="1"':'').' t="inlineStr"><is><t xml:space="preserve">'.self::esc($value).'</t></is></c>';
+    }
+    private static function csv($stream,array $cells):void
+    {
+        if(fputcsv($stream,$cells,',','"','')===false)self::fail();
+    }
+    private static function safeCsv(string $value):string
+    {
+        // Spreadsheet formula injection. Numeric money is handled separately.
+        return preg_match('/^[\s\x00-\x20]*[=+\-@]/u',$value)?"'".$value:$value;
+    }
+
+    /** @param array<string,string> $columns
+     * @param iterable<array> $rows
+     * @param list<string> $money */
+    public static function build(string $format,array $columns,iterable $rows,int $expected,array $money=[],array $totals=[]):string
+    {
+        if(!$columns||$expected<0||!in_array($format,['xlsx','csv','html'],true))throw new \InvalidArgumentException('Invalid report output');
+        // One Excel worksheet has 1,048,576 rows including its header.
+        // Fail explicitly instead of dropping rows beyond Excel's format limit.
+        if($format==='xlsx'&&$expected>1048575)
+            throw new AuthException(422,'تعداد ردیف از ظرفیت اکسل بیشتر است؛ خروجی CSV را انتخاب کنید.','EXCEL_ROW_LIMIT');
+        $file=self::temp();$sheet=null;$stream=null;$zip=null;$complete=false;
+        try{
+            $target=$file;
+            if($format==='xlsx'){
+                if(!class_exists(\ZipArchive::class))self::fail('امکان ساخت اکسل روی سرور فعال نیست.');
+                $sheet=self::temp();$target=$sheet;
+            }
+            $stream=fopen($target,'wb');
+            if(!$stream)self::fail();
+            $labels=array_map([ExcelLocalization::class,'header'],array_values($columns));
+            if($format==='xlsx'){
+                self::write($stream,'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="19"/><sheetData><row r="1">');
+                foreach($labels as $i=>$label)self::write($stream,self::cell(self::label($i+1).'1',$label,false,true));
+                self::write($stream,'</row>');
+            }elseif($format==='csv'){
+                self::write($stream,"\xEF\xBB\xBF");self::csv($stream,$labels);
+            }else{
+                self::write($stream,'<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش سرویس‌یار</title><style>body{font-family:Tahoma,sans-serif;padding:16px;color:#17283b}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #d5dbe2;padding:6px;overflow-wrap:anywhere}th{background:#e5edf5}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}@media print{body{padding:0}.print-hint{display:none}}</style><h1>گزارش سرویس‌یار</h1><p class="print-hint">برای چاپ یا ذخیره PDF از Ctrl+P و گزینه Save as PDF استفاده کنید.</p><p>تعداد رکوردها: '.self::esc($expected).'</p>');
+                if($totals){self::write($stream,'<p>جمع کل: ');foreach($totals as $k=>$v)self::write($stream,self::esc(self::totalLabel($k,$columns)).' = '.self::esc(self::decimal($v)).' · ');self::write($stream,'</p>');}
+                self::write($stream,'<table><thead><tr>');
+                foreach($labels as $label)self::write($stream,'<th>'.self::esc($label).'</th>');
+                self::write($stream,'</tr></thead><tbody>');
+            }
+            $count=0;
+            foreach($rows as $row){
+                if(++$count>$expected)self::fail('تعداد ردیف‌های فایل با گزارش تطابق ندارد.');
+                $cells=[];$i=0;
+                foreach($columns as $field=>$label){
+                    $value=self::localized($row[$field]??null,$field,in_array($field,$money,true));
+                    $number=in_array($field,$money,true);
+                    if($format==='xlsx')$cells[]=self::cell(self::label(++$i).($count+1),$value,$number);
+                    elseif($format==='csv')$cells[]=$number?$value:self::safeCsv($value);
+                    else $cells[]='<td>'.self::esc($value).'</td>';
+                }
+                if($format==='xlsx')self::write($stream,'<row r="'.($count+1).'">'.implode('',$cells).'</row>');
+                elseif($format==='csv')self::csv($stream,$cells);
+                else self::write($stream,'<tr>'.implode('',$cells).'</tr>');
+            }
+            if($count!==$expected)self::fail('تعداد ردیف‌های فایل با گزارش تطابق ندارد.');
+            if($format==='xlsx')self::write($stream,'</sheetData><autoFilter ref="A1:'.self::label(count($columns)).($count+1).'"/></worksheet>');
+            elseif($format==='html')self::write($stream,'</tbody></table></html>');
+            if(!fflush($stream))self::fail();fclose($stream);$stream=null;
+            if($format==='xlsx'){
+                $zip=new \ZipArchive();
+                if($zip->open($file,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)self::fail();
+                $parts=self::parts($count,$columns,$totals);
+                foreach($parts as $name=>$data)if(!$zip->addFromString($name,$data))self::fail();
+                if(!$zip->addFile($sheet,'xl/worksheets/sheet1.xml'))self::fail();
+                if(!$zip->close())self::fail();$zip=null;
+            }
+            clearstatcache(true,$file);
+            if(!is_file($file)||filesize($file)===0)self::fail();
+            $complete=true;return $file;
+        }finally{
+            if(is_resource($stream))fclose($stream);
+            if($zip instanceof \ZipArchive)@$zip->close();
+            if($sheet!==null)@unlink($sheet);
+            if(!$complete)@unlink($file);
+        }
+    }
+
+    private static function totalLabel(string $key,array $columns):string
+    {
+        return $columns[$key]??(['receipts'=>'جمع دریافت','payments'=>'جمع پرداخت','balance'=>'مانده خالص'][$key]??$key);
+    }
+
+    private static function parts(int $count,array $columns,array $totals):array
+    {
+        $ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+        $rels='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+        $pkg='http://schemas.openxmlformats.org/package/2006/relationships';
+        $header='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+        $summary=$header.'<worksheet xmlns="'.$ns.'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews><sheetData><row r="1">'.self::cell('A1','تعداد رکوردها',false,true).self::cell('B1',(string)$count,true).'</row>';
+        $i=1;
+        foreach($totals as $key=>$value){
+            $i++;$summary.='<row r="'.$i.'">'.self::cell('A'.$i,self::totalLabel($key,$columns)).self::cell('B'.$i,self::decimal($value),true).'</row>';
+        }
+        $summary.='</sheetData></worksheet>';
+        return [
+            '[Content_Types].xml'=>$header.'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+            '_rels/.rels'=>$header.'<Relationships xmlns="'.$pkg.'"><Relationship Id="rId1" Type="'.$rels.'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+            'xl/workbook.xml'=>$header.'<workbook xmlns="'.$ns.'" xmlns:r="'.$rels.'"><sheets><sheet name="گزارش" sheetId="1" r:id="rId1"/><sheet name="خلاصه" sheetId="2" r:id="rId2"/></sheets></workbook>',
+            'xl/_rels/workbook.xml.rels'=>$header.'<Relationships xmlns="'.$pkg.'"><Relationship Id="rId1" Type="'.$rels.'/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="'.$rels.'/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="'.$rels.'/styles" Target="styles.xml"/></Relationships>',
+            'xl/worksheets/sheet2.xml'=>$summary,
+            'xl/styles.xml'=>$header.'<styleSheet xmlns="'.$ns.'"><fonts count="2"><font><sz val="11"/><name val="Vazirmatn"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Vazirmatn"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF123B53"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>'
+        ];
+    }
+
+    public static function download(string $file,string $filename,string $format):never
+    {
+        try{
+            while(ob_get_level()>0)ob_end_clean();
+            header('Content-Type: '.match($format){'xlsx'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','csv'=>'text/csv; charset=utf-8','html'=>'text/html; charset=utf-8'});
+            header('Content-Disposition: '.($format==='html'?'inline':'attachment').'; filename="'.preg_replace('/[^a-zA-Z0-9._-]/','-',$filename).'"');
+            header('Content-Length: '.filesize($file));
+            header('Cache-Control: private, no-store');
+            header('X-Content-Type-Options: nosniff');
+            if($format==='html')header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+            readfile($file);
+        }finally{@unlink($file);}
+        exit;
+    }
+}

@@ -83,84 +83,19 @@ final class ExportService
         if (!class_exists(\ZipArchive::class)) self::jsonError(500, 'EXPORT_DEPENDENCY_MISSING', 'امکان ساخت فایل Excel روی سرور فعال نیست.');
 
         if ($resource === 'students') self::studentDirectory($uid,$aid,$_GET);
-        $schema = self::SCHEMAS[$resource];
-        $table = $schema['table'];
-        $columns = $schema['columns'];
-        $columnNames = array_keys($columns);
-        $where = ['agency_id = :agency'];
-        $params = ['agency' => $aid];
-        $filters = [
-            'dateFrom' => ['column' => $schema['date_column'] ?? 'created_at', 'operator' => '>=', 'suffix' => ' 00:00:00'],
-            'dateTo' => ['column' => $schema['date_column'] ?? 'created_at', 'operator' => '<=', 'suffix' => ' 23:59:59'],
-        ];
-        foreach ($resource === "driver-work" ? [] : $filters as $key => $filter) {
-            $value = trim((string)($_GET[$key] ?? ''));
-            $column = $filter['column'];
-            if ($value !== '' && in_array($column, $columnNames, true) && preg_match('/^\\d{4}-\\d{2}-\\d{2}$/', $value)) {
-                $param = $key === 'dateFrom' ? 'date_from' : 'date_to';
-                $where[] = $column . ' ' . $filter['operator'] . ' :' . $param;
-                $params[$param] = $value . $filter['suffix'];
-            }
-        }
-        if ($resource === 'services') {
-            [$serviceWhere, $serviceParams] = DomainService::serviceFilters($_GET,$uid);
-            $where = array_merge($where, $serviceWhere);
-            $params += $serviceParams;
-        }
-        if ($resource === 'driver-work') {
-            [$workWhere, $workParams] = DomainService::workDateFilters($_GET);
-            $where = array_merge($where, $workWhere);
-            $params += $workParams;
-        }
-        $search = $resource === 'services' ? '' : trim((string)($_GET['search'] ?? ''));
-        if ($search !== '' && $resource === 'driver-work') {
-            $where[] = 'note LIKE :work_note';
-            $params['work_note'] = '%' . $search . '%';
-        } elseif ($search !== '') {
-            $parts = [];
-            $escapedSearch = '%' . str_replace(['\\\\', '%', '_'], ['\\\\\\\\', '\\%', '\\_'], $search) . '%';
-            foreach ($columnNames as $index => $column) {
-                $param = 'search_' . $index;
-                $parts[] = 'CAST(' . $column . ' AS CHAR) LIKE :' . $param;
-                $params[$param] = $escapedSearch;
-            }
-            $where[] = '(' . implode(' OR ', $parts) . ')';
-        }
-        foreach ($resource === 'services' ? [] : ['schoolId'=>'school_id', 'driverId'=>'driver_id', 'serviceId'=>'service_id'] as $key => $column) {
-            $value = trim((string)($_GET[$key] ?? ''));
-            if ($value !== '' && in_array($column, $columnNames, true) && ctype_digit($value) && (int)$value > 0) {
-                $param = lcfirst($key);
-                $where[] = $column . ' = :' . $param;
-                $params[$param] = (int)$value;
-            }
-        }
-        if ($resource !== 'services' && in_array('status', $columnNames, true) && trim((string)($_GET['status'] ?? '')) !== '') {
-            $where[] = 'status = :status';
-            $params['status'] = trim((string)$_GET['status']);
-        }
-        foreach(['serviceStatus'=>'service_status','academicYear'=>'academic_year','mobile'=>'mobile'] as $key=>$column){
-            if(in_array($column,$columnNames,true)&&isset($_GET[$key])&&$_GET[$key]!==''){$where[]=$column.' = :extra_'.$column;$params['extra_'.$column]=(string)$_GET[$key];}
-        }
-        if ($resource !== 'services' && in_array('is_active', $columnNames, true) && in_array((string)($_GET['active'] ?? ''), ['0','1'], true)) {
-            $where[] = 'is_active = :active';
-            $params['active'] = (int)$_GET['active'];
-        }
-        if (in_array('amount', $columnNames, true)) {
-            foreach (['amountMin'=>'amount_min', 'amountMax'=>'amount_max'] as $key => $param) {
-                $value = trim((string)($_GET[$key] ?? ''));
-                if ($value !== '' && is_numeric($value) && (float)$value >= 0) {
-                    $where[] = 'amount ' . ($key === 'amountMin' ? '>=' : '<=') . ' :' . $param;
-                    $params[$param] = $value;
-                }
-            }
-        }
-        $sql = 'SELECT ' . implode(', ', $columnNames) . ' FROM ' . $table
-            . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY id DESC LIMIT 5000';
-        $statement = Connection::get()->prepare($sql);
-        $statement->execute($params);
-        $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
-
-        self::downloadRows($columns,$rows,$schema['filename']);
+        $schema=self::SCHEMAS[$resource];
+        $definition=ReportRegistry::authorize($uid,$aid,$resource);
+        // Keep the legacy heading/order/filename contract. Filters now use
+        // the same domain predicates as directory preview and registry export.
+        $filter=array_intersect_key($_GET,array_flip([...$definition['filters'],'sortBy','sortDir']));
+        $columns=$schema['columns'];
+        $filter['columns']=implode(',',array_keys($columns));
+        $plan=ReportEngine::plan($uid,$aid,$resource,$filter);
+        $file=ReportEngine::snapshot(static function(\PDO $pdo)use($plan,$columns){
+            $summary=ReportEngine::summary($pdo,$plan);
+            return ReportOutput::build('xlsx',$columns,ReportEngine::rows($pdo,$plan),$summary['total'],$plan['money'],$summary['totals']);
+        });
+        ReportOutput::download($file,$schema['filename'],'xlsx');
     }
 
     /** Same filter and financial semantics as the student directory. */
@@ -205,6 +140,7 @@ final class ExportService
             'student_credit'=>'بستانکاری (ریال)'
         ];
         $default=['id','first_name','last_name','national_code','grade','mobile','school_id','school_name','region','academic_year','service_status','monthly_fee','is_active','created_at'];
+        $explicitColumns=isset($filter['columns']);
         $requested=$filter['columns']??implode(',',$default);
         if(!is_string($requested))self::jsonError(422,'INVALID_COLUMNS','ستون‌های گزارش معتبر نیست.');
         $keys=explode(',',$requested);
@@ -220,48 +156,64 @@ final class ExportService
         }
         if($mode==='all')$filter=array_intersect_key($filter,array_flip(['academicYear','sortBy','sortDir']));
         unset($filter['eligibleServiceId'],$filter['unassigned']);
-        $schoolQuery=Connection::get()->prepare('SELECT id,name,region FROM schools WHERE agency_id=?');
-        $schoolQuery->execute([$aid]);$schools=[];
-        foreach($schoolQuery->fetchAll(\PDO::FETCH_ASSOC) as $school)$schools[$school['id']]=$school;
-        $rows=[];$filter['limit']=200;
-        for($page=1;;$page++){
-            $filter['page']=$page;
-            $result=DomainService::list($uid,$aid,'students',$filter);
-            foreach($result['items'] as $row){
-                if($mode==='selected'&&!isset($ids[$row['id']]))continue;
-                $row['school_name']=$schools[$row['school_id']]['name']??'';
-                $row['region']=$schools[$row['school_id']]['region']??'';
-                $row['has_contract']=(int)$row['has_contract']===1?'دارای قرارداد':'فاقد قرارداد';
-                foreach(['national_code','mobile','guardian_national_code','emergency_phone'] as $field)$row[$field]=(string)($row[$field]??'');
-                if(isset($row['tariff_distance_km'])&&is_numeric($row['tariff_distance_km']))$row['tariff_distance_km']=(float)$row['tariff_distance_km'];
-                $rows[]=array_intersect_key($row,$columns);
-            }
-            if($page>=($result['pagination']['pages']??0))break;
+        // Keep all existing directory filters and ordering. The registry
+        // checks finance-sensitive columns on the server before projection.
+        $definition=ReportRegistry::authorize($uid,$aid,'students');
+        if(!$explicitColumns){
+            // Defaults are adapted to the user's module permissions.
+            $columns=array_intersect_key($columns,$definition['columns']);
         }
-        self::downloadRows($columns,$rows,'students-report.xlsx',true);
+        // Old UI sends auxiliary pagination fields; they are not export filters.
+        $filter=array_intersect_key($filter,array_flip([...$definition['filters'],'sortBy','sortDir']));
+        $filter['columns']=implode(',',array_keys($columns));
+        if($mode==='selected'){
+            $filter['exportMode']='selected';$filter['selectedIds']=implode(',',array_keys($ids));
+        }
+        $plan=ReportEngine::plan($uid,$aid,'students',$filter);
+        $file=ReportEngine::snapshot(static function(\PDO $pdo)use($plan,$columns){
+            $summary=ReportEngine::summary($pdo,$plan);
+            return ReportOutput::build('xlsx',$columns,ReportEngine::rows($pdo,$plan),$summary['total'],$plan['money'],$summary['totals']);
+        });
+        ReportOutput::download($file,'students-report.xlsx','xlsx');
     }
 
     public static function ledgerReport(int $uid,int $aid,array $filter): never
     {
-        $report=ReportService::ledger($uid,$aid,$filter,true);
-        $rows=[];
+        $plan=ReportService::ledgerPlan($uid,$aid,$filter);
         $type=['student'=>'دانش‌آموز','driver'=>'راننده','school'=>'مدرسه','agency'=>'شرکت'];
         $methods=['cash'=>'نقدی','card'=>'کارت به کارت','bank'=>'پایا','transfer'=>'ساتنا','cheque'=>'چک','wallet'=>'کیف پول'];foreach(\ServiceYar\Domain\AgencyPaymentMethods::forAgency($aid) as $method)$methods[$method['code']]=$method['name'];
-        foreach($report['items'] as $i=>$row){
-            $rows[]=['n'=>$i+1,'date'=>$row['entry_date'],'direction'=>$row['direction']==='receipt'?'دریافت':'پرداخت','party'=>(string)($row['party_name']??''),'type'=>$type[$row['party_type']]??$row['party_type'],'receipt'=>$row['direction']==='receipt'?(float)$row['amount']:0,'payment'=>$row['direction']==='payment'?(float)$row['amount']:0,'method'=>$methods[$row['method']??'']??(string)($row['method']??''),'company_account'=>(string)($row['company_account_name']??'حساب قدیمی نامشخص'),'reference'=>(string)($row['reference_no']??''),'note'=>(string)($row['note']??''),'status'=>(int)$row['is_active']===1?'فعال':'غیرفعال'];
-        }
-        $rows[]=['n'=>'جمع کل','receipt'=>$report['totals']['receipts'],'payment'=>$report['totals']['payments'],'note'=>'خالص: '.number_format($report['totals']['balance']).' ریال'];
-        self::downloadRows(['n'=>'ردیف','date'=>'تاریخ','direction'=>'نوع عملیات','party'=>'نام دریافت‌کننده / پرداخت‌کننده','type'=>'طرف حساب','receipt'=>'دریافت (ریال)','payment'=>'پرداخت (ریال)','method'=>'روش دریافت / پرداخت','company_account'=>'حساب شرکت (مبدأ / مقصد)','reference'=>'شماره پیگیری','note'=>'توضیحات','status'=>'وضعیت سند'],$rows,'serviceyar-ledger-report.xlsx',true);
+        $columns=['n'=>'ردیف','date'=>'تاریخ','direction'=>'نوع عملیات','party'=>'نام دریافت‌کننده / پرداخت‌کننده','type'=>'طرف حساب','receipt'=>'دریافت (ریال)','payment'=>'پرداخت (ریال)','method'=>'روش دریافت / پرداخت','company_account'=>'حساب شرکت (مبدأ / مقصد)','reference'=>'شماره پیگیری','note'=>'توضیحات','status'=>'وضعیت سند'];
+        $file=ReportEngine::snapshot(static function(\PDO $pdo)use($plan,$type,$methods,$columns){
+            $summary=ReportEngine::summary($pdo,$plan);
+            $rows=(static function()use($pdo,$plan,$type,$methods,$summary){
+                $i=0;
+                foreach(ReportEngine::rows($pdo,$plan) as $row){
+                    yield ['n'=>++$i,'date'=>$row['entry_date'],'direction'=>$row['direction']==='receipt'?'دریافت':'پرداخت','party'=>(string)($row['party_name']??''),'type'=>$type[$row['party_type']]??$row['party_type'],'receipt'=>$row['direction']==='receipt'?$row['amount']:0,'payment'=>$row['direction']==='payment'?$row['amount']:0,'method'=>$methods[$row['method']??'']??(string)($row['method']??''),'company_account'=>(string)($row['company_account_name']??'حساب قدیمی نامشخص'),'reference'=>(string)($row['reference_no']??''),'note'=>(string)($row['note']??''),'status'=>(int)$row['is_active']===1?'فعال':'غیرفعال'];
+                }
+                yield ['n'=>'جمع کل','receipt'=>$summary['totals']['receipts'],'payment'=>$summary['totals']['payments'],'note'=>'خالص: '.$summary['totals']['balance'].' ریال'];
+            })();
+            return ReportOutput::build('xlsx',$columns,$rows,$summary['total']+1,['receipt','payment'],$summary['totals']);
+        });
+        ReportOutput::download($file,'serviceyar-ledger-report.xlsx','xlsx');
     }
 
     public static function accountStatement(int $uid,int $aid,array $filter): never
     {
         Authorization::requirePermission($uid,'reports.view');
-        $d=\ServiceYar\Domain\AccountStatement::report($uid,$aid,$filter,true);
-        $rows=[['description'=>'مانده ابتدای بازه','balance'=>$d['opening']]];
-        foreach($d['items'] as $row)$rows[]=$row;
-        $rows[]=['description'=>'جمع بازه / مانده پایان','debit'=>$d['debit'],'credit'=>$d['credit'],'balance'=>$d['closing']];
-        self::downloadRows(['document_date'=>'تاریخ شمسی','document_no'=>'شماره سند','row_no'=>'ردیف','description'=>'شرح','tracking_no'=>'پیگیری','debit'=>'بدهکار · ریال','credit'=>'بستانکار · ریال','balance'=>'مانده بدهکار · ریال'],$rows,'account-statement.xlsx');
+        $columns=['document_date'=>'تاریخ شمسی','document_no'=>'شماره سند','row_no'=>'ردیف','description'=>'شرح','tracking_no'=>'پیگیری','debit'=>'بدهکار · ریال','credit'=>'بستانکار · ریال','balance'=>'مانده بدهکار · ریال'];
+        $out=ReportEngine::snapshot(static function()use($uid,$aid,$filter,$columns){
+            return \ServiceYar\Domain\AccountStatement::report($uid,$aid,$filter,true,
+                static function(\PDO $p,array $plan,array $meta)use($columns){
+                    $rows=(static function()use($p,$plan,$meta){
+                        yield ['description'=>'مانده ابتدای بازه','balance'=>$meta['opening']];
+                        yield from ReportEngine::rows($p,$plan);
+                        yield ['description'=>'جمع بازه / مانده پایان','debit'=>$meta['debit'],'credit'=>$meta['credit'],'balance'=>$meta['closing']];
+                    })();
+                    return ['file'=>ReportOutput::build('xlsx',$columns,$rows,$meta['pagination']['total']+2,
+                        ['debit','credit','balance'],['debit'=>$meta['debit'],'credit'=>$meta['credit'],'balance'=>$meta['closing']])];
+                });
+        });
+        ReportOutput::download($out['file'],'account-statement.xlsx','xlsx');
     }
 
     public static function schoolWorkbook(int $uid,int $aid,string $period): never {
