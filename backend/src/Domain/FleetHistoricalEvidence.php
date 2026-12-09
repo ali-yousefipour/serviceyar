@@ -62,6 +62,7 @@ final class FleetHistoricalEvidence
     private static function roster(PDO $p,int $a,int $v,string $date):array
     {
         $sql="SELECT i.id,i.student_id,i.service_id,i.driver_id,i.vehicle_id,i.service_state,
+            (SELECT COUNT(*) FROM school_service_identity_periods k WHERE k.agency_id=i.agency_id AND k.student_id=i.student_id AND k.effective_from<=? AND (k.effective_to IS NULL OR k.effective_to>=?)) identity_count,
             CASE WHEN i.service_state='active' AND d.id IS NOT NULL AND s.id IS NOT NULL AND st.id IS NOT NULL
               AND (SELECT COUNT(*) FROM school_service_identity_periods k WHERE k.agency_id=i.agency_id AND k.student_id=i.student_id AND k.effective_from<=? AND (k.effective_to IS NULL OR k.effective_to>=?))=1
               AND (SELECT COUNT(*) FROM service_assignment_effective_dates h WHERE h.agency_id=i.agency_id AND h.student_id=i.student_id AND h.effective_from<=? AND (h.effective_to IS NULL OR h.effective_to>=?))=1
@@ -73,13 +74,13 @@ final class FleetHistoricalEvidence
             LEFT JOIN students st ON st.id=i.student_id AND st.agency_id=i.agency_id
             WHERE i.agency_id=? AND i.vehicle_id=? AND i.effective_from<=? AND (i.effective_to IS NULL OR i.effective_to>=?)
             ORDER BY i.service_id,i.driver_id,i.student_id,i.id LIMIT 10001";
-        $q=$p->prepare($sql);$q->execute([$date,$date,$date,$date,$date,$date,$a,$v,$date,$date]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q=$p->prepare($sql);$q->execute([$date,$date,$date,$date,$date,$date,$date,$date,$a,$v,$date,$date]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
         if(count($rows)>10000)self::invalid('تعداد سوابق روز بیش از حد مجاز است.');
         $groups=[];$unknown=[];$members=[];
         foreach($rows as $r){
             if($r['service_state']==='terminated'||$r['service_state']==='suspended'){
                 // A contradictory active identity is still an unresolved candidate.
-                if(!(int)$r['verified']&&count(array_filter($rows,static fn($x)=>$x['student_id']===$r['student_id']))>1)$unknown[(int)$r['student_id']]=true;
+                if((int)$r['identity_count']!==1)$unknown[(int)$r['student_id']]=true;
                 continue;
             }
             if(!(int)$r['verified']){$unknown[(int)$r['student_id']]=true;continue;}
