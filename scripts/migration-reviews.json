@@ -58,5 +58,11 @@
     "review": "Additive append-only evidence store with restrictive agency/vehicle/user FKs, typed dates and indexed tenant lookup. No backfill, alteration, or deletion of existing records. Registration requires explicit confirmation, CSRF, tenant/role scope and vehicle lock; older installations have a read-only missing-evidence fallback.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/48364061580/job/148518127559",
     "validation": "Disposable MariaDB applied 0203 and skipped it on rerun; 638 transport checks, 308 API checks and the original fleet capacity, document projection, work and dossier regression passed at SHA 84ecac998a3300792691cf45d94304e1ea23c3b0. Complete renewal, role, and final-head CI checks remain required before merge."
+  },
+  "database/migrations/0204_fleet_historical_evidence.sql": {
+    "sha256": "2ffb6210529ff623b1bcaee60a6f488eed52df640e2435b10c3a83e98b074a6d",
+    "review": "Additive append-only documentary evidence tables only. No changes or backfill to operational, contract, payroll, or accounting records. Restrictive foreign keys, explicit references and confirmation, tenant permissions, immutable revisions, idempotency, and stale preview rejection.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/48371904058/job/148546096127",
+    "validation": "Disposable MariaDB applied migration 0204 and skipped it on rerun; 638 transport checks and preceding financial/student report tests passed at 347581af52073311359e07bd59f5ac1ecf0833ed. The new historical-capacity regression exposed unsigned subtraction; fixed at 18c896ee27c7d29c755430b96dedd1cdb64627cb. Full final-head CI is required before merge."
   }
 }
