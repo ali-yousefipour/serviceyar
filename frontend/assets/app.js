@@ -285,6 +285,57 @@ async function companiesPage(){
 }
 async function settingsPage(){ if(!currentAgency){$('content').innerHTML='<div class="error">برای نمایش تنظیمات شرکتی، ابتدا یک شرکت فعال ایجاد یا انتخاب کنید.</div>';return} $('content').innerHTML='<div class="loading">در حال دریافت تنظیمات...</div>';try{const [set,hol,users]=await Promise.all([api('/api/v1/settings?agencyId='+currentAgency.id),api('/api/v1/holidays?agencyId='+currentAgency.id),api('/api/v1/users?agencyId='+currentAgency.id)]);$('content').innerHTML=`<div class="tabs"><button class="tab active" data-tab="org">شرکت</button><button class="tab" data-tab="users">کاربران</button><button class="tab" data-tab="holidays">تعطیلات</button><button class="tab" data-tab="messages">پیام و SMS</button></div><section class="panel tab-pane" id="tab-org"><h2>اطلاعات و تنظیمات شرکت</h2><form id="settingsForm"><div class="form-grid">${Object.entries(set).map(([k,v])=>`<label>${k}<input name="${k}" value="${esc(v)}"></label>`).join('')}</div><button class="primary">ذخیره تنظیمات</button></form></section><section class="panel tab-pane" id="tab-users" hidden><h2>کاربران شرکت</h2><div class="table-wrap"><table><thead><tr><th>کاربر</th><th>نام</th><th>نقش</th><th>وضعیت</th></tr></thead><tbody>${users.map(u=>`<tr><td>${esc(u.username)}</td><td>${esc((u.first_name||'')+' '+(u.last_name||''))}</td><td>${esc(u.roles)}</td><td>${u.is_active?'فعال':'غیرفعال'}</td></tr>`).join('')}</tbody></table></div></section><section class="panel tab-pane" id="tab-holidays" hidden><h2>تعطیلات</h2><div class="table-wrap"><table><thead><tr><th>عنوان</th><th>تاریخ جلالی</th><th>تاریخ میلادی</th><th>وضعیت</th></tr></thead><tbody>${hol.map(h=>`<tr><td>${esc(h.title)}</td><td>${esc(h.date_jalali)}</td><td>${esc(h.date_gregorian)}</td><td>${h.is_active?'فعال':'غیرفعال'}</td></tr>`).join('')}</tbody></table></div></section><section class="panel tab-pane" id="tab-messages" hidden><h2>تنظیمات پیام و SMS</h2><p>کلیدهای تنظیمات پیام در همین بخش نگهداری می‌شوند؛ Secretها از API عمومی بازگردانده نمی‌شوند.</p></section>`;document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.tab-pane').forEach(x=>x.hidden=true);b.classList.add('active');$('tab-'+b.dataset.tab).hidden=false});$('settingsForm').onsubmit=async e=>{e.preventDefault();const b=Object.fromEntries(new FormData(e.target).entries());await api('/api/v1/settings?agencyId='+currentAgency.id,{method:'PUT',headers:{'X-CSRF-Token':session.csrfToken},body:JSON.stringify(b)});alert('تنظیمات ذخیره شد.')}}catch(e){$('content').innerHTML='<div class="error">'+esc(e.message)+'</div>'}}
 // Report metadata and permission-filtered columns come from the server.
+/** Render the verified complete server HTML into a downloadable Persian PDF.
+ * For very large reports the browser print path remains available; do not
+ * silently render only the current page or risk exhausting device memory. */
+async function downloadReportPdf(params,filename,expectedCount){
+ if(expectedCount>1000)throw new Error('برای بیش از ۱۰۰۰ ردیف، از چاپ / ذخیره PDF مرورگر یا Excel استفاده کنید. هیچ ردیفی حذف نشده است.');
+ const task=window.ServiceYarLoading?.begin('ساخت فایل PDF گزارش…',{immediate:true});
+ const wrap=document.createElement('div'),sheet=document.createElement('div');
+ wrap.style.cssText='position:fixed;top:0;left:0;z-index:-1;pointer-events:none';
+ sheet.dir='rtl';
+ sheet.style.cssText='box-sizing:border-box;width:1046px;background:#fff;color:#17283b;font:13px/1.45 Vazirmatn,Tahoma,sans-serif;direction:rtl;padding:12px';
+ wrap.append(sheet);
+ try{
+  const q=new URLSearchParams(params);q.set('format','html');
+  const response=await fetch('/api/v1/reports/download?'+q,{credentials:'same-origin',headers:{Accept:'text/html, application/json'}});
+  if(!response.ok){const d=await response.json().catch(()=>null);throw new Error(d?.error?.message||'دریافت نسخه PDF ناموفق بود.');}
+  const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+  const headers=[...doc.querySelectorAll('table thead th')].map(n=>n.textContent);
+  const rows=[...doc.querySelectorAll('table tbody tr')].map(tr=>[...tr.cells].map(td=>td.textContent));
+  if(!headers.length||rows.length!==expectedCount||rows.some(row=>row.length!==headers.length))throw new Error('تعداد ردیف‌های PDF با گزارش تأییدشده مطابقت ندارد.');
+  const totals=[...doc.querySelectorAll('body > p')].filter(n=>!n.classList.contains('print-hint')).map(n=>n.textContent);
+  await loadHtml2Pdf();
+  document.body.append(wrap);
+  await document.fonts?.ready;
+  const pageSize=headers.length>12?6:12,totalPages=Math.max(1,Math.ceil(rows.length/pageSize));
+  const cell='border:1px solid #d5dbe2;padding:6px;overflow-wrap:anywhere;white-space:pre-wrap;';
+  let pdf;
+  for(let index=0;index<totalPages;index++){
+   const group=rows.slice(index*pageSize,(index+1)*pageSize);
+   sheet.innerHTML='<h2 style="background:#123b53;color:white;padding:9px;margin:0 0 8px">گزارش سرویس‌یار</h2>'+
+    totals.map(t=>'<p style="margin:4px 0">'+esc(t)+'</p>').join('')+
+    '<table style="width:100%;border-collapse:collapse;table-layout:fixed"><thead><tr>'+headers.map(h=>'<th style="'+cell+'background:#e5edf5">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
+    group.map(row=>'<tr>'+row.map(v=>'<td style="'+cell+'">'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+
+    '<p style="text-align:center">صفحه '+(index+1)+' / '+totalPages+'</p>';
+   const worker=window.html2pdf().set({margin:8,image:{type:'jpeg',quality:0.9},jsPDF:{unit:'mm',format:'a4',orientation:'landscape'},html2canvas:{scale:1.5,backgroundColor:'#fff',scrollX:0,scrollY:0},pagebreak:{mode:[]}}).from(sheet);
+   const canvas=await worker.toCanvas().get('canvas');
+   if(!pdf){
+    pdf=await worker.toPdf().get('pdf');
+    // Use a single scaled image per logical page, avoiding auto-split rows.
+    while(pdf.getNumberOfPages()>0)pdf.deletePage(1);
+   }
+   pdf.addPage('a4','landscape');
+   const width=Math.min(281,194*canvas.width/canvas.height);
+   pdf.addImage(canvas.toDataURL('image/jpeg',0.9),'JPEG',(297-width)/2,8,width,width*canvas.height/canvas.width);
+   canvas.width=0;canvas.height=0;
+   task?.update?.({percent:Math.min(99,Math.round((index+1)/totalPages*100))});
+  }
+  if(!pdf||pdf.getNumberOfPages()!==totalPages)throw new Error('تعداد صفحات PDF معتبر نیست.');
+  pdf.save(filename);
+ }finally{wrap.remove();task?.finish();}
+}
+
 async function reportsPage(){
  const root=$('content'),agency=String(currentAgency?.id||'');
  if(!agency){root.innerHTML='<div class="error">ابتدا یک شرکت انتخاب کنید.</div>';return;}
@@ -299,9 +350,9 @@ async function reportsPage(){
  '<div class="report-filters" id="reportEngineFilters"></div><details><summary>تنظیم ستون‌های گزارش</summary><div id="reportEngineColumns" class="report-filters"></div></details>'+
  '<div class="report-filters"><label>مرتب‌سازی<select id="reportSortBy"></select></label><label>جهت<select id="reportSortDir"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label><label>تعداد در صفحه<select id="reportPageSize"><option>50</option><option>100</option><option>200</option></select></label></div>'+
  '<div class="member-actions"><button type="submit" class="primary" id="reportPreview">پیش‌نمایش گزارش</button><button type="button" id="clearReportFilters">پاک کردن فیلترها</button></div></form><p id="reportError" class="error" role="alert" hidden></p></section>'+
- '<section class="panel"><div class="member-actions"><button type="button" data-export="xlsx" disabled>Excel</button><button type="button" data-export="csv" disabled>CSV</button><button type="button" data-export="html" disabled>چاپ / ذخیره PDF</button></div><div id="reportEngineResult" aria-live="polite"><p>برای مشاهده گزارش، پیش‌نمایش را انتخاب کنید.</p></div><div class="member-actions"><button type="button" id="reportPrev" disabled>صفحه قبل</button><span id="reportPageLabel"></span><button type="button" id="reportNext" disabled>صفحه بعد</button></div></section>';
+ '<section class="panel"><div class="member-actions"><button type="button" data-export="xlsx" disabled>Excel</button><button type="button" data-export="csv" disabled>CSV</button><button type="button" data-export="pdf" disabled>دریافت PDF</button><button type="button" data-export="html" disabled>چاپ / ذخیره PDF</button></div><div id="reportEngineResult" aria-live="polite"><p>برای مشاهده گزارش، پیش‌نمایش را انتخاب کنید.</p></div><div class="member-actions"><button type="button" id="reportPrev" disabled>صفحه قبل</button><span id="reportPageLabel"></span><button type="button" id="reportNext" disabled>صفحه بعد</button></div></section>';
  const form=$('reportEngineForm'),box=$('reportEngineResult'),error=$('reportError'),buttons=[...root.querySelectorAll('[data-export]')];
- let revision=0,applied=null,currentPage=1,pages=0;
+ let revision=0,applied=null,currentPage=1,pages=0,confirmedCount=0;
  const labels={search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
  const options={active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
  const live=()=>form.isConnected&&String(currentAgency?.id)===agency;
@@ -353,7 +404,7 @@ async function reportsPage(){
    const p=new URLSearchParams(params);p.set('page',String(page));
    const data=await api('/api/v1/reports/preview?'+p);
    if(!live()||version!==revision)return;
-   applied=new URLSearchParams(params);applied.set('summaryVersion',data.summaryVersion);currentPage=data.pagination.page;pages=data.pagination.pages;
+   applied=new URLSearchParams(params);applied.set('summaryVersion',data.summaryVersion);confirmedCount=data.pagination.total;currentPage=data.pagination.page;pages=data.pagination.pages;
    const columns=Object.entries(data.columns);
    box.innerHTML='<p>تعداد کل: <strong>'+esc(data.pagination.total.toLocaleString('fa-IR'))+'</strong></p>'+
     (Object.keys(data.totals).length?'<div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(data.columns[k]||({receipts:'جمع دریافت',payments:'جمع پرداخت',balance:'مانده خالص'}[k])||k)+'</span><strong>'+esc(display(v,k))+'</strong><small>ریال · کل نتایج</small></article>').join('')+'</div>':'')+
@@ -376,7 +427,8 @@ async function reportsPage(){
    return;
   }
   button.disabled=true;
-  try{await window.ServiceYarLoading.download('/api/v1/reports/download?'+p,selected().key+'-report.'+format,{method:'GET'});}
+  try{if(format==='pdf')await downloadReportPdf(p,selected().key+'-report.pdf',confirmedCount);
+   else await window.ServiceYarLoading.download('/api/v1/reports/download?'+p,selected().key+'-report.'+format,{method:'GET'});}
   catch(e){if(live()){error.textContent=e.message;error.hidden=false;}}
   finally{if(live()&&applied)button.disabled=false;}
  };
