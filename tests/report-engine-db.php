@@ -383,7 +383,7 @@ try{
     reportCheck($chain['items'][0]['verified_cash']===null&&$chain['items'][0]['audit_state']==='ERROR'&&(int)$chain['items'][0]['cash_error_count']===1,'Journal and cash amount mismatch');
     $health=ReportEngine::preview($user,$agency,'fm-15',['limit'=>'50']);
     $healthByCheck=array_column($health['items'],null,'check_name');
-    reportCheck(count($healthByCheck)===14&&$healthByCheck['CASH_JOURNAL_CHAIN']['audit_state']==='ERROR','Health preserves highest severity across all check families');
+    reportCheck(count($healthByCheck)===15&&$healthByCheck['CASH_JOURNAL_CHAIN']['audit_state']==='ERROR'&&$healthByCheck['EXACT_ROUNDING_POLICY']['audit_state']==='NO_FINDINGS','Health preserves highest severity across all check families');
     $p->prepare('UPDATE payments SET amount=60 WHERE id=?')->execute([$receiptId]);
 
     $rounding=ReportEngine::preview($user,$agency,'fm-10',$scope);
@@ -394,6 +394,10 @@ try{
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute([json_encode(['evidence'=>['beforeExact'=>'1000/1','afterExact'=>'701/1']],JSON_THROW_ON_ERROR),$auditDelta]);
     $badRound=ReportEngine::preview($user,$agency,'fm-10',$scope);
     reportCheck($badRound['items'][0]['audit_state']==='ERROR','Wrong stored rounding detected');
+    $badHealth=ReportEngine::preview($user,$agency,'fm-15',['sortBy'=>'error_count','sortDir'=>'desc']);
+    $badHealthRows=array_column($badHealth['items'],null,'check_name');
+    reportCheck($badHealthRows['EXACT_ROUNDING_POLICY']['audit_state']==='ERROR'&&(int)$badHealthRows['EXACT_ROUNDING_POLICY']['error_count']===1,'Health uses exact rounding engine, including sorting');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-15',['summaryVersion'=>$health['summaryVersion']]),'REPORT_PREVIEW_STALE');
     reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-10',$scope+['summaryVersion'=>$rounding['summaryVersion']]),'REPORT_PREVIEW_STALE');
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute(['{}',$auditDelta]);
     reportCheck(ReportEngine::preview($user,$agency,'fm-10',$scope)['items'][0]['audit_state']==='UNVERIFIED','Missing exact fraction fails closed');
