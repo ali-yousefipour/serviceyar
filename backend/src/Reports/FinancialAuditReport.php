@@ -220,13 +220,27 @@ final class FinancialAuditReport
                 UNION ALL SELECT CONCAT('adjustment:',s.id),NULL,'service_adjustment',s.change_event_id,s.student_id,e.service_id,e.effective_from,s.status,'REVIEW','PENDING_SERVICE_ADJUSTMENT'
                 FROM school_service_change_adjustments s JOIN school_service_change_events e ON e.id=s.change_event_id AND e.agency_id=s.agency_id WHERE s.agency_id=$a AND s.status='pending'";
         case 'fm-06':
+            // A nonempty service array is not evidence that any valid member
+            // was stored. Count the same documentary rows used by FM-03.
+            $members=self::members($a);
+            $missingPolicy="(NULLIF(TRIM(p.policy_version),'') IS NULL OR p.total_deductions IS NULL OR p.net_earned IS NULL OR p.deductible_gross IS NULL OR p.exempt_gross IS NULL)";
             return "SELECT p.id,p.payroll_id,p.document_no,p.document_status,p.policy_version,p.source_mode,p.driver_id,p.driver_name,p.effective_from,p.effective_to,p.earned gross,'UNVERIFIED' audit_state,
-                CASE WHEN p.policy_version IS NULL OR p.total_deductions IS NULL OR p.net_earned IS NULL THEN 'MISSING_POLICY_SNAPSHOT' WHEN p.details_json IS NULL THEN 'MISSING_MEMBER_SNAPSHOT' ELSE 'MISSING_MEMBER_ROWS' END reason
-                FROM (".self::payrollBase($a).") p WHERE p.policy_version IS NULL OR p.total_deductions IS NULL OR p.net_earned IS NULL OR p.details_json IS NULL OR (p.source_mode='assignment_estimate' AND (NOT JSON_VALID(p.details_json) OR JSON_LENGTH(p.details_json)=0) AND p.earned<>0)";
+                CASE WHEN $missingPolicy THEN 'MISSING_POLICY_SNAPSHOT'
+                    WHEN p.source_mode IS NULL OR p.details_json IS NULL OR NOT JSON_VALID(p.details_json) THEN 'MISSING_MEMBER_SNAPSHOT'
+                    WHEN COALESCE(m.n,0)=0 THEN 'MISSING_MEMBER_ROWS' ELSE 'INCOMPLETE_MEMBER_EVIDENCE' END reason
+                FROM (".self::payrollBase($a).") p
+                LEFT JOIN (SELECT payroll_line_id,COUNT(*) n,SUM(CASE WHEN student_id IS NULL OR service_id IS NULL OR gross IS NULL OR active_days IS NULL OR service_days IS NULL OR active_days<0 OR service_days<0
+                    OR (NULLIF(TRIM(gross_evidence),'') IS NULL AND (tariff_evidence IS NULL OR JSON_TYPE(tariff_evidence)='NULL' OR JSON_LENGTH(tariff_evidence)=0)) THEN 1 ELSE 0 END) incomplete
+                    FROM ($members) mm GROUP BY payroll_line_id) m ON m.payroll_line_id=p.id
+                WHERE $missingPolicy OR p.source_mode IS NULL OR p.details_json IS NULL OR NOT JSON_VALID(p.details_json)
+                    OR (p.source_mode='assignment_estimate' AND ((COALESCE(m.n,0)=0 AND p.earned<>0) OR COALESCE(m.incomplete,0)>0))";
         case 'fm-07':
             $cash=DriverPaymentEvidence::union($a);$base=self::delta($a);
-            $settle="SELECT s.adjustment_id,SUM(CASE WHEN j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND NULLIF(TRIM(c.reference_no),'') IS NOT NULL AND d.driver_id=s.driver_id AND SIGN(d.net_delta_irr)=SIGN(s.amount_irr) THEN s.amount_irr ELSE 0 END) settled,
-                SUM(CASE WHEN j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND d.driver_id=s.driver_id AND SIGN(d.net_delta_irr)=SIGN(s.amount_irr) THEN 0 ELSE 1 END) invalid_settlements
+            // Use one evidence predicate for both the amount and the invalid
+            // count; a missing reference must never look like unpaid cash.
+            $valid="j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND NULLIF(TRIM(c.reference_no),'') IS NOT NULL AND d.driver_id=s.driver_id AND ((d.net_delta_irr>0 AND s.amount_irr>0) OR (d.net_delta_irr<0 AND s.amount_irr<0))";
+            $settle="SELECT s.adjustment_id,SUM(CASE WHEN $valid THEN s.amount_irr ELSE 0 END) settled,
+                SUM(CASE WHEN $valid THEN 0 ELSE 1 END) invalid_settlements
                 FROM finalized_payroll_adjustment_settlements s JOIN financial_reconstruction_finalized_payroll_deltas d ON d.id=s.adjustment_id AND d.agency_id=s.agency_id
                 LEFT JOIN ($cash) c ON BINARY c.resource=BINARY s.source_resource AND c.source_id=s.source_id
                 LEFT JOIN accounting_documents j ON j.id=s.accounting_document_id AND j.agency_id=s.agency_id AND j.status='approved'
