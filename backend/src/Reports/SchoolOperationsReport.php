@@ -25,11 +25,11 @@ final class SchoolOperationsReport
         $note='آمار جاری پرونده‌های فعال و متقاضیان دارای وضعیت درخواست؛ تخصیص یکتا به سرویس فعال معیار پوشش تخصیص است، نه حضور واقعی یا پوشش کل جمعیت مدرسه. نبود متقاضی به معنی پوشش صددرصد نیست.';
         $svcNote='برنامه فعلی در تاریخ امروز یا آینده؛ هر عضو فقط از مدرسه خودش و شیفت مستند استفاده می‌کند. ظرفیت اسمی سرویس با ظرفیت فیزیکی خودرو یکسان نیست. تداخل زمان ثبت‌شده اثبات تداخل مسیر یا زمان سفر نیست. شواهد ناقص مانع اعلام ظرفیت آزاد است.';
         return [
-            'school-agency-overview'=>self::d('خلاصه یکتای عملیاتی شرکت','schools',['company_name'=>'شرکت','school_count'=>'مدارس فعال','active_services'=>'سرویس فعال متمایز','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز','temporary_driver_count'=>'رانندگان جایگزین مستند امروز','temporary_vehicle_count'=>'خودروهای جایگزین مستند امروز']+$coverage,['academicYear'],$note.' تعداد دارایی‌های اصلی و جایگزین مستقل است و نباید جمع شود.',['students.view','services.view','drivers.view']),
+            'school-agency-overview'=>self::d('خلاصه یکتای عملیاتی شرکت','schools',['company_name'=>'شرکت','school_count'=>'مدارس فعال','active_services'=>'سرویس فعال متمایز','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز','temporary_driver_count'=>'رانندگان جایگزین مستند امروز','temporary_vehicle_count'=>'خودروهای جایگزین مستند امروز','unique_driver_count'=>'رانندگان اصلی و موقت یکتا','unique_vehicle_count'=>'خودروهای اصلی و موقت یکتا']+$coverage,['academicYear'],$note.' دارایی‌های اصلی و جایگزین در ستون‌های یکتا یک‌بار شمرده می‌شوند. فیلتر سال فقط بر آمار دانش‌آموزان اثر دارد.',['students.view','services.view','drivers.view']),
             'school-coverage'=>self::d('پوشش متقاضیان و ظرفیت مدارس','schools',$school+$coverage+['active_services'=>'سرویس فعال متمایز','exclusive_services'=>'سرویس اختصاصی','shared_services'=>'سرویس مشترک','exclusive_capacity'=>'ظرفیت اسمی سرویس اختصاصی','shared_capacity'=>'ظرفیت اسمی مشترک (غیرقابل جمع)','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز','school_state'=>'وضعیت مدرسه'],['schoolId','region','schoolState','coverageState','academicYear'],$note.' ظرفیت سرویس مشترک فقط برای اطلاع است و بین مدارس قابل جمع نیست. ظرفیت‌ها اسمی‌اند؛ ظرفیت آزاد واقعی در گزارش سرویس و ناوگان.', ['students.view','services.view','drivers.view']),
             'school-grade-shift'=>self::d('متقاضیان مدارس به تفکیک پایه و شیفت','schools',$school+['grade'=>'پایه','shift'=>'شیفت فعلی','academic_year'=>'سال ثبت‌شده']+$coverage,['schoolId','region','grade','shift','academicYear'],$note,['students.view','services.view']),
             'school-region-comparison'=>self::d('مقایسه نواحی آموزشی','schools',['region'=>'ناحیه فعلی','school_count'=>'مدارس فعال','active_services'=>'سرویس فعال متمایز','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز']+$coverage,['region','academicYear'],$note.' سرویس، راننده و خودرو در هر ناحیه یکتا هستند؛ نواحی دارای دارایی مشترک قابل جمع نیستند.',['students.view','services.view','drivers.view']),
-            'school-company-comparison'=>self::d('شرکت‌های خدمت‌رسان مدرسه مشترک (کاتالوگ)','schools',['catalog_school_id'=>'شناسه مدرسه مرجع','school_name'=>'مدرسه مرجع','region'=>'ناحیه مرجع','company_id'=>'شناسه شرکت','company_name'=>'شرکت','school_records'=>'مدارس متصل متمایز','active_services'=>'سرویس فعال متمایز']+$coverage,['catalogSchoolId','region','academicYear'],$note.' فقط شرکت‌هایی که کاربر مجوز دسترسی دارد؛ تطبیق مدرسه با پیوند کاتالوگ، نه نام مشابه. شمارش بین شرکت‌ها جمع نمی‌شود زیرا هویت دانش‌آموزان بین شرکت‌ها یکپارچه نیست.',['students.view','services.view']),
+            'school-company-comparison'=>self::d('شرکت‌های خدمت‌رسان مدرسه مشترک (کاتالوگ)','schools',['catalog_school_id'=>'شناسه مدرسه مرجع','school_name'=>'مدرسه مرجع','region'=>'ناحیه مرجع','company_id'=>'شناسه شرکت','company_name'=>'شرکت','school_records'=>'مدارس متصل متمایز','active_services'=>'سرویس فعال متمایز']+$coverage,['catalogSchoolId','companyId','region','academicYear'],$note.' فقط شرکت‌هایی که کاربر مجوز دسترسی دارد؛ تطبیق مدرسه با پیوند کاتالوگ، نه نام مشابه. شمارش بین شرکت‌ها جمع نمی‌شود زیرا هویت دانش‌آموزان بین شرکت‌ها یکپارچه نیست.',['students.view','services.view']),
             'service-operations'=>self::d('آمادگی، ظرفیت و بهره‌وری سرویس‌ها','services',$service+['as_of'=>'تاریخ برنامه','status'=>'وضعیت ثبت','is_active'=>'فعال بودن','driver_id'=>'راننده اصلی فعلی','vehicle_id'=>'خودروی اصلی فعلی','school_count'=>'مدارس مرتبط','shift'=>'شیفت سرویس','nominal_capacity'=>'ظرفیت اسمی سرویس','student_count'=>'اعضای فعال یکتا','documented_members'=>'اعضای دارای شواهد معتبر','unknown_members'=>'اعضای با نقص یا تعارض','peak_used'=>'اوج استفاده مستند','free_capacity'=>'ظرفیت اسمی آزاد در اوج','utilization_percent'=>'بهره‌گیری ظرفیت اسمی (درصد)','vehicle_overload'=>'خودرو با اضافه‌ظرفیت برنامه','conflict_count'=>'سرویس‌های دارای تداخل ثبت‌شده','capacity_state'=>'وضعیت ظرفیت','operation_state'=>'آمادگی عملیاتی'],['schoolId','region','serviceId','driverId','vehicleId','shift','status','capacityState','operationState','asOf','weekAnchor'],$svcNote,['students.view','schools.view','drivers.view']),
             'service-shift-conflicts'=>self::d('تداخل برنامه ثبت‌شده سرویس‌ها','services',$service+['related_service_id'=>'سرویس دیگر','related_service_name'=>'عنوان سرویس دیگر','as_of'=>'تاریخ برنامه','driver_id'=>'راننده مشترک (در صورت وجود)','vehicle_id'=>'خودرو مشترک (در صورت وجود)','overlap_start'=>'آغاز تداخل','overlap_end'=>'پایان تداخل'],['serviceId','driverId','vehicleId','asOf','weekAnchor'],$svcNote.' هر زوج سرویس و بازه مشترک یک ردیف؛ زمان رفت‌وآمد و موقعیت مسیر بررسی نشده است.',['students.view','schools.view','drivers.view']),
             'service-historical-identity'=>self::d('تاریخچه مستند هویت و وضعیت سرویس','services',$service+$dates+['student_id'=>'دانش‌آموز','driver_id'=>'راننده تاریخی','vehicle_id'=>'خودروی تاریخی','service_state'=>'وضعیت مستند','event_id'=>'رویداد تغییر','recorded_at'=>'زمان ثبت','user_id'=>'کاربر'],['serviceId','driverId','vehicleId',...$period],'دوره‌های هویت ثبت‌شده؛ تخصیص فعلی به گذشته تعمیم داده نمی‌شود. گزارش انتقال و رویدادهای دانش‌آموزان برای جزئیات تکمیلی.',['students.view','drivers.view']),
@@ -95,7 +95,16 @@ final class SchoolOperationsReport
         $base=self::schoolBase($scope,$q,$params);$counts=self::countFields();
         if($key==='school-agency-overview'){
             $today=self::today();
-            return $base."SELECT a.id,a.name company_name,
+            return $base.", driver_assets AS (
+                SELECT d.id FROM services s JOIN drivers d ON d.id=s.driver_id AND d.agency_id=$a AND d.is_active=1 AND d.status='active' WHERE s.agency_id=$a AND s.is_active=1 AND s.status='active'
+                UNION SELECT d.id FROM service_student_temporary_drivers t JOIN drivers d ON d.id=t.temporary_driver_id AND d.agency_id=$a AND d.is_active=1 AND d.status='active'
+                    JOIN services s ON s.id=t.service_id AND s.agency_id=$a AND s.is_active=1 AND s.status='active' WHERE t.agency_id=$a AND t.effective_from<='$today' AND t.effective_to>='$today'
+            ), vehicle_assets AS (
+                SELECT v.id FROM services s JOIN drivers d ON d.id=s.driver_id AND d.agency_id=$a AND d.is_active=1 AND d.status='active'
+                    JOIN vehicles v ON v.id=d.vehicle_id AND v.agency_id=$a AND v.is_active=1 WHERE s.agency_id=$a AND s.is_active=1 AND s.status='active'
+                UNION SELECT v.id FROM service_student_temporary_drivers t JOIN vehicles v ON v.id=t.temporary_vehicle_id AND v.agency_id=$a AND v.is_active=1
+                    JOIN services s ON s.id=t.service_id AND s.agency_id=$a AND s.is_active=1 AND s.status='active' WHERE t.agency_id=$a AND t.effective_from<='$today' AND t.effective_to>='$today'
+            ) SELECT a.id,a.name company_name,(SELECT COUNT(*) FROM driver_assets) unique_driver_count,(SELECT COUNT(*) FROM vehicle_assets) unique_vehicle_count,
                 (SELECT COUNT(*) FROM schools sc WHERE sc.agency_id=$a AND sc.is_active=1) school_count,
                 (SELECT COUNT(*) FROM services s WHERE s.agency_id=$a AND s.is_active=1 AND s.status='active') active_services,
                 (SELECT COUNT(DISTINCT d.id) FROM services s JOIN drivers d ON d.id=s.driver_id AND d.agency_id=$a AND d.is_active=1 AND d.status='active' WHERE s.agency_id=$a AND s.is_active=1 AND s.status='active') driver_count,
@@ -111,7 +120,7 @@ final class SchoolOperationsReport
         if($key==='school-region-comparison')return $base.", regional_assets AS (
             SELECT sc.region,COUNT(DISTINCT x.service_id) active_services,COUNT(DISTINCT x.driver_id) driver_count,COUNT(DISTINCT x.vehicle_id) vehicle_count
             FROM schools sc LEFT JOIN assets x ON x.school_id=sc.id AND x.agency_id=sc.agency_id WHERE sc.agency_id=$a AND sc.is_active=1 GROUP BY sc.region
-        ) SELECT COALESCE(sc.region,'') id,sc.region,COUNT(DISTINCT sc.id) school_count,MAX(x.active_services) active_services,MAX(x.driver_count) driver_count,MAX(x.vehicle_count) vehicle_count,$counts
+        ) SELECT CASE WHEN sc.region IS NULL THEN 'region:null' ELSE CONCAT('region:',sc.region) END id,sc.region,COUNT(DISTINCT sc.id) school_count,MAX(x.active_services) active_services,MAX(x.driver_count) driver_count,MAX(x.vehicle_count) vehicle_count,$counts
             FROM schools sc LEFT JOIN pupils p ON p.school_id=sc.id AND p.agency_id=sc.agency_id LEFT JOIN regional_assets x ON x.region<=>sc.region
             WHERE sc.agency_id=$a AND sc.is_active=1 GROUP BY sc.region";
         if($key==='school-company-comparison')return $base.", links AS (
@@ -312,7 +321,7 @@ final class SchoolOperationsReport
             if(!in_array($name,$d['filters'],true)||!is_scalar($value)||mb_strlen((string)$value)>100)self::invalid();$q[$name]=(string)$value;
         }
         foreach(['asOf','weekAnchor','dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))self::invalid();
-        foreach(['schoolId','serviceId','driverId','vehicleId','catalogSchoolId'] as $name)if(isset($q[$name])&&!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))self::invalid();
+        foreach(['schoolId','serviceId','driverId','vehicleId','catalogSchoolId','companyId'] as $name)if(isset($q[$name])&&!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))self::invalid();
         if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])self::invalid();
         $date=$q['asOf']??self::today();$operations=in_array($key,['service-operations','service-shift-conflicts'],true);
         if($operations&&($date<self::today()||$date>(new \DateTimeImmutable(self::today()))->modify('+366 days')->format('Y-m-d')))self::invalid();
@@ -328,10 +337,18 @@ final class SchoolOperationsReport
             if(isset($q['region'])){$conditions[]='sc.region=:related_region';$params['related_region']=$q['region'];unset($q['region']);}
             $where[]="EXISTS(SELECT 1 FROM ($rel) rel JOIN schools sc ON sc.id=rel.school_id AND sc.agency_id=rel.agency_id WHERE rel.service_id=r.service_id AND ".implode(' AND ',$conditions).")";
         }
+        if($key==='service-operations'){
+            foreach(['driverId'=>'temporary_driver_id','vehicleId'=>'temporary_vehicle_id'] as $name=>$col){
+                if(!isset($q[$name]))continue;
+                $original=$name==='driverId'?'driver_id':'vehicle_id';
+                $where[]="(r.$original=:original_$name OR EXISTS(SELECT 1 FROM service_student_temporary_drivers t WHERE t.agency_id=$a AND t.service_id=r.service_id AND t.effective_from<='$date' AND t.effective_to>='$date' AND t.$col=:temporary_$name))";
+                $params['original_'.$name]=$q[$name];$params['temporary_'.$name]=$q[$name];unset($q[$name]);
+            }
+        }
         if($key==='school-coverage'&&isset($q['coverageState'])){
             $where[]=match($q['coverageState']){'no_service'=>'r.active_services=0','unassigned'=>'r.unassigned_count>0','conflict'=>'r.conflict_count>0','complete'=>'r.applicant_count>0 AND r.assigned_count=r.applicant_count','no_applicants'=>'r.applicant_count=0',default=>self::invalid()};
         }
-        foreach(['schoolId'=>'school_id','serviceId'=>'service_id','driverId'=>'driver_id','vehicleId'=>'vehicle_id','catalogSchoolId'=>'catalog_school_id','region'=>'region','grade'=>'grade','shift'=>'shift','status'=>'status','schoolState'=>'school_state','operationState'=>'operation_state','capacityState'=>'capacity_state','eventType'=>'event_type'] as $name=>$col){
+        foreach(['schoolId'=>'school_id','serviceId'=>'service_id','driverId'=>'driver_id','vehicleId'=>'vehicle_id','catalogSchoolId'=>'catalog_school_id','companyId'=>'company_id','region'=>'region','grade'=>'grade','shift'=>'shift','status'=>'status','schoolState'=>'school_state','operationState'=>'operation_state','capacityState'=>'capacity_state','eventType'=>'event_type'] as $name=>$col){
             if(!isset($q[$name]))continue;
             if($key==='service-shift-conflicts'&&$name==='serviceId'){$where[]='(r.service_id=:service_first OR r.related_service_id=:service_second)';$params['service_first']=$q[$name];$params['service_second']=$q[$name];}
             elseif($key==='school-service-movements'&&in_array($name,['schoolId','serviceId'],true)){$other=$name==='schoolId'?'target_school_id':'target_service_id';$where[]="(r.$col=:$name OR r.$other=:target_$name)";$params[$name]=$q[$name];$params['target_'.$name]=$q[$name];}
