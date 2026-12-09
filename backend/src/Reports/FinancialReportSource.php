@@ -308,10 +308,12 @@ final class FinancialReportSource
             }
             $sql=implode(' UNION ALL ',$parts);$outer[]='r.duplicate_count>1';
         }elseif($key==='student-balances'){
-            $p=['agency'=>$aid];$billed=StudentBalance::invoicesSql();$received=StudentBalance::receiptsSql();
+            $p=['agency'=>$aid];$balance=StudentBalance::groupedSql($aid);
             $sql="SELECT x.*,GREATEST(0,billed-received) receivable,GREATEST(0,received-billed) credit_balance FROM
                 (SELECT students.id,students.school_id,CONCAT_WS(' ',students.first_name,students.last_name) student,s.name school_name,
-                 $billed billed,$received received FROM students LEFT JOIN schools s ON s.id=students.school_id AND s.agency_id=students.agency_id WHERE students.agency_id=:agency) x";
+                 COALESCE(b.billed,0) billed,COALESCE(b.received,0) received
+                 FROM students LEFT JOIN schools s ON s.id=students.school_id AND s.agency_id=students.agency_id
+                 LEFT JOIN ($balance) b ON b.student_id=students.id WHERE students.agency_id=:agency) x";
             if(isset($q['balanceState']))$outer[]=match($q['balanceState']){'debt'=>'r.receivable>0','credit'=>'r.credit_balance>0','settled'=>'r.receivable=0 AND r.credit_balance=0'};
         }elseif(in_array($key,['invoice-aging','installment-due','future-invoice-commitments'],true)){
             $p=['agency'=>$aid];$pdo=Connection::get();
