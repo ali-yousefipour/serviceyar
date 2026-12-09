@@ -192,6 +192,16 @@ try{
     $balanceReport=ReportEngine::preview($user,$agency,'student-balances',['balanceState'=>'debt']);
     // 350 valid invoice amount - (335 registered payments - 15.25 outgoing).
     reportCheck($balanceReport['totals']['receivable']==='30.25','Student balance includes recorded outflow without treating cancelled charge as debt');
+    $balanceSql=\ServiceYar\Domain\StudentBalance::groupedSql($agency);
+    $billedSql=\ServiceYar\Domain\StudentBalance::invoicesSql();
+    $receivedSql=\ServiceYar\Domain\StudentBalance::receiptsSql();
+    $balanceCompare=$p->prepare("SELECT $billedSql billed,$receivedSql received,COALESCE(g.billed,0) grouped_billed,COALESCE(g.received,0) grouped_received
+        FROM students LEFT JOIN ($balanceSql) g ON g.student_id=students.id WHERE students.id=? AND students.agency_id=?");
+    $balanceCompare->execute([$studentId,$agency]);$compared=$balanceCompare->fetch(PDO::FETCH_ASSOC);
+    reportCheck($compared['billed']===$compared['grouped_billed']&&$compared['received']===$compared['grouped_received'],'Grouped and directory financial sources agree exactly');
+    $allBalances=ReportEngine::preview($user,$agency,'student-balances',['limit'=>'10']);
+    reportCheck($allBalances['pagination']['total']===50000&&$allBalances['totals']['billed']==='350.00'&&$allBalances['totals']['received']==='319.75','Grouped full tenant student balance at 50k scale');
+
     $outflow=ReportEngine::preview($user,$agency,'student-ledger-outflows',$period);
     reportCheck($outflow['totals']['amount']==='15.25','Recorded refund candidate outflow');
     $installStudent=(int)$p->query('SELECT MAX(id) FROM students WHERE agency_id='.(int)$agency)->fetchColumn();
@@ -225,6 +235,34 @@ try{
     $cleared=$evidence::saveAllocation($user,$agency,$incomeLine,array_replace($alloc,['dimensionId'=>0,'expectedVersion'=>(int)$allocated['allocations']['school']['id'],'fingerprint'=>$allocated['fingerprint']]));
     reportCheck($cleared['allocations']['school']['dimension_id']===null,'Append-only clearing version');
     reportCheck(ReportEngine::preview($user,$agency,'profit-by-school',$period)['totals']['unallocated_income']==='500.50','Cleared allocation remains unallocated');
+    // A new revision may split an exact source amount across multiple
+    // cost centers without replacing the underlying journal line.
+    reportCheck($evidence::splitReady($p),'0202 allocation parts ready');
+    $p->prepare('INSERT INTO schools(uuid,agency_id,name) VALUES(?,?,?)')->execute([Uuid::v4(),$agency,'Second cost center']);
+    $secondSchool=(int)$p->lastInsertId();
+    $splitBody=['dimension'=>'school','expectedVersion'=>(int)$cleared['allocations']['school']['id'],'fingerprint'=>$cleared['fingerprint'],
+        'evidenceReference'=>'Fixture documented shared income allocation','confirmed'=>true,'parts'=>[
+            ['dimensionId'=>$school,'debit'=>'0','credit'=>'200.20'],['dimensionId'=>$secondSchool,'debit'=>'0','credit'=>'300.30']]];
+    $bad=$splitBody;$bad['parts'][1]['credit']='300.29';
+    reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$bad),'INVALID_REPORT_EVIDENCE');
+    $bad=$splitBody;$bad['parts'][1]['dimensionId']=$foreignSchool;
+    reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$bad),'INVALID_REPORT_EVIDENCE');
+    $bad=$splitBody;$bad['parts'][1]['dimensionId']=$school;
+    reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$bad),'INVALID_REPORT_EVIDENCE');
+    $split=$evidence::saveAllocation($user,$agency,$incomeLine,$splitBody);
+    reportCheck(count($split['allocations']['school']['parts'])===2,'Exact split parts persisted');
+    $report=ReportEngine::preview($user,$agency,'profit-by-school',$period);
+    $named=array_column($report['items'],'income','id');
+    reportCheck($named[$school]==='200.20'&&$named[$secondSchool]==='300.30'&&$report['totals']['income']==='500.50'&&$report['totals']['unallocated_income']==='0.00','Split conserves income and identities');
+    reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$splitBody),'REPORT_ALLOCATION_STALE');
+    // Simulate incomplete evidence only inside this rolled-back fixture.
+    $p->prepare('DELETE FROM report_line_allocation_parts WHERE version_id=? AND dimension_id=?')->execute([$split['allocations']['school']['id'],$secondSchool]);
+    $invalidSplit=ReportEngine::preview($user,$agency,'profit-by-school',$period);
+    reportCheck($invalidSplit['totals']['income']==='500.50'&&$invalidSplit['totals']['unallocated_income']==='500.50','Incomplete split falls back to original amount once');
+    $fresh=$evidence::allocation($user,$agency,$incomeLine);
+    $repair=$evidence::saveAllocation($user,$agency,$incomeLine,array_replace($splitBody,['expectedVersion'=>(int)$fresh['allocations']['school']['id'],'fingerprint'=>$fresh['fingerprint']]));
+    reportCheck(count($repair['allocations']['school']['parts'])===2,'New version supersedes incomplete evidence');
+    echo "Reporting split allocations: exact conservation, stale/foreign/duplicate rejection and incomplete evidence fallback: OK\n";
     $forecastBody=['title'=>'Fixture forecast','evidenceReference'=>'Fixture documented forecast assumptions','requestKey'=>'forecast-'.$tag,'confirmed'=>true,'items'=>[
         ['date'=>'2027-01-01','kind'=>'income','amount'=>'999999999999999999','description'=>'Income assumption'],
         ['date'=>'2027-01-01','kind'=>'expense','amount'=>'1','description'=>'Expense assumption'],
@@ -274,7 +312,9 @@ try{
     foreach(\ServiceYar\Reports\FinancialReportSource::definitions() as $key=>$definition){
         $filter=array_intersect_key($period,array_flip($definition['filters']));
         if($key==='forecast-scenario')$filter['scenarioId']=(string)$scenario;
+        $reportStart=microtime(true);
         $data=ReportEngine::preview($user,$agency,$key,$filter+['limit'=>'10']);
+        echo 'Financial report timing '.$key.' seconds='.round(microtime(true)-$reportStart,3)."\n";
         reportCheck(is_array($data['items'])&&is_array($data['totals']),'Execute report '.$key);
     }
     reportCheck($before===$countJournal(),'Read-only financial report invariant');

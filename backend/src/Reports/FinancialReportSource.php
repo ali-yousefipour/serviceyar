@@ -69,7 +69,7 @@ final class FinancialReportSource
     private static function dimension(string $dimension,string $title):array
     {
         return self::d($title,['id'=>'شناسه مرکز','dimension_name'=>'مرکز هزینه','income'=>'درآمد تخصیص‌یافته','expense'=>'هزینه تخصیص‌یافته','profit'=>'نتیجه ثبت‌شده','unclassified'=>'گردش فاقد طبقه','line_count'=>'تعداد ردیف','allocation_state'=>'وضعیت تخصیص'],['income','expense','profit','unclassified'],self::PERIOD,
-            'هر ردیف سند معتبر در هر بُعد فقط یک‌بار و با آخرین مستند صریح تخصیص می‌یابد. ردیف بدون مستند معتبر در سرفصل تخصیص‌نیافته باقی می‌ماند. تخصیص کامل یک ردیف است، نه تسهیم نسبی. نتایج سه بُعد قابل جمع با هم نیستند. نتیجه صرفاً بر مبنای ثبت حسابداری است.',
+            'مبالغ هر ردیف معتبر در هر بُعد فقط یک‌بار، با آخرین مستند صریح تخصیص کامل یا تسهیم دقیق ثبت می‌شوند. جمع اجزا باید با بدهکار و بستانکار اصلی برابر باشد؛ ردیف بدون مستند معتبر در سرفصل تخصیص‌نیافته باقی می‌ماند. نتایج سه بُعد قابل جمع با هم نیستند. نتیجه صرفاً بر مبنای ثبت حسابداری است.',
             ['evidenceRequired'=>true,'dimension'=>$dimension]);
     }
 
@@ -153,14 +153,28 @@ final class FinancialReportSource
             $dim=$d['dimension'];$class=self::classSql($uid,$aid);$p=['agency'=>$aid,'alloc_agency'=>$aid];
             // Choose the latest explicit version before joining. A stale
             // allocation cannot silently be reused if any anchored source changed.
-            $base="SELECT l.id line_id,$class account_type,l.debit,l.credit,
-                CASE WHEN v.dimension_id IS NOT NULL AND v.document_id=d.id AND v.account_id=a.id AND v.document_date=d.document_date AND v.debit=l.debit AND v.credit=l.credit THEN v.dimension_id ELSE NULL END dimension_id,
-                CASE WHEN v.dimension_id IS NOT NULL AND v.document_id=d.id AND v.account_id=a.id AND v.document_date=d.document_date AND v.debit=l.debit AND v.credit=l.credit THEN v.dimension_label ELSE NULL END dimension_label
+            $anchor="v.document_id=d.id AND v.account_id=a.id AND v.document_date=d.document_date AND v.debit=l.debit AND v.credit=l.credit";
+            $debit='l.debit';$credit='l.credit';$dimension='v.dimension_id';$label='v.dimension_label';$joins='';
+            // Old installations retain full-line allocation until 0202 is
+            // present. An invalid or incomplete split falls back to one full
+            // unallocated source row, never to a partially allocated total.
+            if(\ServiceYar\Domain\ReportingEvidence::splitReady(Connection::get())){
+                $p['parts_agency']=$aid;
+                $joins=" LEFT JOIN (SELECT part.version_id,SUM(part.debit) debit,SUM(part.credit) credit
+                    FROM report_line_allocation_parts part JOIN report_line_allocation_versions parent ON parent.id=part.version_id
+                    WHERE parent.agency_id=:parts_agency AND parent.dimension='$dim'
+                    GROUP BY part.version_id HAVING COUNT(*)>=2 AND MIN(CASE WHEN part.debit>=0 AND part.credit>=0 AND (part.debit>0 OR part.credit>0) THEN 1 ELSE 0 END)=1) totals
+                    ON totals.version_id=v.id AND v.dimension_id IS NULL AND totals.debit=l.debit AND totals.credit=l.credit
+                    LEFT JOIN report_line_allocation_parts part ON part.version_id=totals.version_id";
+                $debit='COALESCE(part.debit,l.debit)';$credit='COALESCE(part.credit,l.credit)';
+                $dimension='COALESCE(part.dimension_id,v.dimension_id)';$label='COALESCE(part.dimension_label,v.dimension_label)';
+            }
+            $base="SELECT l.id line_id,$class account_type,$debit debit,$credit credit,$dimension dimension_id,$label dimension_label
                 FROM accounting_document_lines l
                 JOIN accounting_documents d ON d.id=l.document_id AND d.agency_id=:agency AND d.status='approved'
                 JOIN accounting_accounts a ON a.id=l.account_id AND a.agency_id=d.agency_id
                 LEFT JOIN (SELECT line_id,MAX(id) latest FROM report_line_allocation_versions WHERE agency_id=:alloc_agency AND dimension='$dim' GROUP BY line_id) versions ON versions.line_id=l.id
-                LEFT JOIN report_line_allocation_versions v ON v.id=versions.latest
+                LEFT JOIN report_line_allocation_versions v ON v.id=versions.latest AND $anchor".$joins."
                 WHERE 1=1".self::range('d.document_date',$q,$p);
             $sql="SELECT COALESCE(dimension_id,0) id,COALESCE(MAX(dimension_label),'تخصیص‌نیافته') dimension_name,
                 CASE WHEN dimension_id IS NULL THEN 'unallocated' ELSE 'documented' END allocation_state,
@@ -294,10 +308,12 @@ final class FinancialReportSource
             }
             $sql=implode(' UNION ALL ',$parts);$outer[]='r.duplicate_count>1';
         }elseif($key==='student-balances'){
-            $p=['agency'=>$aid];$billed=StudentBalance::invoicesSql();$received=StudentBalance::receiptsSql();
+            $p=['agency'=>$aid];$balance=StudentBalance::groupedSql($aid);
             $sql="SELECT x.*,GREATEST(0,billed-received) receivable,GREATEST(0,received-billed) credit_balance FROM
                 (SELECT students.id,students.school_id,CONCAT_WS(' ',students.first_name,students.last_name) student,s.name school_name,
-                 $billed billed,$received received FROM students LEFT JOIN schools s ON s.id=students.school_id AND s.agency_id=students.agency_id WHERE students.agency_id=:agency) x";
+                 COALESCE(b.billed,0) billed,COALESCE(b.received,0) received
+                 FROM students LEFT JOIN schools s ON s.id=students.school_id AND s.agency_id=students.agency_id
+                 LEFT JOIN ($balance) b ON b.student_id=students.id WHERE students.agency_id=:agency) x";
             if(isset($q['balanceState']))$outer[]=match($q['balanceState']){'debt'=>'r.receivable>0','credit'=>'r.credit_balance>0','settled'=>'r.receivable=0 AND r.credit_balance=0'};
         }elseif(in_array($key,['invoice-aging','installment-due','future-invoice-commitments'],true)){
             $p=['agency'=>$aid];$pdo=Connection::get();

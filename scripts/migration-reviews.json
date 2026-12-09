@@ -46,5 +46,11 @@
     "review": "Additive six reporting evidence tables only; no historical backfill or original financial records rewritten. Scoped append-only application writes, foreign key for scenario items, unique request keys, readiness gate and exact snapshot hashes.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/48337062295/job/148420935274",
     "validation": "Disposable MariaDB applied 0201 then skipped it on rerun; 638 transport checks and all preceding evidence fixture assertions (allocation, scenario, wallet and archive) passed before the separate driver query failed on legacy collation at test line 264. Collation fix committed; complete CI remains mandatory before merge."
+  },
+  "database/migrations/0202_reporting_allocation_parts.sql": {
+    "sha256": "5c2d4b59d6db3cc3875d1102f7d54913ebc73aecb3e54f06bac1cc002fa25268",
+    "review": "Add one child table for exact cost-center split components. Foreign key references append-only allocation revision, unique version/center, nonnegative amount checks. No alteration of existing accounting records or backfill; schema gate retains full allocation until imported.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/commit/1759ac1ec9e0187f5464cbe12c60a67fec6d72ea",
+    "validation": "SQL source digest verified locally. Database regression added for split conservation, stale/foreign/duplicate rejection and corrupt split fallback; CI execution required before merge."
   }
 }

@@ -420,12 +420,32 @@ async function reportAllocationDialog(lineId,agency){
   const data=await api(url);
   if(String(currentAgency?.id)!==agency)return;
   const source=data.source;
-  dialog('تخصیص مستند ردیف حسابداری','<p>سند '+esc(source.document_no)+' · '+esc(source.account_name)+' · '+esc(source.description||'')+'</p><p>بدهکار: '+esc(source.debit)+' ریال · بستانکار: '+esc(source.credit)+' ریال</p><p>تمام مبلغ این ردیف فقط به یک مرکز در هر بُعد منتسب می‌شود. هیچ سند حسابداری تغییر نمی‌کند. برای حذف تخصیص، شناسه صفر را وارد کنید. برای هزینه مشترک به چند مرکز، ابتدا باید سند یا مستند تفکیکی معتبر موجود باشد.</p>'+
-   '<form id="reportAllocForm"><div class="report-filters"><label>بُعد<select name="dimension"><option value="school">مدرسه</option><option value="service">سرویس</option><option value="driver">راننده</option></select></label><label>مرکز هزینه<input name="dimensionId" list="reportAllocTargets" inputmode="numeric" pattern="[0-9]+" required><datalist id="reportAllocTargets"></datalist></label><label>مرجع و علت مستند<input name="evidenceReference" minlength="10" maxlength="500" required></label></div><p id="reportAllocCurrent"></p><label><input type="checkbox" required> تعلق کل ردیف به مرکز انتخابی و مستند آن را تأیید می‌کنم.</label><div class="member-actions"><button type="submit" class="primary">ثبت تخصیص</button><button type="button" id="cancelReportAlloc">بازگشت</button></div><p id="reportAllocError" role="alert" hidden></p></form>');
+  dialog('تخصیص مستند ردیف حسابداری','<p>سند '+esc(source.document_no)+' · '+esc(source.account_name)+' · '+esc(source.description||'')+'</p><p>بدهکار: '+esc(source.debit)+' ریال · بستانکار: '+esc(source.credit)+' ریال</p><p>تخصیص کامل یا تسهیم مستند را انتخاب کنید. جمع اجزا باید دقیقاً با بدهکار و بستانکار اصلی برابر باشد. هیچ سند حسابداری تغییر نمی‌کند. شناسه صفر در حالت تخصیص کامل، تخصیص را حذف می‌کند.</p>'+
+   '<form id="reportAllocForm"><div class="report-filters"><label>بُعد<select name="dimension"><option value="school">مدرسه</option><option value="service">سرویس</option><option value="driver">راننده</option></select></label>'+(data.splitReady?'<label>روش تخصیص<select id="reportAllocMode"><option value="full">کامل / حذف تخصیص</option><option value="split">تسهیم مستند بین مراکز</option></select></label>':'')+'<label id="reportAllocSingle">مرکز هزینه<input name="dimensionId" list="reportAllocTargets" inputmode="numeric" pattern="[0-9]+" required><datalist id="reportAllocTargets"></datalist></label><label>مرجع و علت مستند<input name="evidenceReference" minlength="10" maxlength="500" required></label></div>'+(data.splitReady?'<div id="reportAllocSplit" hidden><div class="table-wrap"><table><thead><tr><th>شناسه مرکز</th><th>بدهکار (ریال)</th><th>بستانکار (ریال)</th><th></th></tr></thead><tbody id="reportAllocParts"></tbody></table></div><button type="button" id="reportAllocAdd">افزودن مرکز</button></div>':'')+'<p id="reportAllocCurrent"></p><label><input type="checkbox" required> تخصیص و مستند مبالغ را بررسی و تأیید می‌کنم.</label><div class="member-actions"><button type="submit" class="primary">ثبت تخصیص</button><button type="button" id="cancelReportAlloc">بازگشت</button></div><p id="reportAllocError" role="alert" hidden></p></form>');
   const form=$('reportAllocForm'),kind=form.elements.dimension,target=form.elements.dimensionId,list=$('reportAllocTargets'),info=$('reportAllocCurrent'),error=$('reportAllocError');let generation=0;
+  const mode=$('reportAllocMode'),parts=$('reportAllocParts');
+  const addPart=(part={})=>{
+   if(!parts||parts.children.length>=200)return;
+   const tr=document.createElement('tr');
+   tr.innerHTML='<td><input aria-label="مرکز هزینه" data-part="dimensionId" list="reportAllocTargets" inputmode="numeric" required></td><td><input aria-label="بدهکار" data-part="debit" inputmode="decimal" required></td><td><input aria-label="بستانکار" data-part="credit" inputmode="decimal" required></td><td><button type="button">حذف</button></td>';
+   tr.querySelector('[data-part=dimensionId]').value=part.dimension_id||'';
+   tr.querySelector('[data-part=debit]').value=part.debit??'0';
+   tr.querySelector('[data-part=credit]').value=part.credit??'0';
+   parts.append(tr);tr.querySelector('button').onclick=()=>{if(parts.children.length>2)tr.remove();};
+  };
+  const showMode=()=>{
+   if(!mode)return;
+   const split=mode.value==='split';
+   $('reportAllocSingle').hidden=split;target.disabled=split;target.required=!split;
+   $('reportAllocSplit').hidden=!split;
+   if(split&&!parts.children.length){addPart();addPart();}
+   for(const input of parts.querySelectorAll('input'))input.disabled=!split;
+  };
+  if(mode){mode.onchange=showMode;$('reportAllocAdd').onclick=()=>addPart();}
   const load=async()=>{
    const n=++generation,dim=kind.value,v=data.allocations[dim],resource={school:'schools',service:'services',driver:'drivers'}[dim];
-   target.value=String(v?.dimension_id||0);list.innerHTML='';info.textContent=v?'تخصیص ثبت‌شده: '+(v.dimension_label||'بدون تخصیص')+' · '+v.evidence_reference:'تخصیص قبلی ندارد.';
+   target.value=String(v?.dimension_id||0);list.innerHTML='';info.textContent=v?'تخصیص ثبت‌شده: '+(v.parts?.length?'تسهیم '+v.parts.length+' مرکز':v.dimension_label||'بدون تخصیص')+' · '+v.evidence_reference:'تخصیص قبلی ندارد.';
+   if(mode){parts.replaceChildren();mode.value=v?.parts?.length?'split':'full';for(const part of v?.parts||[])addPart(part);showMode();}
    try{const rows=await lookup(resource);if(!form.isConnected||n!==generation||String(currentAgency?.id)!==agency)return;
     list.innerHTML=rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name||r.title||[r.first_name,r.last_name].filter(Boolean).join(' '))+'</option>').join('');
    }catch(_){/* Historic inactive targets may be entered by verified ID. */}
@@ -436,7 +456,8 @@ async function reportAllocationDialog(lineId,agency){
    try{
     if(String(currentAgency?.id)!==agency)throw new Error('شرکت فعال تغییر کرده است.');
     const fd=new FormData(form),dimension=String(fd.get('dimension'));
-    await write(url,{dimension,dimensionId:String(fd.get('dimensionId')),evidenceReference:String(fd.get('evidenceReference')),expectedVersion:String(data.allocations[dimension]?.id||0),fingerprint:data.fingerprint,confirmed:true},'PUT');
+    const allocation=mode?.value==='split'?{parts:[...parts.rows].map(tr=>Object.fromEntries([...tr.querySelectorAll('[data-part]')].map(input=>[input.dataset.part,ServiceYarDates.digits(input.value.trim())])))}:{dimensionId:String(fd.get('dimensionId'))};
+    await write(url,{dimension,...allocation,evidenceReference:String(fd.get('evidenceReference')),expectedVersion:String(data.allocations[dimension]?.id||0),fingerprint:data.fingerprint,confirmed:true},'PUT');
     notify('تخصیص مستند ثبت شد؛ پیش‌نمایش سودآوری را تازه کنید.');if(form.isConnected)closeDialog();
    }catch(err){if(form.isConnected){error.textContent=err.message;error.hidden=false;}}
    finally{if(button.isConnected)button.disabled=false;}
