@@ -14,10 +14,10 @@ final class SupervisionReport
     private const MODULES=[
         'students'=>['students'],'drivers'=>['drivers','vehicles','portal_vehicle_change_requests'],
         'schools'=>['schools'],'services'=>['services','service_students','service_assignment_effective_dates','school_service_identity_periods','school_service_change_events','driver_changes'],
-        'finance'=>['contracts','invoices','payments','ledger_entries','ledger','driver_payments','driver-payments','driver_work','driver-work','payroll_documents','payroll_document_lines','payroll-documents','student_discounts','student-discounts','installment_plans','financial_reconstruction_runs','financial_reconstruction_lines','financial_reconstruction_finalized_payroll_deltas','accounting_documents','accounting_document_lines','financial_reconstruction_invoice_adjustments','financial_reconstruction_student_debt_adjustments','financial_reconstruction_payroll_adjustments','financial_reconstruction_contract_amendments'],
+        'finance'=>['contracts','invoices','payments','ledger_entries','ledger','driver_payments','driver-payments','driver_work','driver-work','payroll_documents','payroll_document_lines','payroll-documents','student_discounts','student-discounts','installment_plans','financial_reconstruction_runs','financial_reconstruction_lines','financial_reconstruction_finalized_payroll_deltas','accounting_documents','accounting_document_lines','financial_reconstruction_invoice_adjustments','financial_reconstruction_student_debt_adjustments','financial_reconstruction_payroll_adjustments','financial_reconstruction_contract_amendments','financial_postings','accounting_accounts','cheque_receipts','cheque_events','cheques','finalized_payroll_adjustment_settlements'],
         'messages'=>['messages','parent_reports','parent-reports'],'users'=>['users','agency_users','user_roles','role_permissions','user_sessions','auth_event','user'],
     ];
-    private const ROW_COLUMNS=['agency_id'=>'شرکت','actor_id'=>'شناسه کاربر','impersonator_id'=>'مدیر دارای نشست نیابتی','recorded_at'=>'زمان ثبت UTC','module'=>'ماژول','entity_type'=>'موجودیت','entity_id'=>'شناسه رکورد','operation'=>'عملیات','effective_date'=>'تاریخ اثر مستند','document_id'=>'شناسه سند مرتبط','before_json'=>'قبل (فیلدهای مجاز)','after_json'=>'بعد (فیلدهای مجاز)','restricted_change'=>'تغییر فیلد غیرقابل نمایش','correlation_id'=>'شناسه درخواست','origin'=>'منشأ','history_state'=>'اعتبار تاریخچه'];
+    private const ROW_COLUMNS=['agency_id'=>'شرکت','actor_id'=>'شناسه کاربر','impersonator_id'=>'مدیر دارای نشست نیابتی','recorded_at'=>'زمان ثبت UTC','module'=>'ماژول','entity_type'=>'موجودیت','entity_id'=>'شناسه رکورد','operation'=>'عملیات','effective_date'=>'تاریخ اثر مستند','document_id'=>'شناسه سند مرتبط','before_json'=>'قبل (فیلدهای مجاز)','after_json'=>'بعد (فیلدهای مجاز)','restricted_change'=>'تغییر فیلد غیرقابل نمایش','correlation_id'=>'شناسه درخواست','origin'=>'منشأ','history_state'=>'اعتبار تاریخچه','source_log_id'=>'شناسه ثبت فعالیت مرتبط'];
     private const REQUEST_COLUMNS=['agency_id'=>'شرکت','actor_id'=>'شناسه کاربر','impersonator_id'=>'مدیر نیابتی','recorded_at'=>'زمان ثبت UTC','module'=>'ماژول مسیر','operation'=>'نوع درخواست','entity_id'=>'شناسه در مسیر','origin'=>'منشأ','http_status'=>'کد HTTP','result_code'=>'کد نتیجه','duration_ms'=>'مدت پاسخ (میلی‌ثانیه)','correlation_id'=>'شناسه درخواست'];
     private static function d(string $title,array $columns,array $filters,string $note,bool $global=false):array
     {
@@ -44,7 +44,15 @@ final class SupervisionReport
     }
     public static function ready(PDO $p):bool
     {
-        return (int)$p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('supervision_change_events','supervision_request_events')")->fetchColumn()===2;
+        static $cache=null;
+        if($cache!==null)return $cache;
+        if((int)$p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('supervision_change_events','supervision_request_events')")->fetchColumn()!==2)return $cache=false;
+        $migration=dirname(__DIR__,3).'/database/migrations/0205_supervision_audit_trail.sql';
+        $sql=is_file($migration)?file_get_contents($migration):false;
+        if($sql===false)return $cache=false;
+        preg_match_all('/^CREATE TRIGGER IF NOT EXISTS (sy_[a-z0-9_]+)/m',$sql,$matches);
+        $installed=$p->query("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()")->fetchAll(PDO::FETCH_COLUMN);
+        return $cache=count($matches[1])>=100&&!array_diff($matches[1],$installed);
     }
     public static function authorize(int $uid,string $key):void
     {
@@ -62,7 +70,7 @@ final class SupervisionReport
     }
     /** Legacy text is not copied. Only server-defined entity and operation codes
      * are exposed; unrecognized codes become 'other'. */
-    private static function legacy(int $a,array $modules):string
+    private static function legacy(int $a,array $modules,bool $deduplicate=true):string
     {
         $cases=[];$allowed=[];
         foreach($modules as $m){$entities=self::MODULES[$m];$cases[]="WHEN entity_type IN (".self::quote($entities).") THEN '$m'";array_push($allowed,...$entities);}
@@ -70,8 +78,14 @@ final class SupervisionReport
         $ops=self::quote(['create','update','delete','deactivate','restore','permanent_delete','release_student','assign_student','remove_student','bulk_fees','bulk_status_active','bulk_status_inactive','bulk_status_draft','set_service_schools','save_document','record_capacity_evidence','record_vehicle_condition','record_parent_feedback_attribution','approve','cancel','refund','reverse','import','export']);
         return "SELECT CONCAT('legacy:',id) id,agency_id,user_id actor_id,NULL impersonator_id,created_at recorded_at,$case module,
             entity_type,entity_id,CASE WHEN BINARY action IN ($ops) THEN action ELSE 'other' END operation,NULL effective_date,NULL document_id,
-            NULL before_json,NULL after_json,NULL restricted_change,NULL correlation_id,'legacy' origin,'incomplete' history_state
-            FROM activity_logs WHERE agency_id=$a AND entity_type IN (".self::quote($allowed).")";
+            NULL before_json,NULL after_json,NULL restricted_change,NULL correlation_id,'legacy' origin,'incomplete' history_state,id source_log_id
+            FROM activity_logs l WHERE agency_id=$a AND entity_type IN (".self::quote($allowed).")".($deduplicate?" AND NOT EXISTS(SELECT 1 FROM supervision_change_events e WHERE e.agency_id=l.agency_id AND e.entity_type=l.entity_type AND e.source_log_id=l.id)":"");
+    }
+    public static function legacyActivity(int $uid,int $a):array
+    {
+        Authorization::requireAgencyAccess($uid,$a);Authorization::requirePermission($uid,'monitoring.view');
+        $sql=self::legacy($a,self::allowedModules($uid),false);
+        return Connection::get()->query("SELECT source_log_id id,actor_id user_id,operation action,entity_type,entity_id,NULL metadata,recorded_at created_at FROM ($sql) l ORDER BY recorded_at DESC,source_log_id DESC LIMIT 100")->fetchAll(PDO::FETCH_ASSOC);
     }
     private static function rowSource(int $uid,int $a,bool $global):string
     {
@@ -81,15 +95,15 @@ final class SupervisionReport
         $before=$snapshot('before_json');$after=$snapshot('after_json');
         $scope=$global?'agency_id IS NULL':"agency_id=$a AND module IN ($allowed)";
         $sql="SELECT CONCAT('row:',id) id,agency_id,actor_id,impersonator_id,recorded_at,module,entity_type,entity_id,operation,effective_date,document_id,
-            $before before_json,$after after_json,restricted_change,correlation_id,origin,'recorded' history_state FROM supervision_change_events WHERE $scope";
+            $before before_json,$after after_json,restricted_change,correlation_id,origin,CASE WHEN source_log_id IS NOT NULL THEN 'activity' ELSE 'recorded' END history_state,source_log_id FROM supervision_change_events WHERE $scope";
         if($global){
             // Auth records existed before this migration. Do not copy metadata,
             // address, usernames, user-agent or infer tenant ownership.
             $sql.=" UNION ALL SELECT CONCAT('auth-legacy:',id),NULL,user_id,NULL,created_at,'users','auth_event',COALESCE(user_id,0),
                 CASE WHEN action IN ('auth.login','auth.login_failed','auth.logout','auth.bale_login','user.password_changed','admin.impersonation.started','admin.impersonation.stopped') THEN action ELSE 'other' END,
-                NULL,NULL,NULL,NULL,NULL,NULL,'legacy','incomplete' FROM audit_logs l WHERE
+                NULL,NULL,NULL,NULL,NULL,NULL,'legacy','incomplete',l.id FROM audit_logs l WHERE
                 (action LIKE 'auth.%' OR action LIKE 'admin.impersonation.%' OR action='user.password_changed')
-                AND NOT EXISTS(SELECT 1 FROM supervision_change_events e WHERE e.entity_type='auth_event' AND e.agency_id IS NULL AND e.document_id=l.id)";
+                AND NOT EXISTS(SELECT 1 FROM supervision_change_events e WHERE e.entity_type='auth_event' AND e.agency_id IS NULL AND e.source_log_id=l.id)";
         }else $sql.=' UNION ALL '.self::legacy($a,$modules);
         return $sql;
     }
