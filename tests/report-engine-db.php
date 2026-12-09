@@ -171,6 +171,21 @@ try{
     reportReject(fn()=>ReportEngine::preview($user,$foreign,'trial-balance',[]),'SCOPE_FORBIDDEN');
     reportCheck(count(\ServiceYar\Reports\FinancialReportSource::definitions())>=16,'Financial catalog');
     echo "Financial reports: exact trial balance, cash, accrual profit, balance equation, Jalali periods, payment cases, incomplete classification and scope: OK\n";
+    // Statement evidence must reconcile exactly. A duplicate reference/amount
+    // is ambiguous and must not be automatically marked as matched.
+    $bankDoc=$journal('BANK','2026-12-01','cash_asset','income','99.99');
+    $p->prepare("UPDATE accounting_document_lines SET tracking_no='B001' WHERE document_id=? AND account_id=?")->execute([$bankDoc['id'],$accounts['cash_asset']]);
+    $bankInput=['accountId'=>$accounts['cash_asset'],'from'=>'2026-12-01','to'=>'2026-12-31','evidenceReference'=>'Fixture statement 1','opening'=>'1149.20','closing'=>'1249.19','entries'=>[
+        ['date'=>'2026-12-01','reference'=>'B001','inflow'=>'99.99','outflow'=>'0']]];
+    $bank=\ServiceYar\Reports\BankReconciliationReport::compare($user,$agency,$bankInput);
+    reportCheck($bank['matched']===1&&$bank['unmatched']===0&&$bank['totals']['closing_difference']==='0.00','Bank reconciliation exact match');
+    $duplicate=$bankInput;$duplicate['entries'][]=$duplicate['entries'][0];$duplicate['closing']='1349.18';
+    $ambiguous=\ServiceYar\Reports\BankReconciliationReport::compare($user,$agency,$duplicate);
+    reportCheck($ambiguous['matched']===0&&$ambiguous['unmatched']===3,'Ambiguous duplicate must not auto-match');
+    reportReject(fn()=>\ServiceYar\Reports\BankReconciliationReport::compare($user,$agency,array_replace($bankInput,['closing'=>'0'])),'INVALID_BANK_STATEMENT');
+    reportCheck(ReportEngine::preview($user,$agency,'posting-audit',[])['pagination']['total']===0,'Empty posting discrepancy report');
+    reportCheck(ReportEngine::preview($user,$agency,'installment-due',[])['pagination']['total']===0,'No inferred installment lineage');
+    echo "Bank exact reconciliation and duplicate detection: OK\n";
     // Finance/report permissions must be independent of tenant membership.
     $p->prepare('INSERT INTO roles(name,title) VALUES(?,?)')->execute(['report_limited_'.$tag,'Limited report']);$limitedRole=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('reports.view','students.view')")->execute([$limitedRole]);
