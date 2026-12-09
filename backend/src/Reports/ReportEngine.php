@@ -16,7 +16,7 @@ final class ReportEngine
     public static function plan(int $uid,int $aid,string $key,array $filter):array
     {
         $d=ReportRegistry::authorize($uid,$aid,$key);
-        if(!empty($d['fleetSource']))return FleetReportSource::plan($aid,$key,$d,$filter);
+        if(!empty($d['fleetSource']))return FleetReportSource::plan($aid,$key,$d,$filter,$uid);
         if(!empty($d['studentSource']))return StudentReportSource::plan($aid,$key,$d,$filter);
         if(!empty($d['financialAudit']))return FinancialAuditReport::plan($uid,$aid,$key,$d,$filter);
         if(!empty($d['financialSource']))return FinancialReportSource::plan($uid,$aid,$key,$d,$filter);
@@ -205,12 +205,12 @@ final class ReportEngine
 
     public static function preview(int $uid,int $aid,string $key,array $filter):array
     {
-        $plan=self::plan($uid,$aid,$key,$filter);
         $page=filter_var($filter['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000000]]);
         $limit=filter_var($filter['limit']??50,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>200]]);
         if(!$page||!$limit)self::invalid();
         $expected=$filter['summaryVersion']??null;
-        return self::snapshot(static function(PDO $pdo)use($plan,$page,$limit,$expected){
+        return self::snapshot(static function(PDO $pdo)use($uid,$aid,$key,$filter,$page,$limit,$expected){
+            $plan=self::plan($uid,$aid,$key,$filter);
             $summary=self::summary($pdo,$plan);$offset=($page-1)*$limit;
             $ctx=self::versionContext($plan,$summary);$items=[];$count=0;
             // One unbuffered pass hashes the whole result and retains only
@@ -250,11 +250,11 @@ final class ReportEngine
 
     public static function export(int $uid,int $aid,string $key,array $filter):never
     {
-        $plan=self::plan($uid,$aid,$key,$filter);
         $format=$filter['format']??'xlsx';
         if(!is_string($format)||!in_array($format,['xlsx','csv','html'],true))self::invalid();
         $expected=$filter['summaryVersion']??null;
-        $file=self::snapshot(static function(PDO $pdo)use($plan,$format,$expected){
+        $file=self::snapshot(static function(PDO $pdo)use($uid,$aid,$key,$filter,$format,$expected){
+            $plan=self::plan($uid,$aid,$key,$filter);
             $summary=self::summary($pdo,$plan);
             $ctx=self::versionContext($plan,$summary);
             $file=ReportOutput::build($format,$plan['columns'],self::fingerprintRows($pdo,$plan,$ctx),
