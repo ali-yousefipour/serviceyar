@@ -16,6 +16,7 @@ final class ReportEngine
     public static function plan(int $uid,int $aid,string $key,array $filter):array
     {
         $d=ReportRegistry::authorize($uid,$aid,$key);
+        if(!empty($d['financialSource']))return FinancialReportSource::plan($uid,$aid,$key,$d,$filter);
         $raw=$filter['columns']??implode(',',$d['default']);
         if(!is_string($raw))self::invalid();
         $keys=explode(',',$raw);
@@ -135,7 +136,7 @@ final class ReportEngine
         $q=$pdo->prepare($plan['summarySql']);$q->execute($plan['params']);
         $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
         $count=(int)$row['total'];unset($row['total']);
-        return ['total'=>$count,'totals'=>array_map('strval',$row)];
+        return ['total'=>$count,'totals'=>array_map(static fn($value)=>$value===null?null:(string)$value,$row)];
     }
 
     public static function rows(PDO $pdo,array $plan):\Generator
@@ -202,7 +203,7 @@ final class ReportEngine
             $version=hash_final($ctx);self::verifiedVersion($expected,$version);
             return ['items'=>$items,'columns'=>$plan['columns'],
                 'pagination'=>['page'=>$page,'limit'=>$limit,'total'=>$summary['total'],'pages'=>(int)ceil($summary['total']/$limit)],
-                'totals'=>$summary['totals'],'summaryVersion'=>$version];
+                'totals'=>$summary['totals'],'summaryVersion'=>$version,'note'=>$plan['note']??null];
         });
     }
 
