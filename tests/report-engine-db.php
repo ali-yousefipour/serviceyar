@@ -71,6 +71,18 @@ try{
     }finally{@unlink($xlsx);@unlink($csv);}
     reportCheck(memory_get_peak_usage(true)-$memory<64*1024*1024,'Large export exceeded 64 MiB additional peak memory');
     echo 'Report 50k preview queries='.$queries.'; preview/export seconds='.round(microtime(true)-$start,3).'; export seconds='.round(microtime(true)-$exportStart,3).'; peak bytes='.memory_get_peak_usage(true)."\n";
+    // Row values can change without altering count or aggregate. Even an
+    // off-page mutation must invalidate the confirmed snapshot.
+    $same=ReportEngine::preview($user,$agency,'students',$filters+['page'=>'2','summaryVersion'=>$preview['summaryVersion']]);
+    reportCheck($same['summaryVersion']===$preview['summaryVersion'],'Stable fingerprint across pages');
+    reportCheck(!array_key_exists('__report_id',$same['items'][0]),'Internal identity must not leak');
+    $p->prepare("UPDATE students SET last_name='Changed off page' WHERE agency_id=? AND last_name='Pupil 49999'")->execute([$agency]);
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'students',$filters+['summaryVersion'=>$preview['summaryVersion']]),'REPORT_PREVIEW_STALE');
+    reportReject(fn()=>ReportEngine::export($user,$agency,'students',$filters+['format'=>'csv','summaryVersion'=>$preview['summaryVersion']]),'REPORT_PREVIEW_STALE');
+    $p->prepare("UPDATE students SET last_name='Pupil 49999' WHERE agency_id=? AND last_name='Changed off page'")->execute([$agency]);
+    $restored=ReportEngine::preview($user,$agency,'students',$filters+['summaryVersion'=>$preview['summaryVersion']]);
+    reportCheck($restored['summaryVersion']===$preview['summaryVersion'],'Exact restored snapshot');
+    echo "Report full-row fingerprint, stable paging and stale export: OK\n";
     $driverPreview=ReportEngine::preview($user,$agency,'drivers',['columns'=>'id,first_name,last_name','limit'=>'200']);
     reportCheck($driverPreview['pagination']['total']===5000,'5k drivers');
     reportReject(fn()=>ReportEngine::preview($user,$foreign,'students',[]),'SCOPE_FORBIDDEN');
