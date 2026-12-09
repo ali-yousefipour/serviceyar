@@ -64,5 +64,11 @@
     "review": "Additive append-only documentary evidence tables only. No changes or backfill to operational, contract, payroll, or accounting records. Restrictive foreign keys, explicit references and confirmation, tenant permissions, immutable revisions, idempotency, and stale preview rejection.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/48371904058/job/148546096127",
     "validation": "Disposable MariaDB applied migration 0204 and skipped it on rerun; 638 transport checks and preceding financial/student report tests passed at 347581af52073311359e07bd59f5ac1ecf0833ed. The new historical-capacity regression exposed unsigned subtraction; fixed at 18c896ee27c7d29c755430b96dedd1cdb64627cb. Full final-head CI is required before merge."
+  },
+  "database/migrations/0205_supervision_audit_trail.sql": {
+    "sha256": "2b88e603c941b27fbe4e728e4cea80b7a5144be66395b6bf8b3edb79544839a6",
+    "review": "Additive supervision audit tables and reviewed transactional row triggers. No backfill or mutation of existing business records. Protected append-only row evidence; sensitive field values omitted. Requires controlled manual import with CREATE TRIGGER privileges. Global events remain global; old missing evidence is not fabricated.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/48389890828/job/148610477702",
+    "validation": "Disposable MariaDB applied 0205 and skipped it on rerun; 638 transport checks, 321 API checks, atomic rollback, protected evidence, exact decimal, secret exclusion, correlated failure, parent response and real browser history/XLSX passed. Final head CI required before merge."
   }
 }
