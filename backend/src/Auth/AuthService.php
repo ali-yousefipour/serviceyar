@@ -42,6 +42,7 @@ final class AuthService
             throw new AuthException(401, 'رمز عبور واردشده صحیح نیست یا حساب کاربری غیرفعال است.', 'INVALID_PASSWORD');
         }
 
+        \ServiceYar\Monitoring\AuditContext::actor((int)$user['id']);
         if (password_needs_rehash($user['password_hash'], PASSWORD_DEFAULT)) {
             $hash = password_hash($password, PASSWORD_DEFAULT);
             $pdo->prepare('UPDATE users SET password_hash = :hash WHERE id = :id')->execute(['hash' => $hash, 'id' => $user['id']]);
@@ -78,6 +79,7 @@ final class AuthService
         $q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1');
         $q->execute([$userId]);
         if(!$q->fetchColumn())throw new AuthException(401,'حساب کاربری فعال نیست.','UNAUTHENTICATED');
+        \ServiceYar\Monitoring\AuditContext::actor($userId);
         $rawToken=bin2hex(random_bytes(32));
         $csrf=bin2hex(random_bytes(32));
         $lifetime=max(300,(int)config('SESSION_LIFETIME',self::DEFAULT_SESSION_LIFETIME));
@@ -114,10 +116,12 @@ final class AuthService
 
         Connection::get()->prepare('UPDATE user_sessions SET last_seen_at=CURRENT_TIMESTAMP WHERE token_hash=:token')->execute(['token'=>$hash]);
 
+        $impersonation=\ServiceYar\Auth\AdminImpersonation::context($hash);
+        \ServiceYar\Monitoring\AuditContext::actor((int)$row['user_id'],isset($impersonation['adminUserId'])?(int)$impersonation['adminUserId']:null);
         return [
             'id'=>(int)$row['user_id'], 'uuid'=>$row['uuid'], 'username'=>$row['username'],
             'firstName'=>$row['first_name'], 'lastName'=>$row['last_name'], 'csrfToken'=>$row['csrf_token'],
-            'impersonation'=>\ServiceYar\Auth\AdminImpersonation::context($hash)
+            'impersonation'=>$impersonation
         ];
     }
 
@@ -130,6 +134,7 @@ final class AuthService
         $stmt=$pdo->prepare('SELECT user_id FROM user_sessions WHERE token_hash=:token AND revoked_at IS NULL LIMIT 1');
         $stmt->execute(['token'=>$hash]);
         $uid=$stmt->fetchColumn();
+        if($uid)\ServiceYar\Monitoring\AuditContext::actor((int)$uid);
         $pdo->prepare('UPDATE user_sessions SET revoked_at=UTC_TIMESTAMP() WHERE token_hash=:token')->execute(['token'=>$hash]);
         if ($uid) $this->audit((int)$uid,'auth.logout',null,null);
         setcookie('serviceyar_session','',['expires'=>1,'path'=>'/','secure'=>config('APP_SECURE_COOKIE','0') === '1','httponly'=>true,'samesite'=>'Lax']);
