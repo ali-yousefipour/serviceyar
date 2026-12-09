@@ -294,7 +294,7 @@ final class PayrollDocuments
             }
             if($rows===null){
                 $candidate=OperationsService::payroll($uid,$aid,['from'=>$doc['date_from'],'to'=>$doc['date_to'],
-                    'calculationMode'=>$estimate?'assignment_estimate':'recorded','serviceDays'=>$days],true);
+                    'calculationMode'=>$estimate?'assignment_estimate':'recorded','serviceDays'=>$days],false);
                 $rows=$candidate['items'];$result['basis']=$estimate?'current_engine_estimate':'current_recorded_work';
             }
             $result['candidate']=$rows;
