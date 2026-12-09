@@ -630,6 +630,19 @@ async function reportsPage(){
     const archive=document.createElement('button');archive.type='button';archive.textContent='بایگانی همین تصویر گزارش';
     archive.onclick=()=>{if(applied)reportArchiveDialog(agency,new URLSearchParams(applied),selected().key);};box.prepend(archive);
    }
+   if(selected().key==='student-dossier'){
+    const header=document.createElement('section');header.className='panel';
+    const name=data.items.find(row=>row.student_name)?.student_name;
+    header.innerHTML='<h3>'+esc(name?'پرونده '+name:'پرونده دانش‌آموز')+'</h3><p>بخش مورد نیاز را انتخاب کنید. چاپ و خروجی، تمام ردیف‌های فیلتر انتخابی را شامل می‌شود.</p>';
+    const controls=document.createElement('div');controls.className='member-actions';
+    const section=form.querySelector('[name="section"]');
+    for(const option of section.options){
+     const btn=document.createElement('button');btn.type='button';btn.textContent=option.value?option.textContent:'همه بخش‌ها';btn.setAttribute('aria-pressed',String(section.value===option.value));
+     if(section.value===option.value)btn.className='primary';
+     btn.onclick=()=>{section.value=option.value;reset();form.requestSubmit();};controls.append(btn);
+    }
+    header.append(controls);box.prepend(header);
+   }
    if(selected().studentSource&&['student-monthly-movement','student-year-comparison'].includes(selected().key)&&data.items.length){
     const keys=selected().key==='student-monthly-movement'?['registered_count','terminated_count','suspended_count','resumed_count','transfer_count']:['current_records','contract_records','invoice_records','documented_students'];
     const values=keys.filter(k=>data.columns[k]).flatMap(k=>data.items.map(row=>({label:(row.period||row.academic_year||'')+' · '+data.columns[k],value:Number(row[k]??0)}))).filter(x=>Number.isFinite(x.value)&&x.value>=0);
