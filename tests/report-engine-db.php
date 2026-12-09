@@ -433,9 +433,13 @@ try{
         ->execute([$agency,$auditDelta,$driver,$cashId,$cashJournal['id'],$cashDate,'fm-settlement-'.$tag,$user]);
     $partial=ReportEngine::preview($user,$agency,'fm-07',$scope);
     reportCheck((string)$partial['items'][0]['remaining']==='150'&&(int)$partial['items'][0]['invalid_settlements']===0,'Valid partial settlement retains exact remainder');
+    $settledReport=ReportEngine::preview($user,$agency,'payroll-adjustments',['driverId'=>(string)$driver]);
+    reportCheck((int)$settledReport['items'][0]['settled_delta']===50&&(int)$settledReport['items'][0]['remaining_delta']===150,'Shared payroll adjustment report verifies partial cash');
     $p->prepare("UPDATE driver_payments SET reference_no='' WHERE id=?")->execute([$cashId]);
     $invalidCash=ReportEngine::preview($user,$agency,'fm-07',$scope);
     reportCheck($invalidCash['items'][0]['remaining']===null&&(int)$invalidCash['items'][0]['invalid_settlements']===1&&$invalidCash['items'][0]['audit_state']==='UNVERIFIED','Missing reference invalidates amount and remaining balance');
+    $settledReport=ReportEngine::preview($user,$agency,'payroll-adjustments',['driverId'=>(string)$driver]);
+    reportCheck($settledReport['items'][0]['settled_delta']===null&&$settledReport['items'][0]['remaining_delta']===null&&$settledReport['totals']['remaining_delta']===null,'Shared payroll report fails closed for invalid evidence');
     $p->prepare("UPDATE driver_payments SET reference_no='FM-CASH-REF' WHERE id=?")->execute([$cashId]);
     reportCheck(ReportEngine::preview($user,$agency,'fm-02',$scope)['pagination']['total']===1,'Historical segment projection');
     $counts=static function()use($p,$agency){$out=[];foreach(['financial_reconstruction_runs','financial_reconstruction_lines','financial_reconstruction_finalized_payroll_deltas','financial_reconstruction_audit','accounting_documents','invoices','payroll_documents'] as $table)$out[$table]=(int)$p->query("SELECT COUNT(*) FROM $table WHERE agency_id=".(int)$agency)->fetchColumn();return $out;};
@@ -573,6 +577,8 @@ try{
     foreach(['expired','expiring','unverified'] as $state){
         $docs=ReportEngine::preview($user,$agency,'driver-document-status',['driverId'=>(string)$fd1,'asOf'=>$fleetDate,'documentState'=>$state]);reportCheck($docs['pagination']['total']===1,'Driver document state '.$state);
     }
+    $missingDoc=ReportEngine::preview($user,$agency,'driver-document-status',['driverId'=>(string)$fd1,'documentType'=>'insurance','documentState'=>'missing']);
+    reportCheck($missingDoc['pagination']['total']===1&&$missingDoc['items'][0]['document_type']==='insurance','Explicit missing document type');
     $vd=ReportEngine::preview($user,$agency,'vehicle-document-status',['vehicleId'=>(string)$fleetVehicle]);
     reportCheck($vd['pagination']['total']===2&&count(array_filter($vd['items'],static fn($r)=>$r['document_state']==='unverified'))===2,'Insurance number cannot certify vehicle document expiry');
     $documentClass=\ServiceYar\Domain\VehicleDocumentEvidence::class;
@@ -620,6 +626,8 @@ try{
     $p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary) VALUES(?,?,1,0,0,1)')->execute([$overlapDoc,$driver]);
     $overlapMonth=ReportEngine::preview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
     reportCheck($overlapMonth['audit_state']==='ERROR'&&$overlapMonth['salary']===null&&$overlapMonth['covered_days']===null,'Overlapping approved payroll is not summed');
+    $snap=ReportEngine::preview($user,$agency,'payroll-snapshots',$monthFilter);
+    reportCheck($snap['totals']['salary']===null&&count($snap['items'])===2,'Overlapping snapshot totals suppressed');
     $p->prepare('DELETE FROM payroll_documents WHERE id=?')->execute([$overlapDoc]);
     // Explicit old/new handover; approval time is not a historical date.
     $p->prepare("INSERT INTO driver_changes(agency_id,service_id,old_driver_id,new_driver_id,status,reason,reviewed_by) VALUES(?,?,?,?,'approved','Fleet history fixture',?)")->execute([$agency,$fs1,$fd1,$fd3,$user]);$driverChange=(int)$p->lastInsertId();
@@ -630,11 +638,14 @@ try{
     $classHistory=ReportEngine::preview($user,$agency,'vehicle-history',['vehicleId'=>(string)$fleetVehicle])['items'];
     $classRows=array_values(array_filter($classHistory,static fn($r)=>$r['event_type']==='vehicle_class_change'));
     reportCheck(count($classRows)===1&&(int)$classRows[0]['old_class']===1&&(int)$classRows[0]['new_class']===2,'Recorded class change not derived from current model');
-    // Every definition must execute, including an empty transition history.
+    // Every definition must execute without changing a source record.
+    $fleetEvidenceBefore=(int)$p->query('SELECT COUNT(*) FROM vehicle_document_evidence WHERE agency_id='.(int)$agency)->fetchColumn();
+    $fleetFinancialBefore=$counts();
     foreach(\ServiceYar\Reports\FleetReportSource::definitions() as $key=>$definition){
         $f=array_intersect_key(['driverId'=>(string)$fd1,'vehicleId'=>(string)$fleetVehicle,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'],array_flip($definition['filters']));
         $result=ReportEngine::preview($user,$agency,$key,$f);reportCheck(is_array($result['items']),'Execute fleet report '.$key);
     }
+    reportCheck($fleetEvidenceBefore===(int)$p->query('SELECT COUNT(*) FROM vehicle_document_evidence WHERE agency_id='.(int)$agency)->fetchColumn()&&$fleetFinancialBefore===$counts(),'Fleet reports do not mutate source records');
     reportReject(fn()=>ReportEngine::preview($user,$foreign,'fleet-capacity',[]),'SCOPE_FORBIDDEN');
     reportReject(fn()=>ReportEngine::preview($user,$agency,'driver-dossier',[]),'INVALID_REPORT_QUERY');
     echo "Fleet reporting: disjoint/overlapping shifts, temporary replacement, unknown schedules, documents, performance, work and dossiers: OK\n";
