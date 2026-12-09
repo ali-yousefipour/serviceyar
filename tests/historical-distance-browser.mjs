@@ -83,6 +83,19 @@ try{
 
 
  await page.evaluate(()=>location.hash='students');
+ const dossierResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=student-dossier'));
+ await page.locator('[data-student-dossier="'+fixture.student+'"]').click();
+ const dossierResult=await dossierResponse;assert.equal(dossierResult.status(),200);
+ const dossier=(await dossierResult.json()).data;
+ assert.ok(dossier.items.some(r=>r.section==='identity')&&dossier.items.some(r=>r.section==='service')&&dossier.items.some(r=>r.section==='balance'));
+ assert.equal(await page.locator('#reportResource').inputValue(),'student-dossier');
+ await page.locator('#reportEngineResult table').waitFor();
+ assert.equal(await page.locator('#reportEngineFilters [name=studentId]').inputValue(),String(fixture.student));
+ assert.ok(!dossier.items.some(r=>Object.hasOwn(r,'national_code')));
+ const dossierExport=await context.request.get(base+'/api/v1/reports/download?resource=student-dossier&studentId='+fixture.student+'&agencyId='+fixture.agency+'&format=xlsx&summaryVersion='+encodeURIComponent(dossier.summaryVersion)+'&columns='+encodeURIComponent(Object.keys(dossier.columns).join(','))+'&sortBy=id&sortDir=desc');
+ assert.equal(dossierExport.status(),200);
+ console.log('Student dossier direct navigation, restricted identity defaults and full XLSX: OK');
+ await page.evaluate(()=>location.hash='students');
  await page.locator('[data-student-distance="'+fixture.student+'"]').click();
  const form=page.locator('#studentDistanceForm');
  await form.locator('[name=distanceKm]').fill('7');
@@ -130,6 +143,15 @@ try{
   const r=body===undefined?await context.request.get(base+path):await context.request.post(base+path,{data:body,headers:{'X-CSRF-Token':csrf}});
   const json=await r.json();assert.equal(r.status(),expected,JSON.stringify(json));return json.data;
  }
+ const distanceReport=await apiCall('/api/v1/reports/preview?resource=student-distance-history&agencyId='+fixture.agency+'&studentId='+fixture.student);
+ assert.equal(distanceReport.pagination.total,1);
+ const historicalChange=distanceReport.items[0];
+ assert.equal(Number(historicalChange.old_distance),6);
+ assert.equal(Number(historicalChange.new_distance),7);
+ assert.equal(Number(historicalChange.parent_delta),1000000);
+ assert.equal(Number(historicalChange.payroll_net_delta),812000);
+ assert.equal(historicalChange.audit_state,'RECORDED');
+ console.log('Student documentary distance report matches actual approved historical correction: OK');
  const docPath='/api/v1/operations/payroll-documents/'+fixture.payroll;
  const doc=await apiCall(docPath+suffix);
  const adj=doc.finalized_adjustments[0];const net=Number(adj.net_delta_irr);
