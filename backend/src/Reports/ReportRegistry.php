@@ -128,6 +128,13 @@ final class ReportRegistry
             throw new AuthException(403,'مجوز مشاهده این گزارش وجود ندارد.','FORBIDDEN');
         if(!empty($d['requiresFinance'])&&!in_array('finance.view',$permissions,true))
             throw new AuthException(403,'مجوز مشاهده اطلاعات مالی دانش‌آموز وجود ندارد.','FORBIDDEN');
+        if($key==='student-dossier'){
+            $d['financeAllowed']=in_array('finance.view',$permissions,true);
+            if(!$d['financeAllowed']){
+                $d['title']='پرونده عملیاتی دانش‌آموز';
+                $d['note']='شناسه دانش‌آموز الزامی است؛ به علت سطح دسترسی، اطلاعات مالی و هویتی حساس نمایش داده نمی‌شود.';
+            }
+        }
         if(!empty($d['studentSource']))StudentReportSource::requireSchema(\ServiceYar\Database\Connection::get());
         if(!empty($d['financialAudit']))FinancialAuditReport::requireSchema(\ServiceYar\Database\Connection::get());
         if(!empty($d['evidenceRequired']))\ServiceYar\Domain\ReportingEvidence::scope($uid,$aid);
