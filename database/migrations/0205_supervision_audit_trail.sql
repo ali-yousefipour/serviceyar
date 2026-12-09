@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS supervision_change_events (
  module VARCHAR(32) NOT NULL,
  entity_type VARCHAR(80) NOT NULL,
  entity_id BIGINT UNSIGNED NOT NULL,
- operation VARCHAR(24) NOT NULL,
+ operation VARCHAR(80) NOT NULL,
  effective_date DATE NULL,
  document_id BIGINT UNSIGNED NULL,
  source_log_id BIGINT UNSIGNED NULL,
