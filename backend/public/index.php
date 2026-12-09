@@ -1176,6 +1176,9 @@ try {
  if($method==='POST'&&$path==='/api/v1/users'){ $auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>UserService::save($s['id'],$aid,Request::json())],201); }
  if(preg_match('#^/api/v1/users/(\d+)$#',$path,$m)&&($method==='PUT'||$method==='PATCH')){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>UserService::save($s['id'],$aid,Request::json(),(int)$m[1])]);}
 
+ if($method==='GET'&&$path==='/api/v1/reports/catalog')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportRegistry::catalog($s['id'],$aid)]);
+ if($method==='GET'&&$path==='/api/v1/reports/preview')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportEngine::preview($s['id'],$aid,(string)($_GET['resource']??''),$_GET)]);
+ if($method==='GET'&&$path==='/api/v1/reports/download')\ServiceYar\Reports\ReportEngine::export($s['id'],$aid,(string)($_GET['resource']??''),$_GET);
  if($method==='GET'&&$path==='/api/v1/reports/ledger')Response::json(['ok'=>true,'data'=>ReportService::ledger($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/reports/ledger/export')ExportService::ledgerReport($s['id'],$aid,$_GET);
  if($method==='GET'&&$path==='/api/v1/reports/export'){ExportService::xlsx($s['id'],$aid,(string)($_GET['resource']??'schools'));}
