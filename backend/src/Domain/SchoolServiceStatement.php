@@ -58,32 +58,35 @@ final class SchoolServiceStatement
         $params=['agency'=>$agencyId,'match_agency'=>$agencyId,'period'=>$period];
         // Preserve each imported source row exactly once. A non-unique national
         // code is not evidence of a specific current student or receipt.
-        $joins=" LEFT JOIN (SELECT national_code,MIN(id) id,COUNT(*) matches FROM students
+        $joins=" LEFT JOIN (SELECT national_code,MIN(id) id,COUNT(*) match_count FROM students
             WHERE agency_id=:match_agency GROUP BY national_code) m ON m.national_code=f.student_national_code";
-        $student="CASE WHEN m.matches=1 THEN m.id ELSE NULL END";
+        $student="CASE WHEN m.match_count=1 THEN m.id ELSE NULL END";
         $received='NULL';$remaining='NULL';
         if($from!==null){
             $joins.=" LEFT JOIN (SELECT i.party_id,SUM(p.amount) received
                 FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id
                 WHERE p.agency_id=:receipt_agency AND i.party_type='student' AND p.payment_date BETWEEN :receipt_from AND :receipt_to
-                GROUP BY i.party_id) cash ON cash.party_id=m.id AND m.matches=1";
+                GROUP BY i.party_id) cash ON cash.party_id=m.id AND m.match_count=1";
             $params+=['receipt_agency'=>$agencyId,'receipt_from'=>$from,'receipt_to'=>$to];
-            $received='COALESCE(cash.received,0)';$remaining="(f.parent_total-$received)";
+            $received='COALESCE(cash.received,0)';$remaining="(COALESCE(f.parent_total,0)-$received)";
         }
         $fields=['driver_fee','oversight_fee','municipality_fee','municipality_vat','road_police_fee','education_fee','company_fee','certificate_fee','insurance_fee','parent_total','statement_total'];
         $groupFields=['driver_fee','oversight_fee','education_fee','company_fee','statement_total','parent_total'];
         $name="COALESCE(NULLIF(TRIM(f.driver_name),''),'راننده نامشخص')";
+        $groupKey="CASE WHEN f.driver_id IS NOT NULL THEN CONCAT('id:',f.driver_id) ELSE CONCAT('name:',$name) END";
         $select=['f.*',"$student AS student_id","$received AS received","$remaining AS remaining",
-            "$name AS __driver_group",'COUNT(*) OVER () AS __student_count',
+            'CASE WHEN f.service_days>0 THEN CAST(COALESCE(f.driver_fee,0)*30/f.service_days AS DECIMAL(38,8)) ELSE 0 END AS reference_monthly_rate',
+            '(COALESCE(f.oversight_fee,0)+COALESCE(f.municipality_fee,0)+COALESCE(f.municipality_vat,0)+COALESCE(f.road_police_fee,0)+COALESCE(f.education_fee,0)+COALESCE(f.company_fee,0)) AS statutory_shares_total',
+            "$groupKey AS __driver_group","$name AS __driver_name",'COUNT(*) OVER () AS __student_count',
             "COUNT($student) OVER () AS __matched_students",
-            'SUM(CASE WHEN m.matches>1 THEN 1 ELSE 0 END) OVER () AS __ambiguous_students',
-            "COUNT(*) OVER (PARTITION BY $name) AS __group_students",
+            'SUM(CASE WHEN m.match_count>1 THEN 1 ELSE 0 END) OVER () AS __ambiguous_students',
+            "COUNT(*) OVER (PARTITION BY $groupKey) AS __group_students",
             "SUM($received) OVER () AS __received","SUM($remaining) OVER () AS __remaining",
-            "SUM($received) OVER (PARTITION BY $name) AS __group_received",
-            "SUM($remaining) OVER (PARTITION BY $name) AS __group_remaining",
-            'ROUND(SUM(f.statement_total-f.driver_fee-f.oversight_fee-f.education_fee-f.company_fee) OVER (),2) AS __formula_difference'];
-        foreach($fields as $field)$select[]="SUM(f.$field) OVER () AS __total_$field";
-        foreach($groupFields as $field)$select[]="SUM(f.$field) OVER (PARTITION BY $name) AS __group_$field";
+            "SUM($received) OVER (PARTITION BY $groupKey) AS __group_received",
+            "SUM($remaining) OVER (PARTITION BY $groupKey) AS __group_remaining",
+            'ROUND(SUM(COALESCE(f.statement_total,0)-COALESCE(f.driver_fee,0)-COALESCE(f.oversight_fee,0)-COALESCE(f.education_fee,0)-COALESCE(f.company_fee,0)) OVER (),2) AS __formula_difference'];
+        foreach($fields as $field)$select[]="SUM(COALESCE(f.$field,0)) OVER () AS __total_$field";
+        foreach($groupFields as $field)$select[]="SUM(COALESCE(f.$field,0)) OVER (PARTITION BY $groupKey) AS __group_$field";
         // Exact DECIMAL aggregation in one database statement: no PHP floating
         // point, repeated queries per student or duplicated historical amounts.
         $query=$pdo->prepare('SELECT '.implode(',',$select).' FROM school_service_import_fees f'.$joins.
@@ -100,7 +103,7 @@ final class SchoolServiceStatement
             }
             $driver=(string)$row['__driver_group'];
             if(!isset($byDriver[$driver])){
-                $group=['driver'=>$driver,'students'=>(int)$row['__group_students']];
+                $group=['driver'=>(string)$row['__driver_name'],'driver_id'=>$row['driver_id'],'students'=>(int)$row['__group_students']];
                 foreach([...$groupFields,'received','remaining'] as $field)$group[$field]=$row['__group_'.$field]===null?null:(string)$row['__group_'.$field];
                 $byDriver[$driver]=$group;
             }
