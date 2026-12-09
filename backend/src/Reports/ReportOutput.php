@@ -98,7 +98,7 @@ final class ReportOutput
                 self::write($stream,"\xEF\xBB\xBF");self::csv($stream,$labels);
             }else{
                 self::write($stream,'<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش سرویس‌یار</title><style>body{font-family:Tahoma,sans-serif;padding:16px;color:#17283b}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #d5dbe2;padding:6px;overflow-wrap:anywhere}th{background:#e5edf5}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}@media print{body{padding:0}.print-hint{display:none}}</style><h1>گزارش سرویس‌یار</h1><p class="print-hint">برای چاپ یا ذخیره PDF از Ctrl+P و گزینه Save as PDF استفاده کنید.</p><p>تعداد رکوردها: '.self::esc($expected).'</p>');
-                if($totals){self::write($stream,'<p>جمع کل: ');foreach($totals as $k=>$v)self::write($stream,self::esc(self::totalLabel($k,$columns)).' = '.self::esc(self::decimal($v)).' · ');self::write($stream,'</p>');}
+                if($totals){self::write($stream,'<p>جمع کل: ');foreach($totals as $k=>$v)self::write($stream,self::esc(self::totalLabel($k,$columns)).' = '.self::esc(($v===null?'نامشخص':self::decimal($v))).' · ');self::write($stream,'</p>');}
                 self::write($stream,'<table><thead><tr>');
                 foreach($labels as $label)self::write($stream,'<th>'.self::esc($label).'</th>');
                 self::write($stream,'</tr></thead><tbody>');
@@ -155,7 +155,7 @@ final class ReportOutput
         $summary=$header.'<worksheet xmlns="'.$ns.'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews><sheetData><row r="1">'.self::cell('A1','تعداد رکوردها',false,true).self::cell('B1',(string)$count,true).'</row>';
         $i=1;
         foreach($totals as $key=>$value){
-            $i++;$summary.='<row r="'.$i.'">'.self::cell('A'.$i,self::totalLabel($key,$columns)).self::cell('B'.$i,self::decimal($value),true).'</row>';
+            $i++;$summary.='<row r="'.$i.'">'.self::cell('A'.$i,self::totalLabel($key,$columns)).self::cell('B'.$i,$value===null?'نامشخص':self::decimal($value),$value!==null).'</row>';
         }
         $summary.='</sheetData></worksheet>';
         return [
