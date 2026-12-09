@@ -1634,7 +1634,14 @@ async function loadResource(key){
    }
    if(kind==='vehicle'){
     const button=document.createElement('button');button.type='button';button.textContent='مدارک خودرو';button.onclick=()=>vehicleDocuments(row.id);cell.append(button);
+    const history=document.createElement('button');history.type='button';history.textContent='شواهد تاریخی خودرو';history.onclick=()=>fleetEvidenceDialog(row.id);cell.append(history);
    }
+  });
+ }
+ if(key==='parent-reports'&&can('drivers')){
+  $('table').querySelectorAll('tbody tr').forEach((tr,i)=>{
+   const row=d.items[i],cell=tr.querySelector('.row-actions');if(!row||!cell)return;
+   const b=document.createElement('button');b.type='button';b.textContent='انتساب مستند راننده';b.onclick=()=>parentFeedbackEvidence(row.id);cell.append(b);
   });
  }
  if(key==='vehicles'){
@@ -1650,8 +1657,9 @@ async function loadResource(key){
    '<div><dt>ظرفیت</dt><dd>'+number(vehicle.capacity)+'</dd></div>'+
    '<div><dt>VIN</dt><dd dir="ltr">'+esc(vehicle.vin||'—')+'</dd></div>'+
    '<div><dt>راننده</dt><dd>'+esc(vehicle.driver_name||'—')+'</dd></div></dl>'+
-   '<footer><button type="button" data-vehicle-documents="'+Number(vehicle.id)+'">مدارک خودرو</button>'+(can('reports')?'<button type="button" data-vehicle-dossier="'+Number(vehicle.id)+'">پرونده جامع</button>':'')+(can(key,'manage')?'<button type="button" data-edit="'+Number(vehicle.id)+'">ویرایش</button><button type="button" class="danger" data-del="'+Number(vehicle.id)+'">'+(Number(vehicle.is_active)===0?'بازیابی':'غیرفعال')+'</button>':'')+'</footer>'+
+   '<footer><button type="button" data-vehicle-documents="'+Number(vehicle.id)+'">مدارک خودرو</button><button type="button" data-vehicle-evidence="'+Number(vehicle.id)+'">شواهد تاریخی</button>'+(can('reports')?'<button type="button" data-vehicle-dossier="'+Number(vehicle.id)+'">پرونده جامع</button>':'')+(can(key,'manage')?'<button type="button" data-edit="'+Number(vehicle.id)+'">ویرایش</button><button type="button" class="danger" data-del="'+Number(vehicle.id)+'">'+(Number(vehicle.is_active)===0?'بازیابی':'غیرفعال')+'</button>':'')+'</footer>'+
    '</article>').join('')+'</section>');
+  $('table').querySelectorAll('[data-vehicle-evidence]').forEach(b=>b.onclick=()=>fleetEvidenceDialog(Number(b.dataset.vehicleEvidence)));
   $('table').querySelectorAll('[data-vehicle-documents]').forEach(b=>b.onclick=()=>vehicleDocuments(Number(b.dataset.vehicleDocuments)));
   $('table').querySelectorAll('[data-vehicle-dossier]').forEach(b=>b.onclick=()=>{window.serviceyarFleetDossierRequest={agency:String(currentAgency?.id||''),kind:'vehicle',id:Number(b.dataset.vehicleDossier)};location.hash='reports';});
  }
@@ -4368,6 +4376,71 @@ async function operationPage(key,token){
  $('operationFilters').onsubmit=e=>{e.preventDefault();if(key==='payroll')payrollServiceDays={};load();};if(key==='payroll')payrollServiceDays={};if(!group||$('groupSchool').value)await load();
 }
 
+function fleetEvidenceToday(){
+ return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+}
+function fleetEvidenceError(form,err){const node=form.querySelector('[data-fleet-error]');if(node){node.textContent=err.message;node.hidden=false;}}
+function fleetEvidenceSelect(name,values){return '<select name="'+name+'">'+values.map(([value,label])=>'<option value="'+esc(value)+'">'+esc(label)+'</option>').join('')+'</select>';}
+function fleetEvidenceDialog(id){
+ dialog('شواهد مستند خودرو','<p>ثبت شواهد مستقل برای روزهای گذشته یا امروز. این عملیات وضعیت عملیاتی، ظرفیت فعلی و اسناد مالی را تغییر نمی‌دهد.</p><div class="member-actions"><button type="button" id="fleetHistoricalCapacity">ظرفیت تاریخی روز</button><button type="button" id="fleetConditionEvidence">وضعیت بهره‌برداری و نظر مرجع</button></div>');
+ $('fleetHistoricalCapacity').onclick=()=>fleetCapacityEvidence(id);
+ $('fleetConditionEvidence').onclick=()=>fleetConditionEvidence(id);
+}
+function fleetCapacityEvidence(id){
+ const agency=String(currentAgency?.id||''),path='/api/v1/vehicles/'+encodeURIComponent(id)+'/capacity-evidence';
+ dialog('ظرفیت تاریخی مستند','<form id="fleetCapacityForm" class="form-grid"><label>تاریخ خدمت<input type="date" name="date" required></label><button type="button" id="fleetCapacityPreview">دریافت اعضای مستند روز</button><div id="fleetCapacityResult" style="grid-column:1/-1"></div><p data-fleet-error class="error" hidden></p></form>');
+ const form=$('fleetCapacityForm');form.elements.date.value=fleetEvidenceToday();
+ const result=$('fleetCapacityResult'),preview=$('fleetCapacityPreview');let data=null,revision=0;
+ const live=()=>form.isConnected&&String(currentAgency?.id||'')===agency;
+ form.elements.date.onchange=()=>{revision++;data=null;result.innerHTML='';preview.disabled=false;};
+ preview.onclick=async()=>{if(!form.elements.date.reportValidity()||!live())return;const current=++revision;data=null;result.innerHTML='';preview.disabled=true;
+  try{
+   const r=await api(scoped(path+'?date='+encodeURIComponent(form.elements.date.value)));
+   if(!live()||current!==revision)return;data=r;
+   result.innerHTML='<p>گروه‌های دارای هویت و تخصیص معتبر: '+number(r.groups.length)+' | اعضای دارای تعارض: '+number(r.unknownMembers)+'</p>'+
+    (r.latest?'<p>آخرین نسخه: '+number(r.latest.id)+' | ظرفیت اسمی: '+number(r.latest.nominal_capacity)+' | اوج ثبت‌شده: '+number(r.latest.peak_used)+'</p>':'<p>برای این روز هنوز نسخه‌ای ثبت نشده است.</p>')+
+    (can('drivers','manage')?'<p>ساعت‌ها را از برنامه همان روز وارد کنید. برای هر گروه بدون خدمت، تعطیلی یا توقف را صریحاً تأیید کنید. ظرفیت امروز مبنا نیست.</p>'+
+    r.groups.map((g,i)=>'<fieldset data-slot="'+i+'"><legend>سرویس '+number(g.serviceId)+' | راننده '+number(g.driverId)+' | '+number(g.memberCount)+' دانش‌آموز</legend><label><input type="checkbox" name="off">بدون خدمت در این روز</label><label>شروع<input type="time" name="start" required></label><label>پایان<input type="time" name="end" required></label></fieldset>').join('')+
+    '<label>ظرفیت اسمی طبق مدرک آن روز<input type="number" name="nominalCapacity" min="1" max="1000" required></label><label>مرجع مستقل برنامه، فهرست و ظرفیت<input name="evidenceReference" minlength="5" maxlength="500" required></label><label><input type="checkbox" name="rosterComplete">فهرست کامل اعضای آن روز را با مستند مستقل تطبیق داده‌ام</label><label><input type="checkbox" name="confirmed" required>ساعت‌ها و ظرفیت تاریخی را تأیید می‌کنم</label><button type="submit" class="primary">ثبت نسخه مستند</button>':'');
+   for(const slot of result.querySelectorAll('[data-slot]')){const off=slot.querySelector('[name=off]');off.onchange=()=>{for(const t of slot.querySelectorAll('input[type=time]')){t.disabled=off.checked;t.required=!off.checked;}};}
+  }catch(err){if(live()&&current===revision)fleetEvidenceError(form,err);}finally{if(live()&&current===revision)preview.disabled=false;}
+ };
+ form.onsubmit=async e=>{e.preventDefault();if(!live()||!data||!form.reportValidity()||!can('drivers','manage'))return;const b=form.querySelector('button[type=submit]');if(b.disabled)return;b.disabled=true;preview.disabled=true;form.elements.date.disabled=true;
+  const slots=[...result.querySelectorAll('[data-slot]')].map((node,i)=>({serviceId:data.groups[i].serviceId,driverId:data.groups[i].driverId,off:node.querySelector('[name=off]').checked,start:node.querySelector('[name=start]').value,end:node.querySelector('[name=end]').value}));
+  try{const r=await write(path,{date:data.date,expectedVersion:data.expectedVersion,rosterHash:data.rosterHash,slots,nominalCapacity:Number(form.elements.nominalCapacity.value),rosterComplete:form.elements.rosterComplete.checked,evidenceReference:form.elements.evidenceReference.value,confirmed:form.elements.confirmed.checked});if(live()){notify('نسخه مستند '+number(r.id)+' ثبت شد.');form.elements.date.disabled=false;await preview.onclick();}}
+  catch(err){if(live()){fleetEvidenceError(form,err);b.disabled=false;preview.disabled=false;form.elements.date.disabled=false;}}
+ };
+}
+async function fleetConditionEvidence(id){
+ const agency=String(currentAgency?.id||''),path='/api/v1/vehicles/'+encodeURIComponent(id)+'/condition-evidence';
+ try{const rows=await api(scoped(path));if(String(currentAgency?.id||'')!==agency)return;
+ const ops=[['unknown','نامشخص'],['operational','قابل بهره‌برداری'],['maintenance','در تعمیر'],['out_of_service','خارج از خدمت'],['retired','از رده خارج']];
+ const regs=[['unknown','نامشخص'],['eligible','مجاز طبق نظر ثبت‌شده'],['restricted','دارای محدودیت'],['retirement_required','الزام خروج از رده طبق مستند']];
+ const label=(list,v)=>list.find(x=>x[0]===v)?.[1]||v;
+ dialog('وضعیت مستند خودرو','<p>نظر ثبت‌شده مرجع ذی‌صلاح مستقل از سن خودرو است. ثبت این سند باعث غیرفعال‌سازی خودکار نمی‌شود.</p>'+simpleTable(['تاریخ اثر','وضعیت','نظر مرجع','مرجع مستند','نسخه'],rows.map(r=>[dateText(r.effective_from),label(ops,r.operational_state),label(regs,r.regulatory_state),r.evidence_reference,r.id]))+
+ (can('drivers','manage')?'<form id="fleetConditionForm" class="form-grid"><label>تاریخ اثر<input type="date" name="effectiveFrom" required></label><label>وضعیت بهره‌برداری'+fleetEvidenceSelect('operationalState',ops)+'</label><label>نظر مرجع ذی‌صلاح'+fleetEvidenceSelect('regulatoryState',regs)+'</label><label>شماره یا مرجع مستند مستقل<input name="evidenceReference" minlength="5" maxlength="500" required></label><label><input type="checkbox" name="confirmed" required>اطلاعات و مرجع مستند را تأیید می‌کنم</label><p data-fleet-error hidden class="error"></p><button class="primary">ثبت نسخه جدید</button></form>':''));
+ const form=$('fleetConditionForm');if(!form)return;form.elements.effectiveFrom.value=fleetEvidenceToday();
+ form.onsubmit=async e=>{e.preventDefault();if(!form.reportValidity()||String(currentAgency?.id||'')!==agency)return;const body=Object.fromEntries(new FormData(form));body.confirmed=form.elements.confirmed.checked;body.expectedVersion=Number(rows.find(r=>r.effective_from===body.effectiveFrom)?.id||0);const b=form.querySelector('button');b.disabled=true;
+ try{await write(path,body);if(form.isConnected&&String(currentAgency?.id||'')===agency)await fleetConditionEvidence(id);}catch(err){if(form.isConnected){fleetEvidenceError(form,err);b.disabled=false;}}};
+ }catch(err){notify(err.message,true);}
+}
+function parentFeedbackEvidence(id){
+ const agency=String(currentAgency?.id||''),path='/api/v1/parent-reports/'+encodeURIComponent(id)+'/driver-evidence';
+ dialog('انتساب مستند گزارش والدین','<form id="parentFeedbackForm" class="form-grid"><p>تاریخ واقعی خدمت مورد نظر والدین را وارد کنید؛ راننده فعلی معیار انتساب گذشته نیست.</p><label>تاریخ خدمت<input type="date" name="date" required></label><button type="button" id="parentFeedbackPreview">بررسی هویت تاریخی راننده</button><div id="parentFeedbackResult" style="grid-column:1/-1"></div><p data-fleet-error class="error" hidden></p></form>');
+ const form=$('parentFeedbackForm'),result=$('parentFeedbackResult'),preview=$('parentFeedbackPreview');form.elements.date.value=fleetEvidenceToday();let data=null,revision=0;
+ const live=()=>form.isConnected&&String(currentAgency?.id||'')===agency;
+ form.elements.date.onchange=()=>{revision++;data=null;result.innerHTML='';preview.disabled=false;};
+ preview.onclick=async()=>{if(!form.elements.date.reportValidity()||!live())return;const current=++revision;data=null;result.innerHTML='';preview.disabled=true;
+ try{const r=await api(scoped(path+'?date='+encodeURIComponent(form.elements.date.value)));if(!live()||current!==revision)return;data=r;
+ result.innerHTML=(r.identity?'<p>راننده مستند: <strong>'+esc(r.identity.driver_name)+'</strong> | سرویس '+number(r.identity.service_id)+'</p>':'<p>هویت یکتای راننده در این تاریخ تأیید نشد. انتساب جدید مجاز نیست.</p>')+
+ (r.latest?'<p>نسخه قبلی: '+number(r.latest.id)+' | '+esc(r.latest.state==='withdrawn'?'پس‌گرفته‌شده':'منتسب')+'</p>':'')+
+ (can('drivers','manage')&&can('parent-reports','manage')&&(r.identity||r.latest)?'<label>نوع عملیات'+fleetEvidenceSelect('state',[...(r.identity?[['attributed','ثبت انتساب']]:[]),...(r.latest?[['withdrawn','پس‌گرفتن انتساب قبلی']]:[])])+'</label><label>امتیاز صریح ثبت‌شده والدین (اختیاری از صفر تا پنج)<input type="number" name="score" min="0" max="5" step="0.1"></label><p>فقط امتیازی را ثبت کنید که والدین صریحاً بیان کرده‌اند. متن شکایت، امتیاز صفر نیست.</p><label>مرجع مستند و دلیل<input name="evidenceReference" minlength="5" maxlength="500" required></label><label><input type="checkbox" name="confirmed" required>صحت تاریخ، انتساب و مستند را تأیید می‌کنم</label><button type="submit" class="primary">ثبت سابقه</button>':'');
+ const state=form.elements.state,score=form.elements.score;if(state){const toggle=()=>{score.disabled=state.value==='withdrawn';if(score.disabled)score.value='';};state.onchange=toggle;toggle();}
+ }catch(err){if(live()&&current===revision)fleetEvidenceError(form,err);}finally{if(live()&&current===revision)preview.disabled=false;}};
+ form.onsubmit=async e=>{e.preventDefault();if(!live()||!data||!form.elements.state||!form.reportValidity())return;const b=form.querySelector('button[type=submit]');b.disabled=true;preview.disabled=true;form.elements.date.disabled=true;
+ const state=form.elements.state.value;try{await write(path,{date:form.elements.date.value,state,identityId:data.identity?Number(data.identity.identity_id):null,score:state==='withdrawn'||form.elements.score.value===''?null:form.elements.score.value,expectedVersion:data.expectedVersion,evidenceReference:form.elements.evidenceReference.value,confirmed:form.elements.confirmed.checked});if(live()){notify('سابقه انتساب ثبت شد.');form.elements.date.disabled=false;await preview.onclick();}}
+ catch(err){if(live()){fleetEvidenceError(form,err);b.disabled=false;preview.disabled=false;form.elements.date.disabled=false;}}};
+}
 async function vehicleDocuments(id){
  const agency=String(currentAgency?.id||'');
  try{
