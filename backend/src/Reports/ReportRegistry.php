@@ -29,13 +29,13 @@ final class ReportRegistry
         $definitions=[
             'schools'=>['title'=>'مدارس','module'=>'schools','table'=>'schools','date'=>'created_at',
                 'filters'=>['search','schoolType','active'],
-                'fields'=>['id'=>'شناسه','name'=>'نام مدرسه','code'=>'کد مدرسه','school_type'=>'نوع مدرسه','region'=>'ناحیه','is_active'=>'وضعیت','created_at'=>'تاریخ ثبت']],
+                'fields'=>['id'=>'شناسه','name'=>'نام مدرسه','code'=>'کد مدرسه','school_type'=>'نوع مدرسه','manager_name'=>'نام مدیر','phone'=>'تلفن','region'=>'ناحیه','is_active'=>'وضعیت','created_at'=>'تاریخ ثبت']],
             'students'=>['title'=>'دانش‌آموزان','module'=>'students','table'=>'students','date'=>'created_at',
                 'filters'=>['search','schoolId','serviceStatus','academicYear','active','grade','vehicleClass','region','distanceMin','distanceMax','studentContractState','studentPaymentState','studentName','nationalCode','mobile'],
                 'fields'=>['id'=>'شناسه','first_name'=>'نام','last_name'=>'نام خانوادگی','grade'=>'پایه','academic_year'=>'سال تحصیلی','service_status'=>'وضعیت سرویس','is_active'=>'وضعیت','created_at'=>'تاریخ ثبت','tariff_distance_km'=>'مسافت','tariff_vehicle_class'=>'کلاس خودرو','monthly_fee'=>'ماهیانه (ریال)','national_code'=>'کد ملی','mobile'=>'شماره همراه','school_id'=>'شناسه مدرسه','father_name'=>'نام پدر','guardian_first_name'=>'نام ولی','guardian_last_name'=>'نام خانوادگی ولی','guardian_national_code'=>'کد ملی ولی','guardian_relation'=>'نسبت ولی','emergency_phone'=>'شماره اضطراری','address'=>'نشانی','return_address'=>'نشانی برگشت','gender'=>'جنسیت','nationality'=>'ملیت','shift'=>'شیفت'],
                 'money'=>['monthly_fee']],
             'drivers'=>['title'=>'رانندگان','module'=>'drivers','table'=>'drivers','date'=>'created_at',
-                'filters'=>['search','status','active'],
+                'filters'=>['search','status','active','mobile'],
                 'fields'=>['id'=>'شناسه','first_name'=>'نام','last_name'=>'نام خانوادگی','status'=>'وضعیت راننده','rating'=>'امتیاز','is_active'=>'وضعیت فعال','created_at'=>'تاریخ ثبت','national_code'=>'کد ملی','mobile'=>'شماره همراه','vehicle_id'=>'شناسه خودرو']],
             'vehicles'=>['title'=>'خودروها','module'=>'drivers','table'=>'vehicles','date'=>'created_at',
                 'filters'=>['search','active','driverSearch','plateFirst','plateLetter','plateMiddle','plateRegion'],
@@ -48,7 +48,7 @@ final class ReportRegistry
                 'fields'=>['id'=>'شناسه','title'=>'عنوان','party_type'=>'نوع طرف حساب','amount'=>'مبلغ اولیه (ریال)','status'=>'وضعیت سند','issue_date'=>'تاریخ صدور','due_date'=>'سررسید','created_at'=>'تاریخ ثبت','party_id'=>'شناسه طرف حساب'],
                 'money'=>['amount']],
             'payments'=>['title'=>'دریافتی‌های ثبت‌شده','module'=>'finance','table'=>'payments','date'=>'payment_date',
-                'filters'=>['search','amountMin','amountMax'],
+                'filters'=>['search','method','invoiceId','amountMin','amountMax'],
                 'fields'=>['id'=>'شناسه','invoice_id'=>'شناسه فاکتور','amount'=>'مبلغ (ریال)','payment_date'=>'تاریخ پرداخت','method'=>'روش پرداخت','reference_no'=>'پیگیری','created_at'=>'تاریخ ثبت'],
                 'money'=>['amount']],
             'ledger'=>['title'=>'دفتر دریافت و پرداخت','module'=>'finance','table'=>'ledger_entries','date'=>'entry_date',
@@ -101,7 +101,7 @@ final class ReportRegistry
         if($key==='ledger')$add('company_account_name','حساب شرکت',self::related('accounting_accounts','company_account_id',"CONCAT_WS(' · ',ref.code,ref.title)",$table));
         // Explicit sensitive columns remain selectable only within their
         // owning module. They are never selected in default previews.
-        $sensitive=['national_code','mobile','guardian_national_code','emergency_phone','address','return_address','bank_account','reference_no','guardian_first_name','guardian_last_name','father_name'];
+        $sensitive=['national_code','mobile','guardian_national_code','emergency_phone','address','return_address','bank_account','reference_no','phone','guardian_first_name','guardian_last_name','father_name'];
         $default=array_values(array_filter(array_keys($c),static fn($k)=>!in_array($k,$sensitive,true)&&!str_ends_with($k,'_id')&&!in_array($k,['note','description','annual_fee','contract_amount','invoice_total','paid_total','outstanding_fee','student_credit','has_contract'],true)));
         $d['columns']=$c;$d['default']=$default;
         $d['filters']=array_values(array_unique([...$d['filters'],'dateFrom','dateTo']));
