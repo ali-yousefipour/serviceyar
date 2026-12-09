@@ -185,6 +185,20 @@ try{
     reportReject(fn()=>\ServiceYar\Reports\BankReconciliationReport::compare($user,$agency,array_replace($bankInput,['closing'=>'0'])),'INVALID_BANK_STATEMENT');
     reportCheck(ReportEngine::preview($user,$agency,'posting-audit',[])['pagination']['total']===0,'Empty posting discrepancy report');
     reportCheck(ReportEngine::preview($user,$agency,'installment-due',[])['pagination']['total']===0,'No inferred installment lineage');
+    // All definitions must actually compile and execute, including reports
+    // whose test dataset is empty. No report can silently write journal data.
+    $countJournal=static function()use($p,$agency){return (int)$p->query('SELECT COUNT(*) FROM accounting_documents WHERE agency_id='.(int)$agency)->fetchColumn();};
+    $before=$countJournal();
+    foreach(\ServiceYar\Reports\FinancialReportSource::definitions() as $key=>$definition){
+        $filter=array_intersect_key($period,array_flip($definition['filters']));
+        $data=ReportEngine::preview($user,$agency,$key,$filter+['limit'=>'10']);
+        reportCheck(is_array($data['items'])&&is_array($data['totals']),'Execute report '.$key);
+    }
+    reportCheck($before===$countJournal(),'Read-only financial report invariant');
+    $foreignAccount=$p->prepare('INSERT INTO accounting_accounts(agency_id,code,title) VALUES(?,?,?)');
+    $foreignAccount->execute([$foreign,'F1','FOREIGN ACCOUNT']);$foreignAccountId=(int)$p->lastInsertId();
+    reportReject(fn()=>\ServiceYar\Domain\ReportAccountClasses::save($user,$agency,['classes'=>[$foreignAccountId=>'income']]),'INVALID_ACCOUNT_CLASS');
+    echo "All financial report SQL definitions, read-only invariants and account class isolation: OK\n";
     echo "Bank exact reconciliation and duplicate detection: OK\n";
     // Finance/report permissions must be independent of tenant membership.
     $p->prepare('INSERT INTO roles(name,title) VALUES(?,?)')->execute(['report_limited_'.$tag,'Limited report']);$limitedRole=(int)$p->lastInsertId();
