@@ -39,9 +39,11 @@ final class FinancialReportSource
             'balance-sheet'=>self::d('ترازنامه و معادله حسابداری',self::ACCOUNT+['assets'=>'دارایی','liabilities'=>'بدهی','equity'=>'سرمایه ثبت‌شده','retained_result'=>'نتیجه انباشته ثبت‌شده','unclassified'=>'مانده طبقه‌بندی‌نشده'],['assets','liabilities','equity','retained_result','unclassified'],['dateTo'],'مانده تجمعی تا تاریخ پایان؛ در صورت مانده طبقه‌بندی‌نشده، ترازنامه کامل نیست. نتیجه انباشته شامل حساب‌های درآمد و هزینه بسته‌نشده است.'),
             'cash-flow'=>self::d('گردش و مانده نقد و بانک',self::ACCOUNT+['opening'=>'مانده اول','debit'=>'ورود به حساب نقد','credit'=>'خروج از حساب نقد','closing'=>'مانده پایان'],['opening','debit','credit','closing'],self::PERIOD,'گردش حساب‌های صریحاً طبقه‌بندی‌شده نقد و بانک؛ انتقال داخلی در گردش ورودی و خروجی دیده می‌شود، نه درآمد یا هزینه. این گزارش طبقه‌بندی استاندارد عملیاتی/سرمایه‌گذاری/تأمین مالی نیست.'),
             'unposted-finance'=>self::d('سوابق عملیاتی فاقد ثبت تأییدشده',['id'=>'شناسه سابقه','resource'=>'نوع منشأ','source_date'=>'تاریخ منشأ','amount'=>'مبلغ منشأ','reference_no'=>'پیگیری','document_id'=>'شناسه سند مرتبط','posting_status'=>'وضعیت ثبت'],['amount'],self::PERIOD,'فهرست کنترل، نه جمع بدهی یا درآمد؛ منابع مستقل ممکن است یک رخداد واحد را نمایش دهند. نگاشت‌های موجود financial_postings و وضعیت سند بررسی می‌شوند.'),
+            'posting-audit'=>self::d('مغایرت ثبت عملیاتی و سند حسابداری',['id'=>'شناسه نگاشت','resource'=>'نوع منشأ','source_id'=>'شناسه منشأ','document_id'=>'شناسه سند حسابداری','source_date'=>'تاریخ منشأ','document_date'=>'تاریخ سند','posting_status'=>'وضعیت','amount'=>'مبلغ منشأ','debit'=>'بدهکار سند','credit'=>'بستانکار سند','difference'=>'اختلاف مبلغ و بدهکار','linked_sources'=>'تعداد منابع متصل'],['amount','debit','credit','difference'],self::PERIOD,'مقایسه نگاشت صریح با سند حسابداری. چند منشأ مرتبط با یک سند یا اختلاف تاریخ/مبلغ، نیازمند بررسی است؛ جمع این ردیف‌ها درآمد یا هزینه نیست.'),
             'journal-audit'=>self::d('کنترل اسناد حسابداری',['id'=>'شناسه سند','document_id'=>'شناسه سند حسابداری','document_no'=>'شماره سند','document_date'=>'تاریخ سند','status'=>'وضعیت','amount'=>'مبلغ ثبت‌شده سند','debit'=>'جمع بدهکار','credit'=>'جمع بستانکار','difference'=>'اختلاف بدهکار و بستانکار','line_count'=>'تعداد ردیف','invalid_accounts'=>'ردیف حساب نامعتبر','reference_no'=>'شماره مرجع','subsidiary_no'=>'شماره فرعی'],['amount','debit','credit','difference'],[...self::PERIOD,'status'],'کنترل مبالغ و مالکیت حساب؛ اسناد پیش‌نویس و سایر وضعیت‌ها در این فهرست قابل بررسی‌اند. شماره مرجع مشترک به‌تنهایی دلیل تکرار نیست.'),
             'student-balances'=>self::d('مانده دانش‌آموزان (بدهکار و بستانکار)',['id'=>'شناسه دانش‌آموز','student'=>'دانش‌آموز','school_name'=>'مدرسه','billed'=>'بدهی مستند','received'=>'خالص دریافت ثبت‌شده','receivable'=>'بدهکار','credit_balance'=>'بستانکار'],['billed','received','receivable','credit_balance'],['schoolId','balanceState'],self::CURRENT.' از StudentBalance؛ پرداخت فاکتور و دریافت/استرداد دفتر مالی طبق قرارداد فعلی موتور.'),
             'invoice-aging'=>self::d('سن مانده فاکتورها و سررسیدها',['id'=>'شناسه فاکتور','title'=>'عنوان فاکتور','party_type'=>'نوع طرف حساب','party_name'=>'طرف حساب','issue_date'=>'تاریخ صدور','due_date'=>'سررسید','status'=>'وضعیت فعلی','billed'=>'مبلغ مؤثر فاکتور','received'=>'پرداخت منتسب به فاکتور','receivable'=>'مانده فاکتور','credit_balance'=>'مازاد پرداخت فاکتور','age_bucket'=>'گروه سررسید'],['billed','received','receivable','credit_balance'],['partyType','ageBucket','schoolId'],self::CURRENT.' فقط پرداخت منتسب به فاکتور؛ دریافت یا استرداد تخصیص‌نیافته در مانده شخص بررسی شود. این گزارش جایگزین مانده شخص نیست.'),
+            'installment-due'=>self::d('سررسید اقساط ثبت‌شده',['id'=>'شناسه فاکتور','plan_id'=>'شناسه برنامه اقساط','title'=>'عنوان فاکتور','party_type'=>'نوع طرف حساب','party_name'=>'طرف حساب','issue_date'=>'تاریخ صدور','due_date'=>'سررسید','status'=>'وضعیت فعلی','billed'=>'مبلغ مؤثر فاکتور','received'=>'پرداخت منتسب به فاکتور','receivable'=>'مانده فاکتور','credit_balance'=>'مازاد پرداخت فاکتور','age_bucket'=>'گروه سررسید'],['billed','received','receivable','credit_balance'],['partyType','ageBucket','schoolId'],self::CURRENT.' فقط اقساط دارای شناسه فاکتور در نتیجه برنامه اقساط و پرداخت منتسب به همان فاکتور؛ دریافت یا استرداد تخصیص‌نیافته در مانده شخص بررسی شود. این گزارش جایگزین مانده شخص نیست.'),
             'discount-effects'=>self::d('آثار مالی تخفیف‌های مستند',['id'=>'شناسه رویداد','effective_date'=>'تاریخ اثر','event_type'=>'نوع رویداد','student'=>'دانش‌آموز','driver_name'=>'راننده','service_name'=>'سرویس','document_id'=>'شناسه سند حسابداری','invoice_id'=>'شناسه فاکتور','student_discount'=>'اثر تخفیف دانش‌آموز','driver_discount'=>'اثر تخفیف راننده'],['student_discount','driver_discount'],[...self::PERIOD,'schoolId','driverId','serviceId'],'رویدادهای دارای سند حسابداری تأییدشده؛ ابطال/برگشت با علامت معکوس.'),
             'payroll-snapshots'=>self::d('حقوق قطعی و پرداخت ثبت‌شده در سند',['id'=>'شناسه ردیف','payroll_id'=>'شناسه سند حقوق','document_no'=>'شماره سند','date_from'=>'ابتدای دوره','date_to'=>'پایان دوره','driver_name'=>'راننده','earned'=>'مبنای ثبت‌شده حقوق','total_deductions'=>'کسورات مستند','salary'=>'حقوق مصوب','paid'=>'پرداخت ثبت‌شده در زمان سند','snapshot_balance'=>'اختلاف حقوق و پرداخت در سند'],['earned','total_deductions','salary','paid','snapshot_balance'],[...self::PERIOD,'driverId'],'تصویر ثبت‌شده سند قطعی؛ مانده جاری راننده یا تعدیلات بعدی نیست. کسورات فاقد Snapshot خالی‌اند و دوباره محاسبه نمی‌شوند.'),
             'student-ledger-outflows'=>self::d('پرداخت‌های خروجی به دانش‌آموزان (بررسی استرداد)',['id'=>'شناسه دفتر مالی','source_date'=>'تاریخ','student'=>'دانش‌آموز','amount'=>'مبلغ خروجی','reference_no'=>'پیگیری','note'=>'شرح'],['amount'],[...self::PERIOD,'schoolId'],'خروج وجه معتبر ثبت‌شده به دانش‌آموز؛ بدون نوع صریح استرداد، همه خروج‌ها به‌عنوان استرداد قطعی طبقه‌بندی نمی‌شوند.'),
@@ -126,7 +128,7 @@ final class FinancialReportSource
         if(in_array($key,['profit-loss','monthly-results','yearly-results','cash-flow'],true)&&(!isset($q['dateFrom'])||!isset($q['dateTo'])))
             self::invalid('ابتدا و پایان دوره را انتخاب کنید.');
         if($key==='balance-sheet'&&!isset($q['dateTo']))self::invalid('تاریخ پایان ترازنامه را انتخاب کنید.');
-        $totals=null;$noSum=in_array($key,['unposted-finance','cheque-history'],true);
+        $totals=null;$noSum=in_array($key,['unposted-finance','posting-audit','cheque-history'],true);
         if(in_array($key,['trial-balance','general-ledger','profit-loss','balance-sheet','cash-flow'],true)){
             $sql=self::accountBalances($uid,$aid,$q,$p);
             if(isset($q['dateFrom']))$p['credit_from']=$q['dateFrom'];
@@ -185,13 +187,30 @@ final class FinancialReportSource
                     WHERE t.agency_id=:{$prefix}_agency$valid AND (d.id IS NULL OR d.status<>'approved')".self::range("t.$date",$q,$p,$prefix);
             }
             $sql=implode(' UNION ALL ',$parts);
+        }elseif($key==='posting-audit'){
+            $p=['agency'=>$aid];$parts=[];
+            foreach(['ledger'=>['ledger_entries','entry_date','t.is_active=1'],'payments'=>['payments','payment_date','1=1'],'driver-payments'=>['driver_payments','payment_date','1=1']] as $resource=>[$table,$date,$active]){
+                $prefix=str_replace('-','_',$resource);$p[$prefix.'_agency']=$aid;
+                $parts[]="SELECT f.id,f.resource,f.source_id,d.id document_id,t.$date source_date,d.document_date,
+                    CASE WHEN t.id IS NULL THEN 'missing_source' WHEN NOT ($active) THEN 'inactive_source' WHEN d.id IS NULL THEN 'missing_document'
+                    WHEN d.status<>'approved' THEN d.status ELSE 'approved' END posting_status,
+                    t.amount,COALESCE(j.debit,0) debit,COALESCE(j.credit,0) credit,
+                    CASE WHEN t.id IS NULL THEN NULL ELSE t.amount-COALESCE(j.debit,0) END difference,
+                    (SELECT COUNT(*) FROM financial_postings p2 WHERE p2.agency_id=f.agency_id AND p2.document_id=f.document_id) linked_sources
+                    FROM financial_postings f LEFT JOIN $table t ON t.id=f.source_id AND t.agency_id=f.agency_id
+                    LEFT JOIN accounting_documents d ON d.id=f.document_id AND d.agency_id=f.agency_id
+                    LEFT JOIN (SELECT document_id,SUM(debit) debit,SUM(credit) credit FROM accounting_document_lines GROUP BY document_id) j ON j.document_id=d.id
+                    WHERE f.agency_id=:{$prefix}_agency AND f.resource='$resource'".self::range("COALESCE(t.$date,d.document_date)",$q,$p,$prefix);
+            }
+            unset($p['agency']);$sql=implode(' UNION ALL ',$parts);
+            $outer[]="(r.posting_status<>'approved' OR r.difference<>0 OR r.debit<>r.credit OR r.source_date<>r.document_date OR r.linked_sources>1)";
         }elseif($key==='student-balances'){
             $p=['agency'=>$aid];$billed=StudentBalance::invoicesSql();$received=StudentBalance::receiptsSql();
             $sql="SELECT x.*,GREATEST(0,billed-received) receivable,GREATEST(0,received-billed) credit_balance FROM
                 (SELECT students.id,students.school_id,CONCAT_WS(' ',students.first_name,students.last_name) student,s.name school_name,
                  $billed billed,$received received FROM students LEFT JOIN schools s ON s.id=students.school_id AND s.agency_id=students.agency_id WHERE students.agency_id=:agency) x";
             if(isset($q['balanceState']))$outer[]=match($q['balanceState']){'debt'=>'r.receivable>0','credit'=>'r.credit_balance>0','settled'=>'r.receivable=0 AND r.credit_balance=0'};
-        }elseif($key==='invoice-aging'){
+        }elseif(in_array($key,['invoice-aging','installment-due'],true)){
             $p=['agency'=>$aid];$pdo=Connection::get();
             $class=VehicleClassSchema::exists($pdo)?"(SELECT COALESCE(SUM(a.amount_irr),0) FROM student_contract_invoices m JOIN vehicle_class_debt_adjustments a
                 ON a.agency_id=m.agency_id AND a.student_id=m.student_id AND ".StudentBalance::yearSql('a.academic_year')."=".StudentBalance::yearSql('m.academic_year')."
@@ -207,6 +226,13 @@ final class FinancialReportSource
                 COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id AND p.agency_id=i.agency_id),0) received
                 FROM invoices i LEFT JOIN students s ON i.party_type='student' AND s.id=i.party_id AND s.agency_id=i.agency_id
                 WHERE i.agency_id=:agency AND (i.status<>'cancelled' OR EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id=i.id AND p.agency_id=i.agency_id))) x";
+            if($key==='installment-due'){
+                $p['installment_agency']=$aid;
+                $sql="SELECT b.*,(SELECT MIN(ip.id) FROM installment_plans ip
+                    WHERE ip.agency_id=:installment_agency AND JSON_VALID(ip.result_json)
+                    AND JSON_CONTAINS(ip.result_json,CAST(b.id AS CHAR),'$.invoiceIds')) plan_id FROM ($sql) b";
+                $outer[]='r.plan_id IS NOT NULL';
+            }
             if(isset($q['ageBucket'])){$outer[]='r.age_bucket=:age';$p['age']=$q['ageBucket'];}
         }elseif($key==='discount-effects'){
             $p=['agency'=>$aid];$sql="SELECT e.id,e.effective_date,e.event_type,s.school_id,e.driver_id,e.service_id,
