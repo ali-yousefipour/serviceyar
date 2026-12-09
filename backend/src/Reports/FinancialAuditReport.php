@@ -156,7 +156,7 @@ final class FinancialAuditReport
         // Debt and invoice adjustment rows are independently aggregated
         // before joining; multiple payments must not multiply either amount.
         $expected=self::num('c.change_snapshot','$.residualDeltaIrr');
-        return "SELECT c.id,c.run_id,c.student_id,c.contract_id,i.id invoice_id,c.effective_from,ct.status contract_status,i.status invoice_status,
+        return "SELECT CONCAT('amendment:',c.id) id,c.run_id,c.student_id,c.contract_id,i.id invoice_id,c.effective_from,ct.status contract_status,i.status invoice_status,
             $expected expected_contract_delta,COALESCE(debt.amount,0) expected_delta,COALESCE(adj.amount,0) posted_delta,
             COALESCE(debt.amount,0)-COALESCE(adj.amount,0) difference,
             (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.agency_id=c.agency_id AND p.invoice_id=i.id) received,
@@ -176,7 +176,14 @@ final class FinancialAuditReport
             LEFT JOIN invoices i ON i.id=m.invoice_id AND i.agency_id=c.agency_id AND i.party_type='student' AND i.party_id=c.student_id
             LEFT JOIN (SELECT run_id,student_id,SUM(amount_irr) amount FROM financial_reconstruction_student_debt_adjustments WHERE agency_id=$a GROUP BY run_id,student_id) debt ON debt.run_id=c.run_id AND debt.student_id=c.student_id
             LEFT JOIN (SELECT run_id,student_id,invoice_id,SUM(amount_irr) amount FROM financial_reconstruction_invoice_adjustments WHERE agency_id=$a GROUP BY run_id,student_id,invoice_id) adj ON adj.run_id=c.run_id AND adj.student_id=c.student_id AND adj.invoice_id=i.id
-            WHERE c.agency_id=$a";
+            WHERE c.agency_id=$a
+            UNION ALL
+            SELECT CONCAT('missing:',l.run_id,':',l.student_id),l.run_id,l.student_id,NULL,NULL,MIN(l.effective_from),NULL,NULL,
+                NULL,NULL,NULL,NULL,NULL,NULL,NULL,'UNVERIFIED','MISSING_CONTRACT_AMENDMENT'
+            FROM financial_reconstruction_lines l".self::runJoin('l')."
+            WHERE l.agency_id=$a AND NOT EXISTS (SELECT 1 FROM financial_reconstruction_contract_amendments c
+                WHERE c.agency_id=l.agency_id AND c.run_id=l.run_id AND c.student_id=l.student_id)
+            GROUP BY l.run_id,l.student_id";
     }
     private static function intervals(int $a):string
     {
