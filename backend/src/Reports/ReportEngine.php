@@ -1,0 +1,170 @@
+<?php
+declare(strict_types=1);
+namespace ServiceYar\Reports;
+use PDO;
+use ServiceYar\Auth\AuthException;
+use ServiceYar\Database\Connection;
+use ServiceYar\Domain\DomainService;
+use ServiceYar\Domain\OperationsService;
+
+/** Trusted SQL expressions, bound filters and consistent read snapshot. */
+final class ReportEngine
+{
+    private static function invalid(string $message='فیلتر یا ستون گزارش معتبر نیست.'):never
+    {throw new AuthException(422,$message,'INVALID_REPORT_QUERY');}
+
+    public static function plan(int $uid,int $aid,string $key,array $filter):array
+    {
+        $d=ReportRegistry::authorize($uid,$aid,$key);
+        $raw=$filter['columns']??implode(',',$d['default']);
+        if(!is_string($raw))self::invalid();
+        $keys=explode(',',$raw);
+        if(!$keys||count(array_unique($keys))!==count($keys)||array_diff($keys,array_keys($d['columns'])))self::invalid();
+        $columns=[];
+        foreach($keys as $k)$columns[$k]=$d['columns'][$k];
+        $sort=$filter['sortBy']??'id';$dir=$filter['sortDir']??'desc';
+        if(!is_string($sort)||!isset($d['columns'][$sort])||!is_string($dir)||!in_array(strtolower($dir),['asc','desc'],true))self::invalid();
+        $table=$d['table'];$q=[];$extra=[];$params=[];
+        foreach($d['filters'] as $name){
+            $v=$filter[$name]??'';
+            if($v==='')continue;
+            if(!is_scalar($v)||mb_strlen((string)$v)>200)self::invalid();
+            $q[$name]=(string)$v;
+        }
+        foreach($filter as $name=>$v){
+            if($v!==''&&!in_array($name,['resource','agencyId','agency_id','format','columns','sortBy','sortDir','page','limit','exportMode','selectedIds'],true)&&!in_array($name,$d['filters'],true))self::invalid('فیلتر برای این گزارش مجاز نیست.');
+        }
+        foreach(['schoolId','driverId','serviceId','packId'] as $name)
+            if(isset($q[$name])&&(!ctype_digit($q[$name])||(int)$q[$name]<1))self::invalid();
+        if(isset($q['active'])&&!in_array($q['active'],['0','1'],true))self::invalid();
+        foreach(['dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))self::invalid();
+        if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])self::invalid();
+        foreach(['amountMin','amountMax'] as $name)
+            if(isset($q[$name])&&!preg_match('/^\d{1,15}(?:\.\d{1,2})?$/D',$q[$name]))self::invalid();
+        if(!in_array($key,['ledger','invoices','driver-work'],true)){
+            if(isset($q['dateFrom'])){$extra[]="$table.{$d['date']}>=:report_from";$params['report_from']=$q['dateFrom'];}
+            if(isset($q['dateTo'])){$extra[]="$table.{$d['date']}<DATE_ADD(:report_to,INTERVAL 1 DAY)";$params['report_to']=$q['dateTo'];}
+        }
+        if(!in_array($key,['ledger','invoices'],true)&&isset($d['columns']['amount'])){
+            foreach(['amountMin'=>'>=','amountMax'=>'<='] as $name=>$op)
+                if(isset($q[$name])){$extra[]="$table.amount $op :report_$name";$params['report_'.$name]=$q[$name];}
+        }
+        if($key==='driver-work'&&isset($q['serviceId'])){$extra[]="$table.service_id=:report_service";$params['report_service']=(int)$q['serviceId'];}
+        if($key==='cheques'){
+            $where="$table.agency_id=:agency";$base=['agency'=>$aid];
+            if(isset($q['status'])){$extra[]="$table.status=:report_status";$params['report_status']=$q['status'];}
+            if(isset($q['search'])){
+                $terms=[];foreach(['serial_no','bank_name','received_from','description'] as $i=>$field){
+                    $terms[]="$table.$field LIKE :report_search$i ESCAPE '!'";
+                    $params['report_search'.$i]='%'.strtr($q['search'],['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+                }
+                $extra[]='('.implode(' OR ',$terms).')';
+            }
+        }else{
+            $source=DomainService::list($uid,$aid,$key,$q,true);
+            $where=$source['where'];$base=$source['params'];
+        }
+        $mode=$filter['exportMode']??'filtered';
+        if(!in_array($mode,['filtered','selected'],true))self::invalid();
+        if($mode==='selected'){
+            $ids=$filter['selectedIds']??'';
+            if(!is_string($ids)||strlen($ids)>12000||!preg_match('/^[1-9][0-9]*(,[1-9][0-9]*)*$/D',$ids))self::invalid();
+            $marks=[];foreach(array_unique(explode(',',$ids)) as $i=>$id){$name='selected_'.$i;$marks[]=':'.$name;$params[$name]=$id;}
+            $extra[]="$table.id IN (".implode(',',$marks).')';
+        }
+        if($extra)$where.=' AND '.implode(' AND ',$extra);
+        $expressions=[];$labels=[];$money=[];
+        foreach($columns as $name=>$col){
+            $expressions[] = self::expression($name,$col).' AS '.$name;
+            $labels[$name]=$col['label'];if($col['money'])$money[]=$name;
+        }
+        $from=" FROM $table WHERE $where";
+        $order=self::expression($sort,$d['columns'][$sort]).' '.strtoupper($dir).($sort==='id'?'':", $table.id DESC");
+        $aggregates=['COUNT(*) AS total'];
+        foreach($money as $name){
+            // Gross and net driver-work inputs are not additive.
+            if($key==='driver-work'||$key==='ledger')continue;
+            $aggregates[]='COALESCE(SUM('.self::expression($name,$columns[$name]).'),0) AS '.$name;
+        }
+        if($key==='ledger'){
+            $aggregates[]="COALESCE(SUM(CASE WHEN direction='receipt' THEN amount ELSE 0 END),0) AS receipts";
+            $aggregates[]="COALESCE(SUM(CASE WHEN direction='payment' THEN amount ELSE 0 END),0) AS payments";
+            $aggregates[]="COALESCE(SUM(CASE WHEN direction='receipt' THEN amount WHEN direction='payment' THEN -amount ELSE 0 END),0) AS balance";
+        }
+        return ['sql'=>'SELECT '.implode(',',$expressions).$from.' ORDER BY '.$order,
+            'summarySql'=>'SELECT '.implode(',',$aggregates).$from,'params'=>$base+$params,'columns'=>$labels,
+            'money'=>$money,'key'=>$key,'title'=>$d['title']];
+    }
+
+    private static function expression(string $name,array $column):string
+    {
+        if($column['sql']!=='')return $column['sql'];
+        return match($name){
+            'annual_fee'=>DomainService::studentAnnualFeeSql(),
+            'contract_amount'=>DomainService::studentContractAmountSql(),
+            'invoice_total'=>DomainService::studentInvoiceTotalSql(),
+            'paid_total'=>DomainService::studentPaidTotalSql(),
+            'outstanding_fee'=>'GREATEST(0,ROUND(('.DomainService::studentInvoiceTotalSql().')-('.DomainService::studentPaidTotalSql().'),2))',
+            'student_credit'=>'GREATEST(0,ROUND(('.DomainService::studentPaidTotalSql().')-('.DomainService::studentInvoiceTotalSql().'),2))',
+            default=>throw new \LogicException('Unregistered report expression')
+        };
+    }
+
+    public static function snapshot(callable $fn):mixed
+    {
+        $pdo=Connection::get();$owns=!$pdo->inTransaction();
+        if($owns){$pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->beginTransaction();}
+        try{$result=$fn($pdo);if($owns)$pdo->commit();return $result;}
+        catch(\Throwable $e){if($owns&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
+    }
+
+    public static function summary(PDO $pdo,array $plan):array
+    {
+        $q=$pdo->prepare($plan['summarySql']);$q->execute($plan['params']);
+        $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        $count=(int)$row['total'];unset($row['total']);
+        return ['total'=>$count,'totals'=>array_map('strval',$row)];
+    }
+
+    public static function rows(PDO $pdo,array $plan):\Generator
+    {
+        // PDO MySQL uses a buffered result by default. Restore the normal
+        // connection behavior even when the writer fails.
+        $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);$q=null;
+        try{
+            $q=$pdo->prepare($plan['sql']);$q->execute($plan['params']);
+            while($row=$q->fetch(PDO::FETCH_ASSOC))yield $row;
+        }finally{
+            if($q)$q->closeCursor();
+            $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,true);
+        }
+    }
+
+    public static function preview(int $uid,int $aid,string $key,array $filter):array
+    {
+        $plan=self::plan($uid,$aid,$key,$filter);
+        $page=filter_var($filter['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000000]]);
+        $limit=filter_var($filter['limit']??50,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>200]]);
+        if(!$page||!$limit)self::invalid();
+        return self::snapshot(static function(PDO $pdo)use($plan,$page,$limit){
+            $summary=self::summary($pdo,$plan);$offset=($page-1)*$limit;
+            $q=$pdo->prepare($plan['sql']." LIMIT $limit OFFSET $offset");$q->execute($plan['params']);
+            return ['items'=>$q->fetchAll(PDO::FETCH_ASSOC),'columns'=>$plan['columns'],
+                'pagination'=>['page'=>$page,'limit'=>$limit,'total'=>$summary['total'],'pages'=>(int)ceil($summary['total']/$limit)],
+                'totals'=>$summary['totals']];
+        });
+    }
+
+    public static function export(int $uid,int $aid,string $key,array $filter):never
+    {
+        $plan=self::plan($uid,$aid,$key,$filter);
+        $format=$filter['format']??'xlsx';
+        if(!is_string($format)||!in_array($format,['xlsx','csv','html'],true))self::invalid();
+        $file=self::snapshot(static function(PDO $pdo)use($plan,$format){
+            $summary=self::summary($pdo,$plan);
+            return ReportOutput::build($format,$plan['columns'],self::rows($pdo,$plan),
+                $summary['total'],$plan['money'],$summary['totals']);
+        });
+        ReportOutput::download($file,$key.'-report.'.$format,$format);
+    }
+}
