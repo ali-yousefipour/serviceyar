@@ -24,7 +24,11 @@ final class SchoolOperationsReport
         $coverage=['registered_count'=>'پرونده فعال','applicant_count'=>'متقاضی ثبت‌شده فعال','assigned_count'=>'متقاضی با تخصیص یکتا به سرویس فعال','unassigned_count'=>'متقاضی بدون تخصیص فعال','conflict_count'=>'متقاضی با تخصیص متعارض','coverage_percent'=>'پوشش تخصیص متقاضیان (درصد)'];
         $note='آمار جاری پرونده‌های فعال و متقاضیان دارای وضعیت درخواست؛ تخصیص یکتا به سرویس فعال معیار پوشش تخصیص است، نه حضور واقعی یا پوشش کل جمعیت مدرسه. نبود متقاضی به معنی پوشش صددرصد نیست.';
         $svcNote='برنامه فعلی در تاریخ امروز یا آینده؛ هر عضو فقط از مدرسه خودش و شیفت مستند استفاده می‌کند. ظرفیت اسمی سرویس با ظرفیت فیزیکی خودرو یکسان نیست. تداخل زمان ثبت‌شده اثبات تداخل مسیر یا زمان سفر نیست. شواهد ناقص مانع اعلام ظرفیت آزاد است.';
+        $dossier=['school_id'=>'مدرسه','service_id'=>'سرویس','section'=>'بخش پرونده','event_type'=>'عنوان مستند','effective_from'=>'از تاریخ','effective_to'=>'تا تاریخ','recorded_at'=>'زمان ثبت','user_id'=>'کاربر','status'=>'وضعیت یا اعتبار','count_value'=>'تعداد یا شاخص','amount'=>'مبلغ اول (ریال)','secondary_amount'=>'مبلغ دوم (ریال)','detail'=>'شرح و مبنای گزارش'];
+        $dossierNote='پرونده ترکیبی از گزارش‌های موجود؛ بخش جاری مستقل از دوره تاریخچه است. مبالغ دو ستون در هر ردیف معنای شرح همان ردیف را دارند و قابل جمع نیستند. اطلاعات مالی فقط با مجوز مالی و سود فقط از ثبت‌های تخصیص‌یافته حسابداری. نبود مستند، صفر قطعی نیست.';
         return [
+            'school-dossier'=>self::d('پرونده جامع عملیاتی و مالی مدرسه','schools',$dossier,['schoolId','section',...$period],$dossierNote,['students.view','services.view','drivers.view'],['amount','secondary_amount']),
+            'service-dossier'=>self::d('پرونده جامع عملیاتی و مالی سرویس','services',$dossier,['serviceId','section',...$period],$dossierNote,['students.view','schools.view','drivers.view'],['amount','secondary_amount']),
             'school-agency-overview'=>self::d('خلاصه یکتای عملیاتی شرکت','schools',['company_name'=>'شرکت','school_count'=>'مدارس فعال','active_services'=>'سرویس فعال متمایز','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز','temporary_driver_count'=>'رانندگان جایگزین مستند امروز','temporary_vehicle_count'=>'خودروهای جایگزین مستند امروز','unique_driver_count'=>'رانندگان اصلی و موقت یکتا','unique_vehicle_count'=>'خودروهای اصلی و موقت یکتا']+$coverage,['academicYear'],$note.' دارایی‌های اصلی و جایگزین در ستون‌های یکتا یک‌بار شمرده می‌شوند. فیلتر سال فقط بر آمار دانش‌آموزان اثر دارد.',['students.view','services.view','drivers.view']),
             'school-coverage'=>self::d('پوشش متقاضیان و ظرفیت مدارس','schools',$school+$coverage+['active_services'=>'سرویس فعال متمایز','exclusive_services'=>'سرویس اختصاصی','shared_services'=>'سرویس مشترک','exclusive_capacity'=>'ظرفیت اسمی سرویس اختصاصی','shared_capacity'=>'ظرفیت اسمی مشترک (غیرقابل جمع)','driver_count'=>'رانندگان اصلی متمایز','vehicle_count'=>'خودروهای اصلی متمایز','school_state'=>'وضعیت مدرسه'],['schoolId','region','schoolState','coverageState','academicYear'],$note.' ظرفیت سرویس مشترک فقط برای اطلاع است و بین مدارس قابل جمع نیست. ظرفیت‌ها اسمی‌اند؛ ظرفیت آزاد واقعی در گزارش سرویس و ناوگان.', ['students.view','services.view','drivers.view']),
             'school-capacity-status'=>self::d('ظرفیت تکمیل‌شده و آزاد مدارس','schools',$school+['as_of'=>'تاریخ برنامه','active_services'=>'سرویس‌های فعال','free_services'=>'سرویس‌های با ظرفیت آزاد','full_services'=>'سرویس‌های تکمیل ظرفیت','over_capacity_services'=>'سرویس‌های اضافه‌ظرفیت','conflict_services'=>'سرویس‌های دارای تداخل','unverified_services'=>'سرویس‌های با شواهد ناقص','exclusive_free_capacity'=>'جمع ظرفیت اسمی آزاد سرویس اختصاصی','shared_services'=>'سرویس‌های مشترک'],['schoolId','region','asOf','weekAnchor'],$svcNote.' شمارش سرویس‌ها در هر مدرسه یکتا است؛ سرویس مشترک و خودرو مشترک بین مدارس قابل جمع نیست. جمع ظرفیت آزاد فقط ظرفیت اسمی سرویس اختصاصی با شواهد کافی است، نه صندلی فیزیکی مستقل.', ['students.view','services.view','drivers.view']),
@@ -335,6 +339,72 @@ final class SchoolOperationsReport
             FROM financial_reconstruction_lines l JOIN financial_reconstruction_runs r ON r.id=l.run_id AND r.agency_id=l.agency_id AND r.status='applied'
             JOIN services s ON s.id=l.service_id AND s.agency_id=l.agency_id WHERE l.agency_id=$a";
     }
+    /** Compose already authorized report projections under the common
+     * repeatable-read snapshot. Keep each source independent, not additive. */
+    private static function dossier(int $uid,int $a,string $key,array $q,array &$params):string
+    {
+        $school=$key==='school-dossier';$filterKey=$school?'schoolId':'serviceId';
+        if(!isset($q[$filterKey]))self::invalid();
+        $id=(int)$q[$filterKey];$table=$school?'schools':'services';
+        $p=Connection::get();$check=$p->prepare("SELECT id FROM $table WHERE agency_id=? AND id=?");$check->execute([$a,$id]);
+        if(!$check->fetchColumn())throw new AuthException(404,'پرونده در شرکت انتخابی یافت نشد.','NOT_FOUND');
+        $permissions=Authorization::permissions($uid);$finance=in_array('finance.view',$permissions,true);$parent=in_array('messages.view',$permissions,true);
+        $scope=[$filterKey=>(string)$id];$period=array_intersect_key($q,array_flip(['dateFrom','dateTo']));
+        $parts=[];$seq=0;
+        $fields=['id','school_id','service_id','section','event_type','effective_from','effective_to','recorded_at','user_id','status','count_value','amount','secondary_amount','detail'];
+        $add=static function(string $source,array $values)use(&$parts,$fields):void{
+            $select=[];foreach($fields as $f){
+                $expr=$values[$f]??'NULL';
+                if(in_array($f,['id','section','event_type','status','detail'],true))$expr="CAST($expr AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci";
+                if(in_array($f,['amount','secondary_amount'],true))$expr="CAST($expr AS DECIMAL(30,2))";
+                $select[]="$expr $f";
+            }
+            $parts[]='SELECT '.implode(',',$select).' FROM '.$source;
+        };
+        $source=static function(string $resource,array $filters,array $columns,bool $summary=false)use($uid,$a,&$params,&$seq):string{
+            $plan=ReportEngine::plan($uid,$a,$resource,$filters+['columns'=>implode(',',$columns)]);
+            if(isset($plan['rowTransform'])||isset($plan['rowSql']))throw new \LogicException('Dossier source must be documentary SQL');
+            $sql=$summary?$plan['summarySql']:$plan['sql'];$seq++;
+            $map=[];foreach($plan['params'] as $name=>$value){$new='dos'.$seq.'_'.$name;$map[$name]=$new;$params[$new]=$value;}
+            $sql=preg_replace_callback('/(?<![A-Za-z0-9_]):([A-Za-z_][A-Za-z0-9_]*)/',static fn($m)=>isset($map[$m[1]])?':'.$map[$m[1]]:$m[0],$sql);
+            return "($sql) x";
+        };
+        if($school){
+            $src=$source('school-coverage',$scope,['id','school_id','school_name','registered_count','applicant_count','assigned_count','unassigned_count','conflict_count','coverage_percent','active_services']);
+            $add($src,['id'=>"CONCAT('school:',x.id)",'school_id'=>'x.school_id','section'=>"'identity'",'event_type'=>"'پوشش فعلی متقاضیان'",'count_value'=>'x.applicant_count','detail'=>"CONCAT_WS(' | ',x.school_name,CONCAT('پرونده فعال: ',x.registered_count),CONCAT('تخصیص: ',x.assigned_count),CONCAT('بدون تخصیص: ',x.unassigned_count),CONCAT('تعارض: ',x.conflict_count),CONCAT('پوشش: ',COALESCE(x.coverage_percent,'—')),CONCAT('سرویس فعال: ',x.active_services))"]);
+            $src=$source('school-grade-shift',$scope,['id','school_id','grade','shift','academic_year','applicant_count','assigned_count']);
+            $add($src,['id'=>"CONCAT('grade:',x.id)",'school_id'=>'x.school_id','section'=>"'operations'",'event_type'=>"'پایه و شیفت فعلی'",'count_value'=>'x.applicant_count','detail'=>"CONCAT_WS(' | ',COALESCE(x.grade,'پایه نامشخص'),COALESCE(x.shift,'شیفت نامشخص'),COALESCE(x.academic_year,'سال نامشخص'),CONCAT('تخصیص یکتا: ',x.assigned_count))"]);
+        }
+        $src=$source('service-operations',$scope,['id','service_id','service_name','as_of','school_count','student_count','nominal_capacity','peak_used','free_capacity','operation_state','capacity_state']);
+        $add($src,['id'=>"CONCAT('service:',x.id)",'school_id'=>$school?(string)$id:'NULL','service_id'=>'x.service_id','section'=>"'operations'",'event_type'=>"'برنامه جاری سرویس'",'effective_from'=>'x.as_of','status'=>'x.operation_state','count_value'=>'x.student_count','detail'=>"CONCAT_WS(' | ',x.service_name,CONCAT('مدارس مرتبط: ',x.school_count),CONCAT('ظرفیت اسمی: ',x.nominal_capacity),CONCAT('اوج: ',COALESCE(x.peak_used,'—')),CONCAT('آزاد: ',COALESCE(x.free_capacity,'—')),x.capacity_state,'آمار کل سرویس است')"]);
+        $src=$source('school-service-movements',$scope+$period,['id','school_id','service_id','student_id','event_type','effective_from','effective_to','status','target_school_id','target_service_id','recorded_at','user_id']);
+        $add($src,['id'=>"CONCAT('movement:',x.id)",'school_id'=>'x.school_id','service_id'=>'x.service_id','section'=>"'history'",'event_type'=>'x.event_type','effective_from'=>'x.effective_from','effective_to'=>'x.effective_to','recorded_at'=>'x.recorded_at','user_id'=>'x.user_id','status'=>'x.status','detail'=>"CONCAT_WS(' | ',CONCAT('دانش‌آموز: ',COALESCE(x.student_id,'—')),CONCAT('سرویس مقصد: ',COALESCE(x.target_service_id,'—')),CONCAT('مدرسه مقصد: ',COALESCE(x.target_school_id,'—')))"]);
+        if(!$school){
+            $src=$source('service-historical-identity',$scope+$period,['id','service_id','student_id','driver_id','vehicle_id','effective_from','effective_to','service_state','recorded_at','user_id']);
+            $add($src,['id'=>"CONCAT('identity:',x.id)",'service_id'=>'x.service_id','section'=>"'history'",'event_type'=>"'هویت مستند تخصیص'",'effective_from'=>'x.effective_from','effective_to'=>'x.effective_to','recorded_at'=>'x.recorded_at','user_id'=>'x.user_id','status'=>'x.service_state','detail'=>"CONCAT_WS(' | ',CONCAT('دانش‌آموز: ',x.student_id),CONCAT('راننده: ',COALESCE(x.driver_id,'—')),CONCAT('خودرو: ',COALESCE(x.vehicle_id,'—')))"]);
+            $src=$source('service-activity-history',$scope+$period,['id','service_id','event_type','effective_from','recorded_at','user_id','status']);
+            $add($src,['id'=>"CONCAT('activity:',x.id)",'service_id'=>'x.service_id','section'=>"'history'",'event_type'=>'x.event_type','effective_from'=>'x.effective_from','recorded_at'=>'x.recorded_at','user_id'=>'x.user_id','status'=>'x.status','detail'=>"'تاریخ ثبت عملیات، نه تاریخ اثر'"]);
+        }elseif($parent){
+            $src=$source('school-parent-feedback',$scope+$period,['id','school_id','status','feedback_count','student_count','parent_score_count','parent_average_score']);
+            $add($src,['id'=>"CONCAT('feedback:',x.id)",'school_id'=>'x.school_id','section'=>"'performance'",'event_type'=>"'بازخورد والدین (مدرسه فعلی)'",'status'=>'x.status','count_value'=>'x.feedback_count','detail'=>"CONCAT_WS(' | ',CONCAT('دانش‌آموزان یکتا: ',x.student_count),CONCAT('امتیاز صریح: ',COALESCE(x.parent_score_count,'—')),CONCAT('میانگین: ',COALESCE(x.parent_average_score,'—')))"]);
+        }
+        if($finance){
+            if($school){
+                $src=$source('student-balances',$scope,['id','billed','received','receivable','credit_balance'],true);
+                $add($src,['id'=>"'balance:current'",'school_id'=>(string)$id,'section'=>"'finance'",'event_type'=>"'مانده حساب فعلی دانش‌آموزان'",'count_value'=>'x.total','amount'=>'x.receivable','secondary_amount'=>'x.credit_balance','detail'=>"CONCAT_WS(' | ',CONCAT('بدهی مستند: ',x.billed),CONCAT('دریافت خالص: ',x.received),'مبلغ اول: بدهکار؛ مبلغ دوم: بستانکار؛ مدرسه فعلی')"]);
+            }else{
+                $src=$source('service-financial-evidence',$scope+$period,['id','service_id','student_id','driver_id','effective_from','effective_to','parent_delta_irr','payroll_gross_irr','run_id','rate_source']);
+                $add($src,['id'=>"CONCAT('financial:',x.id)",'service_id'=>'x.service_id','section'=>"'finance'",'event_type'=>"'اختلاف محاسباتی بازسازی'",'effective_from'=>'x.effective_from','effective_to'=>'x.effective_to','amount'=>'x.parent_delta_irr','secondary_amount'=>'x.payroll_gross_irr','detail'=>"CONCAT_WS(' | ',CONCAT('بازسازی: ',x.run_id),CONCAT('دانش‌آموز: ',x.student_id),x.rate_source,'مبلغ اول: تغییر والدین؛ مبلغ دوم: تغییر ناخالص حقوق؛ نه پرداخت قطعی')"]);
+            }
+            if(count($period)===2&&\ServiceYar\Domain\ReportingEvidence::ready($p)){
+                $src=$source($school?'profit-by-school':'profit-by-service',$scope+$period,['id','income','expense','profit','allocation_state','unclassified']);
+                $add($src,['id'=>"'profit:documented'",$school?'school_id':'service_id'=>(string)$id,'section'=>"'finance'",'event_type'=>"'درآمد و هزینه تخصیص‌یافته مستند'",'effective_from'=>"'{$period['dateFrom']}'",'effective_to'=>"'{$period['dateTo']}'",'status'=>'x.allocation_state','amount'=>'x.income','secondary_amount'=>'x.expense','detail'=>"CONCAT_WS(' | ','مبلغ اول: درآمد؛ مبلغ دوم: هزینه',CONCAT('نتیجه ثبت‌شده: ',COALESCE(x.profit,'نامشخص')),CONCAT('طبقه‌بندی‌نشده: ',x.unclassified),'گردش تخصیص‌نیافته شرکت در گزارش اصلی مستقل است')"]);
+            }else{
+                $add("$table t WHERE t.agency_id=$a AND t.id=$id",['id'=>"'profit:unverified'",$school?'school_id':'service_id'=>(string)$id,'section'=>"'finance'",'event_type'=>"'سودآوری مستند'",'status'=>"'UNVERIFIED'",'detail'=>"'بازه مالی کامل و ساختار مستند تخصیص حسابداری لازم است؛ مبلغ صفر فرض نمی‌شود.'"]);
+            }
+        }
+        return implode(' UNION ALL ',$parts);
+    }
     public static function plan(int $uid,int $a,string $key,array $d,array $filter):array
     {
         $raw=$filter['columns']??implode(',',$d['default']);if(!is_string($raw))self::invalid();$cols=explode(',',$raw);
@@ -352,7 +422,14 @@ final class SchoolOperationsReport
         $date=$q['asOf']??self::today();$operations=in_array($key,['service-operations','service-shift-conflicts','school-capacity-status'],true);
         if($operations&&($date<self::today()||$date>(new \DateTimeImmutable(self::today()))->modify('+366 days')->format('Y-m-d')))self::invalid();
         if(isset($q['weekAnchor'])&&($q['weekAnchor']>$date||(new \DateTimeImmutable($q['weekAnchor']))->format('w')!=='6'))self::invalid();
+        $dossier=in_array($key,['school-dossier','service-dossier'],true);
+        if($dossier&&isset($q['section'])){
+            $allowed=['identity','operations','history'];
+            $permissions=Authorization::permissions($uid);if(in_array('messages.view',$permissions,true))$allowed[]='performance';if(in_array('finance.view',$permissions,true))$allowed[]='finance';
+            if(!in_array($q['section'],$allowed,true))self::invalid();
+        }
         $sql=match($key){
+            'school-dossier','service-dossier'=>self::dossier($uid,$a,$key,$q,$params),
             'school-agency-overview','school-coverage','school-grade-shift','school-region-comparison','school-company-comparison'=>self::coverage($a,$uid,$key,$q,$params),
             'service-operations','service-shift-conflicts'=>self::operations($a,$key,$date,$q['weekAnchor']??null),
             'school-capacity-status'=>self::schoolCapacity($a,$date,$q['weekAnchor']??null),'service-activity-history'=>self::serviceActivity($a),
@@ -374,6 +451,10 @@ final class SchoolOperationsReport
         }
         if($key==='school-coverage'&&isset($q['coverageState'])){
             $where[]=match($q['coverageState']){'no_service'=>'r.active_services=0','unassigned'=>'r.unassigned_count>0','conflict'=>'r.conflict_count>0','complete'=>'r.applicant_count>0 AND r.assigned_count=r.applicant_count','no_applicants'=>'r.applicant_count=0',default=>self::invalid()};
+        }
+        if($dossier){
+            if(isset($q['section'])){$where[]='r.section=:section';$params['section']=$q['section'];}
+            unset($q['schoolId'],$q['serviceId']);
         }
         foreach(['schoolId'=>'school_id','serviceId'=>'service_id','driverId'=>'driver_id','vehicleId'=>'vehicle_id','catalogSchoolId'=>'catalog_school_id','companyId'=>'company_id','region'=>'region','grade'=>'grade','shift'=>'shift','status'=>'status','schoolState'=>'school_state','operationState'=>'operation_state','capacityState'=>'capacity_state','eventType'=>'event_type'] as $name=>$col){
             if(!isset($q[$name]))continue;
