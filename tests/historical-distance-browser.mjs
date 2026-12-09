@@ -80,6 +80,20 @@ try{
  assert.equal(await page.locator('#reportResource').inputValue(),'fm-15');
  assert.equal(await page.locator('#reportResource optgroup option[value^="fm-"]').count(),15);
  console.log('Financial engine audit center in real Chromium: OK');
+ const fleetResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=fleet-capacity'));
+ await page.locator('#openFleetReports').click();
+ assert.equal((await fleetResponse).status(),200);
+ await page.locator('#reportEngineResult table').waitFor();
+ assert.equal(await page.locator('#reportResource').inputValue(),'fleet-capacity');
+ await page.evaluate(()=>location.hash='drivers');
+ const driverDossier=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('resource=driver-dossier'));
+ await page.locator('[data-fleet-dossier="'+fixture.oldDriver+'"]').click();
+ const fleetDossierResponse=await driverDossier;assert.equal(fleetDossierResponse.status(),200);
+ const fleetDossier=(await fleetDossierResponse.json()).data;
+ assert.ok(fleetDossier.items.some(r=>r.section==='identity'));
+ await page.locator('#reportEngineResult table').waitFor();
+ assert.equal(await page.locator('#reportResource').inputValue(),'driver-dossier');
+ console.log('Fleet center and direct driver dossier navigation: OK');
 
 
  await page.evaluate(()=>location.hash='students');
@@ -143,6 +157,19 @@ try{
   const r=body===undefined?await context.request.get(base+path):await context.request.post(base+path,{data:body,headers:{'X-CSRF-Token':csrf}});
   const json=await r.json();assert.equal(r.status(),expected,JSON.stringify(json));return json.data;
  }
+ const driverRow=await apiCall('/api/v1/drivers/'+fixture.oldDriver+suffix);
+ const vehicleId=Number(driverRow.vehicle_id);assert.ok(vehicleId>0);
+ const docDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const expiration=new Date(docDate+'T00:00:00Z');expiration.setUTCDate(expiration.getUTCDate()+10);
+ const evidence={documentType:'inspection',documentNo:'BR-FLEET-'+fixture.key,effectiveFrom:docDate,expiresAt:expiration.toISOString().slice(0,10),status:'valid',evidenceReference:'Synthetic browser test',confirmed:true};
+ const vehicleDocPath='/api/v1/vehicles/'+vehicleId+'/documents';
+ await apiCall(vehicleDocPath+suffix,{...evidence,confirmed:false},422);
+ const csrfRejected=await context.request.post(base+vehicleDocPath+suffix,{data:evidence});assert.equal(csrfRejected.status(),403);
+ const recorded=await apiCall(vehicleDocPath+suffix,evidence,201);
+ const retried=await apiCall(vehicleDocPath+suffix,evidence,201);assert.equal(retried.id,recorded.id);assert.equal(retried.alreadyRecorded,true);
+ const warnings=await apiCall('/api/v1/reports/preview?resource=vehicle-document-status&agencyId='+fixture.agency+'&vehicleId='+vehicleId+'&documentType=inspection');
+ assert.equal(warnings.items[0].document_state,'expiring');assert.equal(Number(warnings.items[0].days_remaining),10);
+ console.log('Vehicle document API: CSRF, explicit confirmation, idempotency and expiry warning: OK');
  const distanceReport=await apiCall('/api/v1/reports/preview?resource=student-distance-history&agencyId='+fixture.agency+'&studentId='+fixture.student);
  assert.equal(distanceReport.pagination.total,1);
  const historicalChange=distanceReport.items[0];
