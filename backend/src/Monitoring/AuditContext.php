@@ -51,6 +51,7 @@ final class AuditContext
             if(self::$entity===null&&preg_match('/^[1-9][0-9]{0,17}$/D',$part)&&isset($modules[$resource]))self::$entity=(int)$part;
         }
         if($resource==='reports'&&($verb==='download'||str_ends_with($path,'.xlsx')||str_ends_with($path,'.pdf')))$verb='export';
+        if($resource==='operations'&&$method==='POST'&&in_array($parts[3]??'',['fees','messages'],true))$verb='bulk';
         if(in_array($verb,['bulk','bulk-status','bulk-assign','bulk-fees','distance-change-batch'],true)||in_array('distance-change-batch',$parts,true))self::$origin='bulk';
         elseif(in_array($verb,['import','export'],true)||in_array('import',$parts,true))self::$origin=in_array('import',$parts,true)?'import':$verb;
         self::$operation=$verb;
