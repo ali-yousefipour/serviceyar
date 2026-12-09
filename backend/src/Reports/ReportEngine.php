@@ -32,7 +32,7 @@ final class ReportEngine
             $q[$name]=(string)$v;
         }
         foreach($filter as $name=>$v){
-            if($v!==''&&!in_array($name,['resource','agencyId','agency_id','format','columns','sortBy','sortDir','page','limit','exportMode','selectedIds'],true)&&!in_array($name,$d['filters'],true))self::invalid('فیلتر برای این گزارش مجاز نیست.');
+            if($v!==''&&!in_array($name,['resource','agencyId','agency_id','format','columns','sortBy','sortDir','page','limit','exportMode','selectedIds','summaryVersion'],true)&&!in_array($name,$d['filters'],true))self::invalid('فیلتر برای این گزارش مجاز نیست.');
         }
         foreach(['schoolId','driverId','serviceId','packId'] as $name)
             if(isset($q[$name])&&(!ctype_digit($q[$name])||(int)$q[$name]<1))self::invalid();
@@ -140,6 +140,11 @@ final class ReportEngine
         }
     }
 
+    private static function version(array $plan,array $summary):string
+    {
+        return hash('sha256',json_encode([$plan['sql'],$plan['params'],$summary],JSON_THROW_ON_ERROR));
+    }
+
     public static function preview(int $uid,int $aid,string $key,array $filter):array
     {
         $plan=self::plan($uid,$aid,$key,$filter);
@@ -151,7 +156,7 @@ final class ReportEngine
             $q=$pdo->prepare($plan['sql']." LIMIT $limit OFFSET $offset");$q->execute($plan['params']);
             return ['items'=>$q->fetchAll(PDO::FETCH_ASSOC),'columns'=>$plan['columns'],
                 'pagination'=>['page'=>$page,'limit'=>$limit,'total'=>$summary['total'],'pages'=>(int)ceil($summary['total']/$limit)],
-                'totals'=>$summary['totals']];
+                'totals'=>$summary['totals'],'summaryVersion'=>self::version($plan,$summary)];
         });
     }
 
@@ -160,8 +165,13 @@ final class ReportEngine
         $plan=self::plan($uid,$aid,$key,$filter);
         $format=$filter['format']??'xlsx';
         if(!is_string($format)||!in_array($format,['xlsx','csv','html'],true))self::invalid();
-        $file=self::snapshot(static function(PDO $pdo)use($plan,$format){
+        $expected=$filter['summaryVersion']??null;
+        $file=self::snapshot(static function(PDO $pdo)use($plan,$format,$expected){
             $summary=self::summary($pdo,$plan);
+            // Reject changed count or totals since preview. Each file itself
+            // uses a consistent read snapshot, not multiple live pages.
+            if($expected!==null&&(!is_string($expected)||!hash_equals(self::version($plan,$summary),$expected)))
+                throw new AuthException(409,'تعداد یا جمع گزارش تغییر کرده است؛ پیش‌نمایش را تازه کنید.','REPORT_PREVIEW_STALE');
             return ReportOutput::build($format,$plan['columns'],self::rows($pdo,$plan),
                 $summary['total'],$plan['money'],$summary['totals']);
         });
