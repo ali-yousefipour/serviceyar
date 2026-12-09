@@ -337,6 +337,61 @@ async function downloadReportPdf(params,filename,expectedCount){
  }finally{wrap.remove();task?.finish();}
 }
 
+// RFC 4180 CSV input; preserve decimal and reference text instead of Number().
+function parseBankStatementCsv(source){
+ const text=source.replace(/^\uFEFF/,'');const rows=[];let row=[],field='',quoted=false,closed=false;
+ const push=()=>{row.push(field);field='';closed=false;};
+ for(let i=0;i<text.length;i++){
+  const c=text[i];
+  if(quoted){if(c==='"'){if(text[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;continue;}
+  if(c==='"'&&!field&&!closed){quoted=true;continue;}
+  if(c===','){push();continue;}
+  if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;push();if(row.some(x=>x!==''))rows.push(row);row=[];continue;}
+  if(closed||c==='"')throw new Error('ساختار CSV معتبر نیست.');
+  field+=c;
+ }
+ if(quoted)throw new Error('علامت نقل‌قول CSV ناقص است.');
+ push();if(row.some(x=>x!==''))rows.push(row);
+ if(!rows.length||rows.shift().map(x=>x.trim()).join(',')!=='date,reference,inflow,outflow')throw new Error('سرستون فایل باید date,reference,inflow,outflow باشد.');
+ if(rows.length>10000||rows.some(r=>r.length!==4))throw new Error('حداکثر ۱۰۰۰۰ ردیف با چهار ستون معتبر مجاز است.');
+ return rows.map(([date,reference,inflow,outflow])=>{
+  date=date.trim();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))date=window.ServiceYarDates.toISO(date);
+  if(!date)throw new Error('تاریخ صورتحساب معتبر نیست.');
+  return {date,reference:reference.trim(),inflow:window.ServiceYarDates.digits(inflow.trim()||'0'),outflow:window.ServiceYarDates.digits(outflow.trim()||'0')};
+ });
+}
+
+async function reportBankReconciliation(){
+ const agency=String(currentAgency?.id||'');
+ try{
+  const accounts=(await api('/api/v1/reports/account-classes?agencyId='+encodeURIComponent(agency))).filter(a=>a.classification==='cash_asset');
+  if(String(currentAgency?.id)!==agency)return;
+  dialog('مغایرت بانکی با صورتحساب مستند','<p>صورتحساب بانک را در قالب CSV با ستون‌های date,reference,inflow,outflow و مبلغ ریالی از دید شرکت وارد کنید. ورود به حساب مثبت و خروج از حساب مثبت در ستون جداگانه است. اصالت فایل باید مستقل بررسی شود؛ هیچ سندی به‌صورت خودکار ایجاد نمی‌شود.</p>'+
+   '<form id="bankReconcileForm"><div class="report-filters"><label>حساب<select name="accountId" required><option value="">انتخاب حساب</option>'+accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.code+' · '+a.title)+'</option>').join('')+'</select></label><label>از تاریخ<input type="date" name="from" required></label><label>تا تاریخ<input type="date" name="to" required></label><label>مانده ابتدا (ریال)<input name="opening" required inputmode="decimal"></label><label>مانده پایان (ریال)<input name="closing" required inputmode="decimal"></label><label>مرجع صورتحساب<input name="evidenceReference" required minlength="5" maxlength="200"></label><label>فایل CSV<input name="statement" type="file" accept=".csv,text/csv" required></label></div><button type="submit" class="primary">تطبیق صورتحساب</button><p id="bankReconcileError" role="alert" hidden></p></form><div id="bankReconcileResult"></div>');
+  const form=$('bankReconcileForm'),result=$('bankReconcileResult'),error=$('bankReconcileError');
+  form.onchange=()=>{result.innerHTML='';error.hidden=true;};
+  form.onsubmit=async e=>{
+   e.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;error.hidden=true;result.innerHTML='';
+   try{
+    if(String(currentAgency?.id)!==agency)throw new Error('شرکت فعال تغییر کرده است.');
+    const fields=new FormData(form),file=fields.get('statement');
+    if(!file||file.size>5000000)throw new Error('حجم فایل CSV نباید بیش از ۵ مگابایت باشد.');
+    const body={accountId:String(fields.get('accountId')),from:String(fields.get('from')),to:String(fields.get('to')),opening:ServiceYarDates.digits(fields.get('opening')),closing:ServiceYarDates.digits(fields.get('closing')),evidenceReference:String(fields.get('evidenceReference')),entries:parseBankStatementCsv(await file.text())};
+    const data=await api('/api/v1/reports/bank-reconciliation?agencyId='+encodeURIComponent(agency),{method:'POST',headers:{'X-CSRF-Token':session.csrfToken},body:JSON.stringify(body)});
+    if(!form.isConnected||String(currentAgency?.id)!==agency)return;
+    const labels={bank_opening:'مانده اول بانک',bank_closing:'مانده پایان بانک',book_opening:'مانده اول دفتر',book_closing:'مانده پایان دفتر',opening_difference:'اختلاف اول',closing_difference:'اختلاف پایان',matched:'منطبق',ambiguous:'نیازمند بررسی',bank_only:'فقط بانک',book_only:'فقط دفتر',bank:'بانک',journal:'دفتر',both:'هر دو'};
+    const columns=Object.entries(data.columns),display=v=>esc(labels[v]??v??'—');
+    const table=()=>'<table><thead><tr>'+columns.map(([k,t])=>'<th>'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+data.items.map(row=>'<tr>'+columns.map(([k])=>'<td>'+display(row[k])+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+    result.innerHTML='<p>'+esc(data.note)+'</p><p>منطبق: '+data.matched+' · نیازمند بررسی: '+data.unmatched+'</p><div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(labels[k])+'</span><strong>'+esc(v)+'</strong></article>').join('')+'</div><div class="member-actions"><button type="button" id="bankExport">Excel کامل</button><button type="button" id="bankPrint">چاپ / ذخیره PDF</button></div><div class="table-wrap"><table><thead><tr>'+columns.map(([k,t])=>'<th>'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+data.items.slice(0,200).map(row=>'<tr>'+columns.map(([k])=>'<td>'+display(row[k])+'</td>').join('')+'</tr>').join('')+'</tbody></table></div><p>نمایش حداکثر ۲۰۰ ردیف در پیش‌نمایش؛ خروجی شامل تمام '+data.items.length+' ردیف است.</p>';
+    $('bankExport').onclick=async ev=>{const b=ev.currentTarget;b.disabled=true;try{await ServiceYarLoading.download('/api/v1/reports/bank-reconciliation.xlsx?agencyId='+encodeURIComponent(agency),'bank-reconciliation.xlsx',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken},body:JSON.stringify({...body,version:data.version})});}catch(err){notify(err.message,true);}finally{if(b.isConnected)b.disabled=false;}};
+    $('bankPrint').onclick=()=>{const w=window.open('','_blank');if(!w){notify('مرورگر پنجره چاپ را مسدود کرده است.',true);return;}w.opener=null;w.document.write('<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><title>مغایرت بانکی</title><style>body{font-family:Tahoma}table{border-collapse:collapse;width:100%;font-size:12px}th,td{border:1px solid #ddd;padding:4px}thead{display:table-header-group}@page{size:A4 landscape}</style><h2>مغایرت بانکی</h2><p>'+esc(data.note)+'</p>'+Object.entries(data.totals).map(([k,v])=>'<p>'+esc(labels[k])+': '+esc(v)+'</p>').join('')+table());w.document.close();w.focus();w.print();};
+   }catch(err){if(form.isConnected){error.textContent=err.message;error.hidden=false;}}
+   finally{if(button.isConnected)button.disabled=false;}
+  };
+ }catch(e){notify(e.message,true);}
+}
+
 async function reportAccountClassification(){
  const agency=String(currentAgency?.id||'');
  const types={asset:'دارایی',cash_asset:'نقد و بانک',liability:'بدهی',equity:'سرمایه',income:'درآمد',expense:'هزینه'};
@@ -366,7 +421,7 @@ async function reportsPage(){
  catch(e){if(root.isConnected&&String(currentAgency?.id)===agency)root.textContent=e.message;return;}
  if(String(currentAgency?.id)!==agency||!location.hash.startsWith('#reports'))return;
  if(!catalog.length){root.innerHTML='<p class="panel">گزارش قابل دسترس نیست.</p>';return;}
- root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+'</section>'+
+ root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+(catalog.some(r=>r.key==='cash-flow')?'<button type="button" id="openBankReconcile">مغایرت بانکی</button>':'')+'</section>'+
  '<section class="panel"><form id="reportEngineForm"><label>نوع گزارش<select id="reportResource">'+catalog.map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</select></label>'+
  '<div class="report-filters" id="reportEngineFilters"></div><details><summary>تنظیم ستون‌های گزارش</summary><div id="reportEngineColumns" class="report-filters"></div></details>'+
  '<div class="report-filters"><label>مرتب‌سازی<select id="reportSortBy"></select></label><label>جهت<select id="reportSortDir"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label><label>تعداد در صفحه<select id="reportPageSize"><option>50</option><option>100</option><option>200</option></select></label></div>'+
@@ -375,6 +430,7 @@ async function reportsPage(){
  const form=$('reportEngineForm'),box=$('reportEngineResult'),error=$('reportError'),buttons=[...root.querySelectorAll('[data-export]')];
  let revision=0,applied=null,currentPage=1,pages=0,confirmedCount=0;
  if($('classifyReportAccounts'))$('classifyReportAccounts').onclick=reportAccountClassification;
+ if($('openBankReconcile'))$('openBankReconcile').onclick=reportBankReconciliation;
  const labels={accountId:'حساب',accountType:'طبقه حساب',balanceState:'وضعیت مانده',ageBucket:'گروه سررسید',search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
  const options={accountType:[['asset','دارایی'],['cash_asset','نقد و بانک'],['liability','بدهی'],['equity','سرمایه'],['income','درآمد'],['expense','هزینه'],['unclassified','طبقه‌بندی نشده']],balanceState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه']],ageBucket:[['not_due','سررسیدنشده'],['1_30','۱ تا ۳۰ روز'],['31_60','۳۱ تا ۶۰ روز'],['61_90','۶۱ تا ۹۰ روز'],['over_90','بیش از ۹۰ روز'],['unknown_due','بدون سررسید'],['settled','تسویه']],active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
  const live=()=>form.isConnected&&String(currentAgency?.id)===agency;
