@@ -164,7 +164,7 @@ try{
  const evidence={documentType:'inspection',documentNo:'BR-FLEET-'+fixture.key,effectiveFrom:docDate,expiresAt:expiration.toISOString().slice(0,10),status:'valid',evidenceReference:'Synthetic browser test',confirmed:true};
  const vehicleDocPath='/api/v1/vehicles/'+vehicleId+'/documents';
  await apiCall(vehicleDocPath+suffix,{...evidence,confirmed:false},422);
- const csrfRejected=await context.request.post(base+vehicleDocPath+suffix,{data:evidence});assert.equal(csrfRejected.status(),403);
+ const csrfRejected=await context.request.post(base+vehicleDocPath+suffix,{data:evidence});assert.equal(csrfRejected.status(),419);
  const recorded=await apiCall(vehicleDocPath+suffix,evidence,201);
  const retried=await apiCall(vehicleDocPath+suffix,evidence,201);assert.equal(retried.id,recorded.id);assert.equal(retried.alreadyRecorded,true);
  const warnings=await apiCall('/api/v1/reports/preview?resource=vehicle-document-status&agencyId='+fixture.agency+'&vehicleId='+vehicleId+'&documentType=inspection');
