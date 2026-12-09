@@ -37,7 +37,7 @@ final class DriverPaymentEvidence
             WHERE pd.agency_id=$a AND pd.status='approved'
         ), entitlements AS (
             SELECT driver_id,COUNT(*) approved_periods,SUM(salary) approved_salary,SUM(paid) snapshot_paid FROM approved GROUP BY driver_id
-        ), overlaps AS (
+        ), period_overlap AS (
             SELECT x.driver_id,COUNT(*) overlap_count FROM approved x JOIN approved y
                 ON y.driver_id=x.driver_id AND y.id>x.id AND y.date_from<=x.date_to AND y.date_to>=x.date_from GROUP BY x.driver_id
         ), adjustment_rows AS (
@@ -98,7 +98,7 @@ final class DriverPaymentEvidence
                 COALESCE(sp.changed_periods,0) changed_periods
             FROM drivers d LEFT JOIN entitlements e ON e.driver_id=d.id
             LEFT JOIN adjustments a ON a.driver_id=d.id LEFT JOIN settlement_totals s ON s.driver_id=d.id
-            LEFT JOIN overlaps o ON o.driver_id=d.id LEFT JOIN cash_totals c ON c.driver_id=d.id
+            LEFT JOIN period_overlap o ON o.driver_id=d.id LEFT JOIN cash_totals c ON c.driver_id=d.id
             LEFT JOIN stale_paid sp ON sp.driver_id=d.id WHERE d.agency_id=$a
         )
         SELECT x.*,
