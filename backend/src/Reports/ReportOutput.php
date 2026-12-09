@@ -73,7 +73,7 @@ final class ReportOutput
     /** @param array<string,string> $columns
      * @param iterable<array> $rows
      * @param list<string> $money */
-    public static function build(string $format,array $columns,iterable $rows,int $expected,array $money=[],array $totals=[]):string
+    public static function build(string $format,array $columns,iterable $rows,int $expected,array $money=[],array $totals=[],?string $note=null):string
     {
         if(!$columns||$expected<0||!in_array($format,['xlsx','csv','html'],true))throw new \InvalidArgumentException('Invalid report output');
         // One Excel worksheet has 1,048,576 rows including its header.
@@ -98,7 +98,8 @@ final class ReportOutput
                 self::write($stream,"\xEF\xBB\xBF");self::csv($stream,$labels);
             }else{
                 self::write($stream,'<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش سرویس‌یار</title><style>body{font-family:Tahoma,sans-serif;padding:16px;color:#17283b}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #d5dbe2;padding:6px;overflow-wrap:anywhere}th{background:#e5edf5}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}@media print{body{padding:0}.print-hint{display:none}}</style><h1>گزارش سرویس‌یار</h1><p class="print-hint">برای چاپ یا ذخیره PDF از Ctrl+P و گزینه Save as PDF استفاده کنید.</p><p>تعداد رکوردها: '.self::esc($expected).'</p>');
-                if($totals){self::write($stream,'<p>جمع کل: ');foreach($totals as $k=>$v)self::write($stream,self::esc(self::totalLabel($k,$columns)).' = '.self::esc(self::decimal($v)).' · ');self::write($stream,'</p>');}
+                if($note!==null)self::write($stream,'<p>'.self::esc($note).'</p>');
+                if($totals){self::write($stream,'<p>جمع کل: ');foreach($totals as $k=>$v)self::write($stream,self::esc(self::totalLabel($k,$columns)).' = '.self::esc(($v===null?'نامشخص':self::decimal($v))).' · ');self::write($stream,'</p>');}
                 self::write($stream,'<table><thead><tr>');
                 foreach($labels as $label)self::write($stream,'<th>'.self::esc($label).'</th>');
                 self::write($stream,'</tr></thead><tbody>');
@@ -125,7 +126,7 @@ final class ReportOutput
             if($format==='xlsx'){
                 $zip=new \ZipArchive();
                 if($zip->open($file,\ZipArchive::CREATE|\ZipArchive::OVERWRITE)!==true)self::fail();
-                $parts=self::parts($count,$columns,$totals);
+                $parts=self::parts($count,$columns,$totals,$note);
                 foreach($parts as $name=>$data)if(!$zip->addFromString($name,$data))self::fail();
                 if(!$zip->addFile($sheet,'xl/worksheets/sheet1.xml'))self::fail();
                 if(!$zip->close())self::fail();$zip=null;
@@ -146,7 +147,7 @@ final class ReportOutput
         return $columns[$key]??(['receipts'=>'جمع دریافت','payments'=>'جمع پرداخت','balance'=>'مانده خالص'][$key]??$key);
     }
 
-    private static function parts(int $count,array $columns,array $totals):array
+    private static function parts(int $count,array $columns,array $totals,?string $note):array
     {
         $ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
         $rels='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -154,8 +155,9 @@ final class ReportOutput
         $header='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
         $summary=$header.'<worksheet xmlns="'.$ns.'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews><sheetData><row r="1">'.self::cell('A1','تعداد رکوردها',false,true).self::cell('B1',(string)$count,true).'</row>';
         $i=1;
+        if($note!==null){$i++;$summary.='<row r="'.$i.'">'.self::cell('A'.$i,'مبنای گزارش').self::cell('B'.$i,$note).'</row>';}
         foreach($totals as $key=>$value){
-            $i++;$summary.='<row r="'.$i.'">'.self::cell('A'.$i,self::totalLabel($key,$columns)).self::cell('B'.$i,self::decimal($value),true).'</row>';
+            $i++;$summary.='<row r="'.$i.'">'.self::cell('A'.$i,self::totalLabel($key,$columns)).self::cell('B'.$i,$value===null?'نامشخص':self::decimal($value),$value!==null).'</row>';
         }
         $summary.='</sheetData></worksheet>';
         return [

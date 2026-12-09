@@ -1176,6 +1176,10 @@ try {
  if($method==='POST'&&$path==='/api/v1/users'){ $auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>UserService::save($s['id'],$aid,Request::json())],201); }
  if(preg_match('#^/api/v1/users/(\d+)$#',$path,$m)&&($method==='PUT'||$method==='PATCH')){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>UserService::save($s['id'],$aid,Request::json(),(int)$m[1])]);}
 
+ if($method==='POST'&&$path==='/api/v1/reports/bank-reconciliation'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\BankReconciliationReport::compare($s['id'],$aid,Request::json())]);}
+ if($method==='POST'&&$path==='/api/v1/reports/bank-reconciliation.xlsx'){$auth->requireCsrf($s);\ServiceYar\Reports\BankReconciliationReport::download($s['id'],$aid,Request::json());}
+ if($method==='GET'&&$path==='/api/v1/reports/account-classes')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportAccountClasses::get($s['id'],$aid)]);
+ if($method==='PUT'&&$path==='/api/v1/reports/account-classes'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportAccountClasses::save($s['id'],$aid,Request::json())]);}
  if($method==='GET'&&$path==='/api/v1/reports/catalog')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportRegistry::catalog($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/reports/preview')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportEngine::preview($s['id'],$aid,(string)($_GET['resource']??''),$_GET)]);
  if($method==='GET'&&$path==='/api/v1/reports/download')\ServiceYar\Reports\ReportEngine::export($s['id'],$aid,(string)($_GET['resource']??''),$_GET);
