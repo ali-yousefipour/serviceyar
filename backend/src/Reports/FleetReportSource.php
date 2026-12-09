@@ -252,14 +252,18 @@ final class FleetReportSource
             if(isset($q['driverId'])&&(int)$q['driverId']!==(int)$r['id'])continue;
             if(empty($r['service_details'])&&empty($r['recorded_work_count'])&&(float)($r['paid']??0)===0.0)continue;
             $estimate=!empty($r['estimate_requires_confirmation']);
-            $invalid=!empty($r['recorded_basis_review_required'])||(!$estimate&&empty($r['recorded_work_count'])&&($r['gross_basis_type']??null)!=='authorized_period_gross');
+            $authorized=($r['gross_basis_type']??null)==='authorized_period_gross';
+            $invalid=!empty($r['recorded_basis_review_required'])||(!$estimate&&!$authorized&&empty($r['recorded_work_count']));
             $row=['id'=>(int)$r['id'],'driver_id'=>(int)$r['id'],'driver_name'=>trim($r['first_name'].' '.$r['last_name']),
-                'date_from'=>$q['dateFrom'],'date_to'=>$q['dateTo'],'calculation_state'=>$invalid?'unverified':($estimate?'estimate':'recorded')];
+                'date_from'=>$q['dateFrom'],'date_to'=>$q['dateTo'],'calculation_state'=>$invalid?'unverified':($authorized?'authorized_basis':($estimate?'estimate':'recorded'))];
             foreach($fields as $key=>$field){
                 $row[$key]=self::estimateAmount($r[$field]??null);
                 if($row[$key]===null)$invalid=true;
             }
-            if($invalid)foreach($fields as $key=>$field)if($key!=='ordinary_paid')$row[$key]=null;
+            if($invalid){
+                $row['calculation_state']='unverified';
+                foreach($fields as $key=>$field)if($key!=='ordinary_paid')$row[$key]=null;
+            }
             $row['audit_state']=$invalid?'UNVERIFIED':'REVIEW';$rows[]=$row;
         }
         $params['estimate_payload']=json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
