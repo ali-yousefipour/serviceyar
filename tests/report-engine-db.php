@@ -809,6 +809,74 @@ try{
     reportReject(fn()=>ReportEngine::preview($user,$foreign,'school-coverage',[]),'SCOPE_FORBIDDEN');
     echo "School operations: applicant denominator, shared schools, distinct region assets, half-open shift conflicts, inactive services, company isolation and full XLSX: OK\n";
 
+    // Audit row evidence is part of the actual source transaction and
+    // survives neither a nested rollback nor a failed source mutation.
+    $auditCount=static function(string $type,int $id)use($p,$agency):int{
+        $q=$p->prepare('SELECT COUNT(*) FROM supervision_change_events WHERE agency_id=? AND entity_type=? AND entity_id=? AND source_log_id IS NULL');
+        $q->execute([$agency,$type,$id]);return (int)$q->fetchColumn();
+    };
+    $p->prepare("SET @sy_audit_actor=?,@sy_audit_request='1234567890abcdef',@sy_audit_origin='bulk',@sy_audit_agency=?")->execute([$user,$agency]);
+    $p->prepare("INSERT INTO students(uuid,agency_id,school_id,first_name,last_name,monthly_fee,mobile,is_active) VALUES(?,?,?,?,?,1000.25,'09129999999',1)")->execute([Uuid::v4(),$agency,$school,'Audit','Fixture']);
+    $auditStudent=(int)$p->lastInsertId();
+    reportCheck($auditCount('students',$auditStudent)===1,'Atomic student creation');
+    $p->prepare("UPDATE students SET monthly_fee=1100.75,mobile='09128888888' WHERE id=?")->execute([$auditStudent]);
+    $p->prepare('UPDATE students SET is_active=0 WHERE id=?')->execute([$auditStudent]);
+    $p->prepare('UPDATE students SET is_active=1 WHERE id=?')->execute([$auditStudent]);
+    $q=$p->prepare("SELECT * FROM supervision_change_events WHERE agency_id=? AND entity_type='students' AND entity_id=? ORDER BY id");$q->execute([$agency,$auditStudent]);$auditRows=$q->fetchAll(PDO::FETCH_ASSOC);
+    reportCheck(array_column($auditRows,'operation')===['insert','update','deactivate','restore'],'Create edit deactivate restore audit');
+    $old=json_decode($auditRows[1]['before_json'],true,512,JSON_THROW_ON_ERROR);$new=json_decode($auditRows[1]['after_json'],true,512,JSON_THROW_ON_ERROR);
+    reportCheck($old['monthly_fee']==='1000.25'&&$new['monthly_fee']==='1100.75'&&(int)$auditRows[1]['restricted_change']===1,'Exact decimal before/after and restricted-field flag');
+    $encoded=json_encode($auditRows,JSON_THROW_ON_ERROR);
+    reportCheck(!str_contains($encoded,'09129999999')&&!str_contains($encoded,'09128888888')&&!str_contains($encoded,'password_hash')&&!str_contains($encoded,'first_name'),'No PII or secrets in row audit');
+    reportCheck((int)$auditRows[1]['actor_id']===$user&&$auditRows[1]['correlation_id']==='1234567890abcdef'&&$auditRows[1]['origin']==='bulk','Verified context and bulk correlation');
+    try{
+        \ServiceYar\Domain\OperationsService::transaction(function(PDO $p)use($auditStudent){
+            $p->prepare('UPDATE students SET monthly_fee=9999 WHERE id=?')->execute([$auditStudent]);
+            throw new \RuntimeException('rollback fixture');
+        });
+        throw new \LogicException('Expected rollback');
+    }catch(\RuntimeException $e){reportCheck($e->getMessage()==='rollback fixture','Expected synthetic rollback');}
+    reportCheck($auditCount('students',$auditStudent)===4,'Rollback must erase audit row as well as mutation');
+    $p->prepare('DELETE FROM students WHERE id=?')->execute([$auditStudent]);
+    reportCheck($auditCount('students',$auditStudent)===5,'Permanent deletion has independent retained history');
+    $history=ReportEngine::preview($user,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent]);
+    reportCheck($history['pagination']['total']===5&&in_array('delete',array_column($history['items'],'operation'),true),'Deleted record history remains readable');
+    reportReject(fn()=>ReportEngine::preview($user,$foreign,'supervision-history',[]),'SCOPE_FORBIDDEN');
+    try{$p->prepare('UPDATE supervision_change_events SET operation=? WHERE id=?')->execute(['forged',$auditRows[0]['id']]);throw new \LogicException('Audit update was allowed');}
+    catch(\PDOException $e){reportCheck((string)$e->getCode()==='45000','Audit update denied');}
+    try{$p->prepare('DELETE FROM supervision_change_events WHERE id=?')->execute([$auditRows[0]['id']]);throw new \LogicException('Audit deletion was allowed');}
+    catch(\PDOException $e){reportCheck((string)$e->getCode()==='45000','Audit deletion denied');}
+    $p->prepare("UPDATE parent_reports SET response='private fixture response',status='closed' WHERE id=?")->execute([$unscoredId]);
+    $responseReport=ReportEngine::preview($user,$agency,'supervision-parent-response',['status'=>'closed']);
+    $responseRows=array_values(array_filter($responseReport['items'],static fn($r)=>(int)$r['id']===$unscoredId));
+    reportCheck(count($responseRows)===1&&$responseRows[0]['history_state']==='recorded'&&$responseRows[0]['first_response_at']!==null,'First response date from documentary transition, not mutable current status');
+    $p->prepare("INSERT INTO supervision_request_events(agency_id,actor_id,correlation_id,module,operation,origin,http_status,result_code,duration_ms) VALUES(?,?,?,'students','update','api',409,'TEST_CONFLICT',12)")->execute([$agency,$user,'abcdef1234567890']);
+    $errors=ReportEngine::preview($user,$agency,'supervision-errors',['correlationId'=>'abcdef1234567890']);
+    reportCheck($errors['pagination']['total']===1&&(int)$errors['items'][0]['http_status']===409,'HTTP failure kept separate from row history');
+    $p->prepare("SET @sy_audit_actor=NULL,@sy_audit_request=NULL,@sy_audit_origin=NULL,@sy_audit_agency=NULL")->execute();
+    foreach(\ServiceYar\Reports\SupervisionReport::definitions() as $key=>$definition){
+        if(!empty($definition['globalOnly'])){reportReject(fn()=>ReportEngine::preview($user,$agency,$key,[]),'FORBIDDEN');continue;}
+        $filter=$key==='supervision-history'||$key==='supervision-sensitive'?['entityType'=>'students','entityId'=>(string)$auditStudent]:[];
+        $result=ReportEngine::preview($user,$agency,$key,$filter);reportCheck(is_array($result['items']),'Execute supervision '.$key);
+    }
+    // Exercise global audit and session query paths with a disposable super admin.
+    $superRole=(int)$p->query("SELECT id FROM roles WHERE name='super_admin' LIMIT 1")->fetchColumn();
+    reportCheck($superRole>0,'Super admin role exists');
+    $p->prepare('INSERT INTO users(uuid,username,password_hash,is_active) VALUES(?,?,?,1)')->execute([Uuid::v4(),'report_audit_admin_'.$tag,password_hash('test-only',PASSWORD_DEFAULT)]);
+    $superUser=(int)$p->lastInsertId();
+    $p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$superUser,$superRole]);
+    $global=ReportEngine::preview($superUser,$agency,'supervision-auth',['entityType'=>'user_roles','entityId'=>(string)$superUser]);
+    reportCheck($global['pagination']['total']>=1,'Global role change available to authorized super admin');
+    $sessionReport=ReportEngine::preview($superUser,$agency,'supervision-sessions',[]);
+    reportCheck(!array_key_exists('token_hash',$sessionReport['columns'])&&!array_key_exists('csrf_token',$sessionReport['columns'])&&!array_key_exists('ip_address',$sessionReport['columns']),'Global session report excludes secrets and addresses');
+    $globalRequests=ReportEngine::preview($superUser,$agency,'supervision-auth-requests',[]);
+    reportCheck(is_array($globalRequests['items']),'Authorized global request report');
+    echo "Global supervision: authorized role changes, session metadata, request report, and restricted columns: OK\n";
+    $capture=ReportEngine::capture($user,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent],$history['summaryVersion']);
+    $auditExport=ReportOutput::build('xlsx',$capture['columns'],$capture['items'],5,$capture['money'],[]);
+    reportCheck(is_file($auditExport)&&filesize($auditExport)>0,'Complete historical audit Excel');@unlink($auditExport);
+    echo "Supervision audit: insert/edit/deactivate/restore/delete, atomic rollback, protected evidence, exact decimal, secret exclusion, correlated HTTP failure and parent response: OK\n";
+
     // Finance/report permissions must be independent of tenant membership.
     $p->prepare('INSERT INTO roles(name,title) VALUES(?,?)')->execute(['report_limited_'.$tag,'Limited report']);$limitedRole=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('reports.view','students.view')")->execute([$limitedRole]);
@@ -843,6 +911,20 @@ try{
     foreach($privateSchool['items'] as $row)reportCheck(!in_array($row['section'],['finance','performance'],true)&&!array_key_exists('amount',$row),'Restricted school dossier excludes financial and parent feedback');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'school-parent-feedback',[]),'FORBIDDEN');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'service-tariff-review',[]),'FORBIDDEN');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'supervision-history',[]),'FORBIDDEN');
+    $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name='monitoring.view'")->execute([$limitedRole]);
+    $privateAudit=ReportEngine::preview($limited,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent]);
+    reportCheck($privateAudit['pagination']['total']===5,'Operational record audit available with supervision permission');
+    foreach($privateAudit['items'] as $row){
+        foreach(['before_json','after_json'] as $field){
+            $image=$row[$field]===null?[]:json_decode($row[$field],true,512,JSON_THROW_ON_ERROR);
+            reportCheck(!array_key_exists('monthly_fee',$image)&&!array_key_exists('driver_base_monthly',$image),'Finance fields hidden from monitoring role without finance');
+        }
+    }
+    $privateFinance=ReportEngine::preview($limited,$agency,'supervision-history',['auditModule'=>'finance']);
+    reportCheck($privateFinance['pagination']['total']===0,'Finance audit row permission isolation');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'supervision-auth',[]),'FORBIDDEN');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'supervision-message-status',[]),'FORBIDDEN');
     // Explicit failure on a short source, never a successful truncated file.
     reportReject(fn()=>ReportOutput::build('csv',['id'=>'ID'],[['id'=>1]],2),'REPORT_EXPORT_FAILED');
     $p->rollBack();

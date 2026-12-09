@@ -15,6 +15,7 @@ use ServiceYar\Integrations\BalePaymentService;
 use ServiceYar\Integrations\MapService;
 
 $method=$_SERVER['REQUEST_METHOD']??'GET';$path=parse_url($_SERVER['REQUEST_URI']??'/',PHP_URL_PATH)?:'/';$requestId=bin2hex(random_bytes(8));header('X-Request-ID: '.$requestId);
+\ServiceYar\Monitoring\AuditContext::begin($requestId,$method,$path);
 function agencyId(array $session): int {
  // Reject malformed, array-valued or overflowing identifiers instead of silently
  // coercing values such as "12other" into a valid tenant ID.
@@ -31,6 +32,7 @@ function agencyId(array $session): int {
  }
  if($id<1)throw new AuthException(422,'شناسه شرکت نامعتبر است.','VALIDATION_ERROR');
  Authorization::requireAgencyAccess($session['id'],$id);
+ \ServiceYar\Monitoring\AuditContext::agency($id);
  return $id;
 }
 try {
@@ -1399,5 +1401,5 @@ try {
   }
   Response::json(['ok'=>false,'error'=>array_merge(['code'=>$e->codeName,'message'=>$e->getMessage(),'requestId'=>$requestId],$e->context)],$e->status);
  }
-catch(\PDOException $e){error_log('[ServiceYar]['.$requestId.'] PDOException '.$method.' '.$path.' at '.$e->getFile().':'.$e->getLine().' '.$e->getMessage());$message='خطای پایگاه داده. شناسه پیگیری: '.$requestId;$code='DATABASE_ERROR';$status=500;if($e->getCode()==='23000' && str_contains($e->getMessage(),"Duplicate entry") && str_contains($e->getMessage(),"users.username")){$message='این نام کاربری قبلاً ثبت شده است. نام کاربری دیگری انتخاب کنید.';$code='USERNAME_ALREADY_EXISTS';$status=409;}elseif(str_contains($e->getMessage(),'auth_login_attempts')||str_contains($e->getMessage(),'user_sessions')){$message='ساختار ورود در دیتابیس کامل نیست؛ مهاجرت‌های 0006 و 0007 باید با پشتیبان‌گیری و به‌صورت کنترل‌شده اجرا شوند. شناسه پیگیری: '.$requestId;$code='AUTH_SCHEMA_MISSING';}Response::json(['ok'=>false,'error'=>['code'=>$code,'message'=>$message,'requestId'=>$requestId]],$status);}
-catch(\Throwable $e){$previous=$e->getPrevious();$dbConnectionFailure=$e instanceof \RuntimeException && $previous instanceof \PDOException;error_log('[ServiceYar]['.$requestId.'] '.get_class($e).' '.$method.' '.$path.' at '.$e->getFile().':'.$e->getLine().' '.$e->getMessage().($previous?' | previous: '.$previous->getMessage():'').' TRACE '.$e->getTraceAsString());if($dbConnectionFailure){Response::json(['ok'=>false,'error'=>['code'=>'DATABASE_CONNECTION_FAILED','message'=>'اتصال به پایگاه داده برقرار نشد؛ نام دیتابیس و نام کاربری و رمز عبور تنظیمات DB را بررسی کنید. شناسه پیگیری: '.$requestId,'requestId'=>$requestId]],500);}Response::json(['ok'=>false,'error'=>['code'=>'INTERNAL_ERROR','message'=>'خطای داخلی سامانه. شناسه پیگیری: '.$requestId,'requestId'=>$requestId]],500);}
+catch(\PDOException $e){error_log('[ServiceYar]['.$requestId.'] DATABASE_ERROR sqlstate='.preg_replace('/[^A-Z0-9]/','?',(string)$e->getCode()));$message='خطای پایگاه داده. شناسه پیگیری: '.$requestId;$code='DATABASE_ERROR';$status=500;if($e->getCode()==='23000' && str_contains($e->getMessage(),"Duplicate entry") && str_contains($e->getMessage(),"users.username")){$message='این نام کاربری قبلاً ثبت شده است. نام کاربری دیگری انتخاب کنید.';$code='USERNAME_ALREADY_EXISTS';$status=409;}elseif(str_contains($e->getMessage(),'auth_login_attempts')||str_contains($e->getMessage(),'user_sessions')){$message='ساختار ورود در دیتابیس کامل نیست؛ مهاجرت‌های 0006 و 0007 باید با پشتیبان‌گیری و به‌صورت کنترل‌شده اجرا شوند. شناسه پیگیری: '.$requestId;$code='AUTH_SCHEMA_MISSING';}Response::json(['ok'=>false,'error'=>['code'=>$code,'message'=>$message,'requestId'=>$requestId]],$status);}
+catch(\Throwable $e){$previous=$e->getPrevious();$dbConnectionFailure=$e instanceof \RuntimeException && $previous instanceof \PDOException;error_log('[ServiceYar]['.$requestId.'] INTERNAL_ERROR');if($dbConnectionFailure){Response::json(['ok'=>false,'error'=>['code'=>'DATABASE_CONNECTION_FAILED','message'=>'اتصال به پایگاه داده برقرار نشد؛ نام دیتابیس و نام کاربری و رمز عبور تنظیمات DB را بررسی کنید. شناسه پیگیری: '.$requestId,'requestId'=>$requestId]],500);}Response::json(['ok'=>false,'error'=>['code'=>'INTERNAL_ERROR','message'=>'خطای داخلی سامانه. شناسه پیگیری: '.$requestId,'requestId'=>$requestId]],500);}

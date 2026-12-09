@@ -89,9 +89,7 @@ final class PayrollMixedRemediation
         $q->execute(self::WRITERS);
         if((int)$q->fetchColumn()!==count(self::WRITERS))
             throw new AuthException(503,'جداول تراکنشی لازم برای اصلاح گروهی آماده نیستند.','MIXED_REMEDIATION_SCHEMA_REQUIRED');
-        $q=$pdo->prepare("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE IN ($marks)");
-        $q->execute(self::WRITERS);
-        if((int)$q->fetchColumn()!==0)
+        if(!\ServiceYar\Monitoring\AuditTriggerPolicy::safeForRehearsal($pdo,self::WRITERS))
             throw new AuthException(503,'اصلاح گروهی با تریگر سفارشی نیازمند بررسی مدیر فنی است.','MIXED_REMEDIATION_TRIGGER_REVIEW');
         $q=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');$q->execute([$agency]);
         if(!$q->fetchColumn())throw new AuthException(404,'شرکت یافت نشد.','NOT_FOUND');

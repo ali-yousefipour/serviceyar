@@ -39,26 +39,10 @@ final class Connection
             $errorInfo = is_array($e->errorInfo ?? null) ? $e->errorInfo : [];
             $sqlState = (string) ($errorInfo[0] ?? $e->getCode() ?? 'unknown');
             $driverCode = isset($errorInfo[1]) ? (string) $errorInfo[1] : 'unknown';
-            $driverMessage = isset($errorInfo[2]) ? (string) $errorInfo[2] : $e->getMessage();
-
-            foreach ([$password, $username] as $sensitive) {
-                if ($sensitive !== '') {
-                    $driverMessage = str_replace($sensitive, '[REDACTED]', $driverMessage);
-                }
-            }
-            $driverMessage = preg_replace('/[\r\n\t]+/', ' ', $driverMessage) ?? 'unavailable';
-
-            $line = sprintf(
-                "[%s][ServiceYar][DB_CONNECT] host=%s port=%s database=%s username=%s sqlstate=%s driver_code=%s message=%s\n",
-                date('c'),
-                preg_replace('/[^A-Za-z0-9._:-]/', '?', $host) ?? '?',
-                preg_replace('/[^0-9]/', '', $port) ?? '',
-                preg_replace('/[^A-Za-z0-9_$-]/', '?', $database) ?? '?',
-                preg_replace('/[^A-Za-z0-9_$-]/', '?', $username) ?? '?',
-                preg_replace('/[^A-Za-z0-9_-]/', '?', $sqlState) ?? 'unknown',
-                preg_replace('/[^0-9]/', '', $driverCode) ?? 'unknown',
-                $driverMessage
-            );
+            // No DSN, credentials, query, driver message or arguments in logs.
+            $line=sprintf("[%s][ServiceYar][DB_CONNECT] sqlstate=%s driver_code=%s\n",date('c'),
+                preg_replace('/[^A-Za-z0-9_-]/','?', $sqlState)??'unknown',
+                preg_replace('/[^0-9]/','?', $driverCode)??'unknown');
 
             // The deployment creates /public_html/storage. Write the diagnostic
             // there because shared hosts may not expose PHP's configured error log
@@ -72,6 +56,7 @@ final class Connection
             throw new RuntimeException('Database connection failed.', 0, $e);
         }
 
+        \ServiceYar\Monitoring\AuditContext::attach(self::$pdo);
         return self::$pdo;
     }
 }

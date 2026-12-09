@@ -36,6 +36,9 @@ window.studentDiscountsPage=async function studentDiscountsPage(token){
      '<p>تاریخچه: '+number((data.history||[]).length)+' رویداد</p>'+
      (can('student-discounts','manage')&&item.status!=='cancelled'?'<div class="sy-discount-footer"><button id="sdTerminate" type="button">خاتمه تاریخ‌دار</button><button id="sdCancelDiscount" type="button">لغو با سند اصلاحی</button></div>':'')+
      '<button id="sdCloseDetails" type="button">بستن</button></div></div>';
+    if(can('monitoring')&&can('reports')&&window.openRecordAuditHistory){
+     const b=document.createElement('button');b.type='button';b.textContent='تاریخچه تغییرات';b.onclick=()=>window.openRecordAuditHistory('student_discounts',item.id);document.getElementById('sdCloseDetails').before(b);
+    }
     document.getElementById('sdCloseDetails').onclick=closeDialog;
     document.getElementById('sdTerminate')?.addEventListener('click',()=>revise('terminate',item));
     document.getElementById('sdCancelDiscount')?.addEventListener('click',()=>revise('cancel',item));
