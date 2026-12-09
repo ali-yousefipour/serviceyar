@@ -34,13 +34,25 @@ final class ReportEngine
         foreach($filter as $name=>$v){
             if($v!==''&&!in_array($name,['resource','agencyId','agency_id','format','columns','sortBy','sortDir','page','limit','exportMode','selectedIds','summaryVersion'],true)&&!in_array($name,$d['filters'],true))self::invalid('فیلتر برای این گزارش مجاز نیست.');
         }
-        foreach(['schoolId','driverId','serviceId','packId'] as $name)
+        foreach(['schoolId','driverId','serviceId','packId','invoiceId'] as $name)
             if(isset($q[$name])&&(!ctype_digit($q[$name])||(int)$q[$name]<1))self::invalid();
         if(isset($q['active'])&&!in_array($q['active'],['0','1'],true))self::invalid();
         foreach(['dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))self::invalid();
         if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])self::invalid();
         foreach(['amountMin','amountMax'] as $name)
             if(isset($q[$name])&&!preg_match('/^\d{1,15}(?:\.\d{1,2})?$/D',$q[$name]))self::invalid();
+        if(isset($q['amountMin'],$q['amountMax'])){
+            $canonical=static function(string $value):string{
+                $parts=explode('.',$value,2);
+                return str_pad($parts[0],15,'0',STR_PAD_LEFT).str_pad($parts[1]??'',2,'0');
+            };
+            if(strcmp($canonical($q['amountMin']),$canonical($q['amountMax']))>0)self::invalid();
+        }
+        if($key==='payments'){
+            foreach(['method'=>'method','invoiceId'=>'invoice_id'] as $filterKey=>$column){
+                if(isset($q[$filterKey])){$extra[]="$table.$column=:report_$filterKey";$params['report_'.$filterKey]=$q[$filterKey];}
+            }
+        }
         if(!in_array($key,['ledger','invoices','driver-work'],true)){
             if(isset($q['dateFrom'])){$extra[]="$table.{$d['date']}>=:report_from";$params['report_from']=$q['dateFrom'];}
             if(isset($q['dateTo'])){$extra[]="$table.{$d['date']}<DATE_ADD(:report_to,INTERVAL 1 DAY)";$params['report_to']=$q['dateTo'];}
