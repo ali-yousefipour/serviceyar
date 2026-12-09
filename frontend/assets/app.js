@@ -405,7 +405,7 @@ async function reportAccountClassification(){
    if(String(currentAgency?.id)!==agency)return;
    const classes=Object.fromEntries([...form.querySelectorAll('[data-account-class]')].filter(c=>c.value).map(c=>[c.dataset.accountClass,c.value]));
    button.disabled=true;
-   try{await write('/api/v1/reports/account-classes?agencyId='+encodeURIComponent(agency),{classes},'PUT');notify('طبقه‌بندی حساب‌ها ذخیره شد. پیش‌نمایش را تازه کنید.');if(form.isConnected)await reportsPage();}
+   try{await write('/api/v1/reports/account-classes?agencyId='+encodeURIComponent(agency),{classes},'PUT');notify('طبقه‌بندی حساب‌ها ذخیره شد. پیش‌نمایش را تازه کنید.');if(form.isConnected){closeDialog();await reportsPage();}}
    catch(err){error.textContent=err.message;error.hidden=false;}
    finally{if(button.isConnected)button.disabled=false;}
   };
@@ -487,6 +487,35 @@ async function reportsPage(){
    box.innerHTML=(data.note?'<p class="panel">'+esc(data.note)+'</p>':'')+'<p>تعداد کل: <strong>'+esc(data.pagination.total.toLocaleString('fa-IR'))+'</strong></p>'+
     (Object.keys(data.totals).length?'<div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(data.columns[k]||({receipts:'جمع دریافت',payments:'جمع پرداخت',balance:'مانده خالص',equation_difference:'اختلاف معادله حسابداری',profit:'سود ثبت‌شده',unclassified:'طبقه‌بندی‌نشده',income:'درآمد',expense:'هزینه'}[k])||k)+'</span><strong>'+esc(display(v,k))+'</strong><small>ریال · کل نتایج</small></article>').join('')+'</div>':'')+
     '<div class="table-wrap sy-report-table-wrap"><table class="sy-report-table"><thead><tr>'+columns.map(([k,t])=>'<th scope="col">'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+data.items.map(row=>'<tr>'+columns.map(([k,t])=>'<td data-label="'+esc(t)+'">'+esc(display(row[k],k))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+(data.items.length?'':'<p>رکوردی یافت نشد.</p>');
+   if(selected().financialSource){
+    const labels={income:'درآمد',expense:'هزینه',profit:'نتیجه ثبت‌شده',receivable:'مانده فاکتور',credit_balance:'مازاد پرداخت',debit:'بدهکار',credit:'بستانکار',assets:'دارایی',liabilities:'بدهی'};
+    const values=Object.entries(data.totals).filter(([k,v])=>labels[k]&&v!==null&&/^-?\d+(?:\.\d+)?$/.test(String(v)));
+    if(values.length>1){
+     // Chart only is approximate; labels and export remain exact strings.
+     const max=Math.max(1,...values.map(([,v])=>Math.abs(Number(v))));
+     const chart=document.createElement('div');chart.className='panel';
+     chart.innerHTML='<h3>نمودار مقایسه‌ای جمع گزارش</h3>'+values.map(([k,v])=>'<div style="display:grid;grid-template-columns:minmax(100px,1fr) 2fr;gap:8px;margin:8px 0"><span>'+esc(labels[k])+' · '+esc(display(v,k))+'</span><div style="background:#e5edf5;height:16px;border-radius:4px;overflow:hidden"><div style="height:16px;background:'+(String(v).startsWith('-')?'#b45309':'#123b53')+';width:'+(Math.abs(Number(v))/max*100)+'%"></div></div></div>').join('');
+     box.insertBefore(chart,box.querySelector('.sy-report-table-wrap'));
+    }
+    const trs=box.querySelectorAll('tbody tr');
+    data.items.forEach((row,i)=>{
+     const refs=[['document_id','/api/v1/accounting/journal/','سند حسابداری'],['payroll_id','/api/v1/operations/payroll-documents/','سند حقوق'],['invoice_id','/api/v1/invoices/','فاکتور']];
+     if(['invoice-aging','installment-due','future-invoice-commitments'].includes(selected().key))refs.push(['id','/api/v1/invoices/','فاکتور']);
+     for(const [key,path,label] of refs){
+      if(!row[key]||!/^[1-9]\d*$/.test(String(row[key])))continue;
+      const td=trs[i]?.cells[0];if(!td)continue;
+      const btn=document.createElement('button');btn.type='button';btn.className='link';btn.textContent='مشاهده '+label;
+      btn.onclick=async()=>{try{
+       const source=await api(path+encodeURIComponent(row[key])+'?agencyId='+encodeURIComponent(agency));
+       if(!live())return;
+       const fields=['document_no','document_date','status','title','amount','total_amount','date_from','date_to','description'];
+       const details=fields.filter(k=>source[k]!==undefined).map(k=>'<p>'+esc(({document_no:'شماره سند',document_date:'تاریخ سند',status:'وضعیت',title:'عنوان',amount:'مبلغ',total_amount:'جمع مبلغ',date_from:'شروع',date_to:'پایان',description:'شرح'})[k])+': '+esc(display(source[k],k))+'</p>').join('');
+       dialog(label,details+(Array.isArray(source.lines)?'<div class="table-wrap"><table><thead><tr><th>عنوان حساب / راننده</th><th>بدهکار / حقوق</th><th>بستانکار / پرداخت</th></tr></thead><tbody>'+source.lines.map(l=>'<tr><td>'+esc(l.title||[l.first_name,l.last_name].filter(Boolean).join(' '))+'</td><td>'+esc(l.debit??l.salary??'')+'</td><td>'+esc(l.credit??l.paid??'')+'</td></tr>').join('')+'</tbody></table></div>':''));
+      }catch(err){notify(err.message,true);}};
+      td.append(document.createElement('br'),btn);
+     }
+    });
+   }
    $('reportPageLabel').textContent=String(currentPage)+' / '+String(Math.max(1,pages));$('reportPrev').disabled=currentPage<=1;$('reportNext').disabled=currentPage>=pages;buttons.forEach(b=>b.disabled=false);
   }catch(e){if(live()&&version===revision){error.textContent=e.message;error.hidden=false;applied=null;}}
   finally{if(live()&&version===revision){box.removeAttribute('aria-busy');$('reportPreview').disabled=false;}}
