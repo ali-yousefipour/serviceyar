@@ -77,6 +77,16 @@ try{
     reportReject(fn()=>ReportEngine::preview($user,$agency,'students',['columns'=>'id,agency_id']),'INVALID_REPORT_QUERY');
     reportReject(fn()=>ReportEngine::preview($user,$agency,'students',['sortBy'=>'id; DROP TABLE students']),'INVALID_REPORT_QUERY');
     reportReject(fn()=>ReportEngine::preview($user,$agency,'drivers',['schoolId'=>(string)$school]),'INVALID_REPORT_QUERY');
+    // Real ledger beyond the historical 5,000-row cap and DECIMAL totals.
+    $q=$p->prepare("INSERT INTO ledger_entries(agency_id,party_type,party_id,direction,amount,entry_date,created_by,is_active)
+        SELECT ?,'school',?,IF(n<4000,'receipt','payment'),1000.25,'2026-11-01',?,1 FROM $sequence WHERE n<6001");
+    $q->execute([$agency,$school,$user]);
+    $ledger=ReportEngine::preview($user,$agency,'ledger',['columns'=>'id,direction,amount','limit'=>'200']);
+    reportCheck($ledger['pagination']['total']===6001,'Ledger must count beyond 5,000');
+    reportCheck($ledger['totals']['receipts']==='4001000.00'&&$ledger['totals']['payments']==='2001500.25'&&$ledger['totals']['balance']==='1999499.75','Exact ledger totals');
+    $overflow=ReportEngine::summary($p,['summarySql'=>"SELECT 1 AS total,CAST('9223372036854775808.01' AS DECIMAL(30,2)) AS amount",'params'=>[]]);
+    reportCheck($overflow['totals']['amount']==='9223372036854775808.01','Decimal larger than PHP_INT_MAX must remain exact');
+    echo "Ledger 6,001 rows and integer overflow regression: OK\n";
     // Finance/report permissions must be independent of tenant membership.
     $p->prepare('INSERT INTO roles(name,title) VALUES(?,?)')->execute(['report_limited_'.$tag,'Limited report']);$limitedRole=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('reports.view','students.view')")->execute([$limitedRole]);
