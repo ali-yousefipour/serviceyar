@@ -504,6 +504,30 @@ function reportArchiveDialog(agency,params,resource){
  };
 }
 
+async function financialAuditDrilldown(agency,kind,id){
+ const url='/api/v1/reports/financial-audit/'+kind+'/'+encodeURIComponent(id)+'?agencyId='+encodeURIComponent(agency);
+ try{
+  const data=await api(url);if(String(currentAgency?.id)!==agency)return;
+  const states={ERROR:'خطای قطعی',UNVERIFIED:'فاقد شواهد',REVIEW:'نیازمند بررسی',ALLOWED_ROUNDING:'گردکردن مجاز',MATCHED:'تطابق داخلی'};
+  const showValue=v=>esc(states[v]??v??'—');
+  const columns=kind==='runs'?{id:'ردیف',student_id:'دانش‌آموز',driver_id:'راننده',effective_from:'از',effective_to:'تا (غیرشامل)',gross_exact:'کسر دقیق',posted_gross:'مبلغ ثبت‌شده',expected_gross:'گردکردن موتور',gross_difference:'اختلاف',posted_parent:'اثر بدهی',expected_parent:'اثر مورد انتظار',parent_difference:'اختلاف بدهی',audit_state:'نتیجه'}:data.columns;
+  const rows=kind==='runs'?data.rows:data.items,entries=Object.entries(columns);
+  const title=kind==='runs'?'کنترل کامل گردکردن بازسازی':'تطبیق ردیف‌به‌ردیف موتور و سند حقوق';
+  const details=kind==='runs'?'<p>بازسازی '+esc(id)+' · '+showValue(data.audit_state)+' · '+esc(data.reason)+'</p><p>کنترل کسرها و تخصیص ذخیره‌شده؛ نه تأیید مستقل نرخ تاریخی.</p>':
+   '<p>سند '+esc(data.document.document_no)+' · '+esc(data.basis)+'</p><p>'+esc(data.note)+'</p>'+
+   '<p>'+Object.entries(data.counts).map(([k,v])=>esc(states[k]||k)+': '+esc(v)).join(' · ')+'</p>'+
+   (data.blocking.length?'<p class="error">'+esc([...new Set(data.blocking.map(x=>x.reasonCode||x.code))].join(' · '))+'</p>':'');
+  dialog(title,details+(kind==='payroll'?'<div class="member-actions"><button type="button" id="auditCompareExcel">Excel کامل</button><button type="button" id="auditComparePrint">چاپ / ذخیره PDF</button></div>':'')+
+   '<div class="table-wrap"><table><thead><tr>'+entries.map(([k,t])=>'<th>'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(0,200).map(row=>'<tr>'+entries.map(([k])=>'<td>'+showValue(row[k])+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
+   (rows.length>200?'<p>نمایش ۲۰۰ ردیف از '+esc(rows.length)+'؛ '+(kind==='payroll'?'خروجی شامل همه ردیف‌هاست.':'برای همه ردیف‌ها از FM-02 استفاده کنید.')+'</p>':'')+(rows.length?'':'<p>ردیف قابل تأیید موجود نیست.</p>'));
+  if(kind==='payroll'){
+   const downloadUrl=format=>url+'&format='+format+'&summaryVersion='+encodeURIComponent(data.summaryVersion);
+   $('auditCompareExcel').onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{await ServiceYarLoading.download(downloadUrl('xlsx'),'payroll-engine-audit-'+id+'.xlsx',{method:'GET'});}catch(err){notify(err.message,true);}finally{if(btn.isConnected)btn.disabled=false;}};
+   $('auditComparePrint').onclick=()=>window.open(downloadUrl('html'),'_blank','noopener');
+  }
+ }catch(e){notify(e.message,true);}
+}
+
 async function reportsPage(){
  const root=$('content'),agency=String(currentAgency?.id||'');
  if(!agency){root.innerHTML='<div class="error">ابتدا یک شرکت انتخاب کنید.</div>';return;}
@@ -616,6 +640,13 @@ async function reportsPage(){
         if(format==='html'){window.open(url,'_blank','noopener');return;}
         btn.disabled=true;try{await ServiceYarLoading.download(url,'financial-snapshot-'+row.id+'.'+format,{method:'GET'});}catch(e){notify(e.message,true);}finally{if(btn.isConnected)btn.disabled=false;}};
        first.append(document.createElement('br'),btn);
+      }
+     }
+     if(selected().financialAudit){
+      for(const [field,kind,label] of [['run_id','runs','کنترل کامل کسرها'],['payroll_id','payroll','مقایسه با موتور مالی']]){
+       const id=row[field];if(!/^[1-9]\d*$/.test(String(id??''))||!trs[i]?.cells[0])continue;
+       const btn=document.createElement('button');btn.type='button';btn.className='link';btn.textContent=label;
+       btn.onclick=()=>financialAuditDrilldown(agency,kind,id);trs[i].cells[0].append(document.createElement('br'),btn);
       }
      }
      const refs=[['contract_id','/api/v1/contracts/','قرارداد'],['document_id','/api/v1/accounting/journal/','سند حسابداری'],['payroll_id','/api/v1/operations/payroll-documents/','سند حقوق'],['invoice_id','/api/v1/invoices/','فاکتور']];
