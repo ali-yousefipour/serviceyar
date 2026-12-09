@@ -40,6 +40,7 @@ final class ReportOutput
     {
         if($value===null)return '';
         if($money)return self::decimal($value);
+        if($field==='has_contract')return (string)$value==='1'?'دارای قرارداد':'فاقد قرارداد';
         if(in_array($field,['national_code','guardian_national_code','mobile','emergency_phone','phone','bank_account','reference_no','serial_no','iban'],true))return (string)$value;
         return (string)ExcelLocalization::value($value,$field,false);
     }
@@ -96,7 +97,7 @@ final class ReportOutput
             }elseif($format==='csv'){
                 self::write($stream,"\xEF\xBB\xBF");self::csv($stream,$labels);
             }else{
-                self::write($stream,'<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش سرویس‌یار</title><style>body{font-family:Tahoma,sans-serif;padding:16px;color:#17283b}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #d5dbe2;padding:6px;overflow-wrap:anywhere}th{background:#e5edf5}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}@media print{body{padding:0}}</style><h1>گزارش سرویس‌یار</h1><p>تعداد رکوردها: '.self::esc($expected).'</p>');
+                self::write($stream,'<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش سرویس‌یار</title><style>body{font-family:Tahoma,sans-serif;padding:16px;color:#17283b}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #d5dbe2;padding:6px;overflow-wrap:anywhere}th{background:#e5edf5}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}@media print{body{padding:0}.print-hint{display:none}}</style><h1>گزارش سرویس‌یار</h1><p class="print-hint">برای چاپ یا ذخیره PDF از Ctrl+P و گزینه Save as PDF استفاده کنید.</p><p>تعداد رکوردها: '.self::esc($expected).'</p>');
                 if($totals){self::write($stream,'<p>جمع کل: ');foreach($totals as $k=>$v)self::write($stream,self::esc(self::totalLabel($k,$columns)).' = '.self::esc(self::decimal($v)).' · ');self::write($stream,'</p>');}
                 self::write($stream,'<table><thead><tr>');
                 foreach($labels as $label)self::write($stream,'<th>'.self::esc($label).'</th>');
@@ -172,10 +173,11 @@ final class ReportOutput
         try{
             while(ob_get_level()>0)ob_end_clean();
             header('Content-Type: '.match($format){'xlsx'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','csv'=>'text/csv; charset=utf-8','html'=>'text/html; charset=utf-8'});
-            header('Content-Disposition: attachment; filename="'.preg_replace('/[^a-zA-Z0-9._-]/','-',$filename).'"');
+            header('Content-Disposition: '.($format==='html'?'inline':'attachment').'; filename="'.preg_replace('/[^a-zA-Z0-9._-]/','-',$filename).'"');
             header('Content-Length: '.filesize($file));
             header('Cache-Control: private, no-store');
             header('X-Content-Type-Options: nosniff');
+            if($format==='html')header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
             readfile($file);
         }finally{@unlink($file);}
         exit;
