@@ -26,6 +26,8 @@ final class ReportRegistry
 
     public static function definition(string $key):array
     {
+        $financial=FinancialReportSource::definitions();
+        if(isset($financial[$key]))return $financial[$key];
         $definitions=[
             'schools'=>['title'=>'مدارس','module'=>'schools','table'=>'schools','date'=>'created_at',
                 'filters'=>['search','schoolType','active'],
@@ -128,11 +130,11 @@ final class ReportRegistry
         Authorization::requireAgencyAccess($uid,$aid);
         Authorization::requirePermission($uid,'reports.view');
         $out=[];
-        foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques'] as $key){
+        foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(FinancialReportSource::definitions())] as $key){
             try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403)continue;throw $e;}
             $columns=[];
             foreach($d['columns'] as $name=>$c)$columns[]=['key'=>$name,'label'=>$c['label'],'money'=>$c['money']];
-            $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters']];
+            $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false];
         }
         return $out;
     }
