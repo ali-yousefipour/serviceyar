@@ -269,6 +269,77 @@ final class FinancialAuditReport
         }catch(\InvalidArgumentException|\OverflowException|\TypeError $e){return ['UNVERIFIED','EXACT_FRACTION_MISSING_OR_OVERFLOW'];}
     }
 
+    /** Complete-run rounding proof, not a row-local rounding guess. Use
+     * insertion/preview order because the canonical allocation tie-break
+     * uses the original zero-based plan indices, not database primary keys. */
+    public static function runProof(int $uid,int $aid,int $run):array
+    {
+        ReportRegistry::authorize($uid,$aid,'fm-10');
+        return ReportEngine::snapshot(static function(PDO $p)use($aid,$run){
+            $q=$p->prepare('SELECT id,source_type,source_id,version,status,evidence_hash,preview_json FROM financial_reconstruction_runs WHERE agency_id=? AND id=?');
+            $q->execute([$aid,$run]);$meta=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$meta)throw new AuthException(404,'بازسازی یافت نشد.','NOT_FOUND');
+            $preview=json_decode($meta['preview_json'],true,512,JSON_THROW_ON_ERROR);
+            unset($meta['preview_json']);
+            $q=$p->prepare('SELECT id,student_id,service_id,driver_id,effective_from,effective_to,parent_delta_irr,payroll_gross_irr,evidence_json FROM financial_reconstruction_lines WHERE agency_id=? AND run_id=? ORDER BY id LIMIT 20001');
+            $q->execute([$aid,$run]);$lines=$q->fetchAll(PDO::FETCH_ASSOC);
+            if(count($lines)>20000)throw new AuthException(422,'بازسازی بیش از ظرفیت کنترل یکپارچه است؛ گزارش ردیفی را دریافت کنید.','AUDIT_RUN_LIMIT');
+            $result=['run'=>$meta,'audit_state'=>'UNVERIFIED','reason'=>'MISSING_COMPLETE_PLAN','rows'=>[],'scope'=>'stored_plan_rounding_only'];
+            if($meta['status']!=='applied'||!$lines||!is_array($preview))return $result;
+            $kind=$meta['source_type'];$multi=$kind==='student_distance'&&!empty($preview['multiSegment']);
+            if($kind==='driver_change')$plan=$preview['lines']??null;
+            elseif($multi)$plan=$preview['historicalSegments']??null;
+            elseif($kind==='student_distance'&&count($lines)===1&&isset($preview['days'],$preview['historicalEvidence']['newDriver']))$plan=[[
+                'from'=>$preview['input']['effectiveDate']??null,'to'=>isset($preview['historicalEnd'])?\ServiceYar\Domain\EffectiveDatedFinancialTimeline::next($preview['historicalEnd']):null,
+                'grossExact'=>(string)(new Fraction((int)$preview['historicalEvidence']['newDriver']))->mul(new Fraction((int)$preview['days'],30)),
+                'grossIrr'=>null,'parentDeltaIrr'=>$preview['delta']??null,
+            ]];
+            else return $result;
+            if(!is_array($plan)||!array_is_list($plan)||count($plan)!==count($lines))return $result;
+            $groups=[];$parents=[];$expected=[];$actual=[];$errors=0;$fractional=false;
+            try{
+                foreach($lines as $i=>$line){
+                    $stored=json_decode($line['evidence_json'],true,512,JSON_THROW_ON_ERROR);$original=$plan[$i];
+                    if(!is_array($original)||!is_array($stored)||($original['from']??null)!==$line['effective_from']||($original['to']??null)!==$line['effective_to']
+                        ||($kind==='driver_change'&&((int)($original['studentId']??0)!==(int)$line['student_id']||(int)($original['serviceId']??0)!==(int)$line['service_id']||(int)($original['driverId']??0)!==(int)$line['driver_id']))
+                        ||($kind==='student_distance'&&((int)($preview['student']['id']??0)!==(int)$line['student_id']||(int)($preview['service']['id']??0)!==(int)$line['service_id']||(int)($preview['driver']??0)!==(int)$line['driver_id'])))
+                        return $result+['detail'=>'PLAN_IDENTITY_NOT_VERIFIED'];
+                    $exact=self::fraction($original['grossExact']??null);
+                    if((string)$exact!==(string)self::fraction($stored['grossExact']??null))return $result+['detail'=>'PLAN_FRACTION_NOT_VERIFIED'];
+                    $fractional=$fractional||$exact->den!==1;
+                    $driver=(int)$line['driver_id'];
+                    if($driver===0){
+                        if($exact->num!==0)return $result+['detail'=>'NO_DRIVER_NONZERO_EXACT'];
+                        $expected[$i]=0;
+                    }else $groups[$driver][$i]=$exact;
+                    if($multi){
+                        $parent=self::fraction($original['parentExact']??null);
+                        if((string)$parent!==(string)self::fraction($stored['parentExact']??null))return $result+['detail'=>'PARENT_FRACTION_NOT_VERIFIED'];
+                        $parents[$i]=$parent;$fractional=$fractional||$parent->den!==1;
+                    }
+                    $actual[$i]=['id'=>$line['id'],'student_id'=>$line['student_id'],'service_id'=>$line['service_id'],'driver_id'=>$line['driver_id'],
+                        'effective_from'=>$line['effective_from'],'effective_to'=>$line['effective_to'],'gross_exact'=>(string)$exact,
+                        'posted_gross'=>(string)$line['payroll_gross_irr'],'posted_parent'=>(string)$line['parent_delta_irr']];
+                }
+                $allocation=static function(array $parts):array{
+                    $total=new Fraction(0);foreach($parts as $part)$total=$total->add($part);
+                    return MoneyRoundingPolicy::allocateRemainder($parts,$total);
+                };
+                foreach($groups as $parts)foreach($allocation($parts) as $i=>$value)$expected[$i]=$value;
+                $expectedParent=$parents?$allocation($parents):[];
+                foreach($actual as $i=>&$row){
+                    $row['expected_gross']=(string)$expected[$i];$row['expected_parent']=isset($expectedParent[$i])?(string)$expectedParent[$i]:null;
+                    $row['gross_difference']=DecimalSum::subtract($row['posted_gross'],$row['expected_gross']);
+                    $row['parent_difference']=$row['expected_parent']===null?null:DecimalSum::subtract($row['posted_parent'],$row['expected_parent']);
+                    $bad=$row['gross_difference']!=='0'||($row['parent_difference']!==null&&$row['parent_difference']!=='0');
+                    $row['audit_state']=$bad?'ERROR':'MATCHED';if($bad)$errors++;
+                }unset($row);
+                return array_replace($result,['rows'=>array_values($actual),'audit_state'=>$errors?'ERROR':($fractional?'ALLOWED_ROUNDING':'MATCHED'),
+                    'reason'=>$errors?'ALLOCATED_RIAL_MISMATCH':'EXACT_ALLOCATION_MATCH','error_count'=>$errors]);
+            }catch(\InvalidArgumentException|\OverflowException|\TypeError|\LogicException $e){return $result+['detail'=>'INVALID_OR_OVERFLOWING_EXACT_EVIDENCE'];}
+        });
+    }
+
     public static function plan(int $uid,int $aid,string $key,array $d,array $filter):array
     {
         $invalid=static function():never{throw new AuthException(422,'فیلتر یا ستون ممیزی معتبر نیست.','INVALID_REPORT_QUERY');};
