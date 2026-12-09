@@ -85,7 +85,7 @@ final class ReportEngine
             $extra[]="$table.id IN (".implode(',',$marks).')';
         }
         if($extra)$where.=' AND '.implode(' AND ',$extra);
-        $expressions=[];$labels=[];$money=[];
+        $expressions=[$table.'.id AS __report_id'];$labels=[];$money=[];
         foreach($columns as $name=>$col){
             $expressions[] = self::expression($name,$col).' AS '.$name;
             $labels[$name]=$col['label'];if($col['money'])$money[]=$name;
@@ -152,9 +152,34 @@ final class ReportEngine
         }
     }
 
-    private static function version(array $plan,array $summary):string
+    /** Hash exact ordered row identity and projected values, not just totals.
+     * Length framing prevents ambiguity between adjacent records. */
+    private static function versionContext(array $plan,array $summary):\HashContext
     {
-        return hash('sha256',json_encode([$plan['sql'],$plan['params'],$summary],JSON_THROW_ON_ERROR));
+        $ctx=hash_init('sha256');
+        self::hashRecord($ctx,[$plan['sql'],$plan['params'],$summary]);
+        return $ctx;
+    }
+
+    private static function hashRecord(\HashContext $ctx,array $record):void
+    {
+        $bytes=json_encode($record,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION);
+        hash_update($ctx,strlen($bytes).':'.$bytes);
+    }
+
+    private static function verifiedVersion(mixed $expected,string $actual):void
+    {
+        if($expected!==null&&(!is_string($expected)||!hash_equals($actual,$expected)))
+            throw new AuthException(409,'اطلاعات گزارش تغییر کرده است؛ پیش‌نمایش را دوباره دریافت کنید.','REPORT_PREVIEW_STALE');
+    }
+
+    private static function fingerprintRows(PDO $pdo,array $plan,\HashContext $ctx):\Generator
+    {
+        foreach(self::rows($pdo,$plan) as $row){
+            self::hashRecord($ctx,$row);
+            unset($row['__report_id']);
+            yield $row;
+        }
     }
 
     public static function preview(int $uid,int $aid,string $key,array $filter):array
@@ -163,12 +188,21 @@ final class ReportEngine
         $page=filter_var($filter['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000000]]);
         $limit=filter_var($filter['limit']??50,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>200]]);
         if(!$page||!$limit)self::invalid();
-        return self::snapshot(static function(PDO $pdo)use($plan,$page,$limit){
+        $expected=$filter['summaryVersion']??null;
+        return self::snapshot(static function(PDO $pdo)use($plan,$page,$limit,$expected){
             $summary=self::summary($pdo,$plan);$offset=($page-1)*$limit;
-            $q=$pdo->prepare($plan['sql']." LIMIT $limit OFFSET $offset");$q->execute($plan['params']);
-            return ['items'=>$q->fetchAll(PDO::FETCH_ASSOC),'columns'=>$plan['columns'],
+            $ctx=self::versionContext($plan,$summary);$items=[];$count=0;
+            // One unbuffered pass hashes the whole result and retains only
+            // the requested page. A later page must use the same version.
+            foreach(self::fingerprintRows($pdo,$plan,$ctx) as $row){
+                if($count>=$offset&&$count<$offset+$limit)$items[]=$row;
+                $count++;
+            }
+            if($count!==$summary['total'])throw new \RuntimeException('Report snapshot row count mismatch');
+            $version=hash_final($ctx);self::verifiedVersion($expected,$version);
+            return ['items'=>$items,'columns'=>$plan['columns'],
                 'pagination'=>['page'=>$page,'limit'=>$limit,'total'=>$summary['total'],'pages'=>(int)ceil($summary['total']/$limit)],
-                'totals'=>$summary['totals'],'summaryVersion'=>self::version($plan,$summary)];
+                'totals'=>$summary['totals'],'summaryVersion'=>$version];
         });
     }
 
@@ -180,12 +214,12 @@ final class ReportEngine
         $expected=$filter['summaryVersion']??null;
         $file=self::snapshot(static function(PDO $pdo)use($plan,$format,$expected){
             $summary=self::summary($pdo,$plan);
-            // Reject changed count or totals since preview. Each file itself
-            // uses a consistent read snapshot, not multiple live pages.
-            if($expected!==null&&(!is_string($expected)||!hash_equals(self::version($plan,$summary),$expected)))
-                throw new AuthException(409,'تعداد یا جمع گزارش تغییر کرده است؛ پیش‌نمایش را تازه کنید.','REPORT_PREVIEW_STALE');
-            return ReportOutput::build($format,$plan['columns'],self::rows($pdo,$plan),
+            $ctx=self::versionContext($plan,$summary);
+            $file=ReportOutput::build($format,$plan['columns'],self::fingerprintRows($pdo,$plan,$ctx),
                 $summary['total'],$plan['money'],$summary['totals']);
+            try{self::verifiedVersion($expected,hash_final($ctx));}
+            catch(\Throwable $e){@unlink($file);throw $e;}
+            return $file;
         });
         ReportOutput::download($file,$key.'-report.'.$format,$format);
     }
