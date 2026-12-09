@@ -192,6 +192,16 @@ try{
     $balanceReport=ReportEngine::preview($user,$agency,'student-balances',['balanceState'=>'debt']);
     // 350 valid invoice amount - (335 registered payments - 15.25 outgoing).
     reportCheck($balanceReport['totals']['receivable']==='30.25','Student balance includes recorded outflow without treating cancelled charge as debt');
+    $balanceSql=\ServiceYar\Domain\StudentBalance::groupedSql($agency);
+    $billedSql=\ServiceYar\Domain\StudentBalance::invoicesSql();
+    $receivedSql=\ServiceYar\Domain\StudentBalance::receiptsSql();
+    $balanceCompare=$p->prepare("SELECT $billedSql billed,$receivedSql received,COALESCE(g.billed,0) grouped_billed,COALESCE(g.received,0) grouped_received
+        FROM students LEFT JOIN ($balanceSql) g ON g.student_id=students.id WHERE students.id=? AND students.agency_id=?");
+    $balanceCompare->execute([$studentId,$agency]);$compared=$balanceCompare->fetch(PDO::FETCH_ASSOC);
+    reportCheck($compared['billed']===$compared['grouped_billed']&&$compared['received']===$compared['grouped_received'],'Grouped and directory financial sources agree exactly');
+    $allBalances=ReportEngine::preview($user,$agency,'student-balances',['limit'=>'10']);
+    reportCheck($allBalances['pagination']['total']===50000&&$allBalances['totals']['billed']==='350.00'&&$allBalances['totals']['received']==='319.75','Grouped full tenant student balance at 50k scale');
+
     $outflow=ReportEngine::preview($user,$agency,'student-ledger-outflows',$period);
     reportCheck($outflow['totals']['amount']==='15.25','Recorded refund candidate outflow');
     $installStudent=(int)$p->query('SELECT MAX(id) FROM students WHERE agency_id='.(int)$agency)->fetchColumn();
