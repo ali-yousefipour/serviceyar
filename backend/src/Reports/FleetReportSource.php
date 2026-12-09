@@ -202,7 +202,7 @@ final class FleetReportSource
     private static function historicalCapacity(int $a,string $date):string
     {
         return "SELECT v.id,v.id vehicle_id,v.plate,v.model,'$date' as_of,e.id version_id,e.nominal_capacity,e.member_count,e.peak_used,e.overlap_peak,
-            CASE WHEN SHA2(e.slots_json,256)=e.payload_hash AND e.roster_complete=1 AND e.unknown_members=0 THEN GREATEST(0,e.nominal_capacity-e.peak_used) END free_capacity,e.unknown_members,
+            CASE WHEN SHA2(e.slots_json,256)=e.payload_hash AND e.roster_complete=1 AND e.unknown_members=0 THEN GREATEST(0,CAST(e.nominal_capacity AS SIGNED)-CAST(e.peak_used AS SIGNED)) END free_capacity,e.unknown_members,
             CASE WHEN e.id IS NULL OR SHA2(e.slots_json,256)<>e.payload_hash THEN 'unverified' WHEN e.peak_used>e.nominal_capacity THEN 'over_capacity'
                 WHEN e.roster_complete<>1 OR e.unknown_members<>0 THEN 'unverified' WHEN e.overlap_peak>1 THEN 'overlap'
                 WHEN e.overlap_peak=0 THEN 'no_service' WHEN e.peak_used=e.nominal_capacity THEN 'full' ELSE 'free' END capacity_state,
