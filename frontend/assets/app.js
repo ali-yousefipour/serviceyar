@@ -576,7 +576,7 @@ async function reportsPage(){
   if(['driver-dossier','vehicle-dossier'].includes(d.key)){
    const field=form.querySelector('[name="'+(d.key==='driver-dossier'?'driverId':'vehicleId')+'"]');field.required=true;
   }
-  if(d.key==='driver-work-summary')for(const name of ['dateFrom','dateTo'])form.querySelector('[name="'+name+'"]').required=true;
+  if(['driver-work-summary','driver-payroll-monthly'].includes(d.key))for(const name of ['dateFrom','dateTo'])form.querySelector('[name="'+name+'"]').required=true;
   if(d.key==='student-monthly-movement')for(const name of ['dateFrom','dateTo'])form.querySelector('[name="'+name+'"]').required=true;
   $('reportEngineColumns').innerHTML=d.columns.map(c=>'<label class="member-actions"><input type="checkbox" name="reportColumn" value="'+esc(c.key)+'" '+(d.defaultColumns.includes(c.key)?'checked':'')+'> '+esc(c.label)+'</label>').join('');
   $('reportSortBy').innerHTML=d.columns.filter(c=>d.key!=='fm-10'||!['audit_state','rounding_note'].includes(c.key)).map(c=>'<option value="'+esc(c.key)+'">'+esc(c.label)+'</option>').join('');$('reportSortBy').value='id';
@@ -655,6 +655,14 @@ async function reportsPage(){
     header.append(controls);box.prepend(header);
    }
    if(selected().fleetSource||['payroll-snapshots','driver-payable-review','payroll-adjustments'].includes(selected().key)){
+    if(['fleet-capacity','driver-capacity','driver-document-status','vehicle-document-status','driver-performance'].includes(selected().key)){
+     const field=selected().key.endsWith('document-status')?'document_state':selected().key==='driver-performance'?'audit_state':'capacity_state';
+     if(data.columns[field]){
+      const counts=new Map();for(const row of data.items)counts.set(row[field],(counts.get(row[field])||0)+1);
+      const chart=document.createElement('div');chart.className='panel';chart.innerHTML='<h3>وضعیت‌های صفحه جاری</h3>'+[...counts].map(([key,n])=>'<div style="display:grid;grid-template-columns:minmax(130px,1fr) 2fr;gap:8px;margin:6px 0"><span>'+esc(display(key,field))+' · '+esc(n.toLocaleString('fa-IR'))+'</span><div style="background:#e5edf5;border-radius:4px;height:12px;overflow:hidden"><div style="height:12px;background:#123b53;width:'+(100*n/Math.max(1,data.items.length))+'%"></div></div></div>').join('');
+      box.insertBefore(chart,box.querySelector('.sy-report-table-wrap'));
+     }
+    }
     const controls=document.createElement('div');controls.className='member-actions';
     for(const [key,label] of [['driver-capacity','ظرفیت رانندگان'],['fleet-capacity','ظرفیت خودروها'],['driver-document-status','اعتبار مدارک راننده'],['vehicle-document-status','اعتبار مدارک خودرو'],['driver-work-summary','کارکرد'],['driver-payroll-monthly','مقایسه ماهانه حقوق'],['payroll-snapshots','حقوق قطعی'],['payroll-adjustments','تعدیل حقوق'],['driver-payable-review','مانده مستند حقوق']]){
      if(!catalog.some(r=>r.key===key)||key===selected().key)continue;
