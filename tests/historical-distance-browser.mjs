@@ -38,6 +38,13 @@ try{
  await page.locator('[data-export="csv"]').click();
  const exportResult=await exportResponse;assert.equal(exportResult.status(),200);
  const reportFile=await downloaded;assert.ok(reportFile.suggestedFilename().endsWith('.csv'));
+ const pdfDownload=page.waitForEvent('download');
+ await page.locator('[data-export="pdf"]').click();
+ const pdfFile=await pdfDownload;
+ assert.ok(pdfFile.suggestedFilename().endsWith('.pdf'));
+ const pdfBytes=readFileSync(await pdfFile.path());
+ assert.equal(pdfBytes.subarray(0,5).toString(),'%PDF-');
+ console.log('Real downloadable PDF report: OK');
  await page.locator('#reportSortDir').selectOption('asc');
  assert.equal(await page.locator('[data-export="csv"]').isDisabled(),true);
  await page.screenshot({path:join(out,'00-report-center.png'),fullPage:true});

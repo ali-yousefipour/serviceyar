@@ -18,7 +18,7 @@ final class ServiceFinanceReport
         return $months;
     }
 
-    public static function report(int $uid, int $aid, array $filter, ?int $studentId = null): array
+    public static function plan(int $uid, int $aid, array $filter, ?int $studentId = null): array
     {
         Authorization::requireAgencyAccess($uid, $aid);
         Authorization::requirePermission($uid, 'finance.view');
@@ -96,6 +96,14 @@ final class ServiceFinanceReport
                 SUM(estimated_fee) OVER () total_estimated, SUM(invoiced) OVER () total_invoiced,
                 SUM(received) OVER () total_received, SUM(balance) OVER () total_balance
             FROM student_rows ORDER BY school,service,student,student_id";
+        return ['sql'=>$sql,'params'=>$params,'academicYear'=>$year,'from'=>$from,'to'=>$to,'months'=>$months];
+    }
+
+    public static function report(int $uid, int $aid, array $filter, ?int $studentId = null): array
+    {
+        $plan=self::plan($uid,$aid,$filter,$studentId);
+        $year=$plan['academicYear'];$from=$plan['from'];$to=$plan['to'];$months=$plan['months'];
+        $sql=$plan['sql'];$params=$plan['params'];
         $query = Connection::get()->prepare($sql);
         $query->execute($params);
         $rows = $query->fetchAll();
