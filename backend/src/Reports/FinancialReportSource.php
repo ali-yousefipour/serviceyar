@@ -41,7 +41,8 @@ final class FinancialReportSource
             'cash-flow'=>self::d('گردش و مانده نقد و بانک',self::ACCOUNT+['opening'=>'مانده اول','debit'=>'ورود به حساب نقد','credit'=>'خروج از حساب نقد','closing'=>'مانده پایان'],['opening','debit','credit','closing'],self::PERIOD,'گردش حساب‌های صریحاً طبقه‌بندی‌شده نقد و بانک؛ انتقال داخلی در گردش ورودی و خروجی دیده می‌شود، نه درآمد یا هزینه. این گزارش طبقه‌بندی استاندارد عملیاتی/سرمایه‌گذاری/تأمین مالی نیست.'),
             'unposted-finance'=>self::d('سوابق عملیاتی فاقد ثبت تأییدشده',['id'=>'شناسه سابقه','resource'=>'نوع منشأ','source_date'=>'تاریخ منشأ','amount'=>'مبلغ منشأ','reference_no'=>'پیگیری','document_id'=>'شناسه سند مرتبط','posting_status'=>'وضعیت ثبت'],['amount'],self::PERIOD,'فهرست کنترل، نه جمع بدهی یا درآمد؛ منابع مستقل ممکن است یک رخداد واحد را نمایش دهند. نگاشت‌های موجود financial_postings و وضعیت سند بررسی می‌شوند.'),
             'posting-audit'=>self::d('مغایرت ثبت عملیاتی و سند حسابداری',['id'=>'شناسه نگاشت','resource'=>'نوع منشأ','source_id'=>'شناسه منشأ','document_id'=>'شناسه سند حسابداری','source_date'=>'تاریخ منشأ','document_date'=>'تاریخ سند','posting_status'=>'وضعیت','amount'=>'مبلغ منشأ','debit'=>'بدهکار سند','credit'=>'بستانکار سند','difference'=>'اختلاف مبلغ و بدهکار','linked_sources'=>'تعداد منابع متصل'],['amount','debit','credit','difference'],self::PERIOD,'مقایسه نگاشت صریح با سند حسابداری. چند منشأ مرتبط با یک سند یا اختلاف تاریخ/مبلغ، نیازمند بررسی است؛ جمع این ردیف‌ها درآمد یا هزینه نیست.'),
-            'journal-audit'=>self::d('کنترل اسناد حسابداری',['id'=>'شناسه سند','document_id'=>'شناسه سند حسابداری','document_no'=>'شماره سند','document_date'=>'تاریخ سند','status'=>'وضعیت','amount'=>'مبلغ ثبت‌شده سند','debit'=>'جمع بدهکار','credit'=>'جمع بستانکار','difference'=>'اختلاف بدهکار و بستانکار','line_count'=>'تعداد ردیف','invalid_accounts'=>'ردیف حساب نامعتبر','reference_no'=>'شماره مرجع','subsidiary_no'=>'شماره فرعی'],['amount','debit','credit','difference'],[...self::PERIOD,'status'],'کنترل مبالغ و مالکیت حساب؛ اسناد پیش‌نویس و سایر وضعیت‌ها در این فهرست قابل بررسی‌اند. شماره مرجع مشترک به‌تنهایی دلیل تکرار نیست.'),
+            'duplicate-transactions'=>self::d('تراکنش‌های مشکوک به ثبت تکراری',['id'=>'شناسه سابقه','resource'=>'منبع','source_date'=>'تاریخ','reference_no'=>'مرجع','party_id'=>'شناسه طرف حساب یا فاکتور','amount'=>'مبلغ','duplicate_count'=>'تعداد موارد همسان'],['amount'],self::PERIOD,'صرفاً نامزد بررسی: مرجع غیرخالی، تاریخ، مبلغ، جهت و طرف حساب یا فاکتور یکسان در همان منبع. تکراری بودن قطعی نیست و هیچ حذف یا اصلاحی انجام نمی‌شود.'),
+            'journal-audit'=>self::d('کنترل اسناد حسابداری',['id'=>'شناسه سند','document_id'=>'شناسه سند حسابداری','document_no'=>'شماره سند','document_date'=>'تاریخ سند','status'=>'وضعیت','amount'=>'مبلغ ثبت‌شده سند','debit'=>'جمع بدهکار','credit'=>'جمع بستانکار','difference'=>'اختلاف بدهکار و بستانکار','line_count'=>'تعداد ردیف','invalid_accounts'=>'ردیف حساب نامعتبر','reference_no'=>'شماره مرجع','subsidiary_no'=>'شماره فرعی','same_reference_count'=>'تعداد اسناد هم‌مرجع','linked_sources'=>'تعداد منابع مرتبط'],['amount','debit','credit','difference'],[...self::PERIOD,'status'],'کنترل مبالغ و مالکیت حساب؛ اسناد پیش‌نویس و سایر وضعیت‌ها در این فهرست قابل بررسی‌اند. شماره مرجع مشترک به‌تنهایی دلیل تکرار نیست.'),
             'student-balances'=>self::d('مانده دانش‌آموزان (بدهکار و بستانکار)',['id'=>'شناسه دانش‌آموز','student'=>'دانش‌آموز','school_name'=>'مدرسه','billed'=>'بدهی مستند','received'=>'خالص دریافت ثبت‌شده','receivable'=>'بدهکار','credit_balance'=>'بستانکار'],['billed','received','receivable','credit_balance'],['schoolId','balanceState'],self::CURRENT.' از StudentBalance؛ پرداخت فاکتور و دریافت/استرداد دفتر مالی طبق قرارداد فعلی موتور.'),
             'invoice-aging'=>self::d('سن مانده فاکتورها و سررسیدها',['id'=>'شناسه فاکتور','title'=>'عنوان فاکتور','party_type'=>'نوع طرف حساب','party_name'=>'طرف حساب','issue_date'=>'تاریخ صدور','due_date'=>'سررسید','status'=>'وضعیت فعلی','billed'=>'مبلغ مؤثر فاکتور','received'=>'پرداخت منتسب به فاکتور','receivable'=>'مانده فاکتور','credit_balance'=>'مازاد پرداخت فاکتور','age_bucket'=>'گروه سررسید'],['billed','received','receivable','credit_balance'],['partyType','ageBucket','schoolId'],self::CURRENT.' فقط پرداخت منتسب به فاکتور؛ دریافت یا استرداد تخصیص‌نیافته در مانده شخص بررسی شود. این گزارش جایگزین مانده شخص نیست.'),
             'installment-due'=>self::d('سررسید اقساط ثبت‌شده',['id'=>'شناسه فاکتور','plan_id'=>'شناسه برنامه اقساط','title'=>'عنوان فاکتور','party_type'=>'نوع طرف حساب','party_name'=>'طرف حساب','issue_date'=>'تاریخ صدور','due_date'=>'سررسید','status'=>'وضعیت فعلی','billed'=>'مبلغ مؤثر فاکتور','received'=>'پرداخت منتسب به فاکتور','receivable'=>'مانده فاکتور','credit_balance'=>'مازاد پرداخت فاکتور','age_bucket'=>'گروه سررسید'],['billed','received','receivable','credit_balance'],['partyType','ageBucket','schoolId'],self::CURRENT.' فقط اقساط دارای شناسه فاکتور در نتیجه برنامه اقساط و پرداخت منتسب به همان فاکتور؛ دریافت یا استرداد تخصیص‌نیافته در مانده شخص بررسی شود. این گزارش جایگزین مانده شخص نیست.'),
@@ -131,7 +132,7 @@ final class FinancialReportSource
         if(in_array($key,['profit-loss','monthly-results','yearly-results','cash-flow'],true)&&(!isset($q['dateFrom'])||!isset($q['dateTo'])))
             self::invalid('ابتدا و پایان دوره را انتخاب کنید.');
         if($key==='balance-sheet'&&!isset($q['dateTo']))self::invalid('تاریخ پایان ترازنامه را انتخاب کنید.');
-        $totals=null;$noSum=in_array($key,['unposted-finance','posting-audit','cheque-history'],true);
+        $totals=null;$noSum=in_array($key,['unposted-finance','posting-audit','cheque-history','duplicate-transactions'],true);
         if(in_array($key,['trial-balance','general-ledger','profit-loss','balance-sheet','cash-flow'],true)){
             $sql=self::accountBalances($uid,$aid,$q,$p);
             if(isset($q['dateFrom']))$p['credit_from']=$q['dateFrom'];
@@ -177,13 +178,15 @@ final class FinancialReportSource
             }
         }elseif($key==='journal-audit'){
             $p=['agency'=>$aid];$sql="SELECT d.id,d.id document_id,d.document_no,d.document_date,d.status,d.total_amount amount,d.reference_no,d.subsidiary_no,
+                CASE WHEN NULLIF(TRIM(d.reference_no),'') IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM accounting_documents r WHERE r.agency_id=d.agency_id AND r.reference_no=d.reference_no) END same_reference_count,
+                (SELECT COUNT(*) FROM financial_postings fp WHERE fp.agency_id=d.agency_id AND fp.document_id=d.id) linked_sources,
                 COALESCE(SUM(l.debit),0) debit,COALESCE(SUM(l.credit),0) credit,COALESCE(SUM(l.debit-l.credit),0) difference,COUNT(l.id) line_count,
                 SUM(CASE WHEN l.id IS NOT NULL AND a.id IS NULL THEN 1 ELSE 0 END) invalid_accounts
                 FROM accounting_documents d LEFT JOIN accounting_document_lines l ON l.document_id=d.id
                 LEFT JOIN accounting_accounts a ON a.id=l.account_id AND a.agency_id=d.agency_id
                 WHERE d.agency_id=:agency".self::range('d.document_date',$q,$p);
             if(isset($q['status'])){$sql.=' AND d.status=:status';$p['status']=$q['status'];}
-            $sql.=' GROUP BY d.id,d.document_no,d.document_date,d.status,d.total_amount,d.reference_no,d.subsidiary_no';
+            $sql.=' GROUP BY d.id,d.agency_id,d.document_no,d.document_date,d.status,d.total_amount,d.reference_no,d.subsidiary_no';
         }elseif($key==='unposted-finance'){
             $parts=[];
             foreach(['ledger'=>['ledger_entries','entry_date',' AND t.is_active=1'],'payments'=>['payments','payment_date',''],'driver-payments'=>['driver_payments','payment_date','']] as $resource=>[$table,$date,$valid]){
@@ -212,6 +215,17 @@ final class FinancialReportSource
             }
             unset($p['agency']);$sql=implode(' UNION ALL ',$parts);
             $outer[]="(r.posting_status<>'approved' OR r.difference<>0 OR r.debit<>r.credit OR r.source_date<>r.document_date OR r.linked_sources>1)";
+        }elseif($key==='duplicate-transactions'){
+            $parts=[];
+            foreach(['ledger'=>['ledger_entries','entry_date','party_id',"CONCAT(t.party_type,':',t.direction)",' AND t.is_active=1'],
+                'payments'=>['payments','payment_date','invoice_id',"t.method",''],
+                'driver-payments'=>['driver_payments','payment_date','driver_id','t.driver_id','']] as $resource=>[$table,$date,$party,$kind,$active]){
+                $prefix=str_replace('-','_',$resource);$p[$prefix.'_agency']=$aid;
+                $parts[]="SELECT t.id,'$resource' resource,t.$date source_date,t.reference_no,t.$party party_id,t.amount,
+                    COUNT(*) OVER (PARTITION BY t.$date,t.reference_no,t.$party,t.amount,$kind) duplicate_count
+                    FROM $table t WHERE t.agency_id=:{$prefix}_agency$active AND NULLIF(TRIM(t.reference_no),'') IS NOT NULL".self::range("t.$date",$q,$p,$prefix);
+            }
+            $sql=implode(' UNION ALL ',$parts);$outer[]='r.duplicate_count>1';
         }elseif($key==='student-balances'){
             $p=['agency'=>$aid];$billed=StudentBalance::invoicesSql();$received=StudentBalance::receiptsSql();
             $sql="SELECT x.*,GREATEST(0,billed-received) receivable,GREATEST(0,received-billed) credit_balance FROM
@@ -319,7 +333,7 @@ final class FinancialReportSource
             $aggregates=[];foreach($money as $m)$aggregates[]="COALESCE(SUM(r.$m),0) $m";
             $totals=implode(',',$aggregates);
         }
-        $identity=$key==='unposted-finance'?"CONCAT(r.resource,':',r.id)":'r.id';
+        $identity=in_array($key,['unposted-finance','duplicate-transactions'],true)?"CONCAT(r.resource,':',r.id)":'r.id';
         return ['sql'=>"SELECT $identity AS __report_id,".implode(',',$select).$from.' ORDER BY r.'.$sort.' '.strtoupper($direction).', '.$identity.' DESC',
             'summarySql'=>'SELECT COUNT(*) total'.($totals?','.$totals:'').$from,'params'=>$p,'columns'=>$labels,'money'=>$money,'key'=>$key,'title'=>$d['title'],'note'=>$d['note']];
     }
