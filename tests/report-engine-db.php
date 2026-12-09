@@ -575,6 +575,27 @@ try{
     }
     $vd=ReportEngine::preview($user,$agency,'vehicle-document-status',['vehicleId'=>(string)$fleetVehicle]);
     reportCheck($vd['pagination']['total']===2&&count(array_filter($vd['items'],static fn($r)=>$r['document_state']==='unverified'))===2,'Insurance number cannot certify vehicle document expiry');
+    $documentClass=\ServiceYar\Domain\VehicleDocumentEvidence::class;
+    $beforeDate=(new \DateTimeImmutable($fleetDate))->modify('-1 day')->format('Y-m-d');
+    $renewalEnd=(new \DateTimeImmutable($fleetDate))->modify('+90 days')->format('Y-m-d');
+    $nearEnd=(new \DateTimeImmutable($fleetDate))->modify('+10 days')->format('Y-m-d');
+    $oldEvidence=['documentType'=>'insurance','documentNo'=>'V-OLD','effectiveFrom'=>$fleetStart,'expiresAt'=>$beforeDate,'status'=>'valid','evidenceReference'=>'Synthetic prior insurance','confirmed'=>true];
+    $oldDoc=$documentClass::record($user,$agency,$fleetVehicle,$oldEvidence);
+    $dup=$documentClass::record($user,$agency,$fleetVehicle,$oldEvidence);
+    reportCheck($dup['alreadyRecorded']&&$dup['id']===$oldDoc['id'],'Vehicle evidence retry is idempotent');
+    $expired=ReportEngine::preview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'insurance'])['items'][0];
+    reportCheck($expired['document_state']==='expired','Recorded insurance expiration');
+    $renewal=array_replace($oldEvidence,['documentNo'=>'V-NEW','effectiveFrom'=>$fleetDate,'expiresAt'=>$renewalEnd,'evidenceReference'=>'Synthetic renewal']);
+    $documentClass::record($user,$agency,$fleetVehicle,$renewal);
+    $documentClass::record($user,$agency,$fleetVehicle,array_replace($renewal,['documentType'=>'inspection','documentNo'=>'INSPECT','expiresAt'=>$nearEnd]));
+    $currentDoc=ReportEngine::preview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'insurance'])['items'][0];
+    reportCheck($currentDoc['document_state']==='valid'&&count($documentClass::list($user,$agency,$fleetVehicle))===3,'Renewal retains old evidence');
+    $pastDoc=ReportEngine::preview($user,$agency,'vehicle-document-status',['vehicleId'=>(string)$fleetVehicle,'documentType'=>'insurance','asOf'=>$beforeDate])['items'][0];
+    reportCheck($pastDoc['expires_at']===$beforeDate&&$pastDoc['document_state']==='expiring','Historical expiry does not adopt renewal');
+    $inspection=ReportEngine::preview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'inspection'])['items'][0];
+    reportCheck($inspection['document_state']==='expiring'&&(int)$inspection['days_remaining']===10,'Inspection expiry warning');
+    reportReject(fn()=>$documentClass::record($user,$agency,$fleetVehicle,array_replace($renewal,['confirmed'=>false])),'INVALID_VEHICLE_DOCUMENT');
+    reportReject(fn()=>$documentClass::record($user,$foreign,$fleetVehicle,$renewal),'SCOPE_FORBIDDEN');
     $p->prepare("INSERT INTO driver_ratings(agency_id,driver_id,score,is_active) VALUES(?,?,4.5,1),(?,?,0,0)")->execute([$agency,$fd1,$agency,$fd1]);
     $rating=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
     reportCheck((int)$rating['rating_count']===1&&(float)$rating['average_score']===4.5,'Inactive rating excluded');
@@ -588,6 +609,27 @@ try{
         $dossier=ReportEngine::preview($user,$agency,$key,$f);reportCheck($dossier['pagination']['total']>2&&$dossier['totals']===[],'Complete independent dossier '.$key);
         $plan=ReportEngine::plan($user,$agency,$key,$f);$file=ReportOutput::build('xlsx',$plan['columns'],ReportEngine::rows($p,$plan),$dossier['pagination']['total'],$plan['money'],[]);reportCheck(filesize($file)>0,'Fleet dossier XLSX');@unlink($file);
     }
+    $monthFilter=['driverId'=>(string)$driver,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'];
+    $monthlyPayroll=ReportEngine::preview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
+    reportCheck($monthlyPayroll['period']==='1405/08'&&(int)$monthlyPayroll['covered_days']===30&&(int)$monthlyPayroll['salary']===500&&(int)$monthlyPayroll['paid']===100&&(int)$monthlyPayroll['adjustment_net']===200,'Approved monthly payroll and independent adjustments');
+    $p->prepare('UPDATE payroll_document_lines SET supervision_deduction=NULL,total_deductions=NULL WHERE document_id=?')->execute([$payroll]);
+    $monthUnknown=ReportEngine::preview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
+    reportCheck($monthUnknown['supervision_deduction']===null&&$monthUnknown['total_deductions']===null&&$monthUnknown['audit_state']==='UNVERIFIED','Unknown deductions never become zero');
+    $p->prepare('UPDATE payroll_document_lines SET supervision_deduction=0,total_deductions=0 WHERE document_id=?')->execute([$payroll]);
+    $p->prepare("INSERT INTO payroll_documents(agency_id,document_no,date_from,date_to,status,total_amount,created_by) VALUES(?,'FLEET-OVERLAP','2026-11-01','2026-11-10','approved',1,?)")->execute([$agency,$user]);$overlapDoc=(int)$p->lastInsertId();
+    $p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary) VALUES(?,?,1,0,0,1)')->execute([$overlapDoc,$driver]);
+    $overlapMonth=ReportEngine::preview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
+    reportCheck($overlapMonth['audit_state']==='ERROR'&&$overlapMonth['salary']===null&&$overlapMonth['covered_days']===null,'Overlapping approved payroll is not summed');
+    $p->prepare('DELETE FROM payroll_documents WHERE id=?')->execute([$overlapDoc]);
+    // Explicit old/new handover; approval time is not a historical date.
+    $p->prepare("INSERT INTO driver_changes(agency_id,service_id,old_driver_id,new_driver_id,status,reason,reviewed_by) VALUES(?,?,?,?,'approved','Fleet history fixture',?)")->execute([$agency,$fs1,$fd1,$fd3,$user]);$driverChange=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO service_driver_transitions(agency_id,service_id,driver_change_id,old_driver_id,new_driver_id,old_last_service_date,new_first_service_date,reason,recorded_by) VALUES(?,?,?,?,?,'2026-11-01','2026-11-03','Documented handover',?)")->execute([$agency,$fs1,$driverChange,$fd1,$fd3,$user]);
+    $handover=ReportEngine::preview($user,$agency,'driver-transitions',['driverId'=>(string)$fd1])['items'][0];
+    reportCheck($handover['effective_from']==='2026-11-01'&&$handover['effective_to']==='2026-11-03'&&(int)$handover['new_driver_id']===$fd3,'Historical handover can be filtered by original driver');
+    $p->prepare("INSERT INTO vehicle_class_changes(agency_id,driver_id,vehicle_id,old_vehicle_model,new_vehicle_model,old_vehicle_class,new_vehicle_class,contract_effective_date,old_vehicle_snapshot,new_vehicle_snapshot,decision_snapshot,created_by) VALUES(?,?,?,'Original model','Replacement model',1,2,'2026-11-01','{}','{}','{}',?)")->execute([$agency,$fd1,$fleetVehicle,$user]);
+    $classHistory=ReportEngine::preview($user,$agency,'vehicle-history',['vehicleId'=>(string)$fleetVehicle])['items'];
+    $classRows=array_values(array_filter($classHistory,static fn($r)=>$r['event_type']==='vehicle_class_change'));
+    reportCheck(count($classRows)===1&&(int)$classRows[0]['old_class']===1&&(int)$classRows[0]['new_class']===2,'Recorded class change not derived from current model');
     // Every definition must execute, including an empty transition history.
     foreach(\ServiceYar\Reports\FleetReportSource::definitions() as $key=>$definition){
         $f=array_intersect_key(['driverId'=>(string)$fd1,'vehicleId'=>(string)$fleetVehicle,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'],array_flip($definition['filters']));
@@ -614,6 +656,11 @@ try{
     foreach($restricted['items'] as $row)reportCheck(in_array($row['section'],['identity','service','audit'],true)&&!array_key_exists('amount',$row)&&!array_key_exists('national_code',$row),'Restricted dossier cannot leak financial or sensitive rows');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'ledger',[]),'FORBIDDEN');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'fm-04',[]),'FORBIDDEN');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'fleet-capacity',[]),'FORBIDDEN');
+    $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name='drivers.view'")->execute([$limitedRole]);
+    $restrictedFleet=ReportEngine::preview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
+    foreach($restrictedFleet['items'] as $row)reportCheck($row['section']!=='finance'&&!array_key_exists('amount',$row),'Restricted fleet dossier cannot expose financial amounts');
+    reportReject(fn()=>$documentClass::record($limited,$agency,$fleetVehicle,$renewal),'FORBIDDEN');
     // Explicit failure on a short source, never a successful truncated file.
     reportReject(fn()=>ReportOutput::build('csv',['id'=>'ID'],[['id'=>1]],2),'REPORT_EXPORT_FAILED');
     $p->rollBack();
