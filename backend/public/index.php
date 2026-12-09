@@ -1190,6 +1190,14 @@ try {
  if($method==='GET'&&preg_match('#^/api/v1/reports/archive/(\d+)$#D',$path,$m))\ServiceYar\Domain\ReportingEvidence::download($s['id'],$aid,(int)$m[1],(string)($_GET['format']??'xlsx'));
  if($method==='GET'&&$path==='/api/v1/reports/account-classes')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportAccountClasses::get($s['id'],$aid)]);
  if($method==='PUT'&&$path==='/api/v1/reports/account-classes'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ReportAccountClasses::save($s['id'],$aid,Request::json())]);}
+ if($method==='GET'&&preg_match('#^/api/v1/reports/financial-audit/runs/(\d+)$#D',$path,$m)){
+  header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\FinancialAuditReport::runProof($s['id'],$aid,(int)$m[1])]);
+ }
+ if($method==='GET'&&preg_match('#^/api/v1/reports/financial-audit/payroll/(\d+)$#D',$path,$m)){
+  header('Cache-Control: private, no-store');
+  if(isset($_GET['format']))\ServiceYar\Reports\FinancialAuditReport::downloadComparison($s['id'],$aid,(int)$m[1],(string)$_GET['format'],(string)($_GET['summaryVersion']??''));
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\FinancialAuditReport::comparePayroll($s['id'],$aid,(int)$m[1])]);
+ }
  if($method==='GET'&&$path==='/api/v1/reports/catalog')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportRegistry::catalog($s['id'],$aid)]);
  if($method==='GET'&&$path==='/api/v1/reports/preview')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportEngine::preview($s['id'],$aid,(string)($_GET['resource']??''),$_GET)]);
  if($method==='GET'&&$path==='/api/v1/reports/download')\ServiceYar\Reports\ReportEngine::export($s['id'],$aid,(string)($_GET['resource']??''),$_GET);
