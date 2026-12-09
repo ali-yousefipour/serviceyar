@@ -537,8 +537,8 @@ async function reportsPage(){
  catch(e){if(root.isConnected&&String(currentAgency?.id)===agency)root.textContent=e.message;return;}
  if(String(currentAgency?.id)!==agency||!location.hash.startsWith('#reports'))return;
  if(!catalog.length){root.innerHTML='<p class="panel">گزارش قابل دسترس نیست.</p>';return;}
- root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+(catalog.some(r=>r.key==='cash-flow')?'<button type="button" id="openBankReconcile">مغایرت بانکی</button>':'')+(catalog.some(r=>r.key==='forecast-scenario')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="openReportForecast">ثبت سناریوی پیش‌بینی</button>':'')+(catalog.some(r=>r.key==='fm-15')?'<button type="button" id="openFinancialAudit">مرکز ممیزی موتور مالی</button>':'')+'</section>'+
- '<section class="panel"><form id="reportEngineForm"><label>نوع گزارش<select id="reportResource">'+catalog.filter(r=>!r.financialAudit).map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+(catalog.some(r=>r.financialAudit)?'<optgroup label="مرکز ممیزی موتور مالی">'+catalog.filter(r=>r.financialAudit).map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</optgroup>':'')+'</select></label>'+
+ root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div>'+(catalog.some(r=>r.key==='trial-balance')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="classifyReportAccounts">طبقه‌بندی حساب‌های مالی</button>':'')+(catalog.some(r=>r.key==='cash-flow')?'<button type="button" id="openBankReconcile">مغایرت بانکی</button>':'')+(catalog.some(r=>r.key==='forecast-scenario')&&session?.permissions?.includes('finance.manage')?'<button type="button" id="openReportForecast">ثبت سناریوی پیش‌بینی</button>':'')+(catalog.some(r=>r.key==='fm-15')?'<button type="button" id="openFinancialAudit">مرکز ممیزی موتور مالی</button>':'')+(catalog.some(r=>r.studentSource)?'<button type="button" id="openStudentReports">گزارش دانش‌آموزان</button>':'')+'</section>'+
+ '<section class="panel"><form id="reportEngineForm"><label>نوع گزارش<select id="reportResource">'+catalog.filter(r=>!r.financialAudit&&!r.studentSource).map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+(catalog.some(r=>r.studentSource)?'<optgroup label="دانش‌آموزان و قراردادها">'+catalog.filter(r=>r.studentSource).map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</optgroup>':'')+(catalog.some(r=>r.financialAudit)?'<optgroup label="مرکز ممیزی موتور مالی">'+catalog.filter(r=>r.financialAudit).map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</optgroup>':'')+'</select></label>'+
  '<div class="report-filters" id="reportEngineFilters"></div><details><summary>تنظیم ستون‌های گزارش</summary><div id="reportEngineColumns" class="report-filters"></div></details>'+
  '<div class="report-filters"><label>مرتب‌سازی<select id="reportSortBy"></select></label><label>جهت<select id="reportSortDir"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label><label>تعداد در صفحه<select id="reportPageSize"><option>50</option><option>100</option><option>200</option></select></label></div>'+
  '<div class="member-actions"><button type="submit" class="primary" id="reportPreview">پیش‌نمایش گزارش</button><button type="button" id="clearReportFilters">پاک کردن فیلترها</button></div></form><p id="reportError" class="error" role="alert" hidden></p></section>'+
@@ -548,8 +548,15 @@ async function reportsPage(){
  if($('classifyReportAccounts'))$('classifyReportAccounts').onclick=reportAccountClassification;
  if($('openBankReconcile'))$('openBankReconcile').onclick=reportBankReconciliation;
  if($('openReportForecast'))$('openReportForecast').onclick=()=>reportForecastDialog(agency);
- const labels={groupDimension:'گروه‌بندی (شناسه بازسازی لازم است)',contractId:'شناسه قرارداد',invoiceId:'شناسه فاکتور',schoolName:'نام دقیق مدرسه در سند قرارداد',effectKind:'نوع اثر مالی',runId:'شناسه بازسازی',payrollId:'شناسه سند حقوق',studentId:'شناسه دانش‌آموز',scenarioId:'سناریوی پیش‌بینی',walletId:'شناسه کیف پول',accountId:'حساب',accountType:'طبقه حساب',balanceState:'وضعیت مانده',ageBucket:'گروه سررسید',search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
- const options={groupDimension:[['student','دانش‌آموز'],['driver','راننده'],['service','سرویس'],['school','نام مدرسه در سند'],['contract','قرارداد'],['invoice','فاکتور'],['payroll','سند حقوق']],effectKind:[['monthly_rate','تغییر نرخ ماهانه'],['parent_receivable','اصلاح بدهی والدین'],['payroll_adjustment','تعدیل حقوق قطعی']],accountType:[['asset','دارایی'],['cash_asset','نقد و بانک'],['liability','بدهی'],['equity','سرمایه'],['income','درآمد'],['expense','هزینه'],['unclassified','طبقه‌بندی نشده']],balanceState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه']],ageBucket:[['not_due','سررسیدنشده'],['1_30','۱ تا ۳۰ روز'],['31_60','۳۱ تا ۶۰ روز'],['61_90','۶۱ تا ۹۰ روز'],['over_90','بیش از ۹۰ روز'],['unknown_due','بدون سررسید'],['settled','تسویه']],active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
+ const labels={asOf:'تاریخ اثر (وضعیت مستند)',serviceState:'وضعیت مستند خدمت',serviceAssignmentState:'وضعیت تخصیص فعلی',studentValidity:'اعتبار قرارداد امروز',studentInvoiceState:'اعتبار فاکتور سال ثبت‌شده',contractState:'وضعیت سند قرارداد',validity:'اعتبار قرارداد',eventType:'نوع رویداد',section:'بخش پرونده',groupDimension:'گروه‌بندی (شناسه بازسازی لازم است)',contractId:'شناسه قرارداد',invoiceId:'شناسه فاکتور',schoolName:'نام دقیق مدرسه در سند قرارداد',effectKind:'نوع اثر مالی',runId:'شناسه بازسازی',payrollId:'شناسه سند حقوق',studentId:'شناسه دانش‌آموز',scenarioId:'سناریوی پیش‌بینی',walletId:'شناسه کیف پول',accountId:'حساب',accountType:'طبقه حساب',balanceState:'وضعیت مانده',ageBucket:'گروه سررسید',search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
+ const documentValidity=[['valid','معتبر'],['invalid','نامعتبر'],['missing','فاقد سند'],['unverified','فاقد مستند کافی']];
+ const options={serviceAssignmentState:[['assigned','دارای سرویس فعال'],['unassigned','بدون سرویس'],['inactive_service','سرویس غیرفعال'],['overlap','چند تخصیص']],studentValidity:documentValidity,studentInvoiceState:documentValidity,
+  serviceState:[['assigned','تخصیص مستند'],['suspended','توقف موقت'],['ended','خاتمه خدمت'],['gap','گسست انتقال'],['driver_gap','گسست راننده'],['overlap','تداخل'],['unknown','نامشخص']],
+  contractState:[['active','فعال'],['draft','پیش‌نویس'],['pending','در انتظار تأیید'],['waiting_approval','در انتظار تأیید'],['cancelled','ابطال‌شده'],['terminated','فسخ‌شده']],
+  validity:[['valid','معتبر'],['missing','فاقد قرارداد'],['cancelled','ابطال‌شده'],['not_active','غیرفعال'],['outside_period','خارج از دوره'],['unverified','فاقد شواهد']],
+  eventType:[['registration','ثبت پرونده'],['terminate','خاتمه خدمت'],['detach','حذف تخصیص'],['suspend','توقف موقت'],['resume','بازگشت'],['transfer','انتقال سرویس'],['school_transfer','انتقال مدرسه'],['temporary_driver','راننده موقت'],['schedule_end','خاتمه برنامه‌ریزی‌شده'],['absence','غیبت'],['school_closure','تعطیلی مدرسه'],['direction_cancel','لغو مسیر']],
+  section:[['identity','هویت و اطلاعات فعلی'],['service','سوابق خدمت و انتقال'],['contract','قراردادها و الحاقیه‌ها'],['finance','فاکتورها و دریافت‌ها'],['discount','تخفیف‌ها'],['correction','اصلاحات مالی'],['balance','مانده حساب فعلی'],['audit','فعالیت کاربران']],
+  groupDimension:[['student','دانش‌آموز'],['driver','راننده'],['service','سرویس'],['school','نام مدرسه در سند'],['contract','قرارداد'],['invoice','فاکتور'],['payroll','سند حقوق']],effectKind:[['monthly_rate','تغییر نرخ ماهانه'],['parent_receivable','اصلاح بدهی والدین'],['payroll_adjustment','تعدیل حقوق قطعی']],accountType:[['asset','دارایی'],['cash_asset','نقد و بانک'],['liability','بدهی'],['equity','سرمایه'],['income','درآمد'],['expense','هزینه'],['unclassified','طبقه‌بندی نشده']],balanceState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه']],ageBucket:[['not_due','سررسیدنشده'],['1_30','۱ تا ۳۰ روز'],['31_60','۳۱ تا ۶۰ روز'],['61_90','۶۱ تا ۹۰ روز'],['over_90','بیش از ۹۰ روز'],['unknown_due','بدون سررسید'],['settled','تسویه']],active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
  const live=()=>form.isConnected&&String(currentAgency?.id)===agency;
  const reset=()=>{revision++;applied=null;pages=0;buttons.forEach(b=>b.disabled=true);$('reportPrev').disabled=true;$('reportNext').disabled=true;$('reportPageLabel').textContent='';box.innerHTML='<p>فیلتر یا ستون تغییر کرده است؛ پیش‌نمایش را تازه کنید.</p>';error.hidden=true;$('reportPreview').disabled=false;};
  const selected=()=>catalog.find(r=>r.key===$('reportResource').value);
@@ -557,9 +564,11 @@ async function reportsPage(){
  const setup=()=>{
   const d=selected();reset();
   $('reportEngineFilters').innerHTML=d.filters.map(key=>{
-   const type=['dateFrom','dateTo'].includes(key)?'date':/^(runId|payrollId|contractId|invoiceId|studentId|scenarioId|walletId|accountId|schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
-   return '<label>'+esc(labels[key]||key)+(options[key]?selectField(key,key==='effectKind'&&d.key==='fm-01'?options[key].filter(([v])=>v!=='monthly_rate'):options[key]):'<input name="'+esc(key)+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' autocomplete="off">')+'</label>';
+   const type=['dateFrom','dateTo','asOf'].includes(key)?'date':/^(runId|payrollId|contractId|invoiceId|studentId|scenarioId|walletId|accountId|schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
+   return '<label>'+esc(labels[key]||key)+(options[key]?selectField(key,key==='effectKind'&&d.key==='fm-01'?options[key].filter(([v])=>v!=='monthly_rate'):key==='section'&&!d.columns.some(c=>c.key==='amount')?options[key].filter(([v])=>['identity','service','audit'].includes(v)):options[key]):'<input name="'+esc(key)+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' autocomplete="off">')+'</label>';
   }).join('');
+  if(d.key==='student-dossier')form.querySelector('[name="studentId"]').required=true;
+  if(d.key==='student-monthly-movement')for(const name of ['dateFrom','dateTo'])form.querySelector('[name="'+name+'"]').required=true;
   $('reportEngineColumns').innerHTML=d.columns.map(c=>'<label class="member-actions"><input type="checkbox" name="reportColumn" value="'+esc(c.key)+'" '+(d.defaultColumns.includes(c.key)?'checked':'')+'> '+esc(c.label)+'</label>').join('');
   $('reportSortBy').innerHTML=d.columns.filter(c=>d.key!=='fm-10'||!['audit_state','rounding_note'].includes(c.key)).map(c=>'<option value="'+esc(c.key)+'">'+esc(c.label)+'</option>').join('');$('reportSortBy').value='id';
   if(d.key==='forecast-scenario'){
@@ -588,8 +597,10 @@ async function reportsPage(){
   if(key==='audit_state')return ({ERROR:'خطای قطعی',UNVERIFIED:'فاقد شواهد کافی',REVIEW:'نیازمند بررسی',ALLOWED_ROUNDING:'گردکردن مجاز',RECORDED:'مستند ثبت‌شده',MATCHED:'تطابق داخلی',NO_FINDINGS:'بدون مورد در کنترل'})[v]||String(v);
   if(key==='effect_kind')return ({monthly_rate:'تغییر نرخ ماهانه',parent_receivable:'اصلاح بدهی والدین',payroll_adjustment:'تعدیل حقوق قطعی'})[v]||String(v);
   if(key==='group_dimension')return ({detail:'ریز مستندات',student:'دانش‌آموز',driver:'راننده',service:'سرویس',school:'نام مدرسه در سند',contract:'قرارداد',invoice:'فاکتور',payroll:'سند حقوق'})[v]||String(v);
+  const optionKey=({assignment_state:'serviceAssignmentState',valid_contract_state:'studentValidity',valid_invoice_state:'studentInvoiceState',service_state:'serviceState',contract_status:'contractState',validity:'validity',event_type:'eventType',section:'section'})[key];
+  if(optionKey)return options[optionKey]?.find(([value])=>value===String(v))?.[1]||String(v);
   if(key==='is_active')return String(v)==='1'?'فعال':'غیرفعال';
-  if(key.endsWith('_date')||['created_at','effective_from','effective_to'].includes(key)){if(typeof dateText==='function')return dateText(v);}
+  if(key.endsWith('_date')||['created_at','recorded_at','effective_from','effective_to','as_of'].includes(key)){if(typeof dateText==='function')return dateText(v);}
   const c=selected().columns.find(c=>c.key===key);
   // Format exact decimal strings without Number conversion.
   if(c?.money||['receipts','payments','balance'].includes(key)){
@@ -619,7 +630,28 @@ async function reportsPage(){
     const archive=document.createElement('button');archive.type='button';archive.textContent='بایگانی همین تصویر گزارش';
     archive.onclick=()=>{if(applied)reportArchiveDialog(agency,new URLSearchParams(applied),selected().key);};box.prepend(archive);
    }
-   if(selected().financialSource){
+   if(selected().key==='student-dossier'){
+    const header=document.createElement('section');header.className='panel';
+    const name=data.items.find(row=>row.student_name)?.student_name;
+    header.innerHTML='<h3>'+esc(name?'پرونده '+name:'پرونده دانش‌آموز')+'</h3><p>بخش مورد نیاز را انتخاب کنید. چاپ و خروجی، تمام ردیف‌های فیلتر انتخابی را شامل می‌شود.</p>';
+    const controls=document.createElement('div');controls.className='member-actions';
+    const section=form.querySelector('[name="section"]');
+    for(const option of section.options){
+     const btn=document.createElement('button');btn.type='button';btn.textContent=option.value?option.textContent:'همه بخش‌ها';btn.setAttribute('aria-pressed',String(section.value===option.value));
+     if(section.value===option.value)btn.className='primary';
+     btn.onclick=()=>{section.value=option.value;reset();form.requestSubmit();};controls.append(btn);
+    }
+    header.append(controls);box.prepend(header);
+   }
+   if(selected().studentSource&&['student-monthly-movement','student-year-comparison'].includes(selected().key)&&data.items.length){
+    const keys=selected().key==='student-monthly-movement'?['registered_count','terminated_count','suspended_count','resumed_count','transfer_count']:['current_records','contract_records','invoice_records','documented_students'];
+    const values=keys.filter(k=>data.columns[k]).flatMap(k=>data.items.map(row=>({label:(row.period||row.academic_year||'')+' · '+data.columns[k],value:Number(row[k]??0)}))).filter(x=>Number.isFinite(x.value)&&x.value>=0);
+    if(values.length){const max=Math.max(1,...values.map(x=>x.value)),chart=document.createElement('div');chart.className='panel';
+     chart.innerHTML='<h3>نمودار آماری صفحه جاری</h3>'+values.map(x=>'<div style="display:grid;grid-template-columns:minmax(120px,1fr) 2fr;gap:8px;margin:6px 0"><span>'+esc(x.label)+' · '+esc(x.value.toLocaleString('fa-IR'))+'</span><div style="background:#e5edf5;border-radius:4px;height:12px;overflow:hidden"><div style="background:#123b53;height:12px;width:'+(100*x.value/max)+'%"></div></div></div>').join('');
+     box.insertBefore(chart,box.querySelector('.sy-report-table-wrap'));
+    }
+   }
+   if(selected().financialSource||selected().studentSource||selected().key==='students'){
     const labels={income:'درآمد',expense:'هزینه',profit:'نتیجه ثبت‌شده',receivable:'مانده فاکتور',credit_balance:'مازاد پرداخت',debit:'بدهکار',credit:'بستانکار',assets:'دارایی',liabilities:'بدهی'};
     const values=Object.entries(data.totals).filter(([k,v])=>labels[k]&&v!==null&&/^-?\d+(?:\.\d+)?$/.test(String(v)));
     if(values.length>1){
@@ -632,6 +664,10 @@ async function reportsPage(){
     const trs=box.querySelectorAll('tbody tr');
     data.items.forEach((row,i)=>{
      const first=trs[i]?.cells[0],validId=/^[1-9]\d*$/.test(String(row.id??''));
+     const studentId=selected().key==='students'?row.id:row.student_id;
+     if(first&&selected().key!=='student-dossier'&&catalog.some(r=>r.key==='student-dossier')&&/^[1-9]\d*$/.test(String(studentId??''))&&(selected().studentSource||selected().key==='students')){
+      const btn=document.createElement('button');btn.type='button';btn.className='link';btn.textContent='پرونده جامع دانش‌آموز';btn.onclick=()=>openDossier(studentId);first.append(document.createElement('br'),btn);
+     }
      if(first&&validId&&catalog.some(r=>r.key==='profit-by-school')&&session?.permissions?.includes('finance.manage')&&['accounting-journal','unallocated-profit'].includes(selected().key)){
       const btn=document.createElement('button');btn.type='button';btn.className='link';btn.textContent='تخصیص مستند';btn.onclick=()=>reportAllocationDialog(row.id,agency);first.append(document.createElement('br'),btn);
      }
@@ -672,6 +708,11 @@ async function reportsPage(){
   }catch(e){if(live()&&version===revision){error.textContent=e.message;error.hidden=false;applied=null;}}
   finally{if(live()&&version===revision){box.removeAttribute('aria-busy');$('reportPreview').disabled=false;}}
  };
+ const openDossier=id=>{
+  if(!catalog.some(r=>r.key==='student-dossier'))return;
+  $('reportResource').value='student-dossier';setup();form.querySelector('[name="studentId"]').value=String(id);form.requestSubmit();
+ };
+ if($('openStudentReports'))$('openStudentReports').onclick=()=>{$('reportResource').value='students';setup();};
  if($('openFinancialAudit'))$('openFinancialAudit').onclick=()=>{$('reportResource').value='fm-15';setup();form.requestSubmit();};
  $('reportResource').onchange=setup;
  form.addEventListener('change',e=>{if(e.target.id!=='reportResource')reset();});
@@ -693,6 +734,8 @@ async function reportsPage(){
   finally{if(live()&&applied)button.disabled=false;}
  };
  setup();
+ const requested=window.serviceyarStudentDossierRequest;delete window.serviceyarStudentDossierRequest;
+ if(requested&&String(requested.agency)===agency&&catalog.some(r=>r.key==='student-dossier'))openDossier(requested.id);
 }
 
 async function boot(){try{const authStatus=await api('/api/v1/auth/status');if(!authStatus.authenticated)throw new Error('GUEST_SESSION');session=await api('/api/v1/auth/me');if((session.roles||[]).some(r=>r==='parent_portal'||r==='driver_portal'||r==='representative_portal')&&!(session.roles||[]).some(r=>!['parent_portal','driver_portal','representative_portal'].includes(r))){

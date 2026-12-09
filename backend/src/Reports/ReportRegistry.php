@@ -26,6 +26,8 @@ final class ReportRegistry
 
     public static function definition(string $key):array
     {
+        $student=StudentReportSource::definitions();
+        if(isset($student[$key]))return $student[$key];
         $audit=FinancialAuditReport::definitions();
         if(isset($audit[$key]))return $audit[$key];
         $financial=FinancialReportSource::definitions();
@@ -35,7 +37,7 @@ final class ReportRegistry
                 'filters'=>['search','schoolType','active'],
                 'fields'=>['id'=>'شناسه','name'=>'نام مدرسه','code'=>'کد مدرسه','school_type'=>'نوع مدرسه','manager_name'=>'نام مدیر','phone'=>'تلفن','region'=>'ناحیه','is_active'=>'وضعیت','created_at'=>'تاریخ ثبت']],
             'students'=>['title'=>'دانش‌آموزان','module'=>'students','table'=>'students','date'=>'created_at',
-                'filters'=>['search','schoolId','serviceStatus','academicYear','active','grade','vehicleClass','region','distanceMin','distanceMax','studentContractState','studentPaymentState','studentName','nationalCode','mobile'],
+                'filters'=>['search','schoolId','serviceStatus','academicYear','active','grade','vehicleClass','region','distanceMin','distanceMax','studentContractState','studentPaymentState','studentName','nationalCode','mobile','shift','driverId','serviceId','serviceAssignmentState','studentValidity','studentInvoiceState'],
                 'fields'=>['id'=>'شناسه','first_name'=>'نام','last_name'=>'نام خانوادگی','grade'=>'پایه','academic_year'=>'سال تحصیلی','service_status'=>'وضعیت سرویس','is_active'=>'وضعیت','created_at'=>'تاریخ ثبت','tariff_distance_km'=>'مسافت','tariff_vehicle_class'=>'کلاس خودرو','monthly_fee'=>'ماهیانه (ریال)','national_code'=>'کد ملی','mobile'=>'شماره همراه','school_id'=>'شناسه مدرسه','father_name'=>'نام پدر','guardian_first_name'=>'نام ولی','guardian_last_name'=>'نام خانوادگی ولی','guardian_national_code'=>'کد ملی ولی','guardian_relation'=>'نسبت ولی','emergency_phone'=>'شماره اضطراری','address'=>'نشانی','return_address'=>'نشانی برگشت','gender'=>'جنسیت','nationality'=>'ملیت','shift'=>'شیفت'],
                 'money'=>['monthly_fee']],
             'drivers'=>['title'=>'رانندگان','module'=>'drivers','table'=>'drivers','date'=>'created_at',
@@ -83,12 +85,17 @@ final class ReportRegistry
             $add('driver_name','راننده',"(SELECT CONCAT_WS(' ',d.first_name,d.last_name) FROM service_students ss JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=students.agency_id JOIN drivers d ON d.id=sv.driver_id AND d.agency_id=sv.agency_id WHERE ss.student_id=students.id AND sv.is_active=1 ORDER BY sv.id LIMIT 1)");
             $add('assigned_service_id','شناسه سرویس',"(SELECT sv.id FROM service_students ss JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=students.agency_id WHERE ss.student_id=students.id AND sv.is_active=1 AND sv.status<>'cancelled' ORDER BY sv.id LIMIT 1)");
             $add('service_name','سرویس',"(SELECT sv.title FROM service_students ss JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=students.agency_id WHERE ss.student_id=students.id AND sv.is_active=1 AND sv.status<>'cancelled' ORDER BY sv.id LIMIT 1)");
-            $add('has_contract','وضعیت قرارداد',DomainService::studentHasContractSql(),false,'finance.view');
+            $add('has_contract','وجود قرارداد فعال (بدون کنترل تاریخ)',DomainService::studentHasContractSql(),false,'finance.view');
+            $add('assignment_state','وضعیت تخصیص فعلی',StudentReportSource::currentAssignmentSql());
+            $add('valid_contract_state','اعتبار فعلی قرارداد',StudentReportSource::currentContractSql(),false,'finance.view');
+            $add('valid_invoice_state','اعتبار فاکتور سال ثبت‌شده',StudentReportSource::currentInvoiceSql(),false,'finance.view');
             // Lazy domain SQL: constructing the catalog does not query any
             // financial schema or expose financial columns to non-finance roles.
             foreach(['annual_fee'=>'مبلغ سالانه','contract_amount'=>'مبلغ قرارداد','invoice_total'=>'جمع فاکتورها','paid_total'=>'جمع دریافتی','outstanding_fee'=>'مانده بدهی','student_credit'=>'بستانکاری'] as $name=>$label)
                 $add($name,$label.' (ریال)','',true,'finance.view');
             $c['monthly_fee']['permission']='finance.view';
+            foreach(['national_code','mobile','guardian_national_code','emergency_phone','address','return_address','guardian_first_name','guardian_last_name','father_name'] as $sensitive)
+                $c[$sensitive]['permission']='students.manage';
         }
         if(in_array($key,['services','driver-payments','driver-work'],true))
             $add('driver_name','نام راننده',self::related('drivers','driver_id',$person,$table));
@@ -119,13 +126,25 @@ final class ReportRegistry
         $permissions=Authorization::permissions($uid);
         if(!in_array('reports.view',$permissions,true)||!in_array($d['module'].'.view',$permissions,true))
             throw new AuthException(403,'مجوز مشاهده این گزارش وجود ندارد.','FORBIDDEN');
+        if(!empty($d['requiresFinance'])&&!in_array('finance.view',$permissions,true))
+            throw new AuthException(403,'مجوز مشاهده اطلاعات مالی دانش‌آموز وجود ندارد.','FORBIDDEN');
+        if($key==='student-dossier'){
+            $d['financeAllowed']=in_array('finance.view',$permissions,true);
+            if(!$d['financeAllowed']){
+                $d['title']='پرونده عملیاتی دانش‌آموز';
+                $d['note']='شناسه دانش‌آموز الزامی است؛ به علت سطح دسترسی، اطلاعات مالی و هویتی حساس نمایش داده نمی‌شود.';
+            }
+        }
+        if(!empty($d['studentSource']))StudentReportSource::requireSchema(\ServiceYar\Database\Connection::get());
         if(!empty($d['financialAudit']))FinancialAuditReport::requireSchema(\ServiceYar\Database\Connection::get());
         if(!empty($d['evidenceRequired']))\ServiceYar\Domain\ReportingEvidence::scope($uid,$aid);
         foreach($d['columns'] as $name=>$col)
             if(!empty($col['permission'])&&!in_array($col['permission'],$permissions,true))unset($d['columns'][$name]);
         $d['default']=array_values(array_intersect($d['default'],array_keys($d['columns'])));
         if($key==='students'&&!in_array('finance.view',$permissions,true))
-            $d['filters']=array_values(array_diff($d['filters'],['studentContractState','studentPaymentState']));
+            $d['filters']=array_values(array_diff($d['filters'],['studentContractState','studentPaymentState','studentValidity','studentInvoiceState']));
+        if($key==='students'&&!in_array('students.manage',$permissions,true))
+            $d['filters']=array_values(array_diff($d['filters'],['nationalCode','mobile','search']));
         return $d;
     }
 
@@ -134,11 +153,11 @@ final class ReportRegistry
         Authorization::requireAgencyAccess($uid,$aid);
         Authorization::requirePermission($uid,'reports.view');
         $out=[];
-        foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(FinancialReportSource::definitions()),...array_keys(FinancialAuditReport::definitions())] as $key){
-            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED'],true))continue;throw $e;}
+        foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(StudentReportSource::definitions()),...array_keys(FinancialReportSource::definitions()),...array_keys(FinancialAuditReport::definitions())] as $key){
+            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED','STUDENT_REPORT_SCHEMA_REQUIRED'],true))continue;throw $e;}
             $columns=[];
             foreach($d['columns'] as $name=>$c)$columns[]=['key'=>$name,'label'=>$c['label'],'money'=>$c['money']];
-            $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false,'financialAudit'=>$d['financialAudit']??false];
+            $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false,'financialAudit'=>$d['financialAudit']??false,'studentSource'=>$d['studentSource']??false];
         }
         return $out;
     }

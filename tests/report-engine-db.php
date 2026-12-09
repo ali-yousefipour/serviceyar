@@ -466,6 +466,68 @@ try{
     reportReject(fn()=>\ServiceYar\Domain\ReportAccountClasses::save($user,$agency,['classes'=>[$foreignAccountId=>'income']]),'INVALID_ACCOUNT_CLASS');
     echo "All financial report SQL definitions, read-only invariants and account class isolation: OK\n";
     echo "Bank exact reconciliation and duplicate detection: OK\n";
+    // Documentary pupil reporting: independent synthetic school transfer,
+    // a suspended pupil, current inactive service, missing and cancelled documents.
+    $p->prepare('INSERT INTO schools(uuid,agency_id,name) VALUES(?,?,?)')->execute([Uuid::v4(),$agency,'Historical destination']);$school2=(int)$p->lastInsertId();
+    $pupils=[];
+    foreach(['Transfer','Suspended','Missing'] as $name){
+        $p->prepare("INSERT INTO students(uuid,agency_id,school_id,first_name,last_name,academic_year,shift,tariff_distance_km,created_at) VALUES(?,?,?,'Report pupil',?,'1405-1406','morning',7,'2026-10-25 12:00:00')")->execute([Uuid::v4(),$agency,$school2,$name]);$pupils[$name]=(int)$p->lastInsertId();
+    }
+    $moved=$pupils['Transfer'];$suspended=$pupils['Suspended'];$missing=$pupils['Missing'];
+    $svc=[];
+    foreach([[$school,$driverIds[0],0],[$school2,$driverIds[1],1]] as [$sid,$did,$active]){
+        $p->prepare("INSERT INTO services(uuid,agency_id,title,school_id,driver_id,status,is_active) VALUES(?,?, 'Student report service',?,?,'active',?)")->execute([Uuid::v4(),$agency,$sid,$did,$active]);$svc[]=(int)$p->lastInsertId();
+    }
+    [$oldSvc,$newSvc]=$svc;
+    $p->prepare('INSERT INTO service_students(service_id,student_id) VALUES(?,?),(?,?)')->execute([$newSvc,$moved,$oldSvc,$suspended]);
+    $assignment=$p->prepare("INSERT INTO service_assignment_effective_dates(agency_id,service_id,student_id,effective_from,effective_to,recorded_by,reason) VALUES(?,?,?,?,?,?,'documented fixture')");
+    $identity=$p->prepare("INSERT INTO school_service_identity_periods(agency_id,service_id,student_id,driver_id,effective_from,effective_to,service_state,recorded_by) VALUES(?,?,?,?,?,?,'active',?)");
+    foreach([[$oldSvc,$moved,$driverIds[0],'2026-09-23','2026-10-30'],[$newSvc,$moved,$driverIds[1],'2026-10-31',null],[$oldSvc,$suspended,$driverIds[0],'2026-09-23','2026-11-02']] as [$service,$sid,$did,$from,$to]){
+        $assignment->execute([$agency,$service,$sid,$from,$to,$user]);$identity->execute([$agency,$service,$sid,$did,$from,$to,$user]);
+    }
+    $event=$p->prepare("INSERT INTO school_service_change_events(agency_id,service_id,student_id,event_type,effective_from,status,reason,payload_json,impact_json,request_key,recorded_by) VALUES(?,?,?,?,?,'applied','documented fixture',?,'{}',?,?)");
+    $event->execute([$agency,$oldSvc,$moved,'school_transfer','2026-10-30',json_encode(['targetServiceId'=>$newSvc]),hash('sha256','pupil-transfer-'.$tag),$user]);$transferEvent=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO school_service_school_transfers(agency_id,student_id,source_service_id,target_service_id,old_school_id,new_school_id,last_old_service_date,first_new_service_date,event_id,recorded_by) VALUES(?,?,?,?,?,?,'2026-10-30','2026-10-31',?,?)")->execute([$agency,$moved,$oldSvc,$newSvc,$school,$school2,$transferEvent,$user]);
+    $event->execute([$agency,$oldSvc,$suspended,'suspend','2026-11-02','{}',hash('sha256','pupil-suspend-'.$tag),$user]);
+    $roster=static fn(int $id,string $date)=>ReportEngine::preview($user,$agency,'student-effective-roster',['studentId'=>(string)$id,'asOf'=>$date])['items'][0];
+    $old=$roster($moved,'2026-10-29');$new=$roster($moved,'2026-11-01');
+    reportCheck((int)$old['service_id']===$oldSvc&&(int)$old['driver_id']===(int)$driverIds[0]&&(int)$old['school_id']===$school,'Historical transfer keeps source school and driver');
+    reportCheck((int)$new['service_id']===$newSvc&&(int)$new['driver_id']===(int)$driverIds[1]&&(int)$new['school_id']===$school2&&(int)$new['assignment_count']===1,'Transferred pupil counted once');
+    reportCheck($roster($suspended,'2026-11-04')['service_state']==='suspended','Documented suspension remains distinguishable from missing history');
+    $unknown=$roster($missing,'2026-11-04');reportCheck($unknown['audit_state']==='UNVERIFIED'&&$unknown['driver_id']===null,'No invented historical driver');
+    $assignment->execute([$agency,$oldSvc,$moved,'2026-11-01','2026-11-03',$user]);
+    $overlap=$roster($moved,'2026-11-02');
+    reportCheck((int)$overlap['assignment_count']===2&&$overlap['service_id']===null&&$overlap['audit_state']==='ERROR','Overlapping assignments do not choose a service');
+    $p->prepare("DELETE FROM service_assignment_effective_dates WHERE agency_id=? AND student_id=? AND service_id=? AND effective_from='2026-11-01'")->execute([$agency,$moved,$oldSvc]);
+    $directory=ReportEngine::preview($user,$agency,'students',['columns'=>'id,assignment_state','serviceAssignmentState'=>'inactive_service','serviceId'=>(string)$oldSvc,'shift'=>'morning']);
+    reportCheck($directory['pagination']['total']===1&&(int)$directory['items'][0]['id']===$suspended,'Directory filters inactive service and shift');
+    $directory=ReportEngine::preview($user,$agency,'students',['columns'=>'id,assignment_state','serviceId'=>(string)$newSvc,'driverId'=>(string)$driverIds[1]]);
+    reportCheck($directory['pagination']['total']===1&&(int)$directory['items'][0]['id']===$moved,'Directory driver and service filters share the same membership');
+    $p->prepare("INSERT INTO contracts(agency_id,title,party_type,party_id,start_date,end_date,amount,status) VALUES(?,'Cancelled fixture','student',?,'2026-09-23','2027-06-22',999,'cancelled')")->execute([$agency,$moved]);$cancelContract=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO invoices(agency_id,title,party_type,party_id,amount,status,issue_date) VALUES(?,'Cancelled fixture','student',?,999,'cancelled','2026-10-23')")->execute([$agency,$moved]);$cancelInvoice=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO student_contract_invoices(agency_id,student_id,academic_year,contract_id,invoice_id) VALUES(?,?,'1404-1405',?,?)")->execute([$agency,$moved,$cancelContract,$cancelInvoice]);
+    $contracts=ReportEngine::preview($user,$agency,'student-contract-status',['studentId'=>(string)$moved]);
+    reportCheck($contracts['pagination']['total']===1&&$contracts['items'][0]['validity']==='cancelled'&&$contracts['items'][0]['invoice_status']==='cancelled','Cancelled contracts and invoices remain historical only');
+    reportCheck(ReportEngine::preview($user,$agency,'student-contract-status',['studentId'=>(string)$missing])['items'][0]['validity']==='missing','Missing contract explicit');
+    $monthly=ReportEngine::preview($user,$agency,'student-monthly-movement',['dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21']);
+    reportCheck($monthly['pagination']['total']===1&&$monthly['items'][0]['period']==='1405/08'&&(int)$monthly['items'][0]['registered_count']===3&&(int)$monthly['items'][0]['transfer_count']===1&&(int)$monthly['items'][0]['suspended_count']===1,'Jalali monthly distinct pupil movements');
+    $years=ReportEngine::preview($user,$agency,'student-year-comparison',['academicYear'=>'1404-1405']);
+    reportCheck((int)$years['items'][0]['documented_students']===1&&(int)$years['items'][0]['current_records']===0,'Previous year evidence is not current enrollment');
+    $quality=ReportEngine::preview($user,$agency,'student-data-quality',['studentId'=>(string)$missing]);
+    reportCheck($quality['pagination']['total']===1&&(int)$quality['items'][0]['missing_identity']===1,'Missing identity flag without disclosing identity');
+    $dossier=ReportEngine::preview($user,$agency,'student-dossier',['studentId'=>(string)$moved,'limit'=>'200']);
+    reportCheck($dossier['pagination']['total']>=9&&!array_key_exists('national_code',$dossier['items'][0]),'Complete dossier without sensitive defaults');
+    $balanceRows=array_values(array_filter($dossier['items'],static fn($r)=>$r['section']==='balance'));
+    reportCheck(count($balanceRows)===1&&(int)$balanceRows[0]['amount']===0&&(int)$balanceRows[0]['secondary_amount']===0&&$dossier['totals']===[],'Cancelled invoice excluded from balance; unrelated sources not summed');
+    $plan=ReportEngine::plan($user,$agency,'student-dossier',['studentId'=>(string)$moved]);
+    $file=ReportOutput::build('xlsx',$plan['columns'],ReportEngine::rows($p,$plan),$dossier['pagination']['total'],$plan['money'],[]);
+    reportCheck(is_file($file)&&filesize($file)>0,'Detailed dossier XLSX');@unlink($file);
+    $historyDossier=ReportEngine::preview($user,$agency,'student-dossier',['studentId'=>(string)$studentId,'section'=>'correction']);
+    reportCheck($historyDossier['pagination']['total']>=1,'Applied historical financial reconstruction appears in dossier');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'student-dossier',[]),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>ReportEngine::preview($user,$foreign,'student-dossier',['studentId'=>(string)$moved]),'SCOPE_FORBIDDEN');
+    echo "Student reporting: historical identity, transfer, overlap, suspension, cancelled and missing documents, monthly and yearly evidence, dossier export: OK\n";
+
     // Finance/report permissions must be independent of tenant membership.
     $p->prepare('INSERT INTO roles(name,title) VALUES(?,?)')->execute(['report_limited_'.$tag,'Limited report']);$limitedRole=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('reports.view','students.view')")->execute([$limitedRole]);
@@ -473,9 +535,14 @@ try{
     $p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$limited,$limitedRole]);
     $p->prepare('INSERT INTO agency_users(agency_id,user_id) VALUES(?,?)')->execute([$agency,$limited]);
     $catalog=ReportRegistry::catalog($limited,$agency);
-    reportCheck(array_column($catalog,'key')===['students'],'Limited catalog leaks modules');
+    reportCheck(array_column($catalog,'key')===['students','student-effective-roster','student-service-events','student-monthly-movement','student-data-quality','student-dossier'],'Limited catalog leaks modules');
     reportCheck(!in_array('monthly_fee',array_column($catalog[0]['columns'],'key'),true),'Finance column leaked');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'students',['columns'=>'id,monthly_fee']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'students',['columns'=>'id,national_code']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'student-contract-status',[]),'FORBIDDEN');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'student-dossier',['studentId'=>(string)$moved,'section'=>'finance']),'INVALID_REPORT_QUERY');
+    $restricted=ReportEngine::preview($limited,$agency,'student-dossier',['studentId'=>(string)$moved]);
+    foreach($restricted['items'] as $row)reportCheck(in_array($row['section'],['identity','service','audit'],true)&&!array_key_exists('amount',$row)&&!array_key_exists('national_code',$row),'Restricted dossier cannot leak financial or sensitive rows');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'ledger',[]),'FORBIDDEN');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'fm-04',[]),'FORBIDDEN');
     // Explicit failure on a short source, never a successful truncated file.
