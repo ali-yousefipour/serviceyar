@@ -347,8 +347,45 @@ try{
     $p->prepare("INSERT INTO financial_reconstruction_lines(run_id,agency_id,service_id,student_id,driver_id,effective_from,effective_to,vehicle_class,distance_km,rate_source,parent_monthly_irr,driver_monthly_irr,parent_delta_irr,payroll_gross_irr,evidence_json) VALUES(?,?,?,?,?,'2026-10-23','2026-11-22',2,7,'documented_taxi',800,701,200,701,?)")
         ->execute([$auditRun,$agency,$auditService,$studentId,$driver,json_encode(['grossExact'=>'1401/2','feeSource'=>'taxi'],JSON_THROW_ON_ERROR)]);
     $scope=['runId'=>(string)$auditRun];
-    $comparison=ReportEngine::preview($user,$agency,'fm-01',$scope);
-    reportCheck($comparison['pagination']['total']===1&&(string)$comparison['items'][0]['gross_delta']==='200','Posted before-after delta');
+    $comparison=ReportEngine::preview($user,$agency,'fm-01',$scope+['effectKind'=>'payroll_adjustment']);
+    reportCheck($comparison['pagination']['total']===1&&(string)$comparison['items'][0]['gross_delta']==='200'&&$comparison['items'][0]['school_snapshot']===null,'Posted before-after delta, no invented school');
+    $unknownParent=ReportEngine::preview($user,$agency,'fm-01',$scope+['effectKind'=>'parent_receivable']);
+    reportCheck($unknownParent['pagination']['total']===1&&$unknownParent['items'][0]['audit_state']==='UNVERIFIED'&&$unknownParent['items'][0]['parent_posted']===null,'Missing amendment is not a zero parent effect');
+    // Independent historical contract evidence; deliberately differs from live school.
+    $p->prepare("INSERT INTO contracts(agency_id,title,contract_no,party_type,party_id,start_date,end_date,amount,status,snapshot_json) VALUES(?,'FM contract',?,'student',?,'2026-09-23','2027-06-21',1000,'active',?)")
+        ->execute([$agency,'FM-'.$tag,$studentId,json_encode(['values'=>['schoolName'=>'Recorded historical school']],JSON_THROW_ON_ERROR)]);
+    $contract=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO invoices(agency_id,title,party_type,party_id,amount,status,issue_date) VALUES(?,'FM invoice','student',?,1000,'open','2026-09-23')")->execute([$agency,$studentId]);
+    $invoice=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO student_contract_invoices(agency_id,student_id,academic_year,contract_id,invoice_id) VALUES(?,?,'1405-1406',?,?)")->execute([$agency,$studentId,$contract,$invoice]);
+    $amend=['studentId'=>$studentId,'serviceId'=>$auditService,'effectiveToInclusive'=>'2026-11-21','oldParentMonthlyIrr'=>600,'newParentMonthlyIrr'=>800,'oldDriverMonthlyIrr'=>501,'newDriverMonthlyIrr'=>701,'residualDeltaIrr'=>200];
+    $p->prepare("INSERT INTO financial_reconstruction_contract_amendments(run_id,agency_id,contract_id,student_id,effective_from,change_snapshot) VALUES(?,?,?,?,'2026-10-23',?)")->execute([$auditRun,$agency,$contract,$studentId,json_encode($amend,JSON_THROW_ON_ERROR)]);
+    $p->prepare("INSERT INTO financial_reconstruction_student_debt_adjustments(run_id,agency_id,student_id,academic_year,effective_from,amount_irr,evidence_json) VALUES(?,?,?,'1405-1406','2026-10-23',200,?)")->execute([$auditRun,$agency,$studentId,json_encode($amend,JSON_THROW_ON_ERROR)]);
+    $p->prepare("INSERT INTO financial_reconstruction_invoice_adjustments(run_id,agency_id,invoice_id,student_id,effective_from,amount_irr) VALUES(?,?,?,?,'2026-10-23',200)")->execute([$auditRun,$agency,$invoice,$studentId]);
+    $effects=ReportEngine::preview($user,$agency,'fm-01',$scope+['schoolName'=>'Recorded historical school','contractId'=>(string)$contract]);
+    reportCheck($effects['pagination']['total']===2&&count($effects['items'])===2,'Separate linked payroll and parent effects by snapshot school');
+    reportCheck((int)$effects['totals']['gross_delta']===200&&(int)$effects['totals']['parent_posted']===200,'Scoped sums remain independent');
+    reportCheck(ReportEngine::preview($user,$agency,'fm-01',$scope+['schoolName'=>'Scale school'])['pagination']['total']===0,'Never substitute live school in history');
+    $tariffs=ReportEngine::preview($user,$agency,'fm-11',$scope+['effectKind'=>'parent_receivable']);
+    reportCheck($tariffs['pagination']['total']===1&&(int)$tariffs['items'][0]['parent_posted']===200&&$tariffs['items'][0]['gross_delta']===null,'Posted receivable separate from nominal tariff');
+    $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
+    reportCheck($chain['pagination']['total']===1&&$chain['items'][0]['audit_state']==='MATCHED','Linked documented chain without payment');
+    $p->prepare("INSERT INTO payments(agency_id,invoice_id,amount,payment_date,reference_no) VALUES(?,?,60,'2026-11-10','FM-PARENT')")->execute([$agency,$invoice]);
+    $receiptId=(int)$p->lastInsertId();
+    $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
+    reportCheck($chain['items'][0]['verified_cash']===null&&$chain['items'][0]['audit_state']==='UNVERIFIED'&&(int)$chain['items'][0]['unverified_cash_count']===1,'Missing journal never proves cash reconciliation');
+    $receiptJournal=$journal('FM-PARENT-JOURNAL','2026-11-10','cash_asset','asset','60.00');
+    $p->prepare("INSERT INTO financial_postings(agency_id,resource,source_id,document_id) VALUES(?,'payments',?,?)")->execute([$agency,$receiptId,$receiptJournal['id']]);
+    $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
+    reportCheck((int)$chain['items'][0]['verified_cash']===60&&$chain['items'][0]['audit_state']==='MATCHED','Exact linked payment and balanced journal');
+    $p->prepare('UPDATE payments SET amount=61 WHERE id=?')->execute([$receiptId]);
+    $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
+    reportCheck($chain['items'][0]['verified_cash']===null&&$chain['items'][0]['audit_state']==='ERROR'&&(int)$chain['items'][0]['cash_error_count']===1,'Journal and cash amount mismatch');
+    $health=ReportEngine::preview($user,$agency,'fm-15',['limit'=>'50']);
+    $healthByCheck=array_column($health['items'],null,'check_name');
+    reportCheck(count($healthByCheck)===14&&$healthByCheck['CASH_JOURNAL_CHAIN']['audit_state']==='ERROR','Health preserves highest severity across all check families');
+    $p->prepare('UPDATE payments SET amount=60 WHERE id=?')->execute([$receiptId]);
+
     $rounding=ReportEngine::preview($user,$agency,'fm-10',$scope);
     reportCheck($rounding['items'][0]['audit_state']==='ALLOWED_ROUNDING'&&$rounding['items'][0]['rounding_note']==='EXACT_POLICY_MATCH','Use existing exact rounding policy');
     $roundingPlan=ReportEngine::plan($user,$agency,'fm-10',$scope);
