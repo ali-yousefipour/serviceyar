@@ -26,6 +26,8 @@ final class ReportRegistry
 
     public static function definition(string $key):array
     {
+        $fleet=FleetReportSource::definitions();
+        if(isset($fleet[$key]))return $fleet[$key];
         $student=StudentReportSource::definitions();
         if(isset($student[$key]))return $student[$key];
         $audit=FinancialAuditReport::definitions();
@@ -127,12 +129,19 @@ final class ReportRegistry
         if(!in_array('reports.view',$permissions,true)||!in_array($d['module'].'.view',$permissions,true))
             throw new AuthException(403,'مجوز مشاهده این گزارش وجود ندارد.','FORBIDDEN');
         if(!empty($d['requiresFinance'])&&!in_array('finance.view',$permissions,true))
-            throw new AuthException(403,'مجوز مشاهده اطلاعات مالی دانش‌آموز وجود ندارد.','FORBIDDEN');
+            throw new AuthException(403,'مجوز مشاهده اطلاعات مالی این گزارش وجود ندارد.','FORBIDDEN');
         if($key==='student-dossier'){
             $d['financeAllowed']=in_array('finance.view',$permissions,true);
             if(!$d['financeAllowed']){
                 $d['title']='پرونده عملیاتی دانش‌آموز';
                 $d['note']='شناسه دانش‌آموز الزامی است؛ به علت سطح دسترسی، اطلاعات مالی و هویتی حساس نمایش داده نمی‌شود.';
+            }
+        }
+        if(!empty($d['fleetSource'])){
+            FleetReportSource::requireSchema(\ServiceYar\Database\Connection::get());
+            if(in_array($key,['driver-dossier','vehicle-dossier'],true)){
+                $d['financeAllowed']=in_array('finance.view',$permissions,true);
+                if(!$d['financeAllowed'])foreach(['amount','secondary_amount'] as $field)unset($d['columns'][$field]);
             }
         }
         if(!empty($d['studentSource']))StudentReportSource::requireSchema(\ServiceYar\Database\Connection::get());
@@ -153,11 +162,11 @@ final class ReportRegistry
         Authorization::requireAgencyAccess($uid,$aid);
         Authorization::requirePermission($uid,'reports.view');
         $out=[];
-        foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(StudentReportSource::definitions()),...array_keys(FinancialReportSource::definitions()),...array_keys(FinancialAuditReport::definitions())] as $key){
-            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED','STUDENT_REPORT_SCHEMA_REQUIRED'],true))continue;throw $e;}
+        foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(StudentReportSource::definitions()),...array_keys(FleetReportSource::definitions()),...array_keys(FinancialReportSource::definitions()),...array_keys(FinancialAuditReport::definitions())] as $key){
+            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED','STUDENT_REPORT_SCHEMA_REQUIRED','FLEET_REPORT_SCHEMA_REQUIRED'],true))continue;throw $e;}
             $columns=[];
             foreach($d['columns'] as $name=>$c)$columns[]=['key'=>$name,'label'=>$c['label'],'money'=>$c['money']];
-            $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false,'financialAudit'=>$d['financialAudit']??false,'studentSource'=>$d['studentSource']??false];
+            $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false,'financialAudit'=>$d['financialAudit']??false,'studentSource'=>$d['studentSource']??false,'fleetSource'=>$d['fleetSource']??false];
         }
         return $out;
     }

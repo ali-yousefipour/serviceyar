@@ -23,6 +23,26 @@ final class DriverPaymentEvidence
                 CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END,CONVERT(le.reference_no USING utf8mb4) COLLATE utf8mb4_unicode_ci
             FROM ledger_entries le WHERE le.agency_id=$agency AND le.party_type='driver' AND le.is_active=1";
     }
+    /** One shared documentary predicate for a finalized adjustment. A
+     * malformed settlement is not evidence that no money has been paid. */
+    public static function adjustmentSettlementSql(int $a):string
+    {
+        $cash=self::union($a);
+        $today='DATE(UTC_TIMESTAMP()+INTERVAL 210 MINUTE)';
+        $valid="j.id IS NOT NULL AND fp.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id
+            AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr)
+            AND NULLIF(TRIM(c.reference_no),'') IS NOT NULL AND d.driver_id=s.driver_id
+            AND s.payment_date<=$today
+            AND ((d.net_delta_irr>0 AND s.amount_irr>0) OR (d.net_delta_irr<0 AND s.amount_irr<0))";
+        return "SELECT s.adjustment_id,SUM(CASE WHEN $valid THEN s.amount_irr ELSE 0 END) settled,
+            SUM(CASE WHEN $valid THEN 0 ELSE 1 END) invalid_settlements
+            FROM finalized_payroll_adjustment_settlements s JOIN financial_reconstruction_finalized_payroll_deltas d ON d.id=s.adjustment_id AND d.agency_id=s.agency_id
+            LEFT JOIN ($cash) c ON BINARY c.resource=BINARY s.source_resource AND c.source_id=s.source_id
+            LEFT JOIN accounting_documents j ON j.id=s.accounting_document_id AND j.agency_id=s.agency_id AND j.status='approved'
+            LEFT JOIN financial_postings fp ON fp.agency_id=s.agency_id AND BINARY fp.resource=BINARY s.source_resource AND fp.source_id=s.source_id
+            WHERE s.agency_id=$a GROUP BY s.adjustment_id";
+    }
+
     /** Each source row remains independent until an explicit settlement
      * proves its allocation. Overlap and duplicate candidates block the
      * reconciled amount; unallocated cash is never silently netted. */
@@ -55,6 +75,8 @@ final class DriverPaymentEvidence
         $facts[]=$fact('x.driver_id',['overlap_count'=>'1'],"FROM ($approved) x JOIN ($approved) y
             ON y.driver_id=x.driver_id AND y.id>x.id AND y.date_from<=x.date_to AND y.date_to>=x.date_from");
         $facts[]=$fact('ar.driver_id',['adjustment_net'=>'ar.net_delta_irr'],"FROM ($adjustments) ar");
+        $verifiedSettlements=self::adjustmentSettlementSql($a);
+        $facts[]=$fact('ar.driver_id',['invalid_settlements'=>'1'],"FROM ($adjustments) ar JOIN ($verifiedSettlements) s ON s.adjustment_id=ar.id WHERE ABS(s.settled)>ABS(ar.net_delta_irr)");
         $settlementRows="SELECT s.id,s.driver_id,s.adjustment_id,s.amount_irr,
             CASE WHEN ar.id IS NOT NULL AND ar.driver_id=s.driver_id AND j.id IS NOT NULL
               AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr

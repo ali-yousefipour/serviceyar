@@ -342,16 +342,7 @@ final class FinancialAuditReport
                 WHERE $missingPolicy OR p.source_mode IS NULL OR p.details_json IS NULL OR NOT JSON_VALID(p.details_json)
                     OR (p.source_mode='assignment_estimate' AND ((COALESCE(m.n,0)=0 AND p.earned<>0) OR COALESCE(m.incomplete,0)>0))";
         case 'fm-07':
-            $cash=DriverPaymentEvidence::union($a);$base=self::delta($a);
-            // Use one evidence predicate for both the amount and the invalid
-            // count; a missing reference must never look like unpaid cash.
-            $valid="j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND NULLIF(TRIM(c.reference_no),'') IS NOT NULL AND d.driver_id=s.driver_id AND ((d.net_delta_irr>0 AND s.amount_irr>0) OR (d.net_delta_irr<0 AND s.amount_irr<0))";
-            $settle="SELECT s.adjustment_id,SUM(CASE WHEN $valid THEN s.amount_irr ELSE 0 END) settled,
-                SUM(CASE WHEN $valid THEN 0 ELSE 1 END) invalid_settlements
-                FROM finalized_payroll_adjustment_settlements s JOIN financial_reconstruction_finalized_payroll_deltas d ON d.id=s.adjustment_id AND d.agency_id=s.agency_id
-                LEFT JOIN ($cash) c ON BINARY c.resource=BINARY s.source_resource AND c.source_id=s.source_id
-                LEFT JOIN accounting_documents j ON j.id=s.accounting_document_id AND j.agency_id=s.agency_id AND j.status='approved'
-                LEFT JOIN financial_postings f ON f.agency_id=s.agency_id AND BINARY f.resource=BINARY s.source_resource AND f.source_id=s.source_id WHERE s.agency_id=$a GROUP BY s.adjustment_id";
+            $base=self::delta($a);$settle=DriverPaymentEvidence::adjustmentSettlementSql($a);
             return "SELECT b.*,COALESCE(s.settled,0) settled,COALESCE(s.invalid_settlements,0) invalid_settlements,
                 CASE WHEN b.audit_state IN ('ERROR','UNVERIFIED') OR COALESCE(s.invalid_settlements,0)>0 OR ABS(COALESCE(s.settled,0))>ABS(b.net_delta) THEN NULL ELSE b.net_delta-COALESCE(s.settled,0) END remaining,
                 CASE WHEN b.audit_state='ERROR' THEN 'ERROR' WHEN b.audit_state='UNVERIFIED' OR COALESCE(s.invalid_settlements,0)>0 OR ABS(COALESCE(s.settled,0))>ABS(b.net_delta) THEN 'UNVERIFIED' WHEN b.net_delta=COALESCE(s.settled,0) THEN 'MATCHED' ELSE 'REVIEW' END settlement_state

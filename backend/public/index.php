@@ -866,6 +866,10 @@ try {
  if($method==='GET'&&preg_match('#^/api/v1/services/(\d+)/map$#',$path,$m))Response::json(['ok'=>true,'data'=>MapService::points($s['id'],$aid,(int)$m[1])]);
  if($method==='POST'&&$path==='/api/v1/integrations/bale/invoices'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>BalePaymentService::create($s['id'],$aid,Request::json())],201);}
  if($method==='GET'&&$path==='/api/v1/integrations/bale/invoices')Response::json(['ok'=>true,'data'=>BalePaymentService::status($s['id'],$aid)]);
+ if(preg_match('#^/api/v1/vehicles/(\d+)/documents$#D',$path,$m)){
+  if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\VehicleDocumentEvidence::list($s['id'],$aid,(int)$m[1])]);
+  if($method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\VehicleDocumentEvidence::record($s['id'],$aid,(int)$m[1],Request::json())],201);}
+ }
  if(preg_match('#^/api/v1/drivers/(\d+)/documents(?:/(\d+))?$#',$path,$m)){
   if($method==='GET')Response::json(['ok'=>true,'data'=>OperationsService::documents($s['id'],$aid,(int)$m[1])]);
   if($method==='POST'||$method==='PUT'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>OperationsService::saveDocument($s['id'],$aid,(int)$m[1],Request::json(),isset($m[2])?(int)$m[2]:null)]);}
