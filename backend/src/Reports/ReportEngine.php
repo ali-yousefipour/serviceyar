@@ -144,9 +144,12 @@ final class ReportEngine
     {
         // PDO MySQL uses a buffered result by default. Restore the normal
         // connection behavior even when the writer fails.
+        // A report may resolve a bounded derived control inside this same
+        // read snapshot, before opening the unbuffered result stream.
+        $sql=isset($plan['rowSql'])?($plan['rowSql'])($pdo,$plan['sql']):$plan['sql'];
         $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);$q=null;
         try{
-            $q=$pdo->prepare($plan['sql']);$q->execute($plan['params']);
+            $q=$pdo->prepare($sql);$q->execute($plan['params']);
             while($row=$q->fetch(PDO::FETCH_ASSOC))yield isset($plan['rowTransform'])?($plan['rowTransform'])($row):$row;
         }finally{
             if($q)$q->closeCursor();
