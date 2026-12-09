@@ -284,9 +284,101 @@ async function companiesPage(){
  }catch(e){$('content').innerHTML='<div class="error">'+esc(e.message)+'</div>'}
 }
 async function settingsPage(){ if(!currentAgency){$('content').innerHTML='<div class="error">برای نمایش تنظیمات شرکتی، ابتدا یک شرکت فعال ایجاد یا انتخاب کنید.</div>';return} $('content').innerHTML='<div class="loading">در حال دریافت تنظیمات...</div>';try{const [set,hol,users]=await Promise.all([api('/api/v1/settings?agencyId='+currentAgency.id),api('/api/v1/holidays?agencyId='+currentAgency.id),api('/api/v1/users?agencyId='+currentAgency.id)]);$('content').innerHTML=`<div class="tabs"><button class="tab active" data-tab="org">شرکت</button><button class="tab" data-tab="users">کاربران</button><button class="tab" data-tab="holidays">تعطیلات</button><button class="tab" data-tab="messages">پیام و SMS</button></div><section class="panel tab-pane" id="tab-org"><h2>اطلاعات و تنظیمات شرکت</h2><form id="settingsForm"><div class="form-grid">${Object.entries(set).map(([k,v])=>`<label>${k}<input name="${k}" value="${esc(v)}"></label>`).join('')}</div><button class="primary">ذخیره تنظیمات</button></form></section><section class="panel tab-pane" id="tab-users" hidden><h2>کاربران شرکت</h2><div class="table-wrap"><table><thead><tr><th>کاربر</th><th>نام</th><th>نقش</th><th>وضعیت</th></tr></thead><tbody>${users.map(u=>`<tr><td>${esc(u.username)}</td><td>${esc((u.first_name||'')+' '+(u.last_name||''))}</td><td>${esc(u.roles)}</td><td>${u.is_active?'فعال':'غیرفعال'}</td></tr>`).join('')}</tbody></table></div></section><section class="panel tab-pane" id="tab-holidays" hidden><h2>تعطیلات</h2><div class="table-wrap"><table><thead><tr><th>عنوان</th><th>تاریخ جلالی</th><th>تاریخ میلادی</th><th>وضعیت</th></tr></thead><tbody>${hol.map(h=>`<tr><td>${esc(h.title)}</td><td>${esc(h.date_jalali)}</td><td>${esc(h.date_gregorian)}</td><td>${h.is_active?'فعال':'غیرفعال'}</td></tr>`).join('')}</tbody></table></div></section><section class="panel tab-pane" id="tab-messages" hidden><h2>تنظیمات پیام و SMS</h2><p>کلیدهای تنظیمات پیام در همین بخش نگهداری می‌شوند؛ Secretها از API عمومی بازگردانده نمی‌شوند.</p></section>`;document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.tab-pane').forEach(x=>x.hidden=true);b.classList.add('active');$('tab-'+b.dataset.tab).hidden=false});$('settingsForm').onsubmit=async e=>{e.preventDefault();const b=Object.fromEntries(new FormData(e.target).entries());await api('/api/v1/settings?agencyId='+currentAgency.id,{method:'PUT',headers:{'X-CSRF-Token':session.csrfToken},body:JSON.stringify(b)});alert('تنظیمات ذخیره شد.')}}catch(e){$('content').innerHTML='<div class="error">'+esc(e.message)+'</div>'}}
-const exportResources=[['schools','گزارش مدارس'],['students','گزارش دانش‌آموزان'],['drivers','گزارش رانندگان'],['services','گزارش سرویس‌ها'],['driver-work','گزارش کارکرد رانندگان'],['invoices','گزارش فاکتورها'],['payments','گزارش پرداخت‌ها']];
-async function downloadReport(resource,button){const label=button.textContent;button.disabled=true;button.textContent='در حال ساخت فایل...';const box=$('reportError');box.hidden=true;try{const filters={dateFrom:$('reportDateFrom')?.value||'',dateTo:$('reportDateTo')?.value||'',search:$('reportSearch')?.value.trim()||'',status:$('reportStatus')?.value.trim()||'',active:$('reportActive')?.value||'',schoolId:$('reportSchoolId')?.value.trim()||'',driverId:$('reportDriverId')?.value.trim()||'',serviceId:$('reportServiceId')?.value.trim()||'',amountMin:$('reportAmountMin')?.value.trim()||'',amountMax:$('reportAmountMax')?.value.trim()||''};if(filters.dateFrom&&filters.dateTo&&filters.dateFrom>filters.dateTo)throw new Error('تاریخ شروع نباید بعد از تاریخ پایان باشد.');if(filters.amountMin&&filters.amountMax&&Number(filters.amountMin)>Number(filters.amountMax))throw new Error('حداقل مبلغ نباید از حداکثر مبلغ بیشتر باشد.');const params=new URLSearchParams({agencyId:String(currentAgency.id),resource});Object.entries(filters).forEach(([key,value])=>{if(value!=='')params.set(key,value)});await window.ServiceYarLoading.download('/api/v1/reports/export?'+params.toString(),resource+'-report.xlsx',{method:'GET',headers:{Accept:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json'}});}catch(error){box.textContent=error.message||'دریافت گزارش ناموفق بود.';box.hidden=false}finally{button.disabled=false;button.textContent=label}}
-async function reportsPage(){ if(!currentAgency){$('content').innerHTML='<div class="error">برای تهیه گزارش، ابتدا یک شرکت فعال ایجاد یا انتخاب کنید.</div>';return} $('content').innerHTML='<div class="loading">در حال آماده‌سازی گزارش‌ها...</div>';let summary=null;try{summary=await api('/api/v1/reports/summary?agencyId='+currentAgency.id)}catch(e){}$('content').innerHTML=`<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>بازه زمانی و فیلترهای انتخاب‌شده روی فایل خروجی اعمال می‌شوند.</p></div></section><div class="stats">${[['schools','مدارس'],['students','دانش‌آموزان'],['drivers','رانندگان'],['services','سرویس‌ها']].map(([key,title])=>`<article><span>${title}</span><strong>${summary?Number(summary[key]??0).toLocaleString('fa-IR'):'—'}</strong><small>${summary?'تعداد فعال':'آمار در دسترس نیست'}</small></article>`).join('')}</div><section class="panel"><h3>فیلتر گزارش</h3><p class="report-filter-hint">تاریخ‌ها به‌صورت شمسی انتخاب می‌شوند. فیلترهای نامرتبط با نوع گزارش خودکار نادیده گرفته می‌شوند. سقف خروجی ۵۰۰۰ رکورد منطبق است.</p><div class="report-filters"><label>از تاریخ<input type="date" id="reportDateFrom"></label><label>تا تاریخ<input type="date" id="reportDateTo"></label><label class="wide">جست‌وجو در اطلاعات<input id="reportSearch" placeholder="نام، کد، شناسه، توضیحات و..."></label><label>وضعیت دقیق<input id="reportStatus" placeholder="مثلاً active یا pending"></label><label>فعال بودن<select id="reportActive"><option value="">همه</option><option value="1">فعال</option><option value="0">غیرفعال</option></select></label><label>شناسه مدرسه<input type="number" min="1" id="reportSchoolId" placeholder="اختیاری"></label><label>شناسه راننده<input type="number" min="1" id="reportDriverId" placeholder="اختیاری"></label><label>شناسه سرویس<input type="number" min="1" id="reportServiceId" placeholder="اختیاری"></label><label>حداقل مبلغ<input type="number" min="0" step="any" id="reportAmountMin" placeholder="اختیاری"></label><label>حداکثر مبلغ<input type="number" min="0" step="any" id="reportAmountMax" placeholder="اختیاری"></label></div><button class="secondary" id="clearReportFilters" type="button">پاک کردن فیلترها</button></section><section class="panel"><h3>دریافت گزارش‌ها</h3><div class="report-grid">${exportResources.map(([key,title])=>`<article class="report-item"><div class="report-icon">${navIcon(key==='driver-work'?'driver-work':key)}</div><div class="report-title">${title}</div><div class="report-desc">Excel با سرستون‌های فارسی و فیلترهای بالا</div><button class="primary" data-export="${key}">دریافت Excel</button></article>`).join('')}</div><div id="reportError" class="error" role="alert" hidden></div></section>`;$('content').querySelectorAll('[data-export]').forEach(button=>button.addEventListener('click',()=>downloadReport(button.dataset.export,button)));$('clearReportFilters').addEventListener('click',()=>{['reportDateFrom','reportDateTo','reportSearch','reportStatus','reportActive','reportSchoolId','reportDriverId','reportServiceId','reportAmountMin','reportAmountMax'].forEach(id=>$(id).value='');$('reportError').hidden=true})}
+// Report metadata and permission-filtered columns come from the server.
+async function reportsPage(){
+ const root=$('content'),agency=String(currentAgency?.id||'');
+ if(!agency){root.innerHTML='<div class="error">ابتدا یک شرکت انتخاب کنید.</div>';return;}
+ root.innerHTML='<p class="loading">در حال آماده‌سازی گزارش‌ها…</p>';
+ let catalog;
+ try{catalog=await api('/api/v1/reports/catalog?agencyId='+encodeURIComponent(agency));}
+ catch(e){if(root.isConnected&&String(currentAgency?.id)===agency)root.textContent=e.message;return;}
+ if(String(currentAgency?.id)!==agency||!location.hash.startsWith('#reports'))return;
+ if(!catalog.length){root.innerHTML='<p class="panel">گزارش قابل دسترس نیست.</p>';return;}
+ root.innerHTML='<section class="toolbar sy-report-page-heading"><div><h2>گزارش‌ها و خروجی Excel</h2><p>پیش‌نمایش، انتخاب ستون، فیلتر اختصاصی و خروجی کامل گزارش</p></div></section>'+
+ '<section class="panel"><form id="reportEngineForm"><label>نوع گزارش<select id="reportResource">'+catalog.map(r=>'<option value="'+esc(r.key)+'">'+esc(r.title)+'</option>').join('')+'</select></label>'+
+ '<div class="report-filters" id="reportEngineFilters"></div><details><summary>تنظیم ستون‌های گزارش</summary><div id="reportEngineColumns" class="report-filters"></div></details>'+
+ '<div class="report-filters"><label>مرتب‌سازی<select id="reportSortBy"></select></label><label>جهت<select id="reportSortDir"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label><label>تعداد در صفحه<select id="reportPageSize"><option>50</option><option>100</option><option>200</option></select></label></div>'+
+ '<div class="member-actions"><button type="submit" class="primary" id="reportPreview">پیش‌نمایش گزارش</button><button type="button" id="clearReportFilters">پاک کردن فیلترها</button></div></form><p id="reportError" class="error" role="alert" hidden></p></section>'+
+ '<section class="panel"><div class="member-actions"><button type="button" data-export="xlsx" disabled>Excel</button><button type="button" data-export="csv" disabled>CSV</button><button type="button" data-export="html" disabled>نسخه چاپ / PDF</button></div><div id="reportEngineResult" aria-live="polite"><p>برای مشاهده گزارش، پیش‌نمایش را انتخاب کنید.</p></div><div class="member-actions"><button type="button" id="reportPrev" disabled>صفحه قبل</button><span id="reportPageLabel"></span><button type="button" id="reportNext" disabled>صفحه بعد</button></div></section>';
+ const form=$('reportEngineForm'),box=$('reportEngineResult'),error=$('reportError'),buttons=[...root.querySelectorAll('[data-export]')];
+ let revision=0,applied=null,currentPage=1,pages=0;
+ const labels={search:'جست‌وجو',dateFrom:'از تاریخ',dateTo:'تا تاریخ',schoolId:'مدرسه',driverId:'راننده',serviceId:'سرویس',packId:'بسته',status:'وضعیت',active:'فعال بودن',schoolType:'نوع مدرسه',serviceStatus:'وضعیت سرویس',academicYear:'سال تحصیلی',grade:'پایه',vehicleClass:'کلاس خودرو',region:'ناحیه',distanceMin:'حداقل مسافت',distanceMax:'حداکثر مسافت',studentContractState:'قرارداد',studentPaymentState:'وضعیت بدهی',studentName:'نام دانش‌آموز',nationalCode:'کد ملی',mobile:'شماره همراه',driverSearch:'نام راننده',plateFirst:'پلاک ـ دو رقم',plateLetter:'پلاک ـ حرف',plateMiddle:'پلاک ـ سه رقم',plateRegion:'پلاک ـ ایران',shift:'شیفت',studentSearch:'نام دانش‌آموز سرویس',partyType:'طرف حساب',partySearch:'نام طرف حساب',paymentState:'وضعیت پرداخت',direction:'نوع عملیات',method:'روش پرداخت',amountMin:'حداقل مبلغ (ریال)',amountMax:'حداکثر مبلغ (ریال)',contractOnly:'فقط قرارداددار',remainingOnly:'فقط مانده‌دار'};
+ const options={active:[['1','فعال'],['0','غیرفعال']],partyType:[['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']],direction:[['receipt','دریافت'],['payment','پرداخت']],paymentState:[['open','باز'],['paid','پرداخت شده'],['partial','پرداخت ناقص'],['overdue','معوق'],['cancelled','لغو شده']],studentContractState:[['has_contract','دارای قرارداد'],['no_contract','فاقد قرارداد']],studentPaymentState:[['debt','بدهکار'],['credit','بستانکار'],['settled','تسویه'],['unbilled','بدون فاکتور']],contractOnly:[['1','بله']],remainingOnly:[['1','بله']],vehicleClass:[['1','۱'],['2','۲'],['3','۳']],serviceStatus:[['assigned','تخصیص‌یافته'],['waiting','در انتظار'],['unassigned','بدون سرویس'],['cancelled','لغو شده']],shift:[['morning','صبح'],['afternoon','بعدازظهر'],['both','هردو']]};
+ const live=()=>form.isConnected&&String(currentAgency?.id)===agency;
+ const reset=()=>{revision++;applied=null;pages=0;buttons.forEach(b=>b.disabled=true);$('reportPrev').disabled=true;$('reportNext').disabled=true;$('reportPageLabel').textContent='';box.innerHTML='<p>فیلتر یا ستون تغییر کرده است؛ پیش‌نمایش را تازه کنید.</p>';error.hidden=true;$('reportPreview').disabled=false;};
+ const selected=()=>catalog.find(r=>r.key===$('reportResource').value);
+ const selectField=(key,values)=>'<select name="'+esc(key)+'"><option value="">همه</option>'+values.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select>';
+ const setup=()=>{
+  const d=selected();reset();
+  $('reportEngineFilters').innerHTML=d.filters.map(key=>{
+   const type=['dateFrom','dateTo'].includes(key)?'date':/^(schoolId|driverId|serviceId|packId|amountMin|amountMax|distanceMin|distanceMax)$/.test(key)?'number':'text';
+   return '<label>'+esc(labels[key]||key)+(options[key]?selectField(key,options[key]):'<input name="'+esc(key)+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' autocomplete="off">')+'</label>';
+  }).join('');
+  $('reportEngineColumns').innerHTML=d.columns.map(c=>'<label class="member-actions"><input type="checkbox" name="reportColumn" value="'+esc(c.key)+'" '+(d.defaultColumns.includes(c.key)?'checked':'')+'> '+esc(c.label)+'</label>').join('');
+  $('reportSortBy').innerHTML=d.columns.map(c=>'<option value="'+esc(c.key)+'">'+esc(c.label)+'</option>').join('');$('reportSortBy').value='id';
+  // Reuse tenant-scoped lookups only when the related module is available.
+  for(const [key,resource] of [['schoolId','schools'],['driverId','drivers'],['serviceId','services']]){
+   const input=form.querySelector('[name="'+key+'"]');
+   if(!input||typeof lookup!=='function'||typeof can!=='function'||!can(resource))continue;
+   const version=revision;
+   lookup(resource).then(rows=>{
+    if(!live()||version!==revision||!input.isConnected)return;
+    const select=document.createElement('select');select.name=key;
+    select.innerHTML='<option value="">همه</option>'+rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name||r.title||[r.first_name,r.last_name].filter(Boolean).join(' '))+'</option>').join('');
+    input.replaceWith(select);
+   }).catch(()=>{});
+  }
+ };
+ const display=(v,key)=>{
+  if(v===null||v===undefined)return '—';
+  if(key==='is_active')return String(v)==='1'?'فعال':'غیرفعال';
+  if(key.endsWith('_date')||key==='created_at'){if(typeof dateText==='function')return dateText(v);}
+  const c=selected().columns.find(c=>c.key===key);
+  // Format exact decimal strings without Number conversion.
+  if(c?.money||['receipts','payments','balance'].includes(key)){
+   const raw=String(v),parts=raw.split('.');return parts[0].replace(/\B(?=(\d{3})+(?!\d))/g,'٬')+(parts[1]&&!/^0+$/.test(parts[1])?'٫'+parts[1]:'');
+  }
+  return String(v);
+ };
+ const query=()=>{
+  const p=new URLSearchParams({agencyId:agency,resource:selected().key,sortBy:$('reportSortBy').value,sortDir:$('reportSortDir').value,limit:$('reportPageSize').value});
+  for(const control of $('reportEngineFilters').querySelectorAll('[name]'))if(control.value.trim())p.set(control.name,control.value.trim());
+  const keys=[...form.querySelectorAll('[name="reportColumn"]:checked')].map(c=>c.value);
+  if(!keys.length)throw new Error('حداقل یک ستون را انتخاب کنید.');
+  p.set('columns',keys.join(','));return p;
+ };
+ const show=async(page,params)=>{
+  const version=++revision;error.hidden=true;$('reportPreview').disabled=true;buttons.forEach(b=>b.disabled=true);$('reportPrev').disabled=true;$('reportNext').disabled=true;box.setAttribute('aria-busy','true');
+  try{
+   const p=new URLSearchParams(params);p.set('page',String(page));
+   const data=await api('/api/v1/reports/preview?'+p);
+   if(!live()||version!==revision)return;
+   applied=new URLSearchParams(params);currentPage=data.pagination.page;pages=data.pagination.pages;
+   const columns=Object.entries(data.columns);
+   box.innerHTML='<p>تعداد کل: <strong>'+esc(data.pagination.total.toLocaleString('fa-IR'))+'</strong></p>'+
+    (Object.keys(data.totals).length?'<div class="stats">'+Object.entries(data.totals).map(([k,v])=>'<article><span>'+esc(data.columns[k]||({receipts:'جمع دریافت',payments:'جمع پرداخت',balance:'مانده خالص'}[k])||k)+'</span><strong>'+esc(display(v,k))+'</strong><small>ریال · کل نتایج</small></article>').join('')+'</div>':'')+
+    '<div class="table-wrap sy-report-table-wrap"><table class="sy-report-table"><thead><tr>'+columns.map(([k,t])=>'<th scope="col">'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+data.items.map(row=>'<tr>'+columns.map(([k,t])=>'<td data-label="'+esc(t)+'">'+esc(display(row[k],k))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+(data.items.length?'':'<p>رکوردی یافت نشد.</p>');
+   $('reportPageLabel').textContent=String(currentPage)+' / '+String(Math.max(1,pages));$('reportPrev').disabled=currentPage<=1;$('reportNext').disabled=currentPage>=pages;buttons.forEach(b=>b.disabled=false);
+  }catch(e){if(live()&&version===revision){error.textContent=e.message;error.hidden=false;applied=null;}}
+  finally{if(live()&&version===revision){box.removeAttribute('aria-busy');$('reportPreview').disabled=false;}}
+ };
+ $('reportResource').onchange=setup;
+ form.addEventListener('change',e=>{if(e.target.id!=='reportResource')reset();});
+ form.addEventListener('input',e=>{if(e.target.tagName==='INPUT'&&e.target.type!=='checkbox')reset();});
+ form.onsubmit=e=>{e.preventDefault();try{show(1,query());}catch(err){error.textContent=err.message;error.hidden=false;}};
+ $('clearReportFilters').onclick=setup;
+ $('reportPrev').onclick=()=>{if(applied&&currentPage>1)show(currentPage-1,applied);};
+ $('reportNext').onclick=()=>{if(applied&&currentPage<pages)show(currentPage+1,applied);};
+ for(const button of buttons)button.onclick=async()=>{
+  if(!applied)return;const p=new URLSearchParams(applied),format=button.dataset.export;p.set('format',format);p.delete('limit');
+  button.disabled=true;
+  try{await window.ServiceYarLoading.download('/api/v1/reports/download?'+p,selected().key+'-report.'+format,{method:'GET'});}
+  catch(e){if(live()){error.textContent=e.message;error.hidden=false;}}
+  finally{if(live()&&applied)button.disabled=false;}
+ };
+ setup();
+}
+
 async function boot(){try{const authStatus=await api('/api/v1/auth/status');if(!authStatus.authenticated)throw new Error('GUEST_SESSION');session=await api('/api/v1/auth/me');if((session.roles||[]).some(r=>r==='parent_portal'||r==='driver_portal'||r==='representative_portal')&&!(session.roles||[]).some(r=>!['parent_portal','driver_portal','representative_portal'].includes(r))){
  window.serviceyarPortalActive=true;window.serviceyarSessionActive=true;window.serviceyarPublic?.hide();
  $('login').hidden=true;$('app').hidden=false;
