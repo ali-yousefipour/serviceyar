@@ -68,7 +68,7 @@ final class FinancialReportSource
 
     private static function dimension(string $dimension,string $title):array
     {
-        return self::d($title,['id'=>'شناسه مرکز','dimension_name'=>'مرکز هزینه','income'=>'درآمد تخصیص‌یافته','expense'=>'هزینه تخصیص‌یافته','profit'=>'نتیجه ثبت‌شده','unclassified'=>'گردش فاقد طبقه','line_count'=>'تعداد ردیف','allocation_state'=>'وضعیت تخصیص'],['income','expense','profit','unclassified'],self::PERIOD,
+        return self::d($title,['id'=>'شناسه مرکز','dimension_name'=>'مرکز هزینه','income'=>'درآمد تخصیص‌یافته','expense'=>'هزینه تخصیص‌یافته','profit'=>'نتیجه ثبت‌شده','unclassified'=>'گردش فاقد طبقه','line_count'=>'تعداد ردیف','allocation_state'=>'وضعیت تخصیص'],['income','expense','profit','unclassified'],[...self::PERIOD,$dimension.'Id'],
             'مبالغ هر ردیف معتبر در هر بُعد فقط یک‌بار، با آخرین مستند صریح تخصیص کامل یا تسهیم دقیق ثبت می‌شوند. جمع اجزا باید با بدهکار و بستانکار اصلی برابر باشد؛ ردیف بدون مستند معتبر در سرفصل تخصیص‌نیافته باقی می‌ماند. نتایج سه بُعد قابل جمع با هم نیستند. نتیجه صرفاً بر مبنای ثبت حسابداری است.',
             ['evidenceRequired'=>true,'dimension'=>$dimension]);
     }
@@ -421,7 +421,7 @@ final class FinancialReportSource
             $totals="COALESCE(SUM(income),0) income,COALESCE(SUM(expense),0) expense,CASE WHEN COALESCE(SUM(unclassified),0)=0 THEN COALESCE(SUM(profit),0) ELSE NULL END profit,COALESCE(SUM(unclassified),0) unclassified";
         }else self::invalid();
         foreach(['accountId'=>$key==='accounting-journal'?'account_id':'id','accountType'=>'account_type','schoolId'=>'school_id','driverId'=>'driver_id','serviceId'=>'service_id','partyType'=>'party_type'] as $field=>$col)
-            if(isset($q[$field])){$outer[]="r.$col=:filter_$field";$p['filter_'.$field]=$q[$field];}
+            if(isset($q[$field])){$target=isset($d['dimension'])&&$field===$d['dimension'].'Id'?'id':$col;$outer[]="r.$target=:filter_$field";$p['filter_'.$field]=$q[$field];}
         $from=" FROM ($sql) r".($outer?' WHERE '.implode(' AND ',$outer):'');
         $labels=[];$money=[];$select=[];
         foreach($columns as $col){$labels[$col]=$d['columns'][$col]['label'];$select[]='r.'.$col;if($d['columns'][$col]['money'])$money[]=$col;}
