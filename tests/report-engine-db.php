@@ -758,6 +758,8 @@ try{
     reportCheck((int)$regional['active_services']===2&&(int)$regional['vehicle_count']===1&&(int)$regional['applicant_count']===5,'Region deduplicates shared services and vehicles');
     $gradeShift=ReportEngine::preview($user,$agency,'school-grade-shift',['schoolId'=>(string)$sharedSchool,'shift'=>'morning']);
     reportCheck($gradeShift['pagination']['total']>=1,'Grade and shift report uses actual pupil school');
+    $tempScope=ReportEngine::preview($user,$agency,'service-operations',['serviceId'=>(string)$fs1,'driverId'=>(string)$fd3,'vehicleId'=>(string)$tempVehicle,'asOf'=>$fleetDate]);
+    reportCheck($tempScope['pagination']['total']===1,'Temporary replacement participates in service report filters');
     // Use a clean day before the synthetic temporary assignment, or remove
     // only the two disposable fixture replacement rows for current-plan checks.
     $p->prepare("DELETE FROM service_student_temporary_drivers WHERE agency_id=? AND service_id=?")->execute([$agency,$fs1]);
@@ -770,6 +772,8 @@ try{
     $op=static fn(int $id,array $extra=[])=>ReportEngine::preview($user,$agency,'service-operations',['serviceId'=>(string)$id,'asOf'=>$fleetDate]+$extra)['items'][0];
     $row=$op($fs1,['schoolId'=>(string)$sharedSchool]);
     reportCheck((int)$row['school_count']===2&&(int)$row['student_count']===2&&(int)$row['peak_used']===2&&(int)$row['conflict_count']===0,'Multi-school service retains vehicle-wide and service-wide load');
+    $schoolCapacity=ReportEngine::preview($user,$agency,'school-capacity-status',['schoolId'=>(string)$sharedSchool,'asOf'=>$fleetDate])['items'][0];
+    reportCheck((int)$schoolCapacity['free_services']===1&&(int)$schoolCapacity['shared_services']===1&&(int)$schoolCapacity['exclusive_free_capacity']===0,'Shared free service count without counting shared seats as exclusive');
     $conflicts=ReportEngine::preview($user,$agency,'service-shift-conflicts',['serviceId'=>(string)$fs1,'asOf'=>$fleetDate]);
     reportCheck($conflicts['pagination']['total']===0,'Adjacent school shifts do not conflict');
     $plans[1]['start']='11:00';$p->prepare('UPDATE school_shift_plans SET plan_json=? WHERE school_id=?')->execute([json_encode($plans),$fleetSchool]);
@@ -784,6 +788,16 @@ try{
     $p->prepare('INSERT INTO agency_school_catalog(agency_id,catalog_school_id,linked_school_id) VALUES(?,?,?),(?,?,?)')->execute([$agency,$catalogSchool,$fleetSchool,$foreign,$catalogSchool,$foreignSchool]);
     $companies=ReportEngine::preview($user,$agency,'school-company-comparison',['catalogSchoolId'=>(string)$catalogSchool]);
     reportCheck($companies['pagination']['total']===1&&(int)$companies['items'][0]['company_id']===$agency,'Shared school comparison never leaks unauthorized company');
+    $quote=\ServiceYar\Domain\TaxiOrganizationTariffs::quoteStudent($p,$agency,$fleetSchool,1,6);
+    $p->prepare("UPDATE students SET fee_source='taxi',tariff_vehicle_class=1,tariff_distance_km=6,monthly_fee=?,driver_base_monthly=? WHERE id=?")->execute([$quote['parentMonthly']+123,$quote['driverMonthly'],$fleetPupils[0]]);
+    $tariffs=ReportEngine::preview($user,$agency,'service-tariff-review',['serviceId'=>(string)$fs1,'academicYear'=>'1405-1406'])['items'];
+    $tariffRow=array_values(array_filter($tariffs,static fn($x)=>(int)$x['student_id']===$fleetPupils[0]))[0];
+    reportCheck((int)$tariffRow['reference_parent']===$quote['parentMonthly']&&(int)$tariffRow['parent_difference']===123&&(int)$tariffRow['driver_difference']===0&&$tariffRow['audit_state']==='REVIEW','Current reference rate exactly matches canonical quote');
+    $dossier=ReportEngine::preview($user,$agency,'school-dossier',['schoolId'=>(string)$sharedSchool]);
+    reportCheck(count(array_filter($dossier['items'],static fn($x)=>$x['section']==='identity'))===1&&count(array_filter($dossier['items'],static fn($x)=>$x['section']==='finance'))>=1,'Combined school dossier uses scoped current balances and operational evidence');
+    $dossier=ReportEngine::preview($user,$agency,'service-dossier',['serviceId'=>(string)$fs1,'section'=>'history']);
+    reportCheck(count(array_filter($dossier['items'],static fn($x)=>$x['section']!=='history'))===0&&$dossier['pagination']['total']>0,'Service dossier historical identity');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'school-dossier',['schoolId'=>(string)$foreignSchool]),'NOT_FOUND');
     foreach(\ServiceYar\Reports\SchoolOperationsReport::definitions() as $key=>$definition){
         $filter=array_intersect_key(['schoolId'=>(string)$fleetSchool,'serviceId'=>(string)$fs1,'dateFrom'=>$beforeDate,'dateTo'=>$fleetDate],array_flip($definition['filters']));
         $result=ReportEngine::preview($user,$agency,$key,$filter);reportCheck(is_array($result['items']),'Execute school report '.$key);
@@ -813,6 +827,7 @@ try{
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'ledger',[]),'FORBIDDEN');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'fm-04',[]),'FORBIDDEN');
     reportReject(fn()=>ReportEngine::preview($limited,$agency,'fleet-capacity',[]),'FORBIDDEN');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'school-coverage',[]),'FORBIDDEN');
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name='drivers.view'")->execute([$limitedRole]);
     $restrictedFleet=ReportEngine::preview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
     foreach($restrictedFleet['items'] as $row)reportCheck($row['section']!=='finance'&&!array_key_exists('amount',$row),'Restricted fleet dossier cannot expose financial amounts');
@@ -823,6 +838,11 @@ try{
     reportCheck(!array_key_exists('parent_score_count',$privatePerformance['columns']),'Parent score columns require messages.view');
     $privateDossier=ReportEngine::preview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
     foreach($privateDossier['items'] as $row)reportCheck($row['event_type']!=='parent_feedback','Restricted driver dossier cannot leak parent score evidence');
+    $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('schools.view','services.view')")->execute([$limitedRole]);
+    $privateSchool=ReportEngine::preview($limited,$agency,'school-dossier',['schoolId'=>(string)$sharedSchool]);
+    foreach($privateSchool['items'] as $row)reportCheck(!in_array($row['section'],['finance','performance'],true)&&!array_key_exists('amount',$row),'Restricted school dossier excludes financial and parent feedback');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'school-parent-feedback',[]),'FORBIDDEN');
+    reportReject(fn()=>ReportEngine::preview($limited,$agency,'service-tariff-review',[]),'FORBIDDEN');
     // Explicit failure on a short source, never a successful truncated file.
     reportReject(fn()=>ReportOutput::build('csv',['id'=>'ID'],[['id'=>1]],2),'REPORT_EXPORT_FAILED');
     $p->rollBack();
