@@ -217,7 +217,7 @@ final class ReportEngine
             $summary=self::summary($pdo,$plan);
             $ctx=self::versionContext($plan,$summary);
             $file=ReportOutput::build($format,$plan['columns'],self::fingerprintRows($pdo,$plan,$ctx),
-                $summary['total'],$plan['money'],$summary['totals']);
+                $summary['total'],$plan['money'],$summary['totals'],$plan['note']??null);
             try{self::verifiedVersion($expected,hash_final($ctx));}
             catch(\Throwable $e){@unlink($file);throw $e;}
             return $file;
