@@ -634,7 +634,7 @@ async function reportsPage(){
  };
  const display=(v,key)=>{
   if(v===null||v===undefined)return '—';
-  if(key==='history_state')return ({recorded:'مستند ثبت‌شده',incomplete:'تاریخچه ناقص',unverified:'فاقد زمان یا شواهد کافی'})[v]||String(v);
+  if(key==='history_state')return ({recorded:'مستند ثبت‌شده',incomplete:'تاریخچه ناقص',activity:'ثبت فعالیت (بدون تصویر مستقل)',unverified:'فاقد زمان یا شواهد کافی'})[v]||String(v);
   if(key==='before_json'||key==='after_json'){const x=supervisionSnapshot(v);return Object.entries(x).map(([k,val])=>supervisionFieldLabel(k)+': '+supervisionValue(val)).join(' · ')||'—';}
   if(selected().supervisionSource&&key==='operation')return ({insert:'ایجاد',update:'ویرایش',delete:'حذف',deactivate:'غیرفعال‌سازی',restore:'بازیابی',record:'ثبت رویداد',submit:'ارسال درخواست',export:'خروجی',import:'ورود اطلاعات',login:'ورود',logout:'خروج',apply:'اعمال',preview:'پیش‌نمایش'})[v]||String(v);
   if(key==='audit_state')return ({ERROR:'خطای قطعی',UNVERIFIED:'فاقد شواهد کافی',REVIEW:'نیازمند بررسی',ALLOWED_ROUNDING:'گردکردن مجاز',RECORDED:'مستند ثبت‌شده',MATCHED:'تطابق داخلی',NO_FINDINGS:'بدون مورد در کنترل'})[v]||String(v);
