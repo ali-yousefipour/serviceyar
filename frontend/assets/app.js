@@ -657,8 +657,8 @@ async function reportsPage(){
    }
    if(selected().schoolOperations){
     const controls=document.createElement('div');controls.className='member-actions';
-    const go=(key,filter={})=>{if(!catalog.some(r=>r.key===key))return;$('reportResource').value=key;setup();for(const [name,value] of Object.entries(filter)){const el=form.elements[name];if(el&&value!==null&&value!==undefined)el.value=String(value);}form.requestSubmit();};
-    for(const [key,label] of [['school-coverage','پوشش مدارس'],['school-grade-shift','پایه و شیفت'],['school-region-comparison','مقایسه نواحی'],['school-company-comparison','مدارس مشترک'],['service-operations','ظرفیت سرویس'],['service-shift-conflicts','تداخل برنامه'],['service-historical-identity','تاریخچه سرویس'],['school-service-movements','رویدادها'],['school-parent-feedback','بازخورد والدین'],['service-tariff-review','کنترل تعرفه'],['service-financial-evidence','آثار مالی تاریخی'],['profit-by-school','سود مستند مدرسه'],['profit-by-service','سود مستند سرویس'],['fm-03','ریز مستند حقوق']]){
+    const go=(key,filter={})=>{if(!catalog.some(r=>r.key===key))return;$('reportResource').value=key;setup();for(const [name,value] of Object.entries(filter)){const el=form.elements[name];if(el&&value!==null&&value!==undefined)el.value=String(value);}if(!form.querySelector('[name="dateFrom"][required], [name="dateTo"][required]')||[...form.querySelectorAll('input[required]')].every(el=>el.value))form.requestSubmit();};
+    for(const [key,label] of [['school-agency-overview','خلاصه یکتای شرکت'],['school-coverage','پوشش مدارس'],['school-grade-shift','پایه و شیفت'],['school-region-comparison','مقایسه نواحی'],['school-company-comparison','مدارس مشترک'],['service-operations','ظرفیت سرویس'],['service-shift-conflicts','تداخل برنامه'],['service-historical-identity','تاریخچه سرویس'],['school-service-movements','رویدادها'],['school-parent-feedback','بازخورد والدین'],['service-tariff-review','کنترل تعرفه'],['service-financial-evidence','آثار مالی تاریخی'],['profit-by-school','سود مستند مدرسه'],['profit-by-service','سود مستند سرویس'],['fm-03','ریز مستند حقوق']]){
      if(!catalog.some(r=>r.key===key)||key===selected().key)continue;
      const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>{$('reportResource').value=key;setup();};controls.append(b);
     }
@@ -671,7 +671,7 @@ async function reportsPage(){
     data.items.forEach((row,i)=>{
       const first=trs[i]?.cells[0];if(!first)return;
       const schoolId=row.school_id,serviceId=row.service_id;
-      const links=schoolId?[['school-grade-shift','پایه و شیفت',{schoolId}],['service-operations','سرویس‌های مدرسه',{schoolId}],['school-service-movements','رویدادهای مستند',{schoolId}],['school-parent-feedback','بازخورد والدین',{schoolId}]]:serviceId?[['service-historical-identity','هویت تاریخی',{serviceId}],['service-shift-conflicts','تداخل‌ها',{serviceId}],['service-financial-evidence','آثار مالی',{serviceId}],['fm-03','ریز حقوق مستند',{serviceId}]]:[];
+      const links=schoolId?[['school-grade-shift','پایه و شیفت',{schoolId}],['service-operations','سرویس‌های مدرسه',{schoolId}],['school-service-movements','رویدادهای مستند',{schoolId}],['school-parent-feedback','بازخورد والدین',{schoolId}],['profit-by-school','سود مستند مدرسه',{schoolId}]]:serviceId?[['service-historical-identity','هویت تاریخی',{serviceId}],['service-shift-conflicts','تداخل‌ها',{serviceId}],['service-financial-evidence','آثار مالی',{serviceId}],['fm-03','ریز حقوق مستند',{serviceId}],['service-tariff-review','کنترل تعرفه',{serviceId}],['profit-by-service','سود مستند سرویس',{serviceId}]]:[];
       for(const [key,label,filter] of links){if(!catalog.some(r=>r.key===key)||key===selected().key)continue;const b=document.createElement('button');b.type='button';b.textContent=label;b.className='link';b.onclick=()=>go(key,filter);first.append(document.createElement('br'),b);}
     });
     box.prepend(controls);
