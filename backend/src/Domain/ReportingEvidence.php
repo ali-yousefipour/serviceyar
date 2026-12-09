@@ -26,7 +26,8 @@ final class ReportingEvidence
     {
         Authorization::requireAgencyAccess($uid,$aid);
         Authorization::requirePermission($uid,'reports.view');
-        Authorization::requirePermission($uid,$write?'finance.manage':'finance.view');
+        Authorization::requirePermission($uid,'finance.view');
+        if($write)Authorization::requirePermission($uid,'finance.manage');
         $p=Connection::get();
         if(!self::ready($p))throw new AuthException(503,'ابتدا میگریشن ۰۲۰۱ مستندات گزارش را اجرا کنید.','REPORT_EVIDENCE_SCHEMA_REQUIRED');
         return $p;
@@ -66,10 +67,10 @@ final class ReportingEvidence
             FROM accounting_document_lines l JOIN accounting_documents d ON d.id=l.document_id AND d.agency_id=? AND d.status='approved'
             JOIN accounting_accounts a ON a.id=l.account_id AND a.agency_id=d.agency_id WHERE l.id=?".($lock?' FOR UPDATE':''),[$aid,$line]);
         if(!$source)throw new AuthException(404,'ردیف سند تأییدشده یافت نشد.','NOT_FOUND');
-        $q=$p->prepare('SELECT v.* FROM report_line_allocation_versions v WHERE v.agency_id=? AND v.line_id=? ORDER BY v.id DESC');
+        $q=$p->prepare('SELECT v.* FROM report_line_allocation_versions v JOIN (SELECT MAX(id) id FROM report_line_allocation_versions WHERE agency_id=? AND line_id=? GROUP BY dimension) latest ON latest.id=v.id ORDER BY v.id DESC');
         $q->execute([$aid,$line]);$latest=[];
         while($v=$q->fetch(PDO::FETCH_ASSOC))if(!isset($latest[$v['dimension']]))$latest[$v['dimension']]=$v;
-        return ['source'=>$source,'allocations'=>$latest];
+        return ['source'=>$source,'allocations'=>$latest,'fingerprint'=>hash('sha256',json_encode([$source,$latest],JSON_THROW_ON_ERROR))];
     }
     public static function saveAllocation(int $uid,int $aid,int $line,array $body):array
     {
@@ -80,9 +81,11 @@ final class ReportingEvidence
         $target=self::id($body['dimensionId']??0,true);
         $expected=self::id($body['expectedVersion']??null,true);
         $reference=self::string($body['evidenceReference']??null,10,500);
-        return OperationsService::transaction(static function(PDO $p)use($uid,$aid,$line,$dimension,$targets,$target,$expected,$reference){
+        $fingerprint=$body['fingerprint']??null;
+        if(!is_string($fingerprint)||!preg_match('/^[a-f0-9]{64}$/D',$fingerprint))self::invalid();
+        return OperationsService::transaction(static function(PDO $p)use($uid,$aid,$line,$dimension,$targets,$target,$expected,$reference,$fingerprint){
             self::lock($p,$aid);$state=self::allocationState($p,$aid,$line,true);$source=$state['source'];
-            if((int)($state['allocations'][$dimension]['id']??0)!==$expected)
+            if(!hash_equals($state['fingerprint'],$fingerprint)||(int)($state['allocations'][$dimension]['id']??0)!==$expected)
                 throw new AuthException(409,'نسخه تخصیص تغییر کرده است. دوباره ردیف را دریافت کنید.','REPORT_ALLOCATION_STALE');
             $label=null;
             if($target){
