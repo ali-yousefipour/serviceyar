@@ -1,0 +1,326 @@
+<?php
+declare(strict_types=1);
+namespace ServiceYar\Reports;
+
+use PDO;
+use ServiceYar\Auth\AuthException;
+use ServiceYar\Database\Connection;
+use ServiceYar\Domain\OperationsService;
+use ServiceYar\Domain\FinancialProductionReadiness;
+use ServiceYar\Domain\Math\Fraction;
+use ServiceYar\Domain\MoneyRoundingPolicy;
+use ServiceYar\Domain\Math\DecimalSum;
+use ServiceYar\Domain\DriverPaymentEvidence;
+
+/** Read-only documentary audit. Never call a preview/apply writer or reprice
+ * from the current student, driver, tariff or deduction settings. */
+final class FinancialAuditReport
+{
+    private const TABLES=['financial_reconstruction_runs','financial_reconstruction_lines','financial_reconstruction_contract_amendments',
+        'financial_reconstruction_student_debt_adjustments','financial_reconstruction_invoice_adjustments','financial_reconstruction_audit',
+        'financial_reconstruction_finalized_payroll_deltas','finalized_payroll_adjustment_settlements','payroll_report_detail_snapshots',
+        'payroll_approved_deduction_policies','service_assignment_effective_dates','school_service_change_events',
+        'school_service_change_adjustments','vehicle_class_rate_periods','vehicle_class_changes','historical_assignment_tariff_archives',
+        'student_contract_invoices','financial_postings'];
+    public static function requireSchema(PDO $p):void
+    {
+        $q=$p->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('.implode(',',array_fill(0,count(self::TABLES),'?')).')');
+        $q->execute(self::TABLES);
+        if((int)$q->fetchColumn()!==count(self::TABLES))
+            throw new AuthException(503,'ساختار سوابق موتور مالی کامل نیست.','FINANCIAL_AUDIT_SCHEMA_REQUIRED');
+    }
+
+    private static function d(string $title,array $fields,array $money,array $filters,string $note):array
+    {
+        $columns=[];
+        foreach(['id'=>'شناسه ردیف','audit_state'=>'نتیجه ممیزی']+$fields as $key=>$label)
+            $columns[$key]=['label'=>$label,'sql'=>'r.'.$key,'money'=>in_array($key,$money,true)];
+        return ['title'=>$title,'module'=>'finance','financialSource'=>true,'financialAudit'=>true,'columns'=>$columns,
+            'default'=>array_keys($columns),'filters'=>['dateFrom','dateTo',...$filters],'note'=>$note];
+    }
+    private const PARTY=['student_id'=>'شناسه دانش‌آموز','student_name'=>'دانش‌آموز (نام فعلی)','service_id'=>'شناسه سرویس','service_name'=>'سرویس (نام فعلی)','driver_id'=>'شناسه راننده','driver_name'=>'راننده (نام فعلی)'];
+    private const RUN=['run_id'=>'شناسه بازسازی','source_type'=>'نوع منشأ','source_id'=>'شناسه منشأ','run_status'=>'وضعیت بازسازی','version'=>'نسخه بازسازی'];
+    private const DATES=['effective_from'=>'از تاریخ','effective_to'=>'تا تاریخ (غیرشامل)'];
+    private const DELTA=['old_amount'=>'مبنای قبل','new_amount'=>'مبنای بعد','gross_delta'=>'اختلاف مبنا','deduction_delta'=>'اختلاف کسورات','net_delta'=>'اختلاف خالص'];
+    private const PAY=['payroll_id'=>'شناسه سند حقوق','document_no'=>'شماره سند','document_status'=>'وضعیت سند','policy_version'=>'نسخه سیاست','source_mode'=>'نوع Snapshot'];
+    private const DOC=['contract_id'=>'شناسه قرارداد','invoice_id'=>'شناسه فاکتور','effective_from'=>'تاریخ اثر'];
+    public static function definitions():array
+    {
+        $line=self::PARTY+self::RUN+self::DATES+['calendar_days'=>'روز تقویمی (نه الزاماً روز قابل پرداخت)','vehicle_class'=>'کلاس مستند خودرو','distance_km'=>'مسافت ثبت‌شده','rate_source'=>'منشأ نرخ','fee_source'=>'نوع نرخ','parent_monthly'=>'نرخ ماهانه والدین','driver_monthly'=>'نرخ ماهانه راننده','parent_delta'=>'اختلاف ثبت‌شده والدین','gross'=>'مبنای ثبت‌شده راننده','gross_exact'=>'کسر دقیق ثبت‌شده'];
+        $delta=self::PARTY+self::RUN+self::PAY+self::DATES+self::DELTA+['before_exact'=>'کسر دقیق قبل','after_exact'=>'کسر دقیق بعد'];
+        $pay=self::PAY+['driver_id'=>'شناسه راننده','driver_name'=>'راننده','effective_from'=>'ابتدای دوره','effective_to'=>'پایان دوره (غیرشامل)'];
+        $scope=['studentId','serviceId','driverId','runId'];
+        return [
+            'fm-01'=>self::d('FM-01 · مقایسه قبل و بعد اصلاحات حقوق قطعی',$delta,['old_amount','new_amount','gross_delta','deduction_delta','net_delta'],[...$scope,'payrollId'],'تعدیل مستقل ذخیره‌شده؛ مبالغ قبل و بعد کل دوره دانش‌آموز هستند، نه جمع دوره‌های متوالی. اختلاف‌ها در FM-07 تسویه می‌شوند.'),
+            'fm-02'=>self::d('FM-02 · ریز محاسبات تاریخی دانش‌آموز',$line,['parent_monthly','driver_monthly','parent_delta','gross'],$scope,'بازه نیمه‌باز مستند بازسازی؛ نسخه‌های بازسازی ممکن است هم‌پوشان باشند و مقادیر مبنا قابل جمع بین نسخه‌ها نیستند. نام‌ها فقط برای شناسایی فعلی‌اند.'),
+            'fm-03'=>self::d('FM-03 · ریز حقوق تاریخی رانندگان',$pay+self::PARTY+['active_days'=>'روز خدمت ذخیره‌شده','service_days'=>'مبنای روز سرویس','distance_km'=>'مسافت ذخیره‌شده','fee_source'=>'منشأ نرخ','gross'=>'مبلغ عضو','deductible'=>'مبنای مشمول','discount'=>'تخفیف دوره','reference_gross'=>'مبنای مرجع قبل از مجوز','gross_evidence'=>'مرجع مبنای مصوب','tariff_evidence'=>'نرخ مستند ذخیره‌شده','deduction_evidence'=>'کسورات تخصیص‌یافته ذخیره‌شده'],['gross','deductible','discount','reference_gross'],['studentId','driverId','serviceId','payrollId'],'فقط Snapshot ثبت‌شده، بدون بازیابی از تعرفه امروز. نبود سند نرخ یا سیاست به معنای UNVERIFIED است؛ مبلغ ذخیره‌شده به‌تنهایی اثبات صحت تاریخی نیست.'),
+            'fm-04'=>self::d('FM-04 · تطبیق ریز حقوق و سند',$pay+['gross'=>'مبنای سند','detail_gross'=>'جمع اعضای ذخیره‌شده','difference'=>'اختلاف سند و اعضا','deductions'=>'کسورات سند','net'=>'خالص سند','salary'=>'حقوق مصوب','document_difference'=>'اختلاف کل حقوق با جمع ردیف‌ها'],['gross','detail_gross','difference','deductions','net','salary','document_difference'],['driverId','payrollId'],'تطبیق داخلی Snapshot و سند، نه محاسبه مجدد حقوق. اختلاف حقوق توافقی یا مبنای ثبت دستی نیازمند بررسی است.'),
+            'fm-05'=>self::d('FM-05 · تغییرات مالی نیازمند پیگیری',['run_id'=>'شناسه بازسازی','source_type'=>'نوع منشأ','source_id'=>'شناسه منشأ','student_id'=>'دانش‌آموز','service_id'=>'سرویس','effective_from'=>'تاریخ پیگیری','run_status'=>'وضعیت','reason'=>'علت'],[],['studentId','serviceId','runId'],'پیش‌نمایش/تأیید اعمال‌نشده و رویدادهای خدمت دارای پرچم پیگیری؛ نبود پیوند قطعی به اصلاحیه به معنای خطای مالی اثبات‌شده نیست.'),
+            'fm-06'=>self::d('FM-06 · فقدان مبنای مستند حقوق',$pay+['gross'=>'مبلغ ذخیره‌شده','reason'=>'علت نقص'],['gross'],['driverId','payrollId'],'کسورات یا نسخه سیاست یا ریز عضویت مفقود است. ثبت دستی بدون ریز عضویت را با فقدان سند نرخ اشتباه نگیرید.'),
+            'fm-07'=>self::d('FM-07 · تعدیلات حقوق تسویه‌نشده',$delta+['settled'=>'تسویه مستند','remaining'=>'مانده مستند','invalid_settlements'=>'تعداد تسویه ناسازگار'],['old_amount','new_amount','gross_delta','deduction_delta','net_delta','settled','remaining'],[...$scope,'payrollId'],'مبلغ تسویه فقط در صورت تطبیق وجه، طرف حساب، تاریخ و سند تأییدشده؛ ناسازگاری، مانده را UNVERIFIED می‌کند.'),
+            'fm-08'=>self::d('FM-08 · کنترل مستند الحاقیه قرارداد',self::DOC+['run_id'=>'بازسازی','student_id'=>'دانش‌آموز','contract_status'=>'وضعیت قرارداد','expected_delta'=>'اختلاف در مستند','posted_delta'=>'اصلاح ثبت‌شده بدهی','reason'=>'علت'],['expected_delta','posted_delta'],['studentId','runId'],'الحاقیه و بدهی ثبت‌شده همان بازسازی کنترل می‌شوند؛ قرارداد خارج از زنجیره مستند قابل قضاوت نیست.'),
+            'fm-09'=>self::d('FM-09 · کنترل اصلاحیه فاکتور',self::DOC+['run_id'=>'بازسازی','student_id'=>'دانش‌آموز','invoice_status'=>'وضعیت فاکتور','expected_delta'=>'اختلاف بدهی ثبت‌شده','posted_delta'=>'اصلاحیه ثبت‌شده فاکتور','difference'=>'اختلاف دو دفتر'],['expected_delta','posted_delta','difference'],['studentId','runId'],'بدهی و یادداشت اصلاحیه فاکتور دو نمایش یک اثر مالی‌اند؛ نباید با هم جمع شوند.'),
+            'fm-10'=>self::d('FM-10 · کنترل دقیق گردکردن تعدیل حقوق',$delta+['rounding_note'=>'نتیجه کنترل Fraction'],['old_amount','new_amount','gross_delta','deduction_delta','net_delta'],[...$scope,'payrollId'],'کنترل گردکردن نهایی کسرهای ذخیره‌شده قبل/بعد طبق MoneyRoundingPolicy؛ این کنترل، اعتبار مستقل نرخ یا بردار کسورات را اثبات نمی‌کند.'),
+            'fm-11'=>self::d('FM-11 · اثر تغییر نرخ تاریخی',self::PARTY+['effective_from'=>'تاریخ اثر','subject_type'=>'نوع نرخ','old_class'=>'کلاس قبل','new_class'=>'کلاس بعد','old_amount'=>'ماهیانه قبل','new_amount'=>'ماهیانه بعد','gross_delta'=>'اختلاف ماهیانه','fee_source'=>'منشأ نرخ','source_id'=>'شناسه تغییر'],['old_amount','new_amount','gross_delta'],['studentId','serviceId','driverId'],'نرخ‌های ثبت‌شده؛ اختلاف نرخ ماهانه درآمد تحقق‌یافته یا حقوق پرداختنی نیست.'),
+            'fm-12'=>self::d('FM-12 · تداخل و گسست بازه خدمت',['student_id'=>'دانش‌آموز','service_id'=>'سرویس','related_id'=>'شناسه بازه پیشین','effective_from'=>'شروع بازه','effective_to'=>'پایان بازه (غیرشامل)','reason'=>'علت'],[],['studentId','serviceId'],'هم‌پوشانی تاریخ‌های مستند خطای قطعی ساختاری است؛ گسست ممکن است مجاز باشد و نیازمند بررسی است. هیچ مبلغ صفر برای روزهای بدون خدمت فرض نمی‌شود.'),
+            'fm-13'=>self::d('FM-13 · تاریخچه بازسازی اسناد',self::RUN+['effective_from'=>'تاریخ ثبت','action'=>'عملیات','user_id'=>'کاربر','evidence_hash'=>'اثر انگشت مستند'],[],['runId'],'رخدادهای Audit ثبت‌شده؛ حذف یا تغییر اسناد از مسیر این گزارش ممکن نیست.'),
+            'fm-14'=>self::d('FM-14 · تطبیق زنجیره مالی مستند',self::DOC+['run_id'=>'بازسازی','student_id'=>'دانش‌آموز','invoice_status'=>'وضعیت فاکتور','expected_delta'=>'اثر ثبت‌شده بدهی','posted_delta'=>'اثر ثبت‌شده فاکتور','received'=>'پرداخت منتسب به فاکتور','payroll_count'=>'تعداد تعدیل حقوق قطعی','journal_count'=>'تعداد اسناد حسابداری مرتبط با پرداخت فاکتور','reason'=>'علت'],['expected_delta','posted_delta','received'],['studentId','runId'],'ارتباط‌های صریح ثبت‌شده، نه تطبیق کامل حساب شخص؛ پرداخت‌ها و اصلاحیه‌ها در نسخه‌های مختلف تکرار می‌شوند و قابل جمع نیستند.'),
+            'fm-15'=>self::d('FM-15 · سلامت موتور مالی',['check_name'=>'کنترل','issue_count'=>'تعداد موارد','reason'=>'تفسیر'],[],[],'شمارش کنترل‌های مستقل مستند در کل شرکت؛ نبود مغایرت در این کنترل‌ها به معنی اثبات کامل صحت مالی نیست. فیلتر تاریخ در این خلاصه اعمال نمی‌شود.'),
+        ];
+    }
+
+    private static function json(string $column,string $path):string
+    {return "NULLIF(JSON_UNQUOTE(JSON_EXTRACT($column,'$path')),'null')";}
+    private static function num(string $column,string $path):string
+    {
+        $v=self::json($column,$path);
+        return "CASE WHEN $v REGEXP '^-?[0-9]{1,18}([.][0-9]{1,2})?$' THEN CAST($v AS DECIMAL(30,2)) ELSE NULL END";
+    }
+    private static function names(string $row):string
+    {
+        return "CONCAT_WS(' ',st.first_name,st.last_name) student_name,sv.title service_name,CONCAT_WS(' ',dr.first_name,dr.last_name) driver_name";
+    }
+    private static function joins(string $row):string
+    {
+        return " LEFT JOIN students st ON st.id=$row.student_id AND st.agency_id=$row.agency_id
+            LEFT JOIN services sv ON sv.id=$row.service_id AND sv.agency_id=$row.agency_id
+            LEFT JOIN drivers dr ON dr.id=$row.driver_id AND dr.agency_id=$row.agency_id";
+    }
+    private static function run(string $row):string
+    {return "$row.run_id,r.source_type,r.source_id,r.status run_status,r.version";}
+    private static function runJoin(string $row):string
+    {return " JOIN financial_reconstruction_runs r ON r.id=$row.run_id AND r.agency_id=$row.agency_id AND r.status='applied'";}
+    private static function payrollBase(int $a):string
+    {
+        return "SELECT l.*,p.id payroll_id,p.document_no,p.status document_status,p.date_from effective_from,DATE_ADD(p.date_to,INTERVAL 1 DAY) effective_to,
+            p.agency_id,p.total_amount,rs.source_mode,rs.details_json,CONCAT_WS(' ',d.first_name,d.last_name) driver_name
+            FROM payroll_document_lines l JOIN payroll_documents p ON p.id=l.document_id AND p.agency_id=$a
+            LEFT JOIN payroll_report_detail_snapshots rs ON rs.document_id=p.id AND rs.driver_id=l.driver_id
+            LEFT JOIN drivers d ON d.id=l.driver_id AND d.agency_id=p.agency_id";
+    }
+    /** JSON_TABLE projects recorded members, never the live assignment table.
+     * Ordinality is used for unique row identity even with corrupt duplicates. */
+    private static function members(int $a):string
+    {
+        return "SELECT p.id payroll_line_id,p.payroll_id,p.document_no,p.document_status,p.policy_version,p.source_mode,p.driver_id,p.driver_name,
+            p.effective_from,p.effective_to,p.agency_id,j.service_ord,j.member_ord,j.service_id,j.service_name,j.student_id,j.student_name,
+            j.active_days,j.service_days,j.distance_km,j.fee_source,j.gross,j.deductible,j.discount,j.reference_gross,j.gross_evidence,
+            JSON_EXTRACT(p.details_json,CONCAT('$[',j.service_ord-1,'].members[',j.member_ord-1,'].tariffEvidence')) tariff_evidence,
+            JSON_EXTRACT(p.details_json,CONCAT('$[',j.service_ord-1,'].members[',j.member_ord-1,'].authorizedDeductions')) deduction_evidence
+            FROM (".self::payrollBase($a).") p
+            JOIN JSON_TABLE(CASE WHEN JSON_VALID(p.details_json) THEN p.details_json ELSE '[]' END,'$[*]' COLUMNS(
+                service_ord FOR ORDINALITY,service_id BIGINT PATH '$.serviceId' NULL ON EMPTY NULL ON ERROR,
+                service_name VARCHAR(255) PATH '$.title' NULL ON EMPTY NULL ON ERROR,
+                NESTED PATH '$.members[*]' COLUMNS(member_ord FOR ORDINALITY,student_id BIGINT PATH '$.id' NULL ON EMPTY NULL ON ERROR,
+                student_name VARCHAR(255) PATH '$.name' NULL ON EMPTY NULL ON ERROR,
+                active_days INT PATH '$.activeDays' NULL ON EMPTY NULL ON ERROR,service_days INT PATH '$.serviceDays' NULL ON EMPTY NULL ON ERROR,
+                distance_km DECIMAL(10,3) PATH '$.distanceKm' NULL ON EMPTY NULL ON ERROR,fee_source VARCHAR(40) PATH '$.feeSource' NULL ON EMPTY NULL ON ERROR,
+                gross DECIMAL(30,2) PATH '$.earnedGross' NULL ON EMPTY NULL ON ERROR,deductible DECIMAL(30,2) PATH '$.deductibleGross' NULL ON EMPTY NULL ON ERROR,
+                discount DECIMAL(30,2) PATH '$.periodDiscount' NULL ON EMPTY NULL ON ERROR,reference_gross DECIMAL(30,2) PATH '$.referenceEarnedGross' NULL ON EMPTY NULL ON ERROR,
+                gross_evidence VARCHAR(250) PATH '$.grossEvidenceReference' NULL ON EMPTY NULL ON ERROR))) j
+            WHERE j.member_ord IS NOT NULL";
+    }
+    private static function delta(int $a):string
+    {
+        $before=self::json('x.evidence_json','$.evidence.beforeExact');$after=self::json('x.evidence_json','$.evidence.afterExact');
+        return "SELECT x.id,x.student_id,x.service_id,x.driver_id,".self::names('x').",".self::run('x').",
+            x.document_id payroll_id,p.document_no,p.status document_status,".self::json('x.evidence_json','$.policyVersion')." policy_version,
+            ".self::json('x.evidence_json','$.source')." source_mode,x.effective_from,x.effective_to,
+            x.old_member_gross_irr old_amount,x.new_member_gross_irr new_amount,x.gross_delta_irr gross_delta,x.deductions_delta_irr deduction_delta,x.net_delta_irr net_delta,
+            $before before_exact,$after after_exact,
+            CASE WHEN CAST(x.new_member_gross_irr AS DECIMAL(30,0))-CAST(x.old_member_gross_irr AS DECIMAL(30,0))<>x.gross_delta_irr
+                OR x.gross_delta_irr-x.deductions_delta_irr<>x.net_delta_irr THEN 'ERROR'
+                WHEN p.id IS NULL OR p.status<>'approved' OR $before IS NULL OR $after IS NULL THEN 'UNVERIFIED' ELSE 'RECORDED' END audit_state
+            FROM financial_reconstruction_finalized_payroll_deltas x".self::runJoin('x')."
+            LEFT JOIN payroll_documents p ON p.id=x.document_id AND p.agency_id=x.agency_id".self::joins('x')." WHERE x.agency_id=$a";
+    }
+    private static function payrollCheck(int $a):string
+    {
+        $m=self::members($a);
+        return "SELECT p.id,p.payroll_id,p.document_no,p.document_status,p.policy_version,p.source_mode,p.driver_id,p.driver_name,p.effective_from,p.effective_to,
+            p.earned gross,CASE WHEN COALESCE(m.n,0)=0 OR m.n<>m.valid_amounts THEN NULL ELSE m.gross END detail_gross,
+            CASE WHEN p.source_mode='assignment_estimate' AND m.n=m.valid_amounts THEN p.earned-m.gross ELSE NULL END difference,
+            p.total_deductions deductions,p.net_earned net,p.salary,p.total_amount-d.total_salary document_difference,
+            CASE WHEN p.total_amount<>d.total_salary OR (p.total_deductions IS NOT NULL AND p.net_earned IS NOT NULL AND p.earned-p.total_deductions<>p.net_earned)
+                OR (p.total_deductions IS NOT NULL AND p.supervision_deduction IS NOT NULL AND p.coordination_deduction IS NOT NULL AND p.overhead_deduction IS NOT NULL AND p.insurance_deduction IS NOT NULL AND p.supervision_deduction+p.coordination_deduction+p.overhead_deduction+p.insurance_deduction<>p.total_deductions)
+                OR (p.deductible_gross IS NOT NULL AND p.exempt_gross IS NOT NULL AND p.deductible_gross+p.exempt_gross<>p.earned) THEN 'ERROR'
+                WHEN p.policy_version IS NULL OR p.total_deductions IS NULL OR p.net_earned IS NULL OR p.deductible_gross IS NULL OR p.exempt_gross IS NULL THEN 'UNVERIFIED'
+                WHEN p.source_mode IS NULL OR p.source_mode<>'assignment_estimate' OR COALESCE(m.n,0)=0 OR m.n<>m.valid_amounts THEN 'UNVERIFIED'
+                WHEN p.earned<>m.gross OR p.salary<>p.net_earned THEN 'REVIEW' ELSE 'MATCHED' END audit_state
+            FROM (".self::payrollBase($a).") p
+            JOIN (SELECT l.document_id,SUM(l.salary) total_salary FROM payroll_document_lines l JOIN payroll_documents d ON d.id=l.document_id AND d.agency_id=$a GROUP BY l.document_id) d ON d.document_id=p.payroll_id
+            LEFT JOIN (SELECT payroll_line_id,COUNT(*) n,COUNT(gross) valid_amounts,SUM(gross) gross FROM ($m) mm GROUP BY payroll_line_id) m ON m.payroll_line_id=p.id";
+    }
+    private static function invoices(int $a):string
+    {
+        // Debt and invoice adjustment rows are independently aggregated
+        // before joining; multiple payments must not multiply either amount.
+        $expected=self::num('c.change_snapshot','$.residualDeltaIrr');
+        return "SELECT c.id,c.run_id,c.student_id,c.contract_id,i.id invoice_id,c.effective_from,ct.status contract_status,i.status invoice_status,
+            $expected expected_contract_delta,COALESCE(debt.amount,0) expected_delta,COALESCE(adj.amount,0) posted_delta,
+            COALESCE(debt.amount,0)-COALESCE(adj.amount,0) difference,
+            (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.agency_id=c.agency_id AND p.invoice_id=i.id) received,
+            (SELECT COUNT(*) FROM financial_reconstruction_finalized_payroll_deltas d WHERE d.agency_id=c.agency_id AND d.run_id=c.run_id AND d.student_id=c.student_id) payroll_count,
+            (SELECT COUNT(DISTINCT j.id) FROM payments p JOIN financial_postings f ON f.agency_id=p.agency_id AND f.resource='payments' AND f.source_id=p.id
+             JOIN accounting_documents j ON j.id=f.document_id AND j.agency_id=p.agency_id AND j.status='approved' WHERE p.agency_id=c.agency_id AND p.invoice_id=i.id) journal_count,
+            CASE WHEN ct.id IS NULL OR i.id IS NULL THEN 'UNVERIFIED' WHEN ct.status='cancelled' OR i.status='cancelled' THEN 'REVIEW'
+             WHEN COALESCE(debt.amount,0)<>COALESCE(adj.amount,0) OR ($expected IS NOT NULL AND $expected<>COALESCE(debt.amount,0)) THEN 'ERROR'
+             WHEN $expected IS NULL THEN 'UNVERIFIED' ELSE 'MATCHED' END audit_state,
+            CASE WHEN ct.id IS NULL OR i.id IS NULL THEN 'MISSING_DOCUMENT_LINK' WHEN ct.status='cancelled' OR i.status='cancelled' THEN 'CANCELLED_SOURCE'
+             WHEN COALESCE(debt.amount,0)<>COALESCE(adj.amount,0) THEN 'DEBT_INVOICE_DELTA_MISMATCH'
+             WHEN $expected IS NULL THEN 'MISSING_PREVIEW_DELTA' WHEN $expected<>COALESCE(debt.amount,0) THEN 'PREVIEW_DEBT_MISMATCH'
+             ELSE 'POSTED_DELTA_MATCH_ONLY' END reason
+            FROM financial_reconstruction_contract_amendments c".self::runJoin('c')."
+            LEFT JOIN contracts ct ON ct.id=c.contract_id AND ct.agency_id=c.agency_id
+            LEFT JOIN (SELECT agency_id,contract_id,student_id,MIN(invoice_id) invoice_id,COUNT(*) links FROM student_contract_invoices WHERE agency_id=$a GROUP BY agency_id,contract_id,student_id) m ON m.agency_id=c.agency_id AND m.contract_id=c.contract_id AND m.student_id=c.student_id AND m.links=1
+            LEFT JOIN invoices i ON i.id=m.invoice_id AND i.agency_id=c.agency_id AND i.party_type='student' AND i.party_id=c.student_id
+            LEFT JOIN (SELECT run_id,student_id,SUM(amount_irr) amount FROM financial_reconstruction_student_debt_adjustments WHERE agency_id=$a GROUP BY run_id,student_id) debt ON debt.run_id=c.run_id AND debt.student_id=c.student_id
+            LEFT JOIN (SELECT run_id,student_id,invoice_id,SUM(amount_irr) amount FROM financial_reconstruction_invoice_adjustments WHERE agency_id=$a GROUP BY run_id,student_id,invoice_id) adj ON adj.run_id=c.run_id AND adj.student_id=c.student_id AND adj.invoice_id=i.id
+            WHERE c.agency_id=$a";
+    }
+    private static function intervals(int $a):string
+    {
+        // A running maximum, rather than LAG(end), detects nested overlaps.
+        return "SELECT t.id,t.student_id,t.service_id,t.related_id,t.effective_from,DATE_ADD(t.effective_to,INTERVAL 1 DAY) effective_to,
+            CASE WHEN t.previous_end>=t.effective_from THEN 'ERROR' ELSE 'REVIEW' END audit_state,
+            CASE WHEN t.previous_end>=t.effective_from THEN 'OVERLAPPING_ASSIGNMENTS' ELSE 'UNVERIFIED_SERVICE_GAP' END reason
+            FROM (SELECT x.*,
+              MAX(COALESCE(x.effective_to,'9999-12-31')) OVER(PARTITION BY x.student_id ORDER BY x.effective_from,x.id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) previous_end,
+              LAG(x.id) OVER(PARTITION BY x.student_id ORDER BY x.effective_from,x.id) related_id
+              FROM service_assignment_effective_dates x WHERE x.agency_id=$a) t
+            WHERE t.previous_end>=t.effective_from OR DATEDIFF(t.effective_from,t.previous_end)>1";
+    }
+    private static function source(int $a,string $key):string
+    {
+        switch($key){
+        case 'fm-01': case 'fm-10': return self::delta($a);
+        case 'fm-02':
+            return "SELECT x.id,x.student_id,x.service_id,x.driver_id,".self::names('x').",".self::run('x').",
+                x.effective_from,x.effective_to,DATEDIFF(x.effective_to,x.effective_from) calendar_days,x.vehicle_class,x.distance_km,x.rate_source,
+                ".self::json('x.evidence_json','$.feeSource')." fee_source,x.parent_monthly_irr parent_monthly,x.driver_monthly_irr driver_monthly,x.parent_delta_irr parent_delta,x.payroll_gross_irr gross,
+                ".self::json('x.evidence_json','$.grossExact')." gross_exact,
+                CASE WHEN x.effective_from>=x.effective_to THEN 'ERROR' WHEN (x.driver_id IS NOT NULL AND (x.vehicle_class IS NULL OR x.vehicle_class NOT IN (1,2,3))) OR ".self::json('x.evidence_json','$.grossExact')." IS NULL THEN 'UNVERIFIED' ELSE 'RECORDED' END audit_state
+                FROM financial_reconstruction_lines x".self::runJoin('x').self::joins('x')." WHERE x.agency_id=$a";
+        case 'fm-03':
+            return "SELECT CONCAT(m.payroll_line_id,':',m.service_ord,':',m.member_ord) id,m.*,
+                CASE WHEN m.student_id IS NULL OR m.service_id IS NULL OR m.gross IS NULL OR m.active_days IS NULL OR m.service_days IS NULL OR m.policy_version IS NULL OR (m.gross_evidence IS NULL AND (m.tariff_evidence IS NULL OR m.tariff_evidence='null')) THEN 'UNVERIFIED'
+                WHEN m.active_days<0 OR m.service_days<0 THEN 'ERROR' ELSE 'RECORDED' END audit_state FROM (".self::members($a).") m";
+        case 'fm-04': return self::payrollCheck($a);
+        case 'fm-05':
+            return "SELECT CONCAT('run:',r.id) id,r.id run_id,r.source_type,r.source_id,NULL student_id,NULL service_id,DATE(r.created_at) effective_from,r.status run_status,'REVIEW' audit_state,'RECONSTRUCTION_NOT_APPLIED' reason FROM financial_reconstruction_runs r WHERE r.agency_id=$a AND r.status<>'applied'
+                UNION ALL SELECT CONCAT('event:',e.id),NULL,'service_event',e.id,e.student_id,e.service_id,e.effective_from,e.status,'REVIEW','EVENT_REQUIRES_FINANCIAL_REVIEW'
+                FROM school_service_change_events e WHERE e.agency_id=$a AND e.status='applied' AND JSON_UNQUOTE(JSON_EXTRACT(e.impact_json,'$.requiresFinancialReconciliation'))='true'
+                UNION ALL SELECT CONCAT('adjustment:',s.id),NULL,'service_adjustment',s.change_event_id,s.student_id,e.service_id,e.effective_from,s.status,'REVIEW','PENDING_SERVICE_ADJUSTMENT'
+                FROM school_service_change_adjustments s JOIN school_service_change_events e ON e.id=s.change_event_id AND e.agency_id=s.agency_id WHERE s.agency_id=$a AND s.status='pending'";
+        case 'fm-06':
+            return "SELECT p.id,p.payroll_id,p.document_no,p.document_status,p.policy_version,p.source_mode,p.driver_id,p.driver_name,p.effective_from,p.effective_to,p.earned gross,'UNVERIFIED' audit_state,
+                CASE WHEN p.policy_version IS NULL OR p.total_deductions IS NULL OR p.net_earned IS NULL THEN 'MISSING_POLICY_SNAPSHOT' WHEN p.details_json IS NULL THEN 'MISSING_MEMBER_SNAPSHOT' ELSE 'MISSING_MEMBER_ROWS' END reason
+                FROM (".self::payrollBase($a).") p WHERE p.policy_version IS NULL OR p.total_deductions IS NULL OR p.net_earned IS NULL OR p.details_json IS NULL OR (p.source_mode='assignment_estimate' AND (NOT JSON_VALID(p.details_json) OR JSON_LENGTH(p.details_json)=0) AND p.earned<>0)";
+        case 'fm-07':
+            $cash=DriverPaymentEvidence::union($a);$base=self::delta($a);
+            $settle="SELECT s.adjustment_id,SUM(CASE WHEN j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND d.driver_id=s.driver_id AND SIGN(d.net_delta_irr)=SIGN(s.amount_irr) THEN s.amount_irr ELSE 0 END) settled,
+                SUM(CASE WHEN j.id IS NOT NULL AND f.document_id=j.id AND c.source_id IS NOT NULL AND c.driver_id=s.driver_id AND c.signed_amount=s.amount_irr AND c.cash_date=s.payment_date AND j.total_amount=ABS(s.amount_irr) AND d.driver_id=s.driver_id AND SIGN(d.net_delta_irr)=SIGN(s.amount_irr) THEN 0 ELSE 1 END) invalid_settlements
+                FROM finalized_payroll_adjustment_settlements s JOIN financial_reconstruction_finalized_payroll_deltas d ON d.id=s.adjustment_id AND d.agency_id=s.agency_id
+                LEFT JOIN ($cash) c ON BINARY c.resource=BINARY s.source_resource AND c.source_id=s.source_id
+                LEFT JOIN accounting_documents j ON j.id=s.accounting_document_id AND j.agency_id=s.agency_id AND j.status='approved'
+                LEFT JOIN financial_postings f ON f.agency_id=s.agency_id AND BINARY f.resource=BINARY s.source_resource AND f.source_id=s.source_id WHERE s.agency_id=$a GROUP BY s.adjustment_id";
+            return "SELECT b.*,COALESCE(s.settled,0) settled,COALESCE(s.invalid_settlements,0) invalid_settlements,
+                CASE WHEN b.audit_state='ERROR' OR COALESCE(s.invalid_settlements,0)>0 OR ABS(COALESCE(s.settled,0))>ABS(b.net_delta) THEN NULL ELSE b.net_delta-COALESCE(s.settled,0) END remaining,
+                CASE WHEN b.audit_state='ERROR' THEN 'ERROR' WHEN COALESCE(s.invalid_settlements,0)>0 OR ABS(COALESCE(s.settled,0))>ABS(b.net_delta) THEN 'UNVERIFIED' WHEN b.net_delta=COALESCE(s.settled,0) THEN 'MATCHED' ELSE 'REVIEW' END settlement_state
+                FROM ($base) b LEFT JOIN ($settle) s ON s.adjustment_id=b.id WHERE b.net_delta<>COALESCE(s.settled,0) OR COALESCE(s.invalid_settlements,0)>0 OR b.audit_state='ERROR'";
+        case 'fm-08': case 'fm-09': case 'fm-14': return self::invoices($a);
+        case 'fm-11':
+            return "SELECT p.id,p.subject_id student_id,p.service_id,c.driver_id,p.effective_date effective_from,p.subject_type,p.old_class,p.new_class,p.old_monthly_irr old_amount,p.new_monthly_irr new_amount,
+                CAST(p.new_monthly_irr AS DECIMAL(30,0))-CAST(p.old_monthly_irr AS DECIMAL(30,0)) gross_delta,p.fee_source,c.id source_id,".self::names('p').",
+                CASE WHEN p.applied_at IS NULL THEN 'REVIEW' ELSE 'RECORDED' END audit_state
+                FROM vehicle_class_rate_periods p JOIN vehicle_class_changes c ON c.id=p.change_id AND c.agency_id=p.agency_id
+                LEFT JOIN students st ON st.id=p.subject_id AND st.agency_id=p.agency_id LEFT JOIN services sv ON sv.id=p.service_id AND sv.agency_id=p.agency_id
+                LEFT JOIN drivers dr ON dr.id=c.driver_id AND dr.agency_id=p.agency_id WHERE p.agency_id=$a AND p.subject_type IN ('student_debt','driver_pay')";
+        case 'fm-12': return self::intervals($a);
+        case 'fm-13':
+            return "SELECT x.id,x.run_id,x.source_type,x.source_id,r.status run_status,r.version,DATE(x.created_at) effective_from,x.action,x.user_id,x.evidence_hash,
+                CASE WHEN x.evidence_hash IS NULL OR r.id IS NULL THEN 'UNVERIFIED' ELSE 'RECORDED' END audit_state FROM financial_reconstruction_audit x
+                LEFT JOIN financial_reconstruction_runs r ON r.id=x.run_id AND r.agency_id=x.agency_id WHERE x.agency_id=$a";
+        default: throw new \LogicException('Unregistered audit source');
+        }
+    }
+
+    /** Parse only exact stored integer fractions; fail closed on overflow. */
+    private static function fraction(mixed $v):Fraction
+    {
+        if(!is_string($v)||!preg_match('/^(-?[0-9]{1,19})\/([1-9][0-9]{0,18})$/D',$v,$m))throw new \InvalidArgumentException('Missing fraction');
+        $n=filter_var($m[1],FILTER_VALIDATE_INT);$d=filter_var($m[2],FILTER_VALIDATE_INT);
+        if($n===false||$d===false)throw new \OverflowException('Fraction overflow');
+        return new Fraction($n,$d);
+    }
+    public static function rounding(array $r):array
+    {
+        if($r['audit_state']==='ERROR')return ['ERROR','DELTA_CONSERVATION_FAILED'];
+        try{
+            $old=self::fraction($r['before_exact']??null);$new=self::fraction($r['after_exact']??null);
+            $oldRounded=MoneyRoundingPolicy::roundFinal($old);$newRounded=MoneyRoundingPolicy::roundFinal($new);
+            if(DecimalSum::subtract((string)$oldRounded,(string)$r['old_amount'])!=='0'||DecimalSum::subtract((string)$newRounded,(string)$r['new_amount'])!=='0'){
+                // DB BIGINT is integer text; tolerate only zero decimal scale, not a financial difference.
+                if(!preg_match('/^0(?:\.0+)?$/D',DecimalSum::subtract((string)$oldRounded,(string)$r['old_amount']))||
+                   !preg_match('/^0(?:\.0+)?$/D',DecimalSum::subtract((string)$newRounded,(string)$r['new_amount'])))return ['ERROR','FINAL_ROUNDING_MISMATCH'];
+            }
+            if($r['audit_state']==='UNVERIFIED')return ['UNVERIFIED','SOURCE_NOT_VERIFIED'];
+            return [$old->den===1&&$new->den===1?'MATCHED':'ALLOWED_ROUNDING','EXACT_POLICY_MATCH'];
+        }catch(\InvalidArgumentException|\OverflowException|\TypeError $e){return ['UNVERIFIED','EXACT_FRACTION_MISSING_OR_OVERFLOW'];}
+    }
+
+    public static function plan(int $uid,int $aid,string $key,array $d,array $filter):array
+    {
+        $invalid=static function():never{throw new AuthException(422,'فیلتر یا ستون ممیزی معتبر نیست.','INVALID_REPORT_QUERY');};
+        $a=$aid;$raw=$filter['columns']??implode(',',$d['default']);
+        if(!is_string($raw))$invalid();
+        $cols=explode(',',$raw);
+        if(count(array_unique($cols))!==count($cols)||array_diff($cols,array_keys($d['columns'])))$invalid();
+        $sort=$filter['sortBy']??'id';$dir=$filter['sortDir']??'desc';
+        if(!is_string($sort)||!isset($d['columns'][$sort])||!is_string($dir)||!in_array(strtolower($dir),['asc','desc'],true))$invalid();
+        if($key==='fm-10'&&in_array($sort,['audit_state','rounding_note'],true))$invalid();
+        $params=[];$where=[];$q=[];
+        foreach($filter as $name=>$value){
+            if(in_array($name,['resource','agencyId','agency_id','format','columns','sortBy','sortDir','page','limit','summaryVersion'],true)||$value==='')continue;
+            if(!in_array($name,$d['filters'],true)||!is_scalar($value))$invalid();
+            $q[$name]=(string)$value;
+        }
+        foreach(['dateFrom','dateTo'] as $name)if(isset($q[$name])&&!OperationsService::validDate($q[$name]))$invalid();
+        if(isset($q['dateFrom'],$q['dateTo'])&&$q['dateFrom']>$q['dateTo'])$invalid();
+        foreach(['studentId'=>'student_id','serviceId'=>'service_id','driverId'=>'driver_id','runId'=>'run_id','payrollId'=>'payroll_id'] as $name=>$col)
+            if(isset($q[$name])){if(!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))$invalid();$where[]="r.$col=:$name";$params[$name]=$q[$name];}
+        if($key!=='fm-15'){
+            $interval=in_array($key,['fm-01','fm-02','fm-03','fm-04','fm-06','fm-07','fm-10','fm-12'],true);
+            if(isset($q['dateFrom'])){$where[]=$interval?'(r.effective_to IS NULL OR r.effective_to>:dateFrom)':'r.effective_from>=:dateFrom';$params['dateFrom']=$q['dateFrom'];}
+            if(isset($q['dateTo'])){$where[]='r.effective_from<=:dateTo';$params['dateTo']=$q['dateTo'];}
+            $sql=self::source($a,$key);
+        }else{
+            // Independent counts, not a single misleading pass/fail score.
+            $parts=[];$i=0;
+            foreach(['fm-04'=>'PAYROLL_INTERNAL_CONSERVATION','fm-05'=>'PENDING_FINANCIAL_REVIEW','fm-06'=>'MISSING_PAYROLL_EVIDENCE','fm-09'=>'DEBT_INVOICE_CHAIN','fm-12'=>'ASSIGNMENT_TIMELINE'] as $source=>$label){
+                $i++;$s=self::source($a,$source);
+                $parts[]="SELECT $i id,'$label' check_name,COUNT(*) issue_count,CASE WHEN COUNT(*)=0 THEN 'NO_FINDINGS' ELSE 'REVIEW' END audit_state,'INDEPENDENT_DOCUMENTARY_CHECK' reason FROM ($s) z WHERE z.audit_state NOT IN ('MATCHED','RECORDED')";
+            }
+            $sql=implode(' UNION ALL ',$parts);
+        }
+        $from=" FROM ($sql) r".($where?' WHERE '.implode(' AND ',$where):'');
+        $labels=[];$money=[];$select=[];
+        foreach($cols as $col){$labels[$col]=$d['columns'][$col]['label'];if($d['columns'][$col]['money'])$money[]=$col;
+            $select[]=$key==='fm-10'&&$col==='rounding_note'?"NULL rounding_note":($key==='fm-07'&&$col==='audit_state'?'r.settlement_state audit_state':($key==='fm-08'&&$col==='expected_delta'?'r.expected_contract_delta expected_delta':($key==='fm-08'&&$col==='posted_delta'?'r.expected_delta posted_delta':'r.'.$col)));}
+        $transform=null;
+        if($key==='fm-10'){
+            foreach(['audit_state','old_amount','new_amount','before_exact','after_exact'] as $field)$select[]="r.$field __audit_$field";
+            $transform=static function(array $row)use($cols):array{
+                $proof=[];foreach(['audit_state','old_amount','new_amount','before_exact','after_exact'] as $field){$proof[$field]=$row['__audit_'.$field];unset($row['__audit_'.$field]);}
+                [$state,$note]=self::rounding($proof);
+                if(in_array('audit_state',$cols,true))$row['audit_state']=$state;
+                if(in_array('rounding_note',$cols,true))$row['rounding_note']=$note;
+                return $row;
+            };
+        }
+        // Amounts across runs and original documents are not additive by
+        // default. Only independent row counts are summarized.
+        return ['sql'=>'SELECT r.id __report_id,'.implode(',',$select).$from.' ORDER BY r.'.$sort.' '.strtoupper($dir).',r.id DESC',
+            'summarySql'=>'SELECT COUNT(*) total'.$from,'params'=>$params,'columns'=>$labels,'money'=>$money,'key'=>$key,'title'=>$d['title'],'note'=>$d['note'],'rowTransform'=>$transform];
+    }
+}
