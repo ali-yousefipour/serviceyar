@@ -545,6 +545,17 @@ final class FinancialAuditReport
         ReportOutput::download($file,'payroll-engine-audit-'.$id.'.'.$format,$format);
     }
 
+    /** Reuse the exact policy for the whole tenant without retaining all rows. */
+    private static function roundingHealth(PDO $pdo,int $aid):array
+    {
+        $base=self::delta($aid);$counts=['ERROR'=>0,'UNVERIFIED'=>0,'REVIEW'=>0];
+        foreach(ReportEngine::rows($pdo,['sql'=>"SELECT audit_state,old_amount,new_amount,before_exact,after_exact FROM ($base) q",'params'=>[]]) as $row){
+            [$state]=self::rounding($row);
+            if(isset($counts[$state]))$counts[$state]++;
+        }
+        return $counts;
+    }
+
     public static function plan(int $uid,int $aid,string $key,array $d,array $filter):array
     {
         $invalid=static function():never{throw new AuthException(422,'فیلتر یا ستون ممیزی معتبر نیست.','INVALID_REPORT_QUERY');};
@@ -556,7 +567,7 @@ final class FinancialAuditReport
         if(!is_string($sort)||!isset($d['columns'][$sort])||!is_string($dir)||!in_array(strtolower($dir),['asc','desc'],true))$invalid();
         if($key==='fm-10'&&in_array($sort,['audit_state','rounding_note'],true))$invalid();
         $order=$key==='fm-07'&&$sort==='audit_state'?'settlement_state':($key==='fm-08'&&$sort==='expected_delta'?'expected_contract_delta':($key==='fm-08'&&$sort==='posted_delta'?'expected_delta':$sort));
-        $params=[];$where=[];$q=[];
+        $params=[];$where=[];$q=[];$rowSql=null;
         foreach($filter as $name=>$value){
             if(in_array($name,['resource','agencyId','agency_id','format','columns','sortBy','sortDir','page','limit','summaryVersion'],true)||$value==='')continue;
             if(!in_array($name,$d['filters'],true)||!is_scalar($value))$invalid();
@@ -582,7 +593,18 @@ final class FinancialAuditReport
                     CASE WHEN SUM($state='ERROR')>0 THEN 'ERROR' WHEN SUM($state='UNVERIFIED')>0 THEN 'UNVERIFIED' WHEN COUNT(*)=0 THEN 'NO_FINDINGS' ELSE 'REVIEW' END audit_state,'INDEPENDENT_DOCUMENTARY_CHECK' reason
                     FROM ($s) z WHERE $state NOT IN ('MATCHED','RECORDED')";
             }
+            $i++;
+            // Fixed placeholder is replaced only with server-computed counts
+            // inside the same read snapshot as the report rows.
+            $parts[]="SELECT $i id,'EXACT_ROUNDING_POLICY' check_name,0 issue_count,0 error_count,0 unverified_count,0 review_count,'NO_FINDINGS' audit_state,'EXACT_ROUNDING_PLACEHOLDER' reason";
             $sql=implode(' UNION ALL ',$parts);
+            $rowSql=static function(PDO $pdo,string $sql)use($a,$i):string{
+                $c=self::roundingHealth($pdo,$a);$total=array_sum($c);
+                $state=$c['ERROR']?'ERROR':($c['UNVERIFIED']?'UNVERIFIED':($total?'REVIEW':'NO_FINDINGS'));
+                $original="SELECT $i id,'EXACT_ROUNDING_POLICY' check_name,0 issue_count,0 error_count,0 unverified_count,0 review_count,'NO_FINDINGS' audit_state,'EXACT_ROUNDING_PLACEHOLDER' reason";
+                $resolved="SELECT $i id,'EXACT_ROUNDING_POLICY' check_name,$total issue_count,{$c['ERROR']} error_count,{$c['UNVERIFIED']} unverified_count,{$c['REVIEW']} review_count,'$state' audit_state,'EXISTING_ROUNDING_POLICY_CHECK' reason";
+                return str_replace($original,$resolved,$sql);
+            };
         }
         $from=" FROM ($sql) r".($where?' WHERE '.implode(' AND ',$where):'');
         $labels=[];$money=[];$select=[];
@@ -610,6 +632,6 @@ final class FinancialAuditReport
             }
         }
         return ['sql'=>'SELECT r.id __report_id,'.implode(',',$select).$from.' ORDER BY r.'.$order.' '.strtoupper($dir).',r.id DESC',
-            'summarySql'=>$summary.$from,'params'=>$params,'columns'=>$labels,'money'=>$money,'key'=>$key,'title'=>$d['title'],'note'=>$d['note'],'rowTransform'=>$transform];
+            'summarySql'=>$key==='fm-15'?'SELECT '.$i.' total':$summary.$from,'params'=>$params,'columns'=>$labels,'money'=>$money,'key'=>$key,'title'=>$d['title'],'note'=>$d['note'],'rowTransform'=>$transform,'rowSql'=>$rowSql];
     }
 }
