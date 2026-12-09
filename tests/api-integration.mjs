@@ -138,6 +138,14 @@ await request(scoped('/api/v1/operations/import'),{method:'POST',body:{schoolId:
 const excel=await request(scoped(`/api/v1/reports/export?resource=students&schoolId=${school.id}`),{raw:true});assert.equal(excel.response.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');assert.equal(String.fromCharCode(...excel.data.slice(0,2)),'PK');checks+=2;
 const reportCatalog=(await request(scoped('/api/v1/reports/catalog'))).data;
 assert.ok(reportCatalog.some(r=>r.key==='students'&&r.columns.some(c=>c.key==='school_name')));checks++;
+assert.ok(reportCatalog.some(r=>r.key==='trial-balance')&&reportCatalog.some(r=>r.key==='profit-loss'));checks++;
+const accountingReport=(await request(scoped('/api/v1/reports/preview?resource=trial-balance'))).data;
+assert.ok('opening' in accountingReport.totals&&'closing' in accountingReport.totals);
+assert.ok(accountingReport.note.includes('تأییدشده'));checks+=2;
+const accountClasses=(await request(scoped('/api/v1/reports/account-classes'))).data;
+assert.ok(Array.isArray(accountClasses));checks++;
+await request(scoped('/api/v1/reports/preview?resource=profit-loss'),{status:422});
+await request(scoped('/api/v1/reports/bank-reconciliation'),{method:'POST',body:{},status:422});
 const reportQuery=new URLSearchParams({resource:'students',schoolId:String(school.id),columns:'id,first_name,last_name,school_name,monthly_fee',sortBy:'id',sortDir:'asc',limit:'200'});
 const reportPreview=(await request(scoped('/api/v1/reports/preview?'+reportQuery))).data;
 assert.equal(reportPreview.pagination.total,reportPreview.items.length);
