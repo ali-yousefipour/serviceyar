@@ -1663,6 +1663,13 @@ async function loadResource(key){
   $('table').querySelectorAll('[data-vehicle-documents]').forEach(b=>b.onclick=()=>vehicleDocuments(Number(b.dataset.vehicleDocuments)));
   $('table').querySelectorAll('[data-vehicle-dossier]').forEach(b=>b.onclick=()=>{window.serviceyarFleetDossierRequest={agency:String(currentAgency?.id||''),kind:'vehicle',id:Number(b.dataset.vehicleDossier)};location.hash='reports';});
  }
+ if(supervisionEntities[key]&&can('monitoring')&&can('reports')){
+  if(key==='services')$('table').querySelectorAll('.sy-service-card').forEach((card,i)=>{if(d.items[i])appendAuditButton(card.querySelector('footer'),key,d.items[i].id);});
+  else{
+   $('table').querySelectorAll('tbody tr').forEach((tr,i)=>{if(d.items[i])appendAuditButton(tr.querySelector('.row-actions'),key,d.items[i].id);});
+   if(key==='vehicles')$('table').querySelectorAll('.sy-vehicle-mobile-card').forEach((card,i)=>{if(d.items[i])appendAuditButton(card.querySelector('footer'),key,d.items[i].id);});
+  }
+ }
  $('table').querySelectorAll('[data-grid-sort]').forEach(button=>button.onclick=()=>{
   const form=$('gridFilters');if(!form||!form.elements.sortBy)return;
   const column=button.dataset.gridSort;
@@ -2278,7 +2285,20 @@ function showLedgerDetails(row){
  </article>`);
  $('ledgerDetailClose').onclick=closeDialog;
 }
+const supervisionEntities={students:'students',schools:'schools',drivers:'drivers',vehicles:'vehicles',services:'services',contracts:'contracts',invoices:'invoices',payments:'payments',ledger:'ledger_entries','driver-payments':'driver_payments','driver-work':'driver_work','cheques':'cheque_receipts','parent-reports':'parent_reports',messages:'messages','driver-changes':'driver_changes','payroll-documents':'payroll_documents','student-discounts':'student_discounts',accounts:'accounting_accounts'};
+function appendAuditButton(target,key,id){
+ if(!target||!can('monitoring')||!can('reports')||!supervisionEntities[key]||!window.openRecordAuditHistory)return;
+ const b=document.createElement('button');b.type='button';b.textContent='تاریخچه تغییرات';b.dataset.recordAudit=String(id);b.className='link';
+ b.onclick=()=>window.openRecordAuditHistory(supervisionEntities[key],id);target.append(b);
+}
+window.openSupervisionSource=function(type,id){
+ const key=Object.keys(supervisionEntities).find(k=>supervisionEntities[k]===type);
+ if(key==='payroll-documents'&&can('payroll'))return payrollDocument(Number(id));
+ if(key&&resources[key]&&can(key))return viewRecord(key,Number(id));
+ notify('برای مشاهده مستند اصلی این رویداد به ماژول مربوط و شناسه رکورد مراجعه کنید.',true);
+};
 async function viewRecord(key,id){
+ const prior=$('modal')?.querySelector('.modal'),agency=String(currentAgency?.id||'');
  try{
   const r=await api(scoped('/api/v1/'+key+'/'+id));
   const detailSchool=key==='students'&&r.school_id?(await lookup('schools')).find(s=>String(s.id)===String(r.school_id)):null;
@@ -2335,6 +2355,10 @@ async function viewRecord(key,id){
   if(showFinance){studentAccountPanel($('syStudentAccount'),id);if(can('school-statement'))serviceFinancePanel($('studentServiceFinance'),{studentId:id,academicYear:r.academic_year||year(),months:r.annual_months??9});}
   if(key==='drivers')driverAccountPanel($('syDriverAccount'),id);
  }catch(e){notify(e.message,true);}
+ finally{
+  const target=$('modal')?.querySelector('.modal');
+  if(target&&target!==prior&&String(currentAgency?.id||'')===agency)appendAuditButton(target,key,id);
+ }
 }
 function fieldOptions(key,f){if(f==='amountBasis')return [['gross_before_deductions','ناخالص مشمول کسورات'],['driver_share','سهم نهایی راننده / بدون کسر مجدد'],['legacy_unknown','کارکرد قدیمی ـ نیازمند تعیین مبنا']];if(f==='sepandStatus')return [['unknown','نامشخص'],['pending','در حال بررسی'],['approved','تأیید شده'],['rejected','رد شده']];if(f==='gender')return [['male','مرد'],['female','زن']];if(f==='fuelType')return [['بنزین','بنزین'],['گاز و بنزین','گاز و بنزین'],['گازوئیل','گازوئیل'],['برقی','برقی'],['هیبریدی','هیبریدی']];if(key==='schools'&&f==='region')return [['1','۱'],['2','۲'],['3','۳'],['4','۴'],['5','۵'],['6','۶'],['7','۷'],['تبادکان','تبادکان']];if(f==='feeSource')return [['taxi','تعرفه مصوب سازمان تاکسیرانی'],['agency','تعرفه اختصاصی شرکت'],['agreed','مبلغ توافقی']];if(f==='tariffVehicleClass')return [['1','کلاس ۱'],['2','کلاس ۲'],['3','کلاس ۳']];if(f==='gender')return [['boy','پسر'],['girl','دختر'],['mixed','مختلط']];if(f==='partyType'||f==='ownerType'||f==='recipientType')return [['student','دانش‌آموز'],['driver','راننده'],['school','مدرسه'],['agency','شرکت']];if(f==='direction')return [['receipt','دریافت'],['payment','پرداخت']];if(f==='method'&&key==='ledger')return (agencyMethodChoices||Object.entries(ledgerMethods).map(([code,name])=>({code,name,active:true}))).filter(m=>m.active).map(m=>[m.code,m.name]);if(f==='channel')return [['internal','داخلی'],['sms','پیامک']];if(f==='nationality')return [['iranian','ایرانی'],['foreign','غیر ایرانی']];if(f==='isActive'||f==='isRepresentative')return [['1','بله'],['0','خیر']];if(f==='serviceStatus')return ['no_request','pending','prepayment','waiting','assigned','cancelled'].map(k=>[k,statuses[k]]);if(f==='status'){const values={drivers:['pending','active','inactive'],services:['draft','active','cancelled'],messages:['queued'],invoices:['open','paid','overdue'],contracts:['draft','active','cancelled'],'driver-work':['pending','approved','cancelled'],'parent-reports':['open','closed'],'driver-changes':['pending']};return (values[key]||['draft','active','cancelled']).map(k=>[k,statuses[k]||k]);}return null;}
 async function selectSchoolFromCatalog(){
@@ -5907,6 +5931,7 @@ async function payrollDocument(id){
   '<label class="sy-payroll-doc-search">جست‌وجوی راننده<input id="payrollDocumentDriverSearch" type="search" placeholder="نام راننده" autocomplete="off"></label>'+
   '<form id="payrollDocumentForm"><div class="table-wrap sy-payroll-detail-table-wrap" role="region" aria-label="فیش‌های رانندگان سند" tabindex="0"><table class="sy-payroll-detail-table"><thead><tr><th scope="col">راننده</th><th scope="col">ناخالص</th><th scope="col">کسورات</th><th scope="col">خالص</th><th scope="col">حقوق سند</th><th scope="col">عملیات</th></tr></thead><tbody>'+lineHtml+'</tbody></table></div>'+
   '<p id="payrollDocumentDriversEmpty" class="sy-payroll-empty" hidden>راننده‌ای مطابق جست‌وجو پیدا نشد.</p>'+(editable?'<footer class="sy-payroll-doc-save"><button class="primary" type="submit">ذخیره مبالغ سند</button></footer>':'')+'</form></section>');
+  appendAuditButton($('modal')?.querySelector('.modal'),'payroll-documents',id);
   document.querySelectorAll('[data-settle-historical]').forEach(button=>button.onclick=()=>historicalPayrollSettlement(id,Number(button.dataset.settleHistorical)));
   if($('historicalPayrollWorkbook'))$('historicalPayrollWorkbook').onclick=()=>downloadFile('/api/v1/operations/payroll-documents/'+id+'/xlsx?workbookFormat=standard','payroll-adjustments.xlsx');
   $('payrollDocumentDriverSearch').oninput=e=>{
