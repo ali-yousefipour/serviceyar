@@ -40,5 +40,11 @@
     "review": "Additive immutable group receipt; unique tenant/request key. No original financial records rewritten.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/47898955342/job/146909001516",
     "validation": "Disposable migration applied and rerun skipped; historical HTTP scenarios, batch blocked/stale apply and retry, finalized payroll and workbook verified at 32956b1a71e767924790173d68d3a7a0cbe971ae."
+  },
+  "database/migrations/0201_reporting_evidence.sql": {
+    "sha256": "403069b4ad16eb67f2f7e909e81a5fa9e3cffacd4d31ce566b9ae93c4173de2d",
+    "review": "Additive six reporting evidence tables only; no historical backfill or original financial records rewritten. Scoped append-only application writes, foreign key for scenario items, unique request keys, readiness gate and exact snapshot hashes.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/48337062295/job/148420935274",
+    "validation": "Disposable MariaDB applied 0201 then skipped it on rerun; 638 transport checks and all preceding evidence fixture assertions (allocation, scenario, wallet and archive) passed before the separate driver query failed on legacy collation at test line 264. Collation fix committed; complete CI remains mandatory before merge."
   }
 }
