@@ -206,17 +206,17 @@ final class ReportRegistry
         return ['groups'=>$groups,'sums'=>$sum];
     }
 
-    public static function catalog(int $uid,int $aid):array
+    public static function catalog(int $uid,int $aid,bool $includeStatus=false):array
     {
         Authorization::requireAgencyAccess($uid,$aid);
         Authorization::requirePermission($uid,'reports.view');
-        $out=[];
+        $out=[];$unavailable=0;
         foreach(self::keys() as $key){
-            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED','STUDENT_REPORT_SCHEMA_REQUIRED','FLEET_REPORT_SCHEMA_REQUIRED','FLEET_EVIDENCE_SCHEMA_REQUIRED','SCHOOL_OPERATIONS_SCHEMA_REQUIRED','SUPERVISION_SCHEMA_REQUIRED'],true))continue;throw $e;}
+            try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403)continue;if(in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED','STUDENT_REPORT_SCHEMA_REQUIRED','FLEET_REPORT_SCHEMA_REQUIRED','FLEET_EVIDENCE_SCHEMA_REQUIRED','SCHOOL_OPERATIONS_SCHEMA_REQUIRED','SUPERVISION_SCHEMA_REQUIRED'],true)){$unavailable++;continue;}throw $e;}
             $columns=[];
             foreach($d['columns'] as $name=>$c)$columns[]=['key'=>$name,'label'=>$c['label'],'money'=>$c['money']];
             $out[]=['key'=>$key,'title'=>$d['title'],'category'=>self::category($key,$d),'customFields'=>self::customFields($key,$d),'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false,'financialAudit'=>$d['financialAudit']??false,'studentSource'=>$d['studentSource']??false,'fleetSource'=>$d['fleetSource']??false,'schoolOperations'=>$d['schoolOperations']??false,'supervisionSource'=>$d['supervisionSource']??false];
         }
-        return $out;
+        return $includeStatus?['items'=>$out,'schemaUnavailableCount'=>$unavailable]:$out;
     }
 }

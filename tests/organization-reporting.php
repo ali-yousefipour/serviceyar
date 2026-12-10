@@ -90,8 +90,8 @@ try{
     okOrg($financialAll['pagination']['total']===65&&$financialAll['items'][0]['income']==='123456789.25'&&$financialAll['items'][1]['income']===null,'Exact organization finance, no invented values');
     deniedOrg(fn()=>R::build($m,['scope'=>'current','agencyId'=>$ids[1],'section'=>'finance'],true));
     $file=\ServiceYar\Reports\ReportOutput::build('xlsx',$r['columns'],$r['items'],65,[],[],$r['note']);\ServiceYar\Reports\ReportOutput::appendSheets($file,[['name'=>'تعاریف','columns'=>['metric'=>'شاخص'],'rows'=>$r['definitions']]]);$zip=new ZipArchive();okOrg($zip->open($file)===true,'XLSX opens');okOrg($zip->locateName('xl/worksheets/sheet2.xml')!==false&&$zip->locateName('xl/worksheets/sheet3.xml')!==false,'Summary and definitions sheets');$zip->close();unlink($file);
-    $csv=R::stageExport($s,$f+['format'=>'csv','summaryVersion'=>$r['summaryVersion']]);$fh=fopen($csv['file'],'rb');$csvRows=0;while(fgetcsv($fh,0,',','"','')!==false)$csvRows++;fclose($fh);unlink($csv['file']);okOrg($csvRows===66,'Organization CSV contains 65 companies plus header');
+    $csv=R::stageExport($s,$f+['format'=>'csv','summaryVersion'=>$r['summaryVersion']]);require_once __DIR__.'/report-acceptance-assertions.php';acceptanceCsv($csv['file'],$r['columns'],[],$r['items'],65,'organization');
     deniedOrg(fn()=>R::stageExport($m,$f+['format'=>'csv']));
-    file_put_contents('/tmp/serviceyar-report-organization-evidence.json',json_encode(['organization'=>['preview'=>true,'export_rows'=>65,'max_rows'=>65,'filtered'=>true,'denied'=>true,'volume'=>true]],JSON_THROW_ON_ERROR));
+    file_put_contents('/tmp/serviceyar-report-organization-evidence.json',json_encode(['organization'=>['preview'=>true,'export_rows'=>65,'max_rows'=>65,'filtered'=>true,'denied'=>true,'volume'=>true,'csv_content'=>true,'page_content'=>true,'tenant_export_denied'=>true,'tenant_preview_denied'=>true]],JSON_THROW_ON_ERROR));
     printf("Organization scale: 65 companies, 52000 students, 5200 drivers, distinct catalog and scope/drill/export checks PASS (%.2fs)\n",microtime(true)-$start);
 }finally{if($p->inTransaction())$p->rollBack();}

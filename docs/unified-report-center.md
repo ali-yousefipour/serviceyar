@@ -10,3 +10,6 @@ The existing report workspace now provides category/title/topic discovery, favor
 The disposable regression now stages version-bound CSV exports through the exact production export path and checks complete row counts for each exercised source; the matrix records observed counts and verified CSV counts. It never promotes a successful query to verified financial correctness, effective dates or production readiness. The CSV artifact is uploaded with the CI run. Organization is still tested separately using its 65-company fixture.
 
 Organization CSV now uses the same authorization, full row selection and summary-version check as Excel. The acceptance matrix includes evidence from the 65-company test fixture. Management PDF remains an intentional summary projection.
+
+## Acceptance evidence hardening
+The catalog's opt-in includeStatus mode reports schema-unavailable counts without exposing SQL or denied report definitions. The report workspace explicitly warns instead of silently appearing complete. The test matrix distinguishes full CSV field/order checks, preview page content, unknown filter rejection and missing-role/foreign-tenant rejection in preview and export. These are fixture observations only; no universal financial correctness or historical completeness is asserted.

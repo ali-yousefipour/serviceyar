@@ -8,6 +8,7 @@ use ServiceYar\Reports\ReportRegistry;
 use ServiceYar\Reports\ReportOutput;
 use ServiceYar\Reports\ReportService;
 use ServiceYar\Support\Uuid;
+require __DIR__.'/report-acceptance-assertions.php';
 
 if(getenv('SERVICEYAR_TEST_DATABASE')!=='1'||!str_starts_with((string)config('DB_DATABASE'),'serviceyar_test'))
     throw new RuntimeException('Run report scale regression only on an opted-in test database.');
@@ -33,11 +34,11 @@ function observedReportPreview(int $uid,int $aid,string $key,array $filter):arra
     if($n<=10000&&(!isset($ev['export_rows'])||($ev['export_rows']===0&&$n>0))){
         $q=$filter;unset($q['page'],$q['limit']);$q['format']='csv';$q['summaryVersion']=$r['summaryVersion'];
         $staged=ReportEngine::stageExport($uid,$aid,$key,$q);
-        $stream=fopen($staged['file'],'rb');$rows=0;
-        try{while(fgetcsv($stream,0,',','"','')!==false)$rows++;}
-        finally{fclose($stream);@unlink($staged['file']);}
-        reportCheck($rows===$n+1,'Version-bound CSV must contain all rows: '.$key);
-        $ev['export_rows']=$n;
+        $plan=ReportEngine::plan($uid,$aid,$key,$q);
+        acceptanceCsv($staged['file'],$r['columns'],$plan['money'],acceptanceRows(ReportEngine::rows(Connection::get(),$plan),$r,$key),$n,$key);
+        $ev['export_rows']=$n;$ev['csv_content']=true;$ev['page_content']=true;
+        reportReject(fn()=>ReportEngine::plan($uid,$aid,$key,array_replace($filter,['unknownAcceptanceFilter'=>'x'])),'INVALID_REPORT_QUERY');
+        $ev['invalid_filter_denied']=true;
     }
     return $r;
 }
@@ -106,8 +107,11 @@ try{
     reportCheck(memory_get_peak_usage(true)-$memory<64*1024*1024,'Large export exceeded 64 MiB additional peak memory');
     $reportEvidence['students']['volume']=true;
     $largeStage=ReportEngine::stageExport($user,$agency,'students',$filters+['format'=>'csv','summaryVersion'=>$preview['summaryVersion']]);
-    $largeStream=fopen($largeStage['file'],'rb');$largeRows=0;while(fgetcsv($largeStream,0,',','"','')!==false)$largeRows++;fclose($largeStream);unlink($largeStage['file']);
-    reportCheck($largeRows===50001,'Exact version-bound large CSV');$reportEvidence['students']['export_rows']=50000;
+    $largePlan=ReportEngine::plan($user,$agency,'students',$filters);
+    acceptanceCsv($largeStage['file'],$preview['columns'],$largePlan['money'],acceptanceRows(ReportEngine::rows($p,$largePlan),$preview,'students'),50000,'students');
+    $reportEvidence['students']['export_rows']=50000;$reportEvidence['students']['csv_content']=true;$reportEvidence['students']['page_content']=true;
+    reportReject(fn()=>ReportEngine::plan($user,$agency,'students',$filters+['unknownAcceptanceFilter'=>'x']),'INVALID_REPORT_QUERY');
+    $reportEvidence['students']['invalid_filter_denied']=true;
     echo 'Report 50k preview queries='.$queries.'; preview/export seconds='.round(microtime(true)-$start,3).'; export seconds='.round(microtime(true)-$exportStart,3).'; peak bytes='.memory_get_peak_usage(true)."\n";
     // Row values can change without altering count or aggregate. Even an
     // off-page mutation must invalidate the confirmed snapshot.
@@ -991,10 +995,18 @@ try{
         $f=array_intersect_key(['studentId'=>(string)$moved,'schoolId'=>(string)$fleetSchool,'serviceId'=>(string)$fs1,'driverId'=>(string)$fd1,'vehicleId'=>(string)$fleetVehicle,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'],array_flip($d['filters']));
         observedReportPreview(!empty($d['globalOnly'])?$superUser:$user,$agency,$key,$f);
     }
+    $p->prepare('INSERT INTO users(uuid,username,password_hash,is_active) VALUES(?,?,?,1)')->execute([Uuid::v4(),'report_no_role_'.$tag,password_hash('test-only',PASSWORD_DEFAULT)]);$noRole=(int)$p->lastInsertId();
+    $p->prepare('INSERT INTO agency_users(agency_id,user_id) VALUES(?,?)')->execute([$agency,$noRole]);
     foreach(ReportRegistry::keys() as $key){
+        reportReject(fn()=>ReportEngine::preview($noRole,$agency,$key,[]),'FORBIDDEN');
+        reportReject(fn()=>ReportEngine::stageExport($noRole,$agency,$key,['format'=>'csv']),'FORBIDDEN');
+        $reportEvidence[$key]['role_denied']=true;
+        reportReject(fn()=>ReportEngine::stageExport($user,$foreign,$key,['format'=>'csv']),'SCOPE_FORBIDDEN');
+        $reportEvidence[$key]['tenant_export_denied']=true;
         // All registered reports must reject another tenant for a scoped
         // manager even if the supplied filters are otherwise incomplete.
         reportReject(fn()=>observedReportPreview($user,$foreign,$key,[]),'SCOPE_FORBIDDEN');
+        $reportEvidence[$key]['tenant_preview_denied']=true;
     }
     // Explicit failure on a short source, never a successful truncated file.
     reportReject(fn()=>ReportOutput::build('csv',['id'=>'ID'],[['id'=>1]],2),'REPORT_EXPORT_FAILED');
