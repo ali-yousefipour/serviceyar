@@ -200,6 +200,10 @@ try{
         $inv->execute([$agency,$studentId,$amount,$status]);$id=(int)$p->lastInsertId();
         $pay->execute([$agency,$id,$received,'test-reference-'.$i]);
     }
+    $groupedPayments=observedReportPreview($user,$agency,'payments',['customGroup'=>'method','customMeasure'=>'amount']);
+    reportCheck($groupedPayments['totals']['measure_sum']==='335.00'&&(int)$groupedPayments['totals']['record_count']===4,'Custom exact original payment amount sum');
+    $groupedInvoices=observedReportPreview($user,$agency,'invoices',['customGroup'=>'status','customMeasure'=>'amount']);
+    reportCheck($groupedInvoices['totals']['measure_sum']==='1250.00'&&(int)$groupedInvoices['totals']['record_count']===4,'Custom original invoice sum includes explicit cancelled status group, not net income');
     $aging=observedReportPreview($user,$agency,'invoice-aging',['schoolId'=>(string)$school]);
     reportCheck($aging['totals']['billed']==='350.00'&&$aging['totals']['received']==='325.00'&&$aging['totals']['receivable']==='60.00'&&$aging['totals']['credit_balance']==='35.00','Partial, full, excess and cancelled invoice balances');
     $unposted=observedReportPreview($user,$agency,'unposted-finance',$period);
