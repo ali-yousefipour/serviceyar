@@ -4,7 +4,7 @@ Changed files are staged and checksum-verified before publication. A last-writte
 manifest records the complete release, so repeated deployments avoid the huge FTP
 round-trip cost of resending and rechecking every unchanged file.
 """
-from ftplib import FTP, error_perm, error_temp
+from ftplib import FTP_TLS, error_perm, error_temp
 from hashlib import sha256
 from pathlib import Path
 import io
@@ -35,7 +35,7 @@ def production_base_url():
     parsed = urlsplit(base)
     if (
         parsed.scheme != "https"
-        or parsed.hostname != CANONICAL_HOST
+        or parsed.netloc != CANONICAL_HOST
         or parsed.path not in ("", "/")
         or parsed.query
         or parsed.fragment
@@ -44,6 +44,14 @@ def production_base_url():
             f"PUBLIC_BASE_URL must be https://{CANONICAL_HOST}; received {base!r}"
         )
     return base
+
+
+def connect_ftps(ftp):
+    """Authenticate only after verified TLS; encrypt both control and data channels."""
+    ftp.connect(os.environ["FTP_HOST"], 21)
+    ftp.auth()
+    ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASS"])
+    ftp.prot_p()
 
 
 def ensure_dir(ftp, path, known):
@@ -86,8 +94,7 @@ def verify(ftp, expected_hex, destination):
     for attempt in range(3):
         try:
             time.sleep(2 ** attempt)
-            ftp.connect(os.environ["FTP_HOST"], 21)
-            ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASS"])
+            connect_ftps(ftp)
             check(ftp)
             return
         except (TimeoutError, ConnectionError, EOFError, error_temp):
@@ -121,10 +128,7 @@ def verify_live(base_url, build_id, expected_digests):
     parsed_base = urlsplit(base)
     if parsed_base.scheme != "https" or parsed_base.hostname != CANONICAL_HOST:
         raise RuntimeError(f"Live verification must use https://{CANONICAL_HOST}; received {base!r}")
-    # Deployment-only exception requested by the operator: do not validate the
-    # certificate. Still verify HTTP host, exact build marker and asset SHA-256.
-    # This never changes browser TLS behavior or application HTTPS settings.
-    print('WARNING: deploy verification skips TLS certificate validation; check SSL separately.', flush=True)
+    print('Production HTTPS certificate and hostname validation enabled', flush=True)
     checks = [
         ("/", None),
         ("/portal.html", "portal.html"),
@@ -151,7 +155,7 @@ def verify_live(base_url, build_id, expected_digests):
             "User-Agent": "ServiceYar-Deploy-Verification/1.0",
         })
         try:
-            with urlopen(request, timeout=35, context=ssl._create_unverified_context()) as response:
+            with urlopen(request, timeout=35, context=ssl.create_default_context()) as response:
                 body = response.read()
                 status = response.status
                 final_url = response.geturl()
@@ -171,10 +175,10 @@ def verify_live(base_url, build_id, expected_digests):
                 print(f"DNS lookup failed for {host}: {dns_error}", flush=True)
             # Diagnostic only: inspect whether the HTTP virtual host serves this release
             # when TLS certificate validation is failing. Never accept this as a pass.
-            for candidate in ("https://www.service-yar.ir/", "http://service-yar.ir/", "http://www.service-yar.ir/"):
+            for candidate in ("https://www.service-yar.ir/",):
                 try:
                     diagnostic = Request(candidate + "?deploy_diagnostic=" + build_id, headers={"Cache-Control": "no-cache", "User-Agent": "ServiceYar-Deploy-Diagnostic/1.0"})
-                    with urlopen(diagnostic, timeout=12, context=ssl._create_unverified_context()) as response:
+                    with urlopen(diagnostic, timeout=12, context=ssl.create_default_context()) as response:
                         body = response.read(400000).decode("utf-8", "replace")
                         title = body.split("<title>", 1)[1].split("</title>", 1)[0][:140] if "<title>" in body and "</title>" in body else "no-title"
                         print(f"DIAGNOSTIC ONLY {candidate}: HTTP {response.status}; build={build_id in body}; title={title!r}; final={response.url}; server={response.headers.get('Server')}; x-cache={response.headers.get('X-LiteSpeed-Cache')}", flush=True)
@@ -182,7 +186,7 @@ def verify_live(base_url, build_id, expected_digests):
                             for asset in ("/assets/app.js", "/assets/operations.js", "/assets/brand-theme.css"):
                                 asset_url = candidate.rstrip("/") + asset + "?v=" + build_id
                                 asset_request = Request(asset_url, headers={"Cache-Control":"no-cache","User-Agent":"ServiceYar-Deploy-Diagnostic/1.0"})
-                                with urlopen(asset_request, timeout=12, context=ssl._create_unverified_context()) as asset_response:
+                                with urlopen(asset_request, timeout=12, context=ssl.create_default_context()) as asset_response:
                                     asset_body = asset_response.read()
                                     asset_expected = "assets/" + asset.rsplit("/", 1)[-1]
                                     print(f"DIAGNOSTIC ASSET {asset_url}: HTTP {asset_response.status}; sha_match={sha256(asset_body).hexdigest() == expected_digests[asset_expected]}; bytes={len(asset_body)}", flush=True)
@@ -219,7 +223,7 @@ def verify_live(base_url, build_id, expected_digests):
                     try:
                         check_url = base + check_path + "?deploy_verify=" + build_id
                         check_request = Request(check_url, headers={"Cache-Control": "no-store, max-age=0"})
-                        with urlopen(check_request, timeout=18, context=ssl._create_unverified_context()) as check_response:
+                        with urlopen(check_request, timeout=18, context=ssl.create_default_context()) as check_response:
                             check_body = check_response.read()
                             check_headers = check_response.headers
                             check_status = check_response.status
@@ -235,7 +239,7 @@ def verify_live(base_url, build_id, expected_digests):
                     # Use the FTP server's actual peer IP as an origin diagnostic;
                     # curl keeps HTTPS SNI/Host unchanged while bypassing public DNS.
                     result = run([
-                        "curl", "--noproxy", "*", "--silent", "--show-error", "--insecure",
+                        "curl", "--noproxy", "*", "--silent", "--show-error",
                         "--location", "--max-time", "18", "--resolve",
                         f"{CANONICAL_HOST}:443:{origin_ip}", "-o", "/dev/null",
                         "-w", "%{http_code} %{url_effective}", url
@@ -262,7 +266,7 @@ def verify_live(base_url, build_id, expected_digests):
     import json
     ready_url = base + "/api/v1/health/ready?deploy_verify=" + build_id
     ready_request = Request(ready_url, headers={"Cache-Control": "no-store", "User-Agent": "ServiceYar-Deploy-Verification/1.0"})
-    with urlopen(ready_request, timeout=35, context=ssl._create_unverified_context()) as response:
+    with urlopen(ready_request, timeout=35, context=ssl.create_default_context()) as response:
         ready_final = urlsplit(response.geturl())
         if ready_final.scheme != "https" or ready_final.hostname != CANONICAL_HOST or response.status != 200:
             raise RuntimeError("Production API readiness check failed")
@@ -310,7 +314,7 @@ def verify_live(base_url, build_id, expected_digests):
         request = Request(base + path + "?access_audit=" + build_id,
                           headers={"Cache-Control": "no-store", "User-Agent": "ServiceYar-Security-Smoke/1.0"})
         try:
-            with urlopen(request, timeout=15, context=ssl._create_unverified_context()) as response:
+            with urlopen(request, timeout=15, context=ssl.create_default_context()) as response:
                 status = response.status
         except HTTPError as error:
             status = error.code
@@ -332,12 +336,21 @@ def main():
     # Shared-hosting FTP can take longer than 45 seconds to return its release
     # manifest when the server is under load. Give control/data transfers a
     # realistic limit without bypassing checksum verification.
-    with FTP(timeout=120) as ftp:
-        ftp.connect(os.environ["FTP_HOST"], 21)
+    # Fail before changing production files if the canonical HTTPS origin has an invalid certificate.
+    origin = production_base_url()
+    with urlopen(Request(origin + '/api/v1/health/ready', headers={'Cache-Control':'no-store'}), timeout=35, context=ssl.create_default_context()) as response:
+        final = urlsplit(response.geturl())
+        if final.scheme != 'https' or final.hostname != CANONICAL_HOST or response.status != 200:
+            raise RuntimeError('Trusted production TLS preflight failed')
+        ready = json.load(response)
+        if ready.get("ok") is not True or ready.get("data", {}).get("api") is not True or ready.get("data", {}).get("database") is not True:
+            raise RuntimeError("Production API/database preflight failed")
+    print('Trusted production TLS preflight passed', flush=True)
+    with FTP_TLS(timeout=120, context=ssl.create_default_context()) as ftp:
+        connect_ftps(ftp)
         ftp_peer_ip = ftp.sock.getpeername()[0]
         os.environ["SERVICEYAR_FTP_PEER_IP"] = ftp_peer_ip
         print(f"FTP server peer IP: {ftp_peer_ip}", flush=True)
-        ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASS"])
         print(f"FTP login directory: {ftp.pwd()}", flush=True)
         try:
             print("FTP login directory entries: " + ", ".join(sorted(ftp.nlst())[:40]), flush=True)

@@ -380,9 +380,9 @@ final class OrganizationReport
         $result=ReportEngine::preview($uid,$id,$key,$filter);
         return ['detailKey'=>$key,'catalog'=>$catalog]+$result;
     }
-    public static function export(array $s,array $f):never
+    public static function stageExport(array $s,array $f):array
     {
-        $format=$f['format']??'xlsx';if(!in_array($format,['xlsx','html'],true))self::invalid();
+        $format=$f['format']??'xlsx';if(!in_array($format,['xlsx','csv','html'],true))self::invalid();
         $r=self::build($s,$f,true);$money=array_values(array_intersect(array_keys($r['columns']),['income','expense','student_receivable','student_credit','driver_payable','approved_salary','unclassified']));
         $note=$r['note'].' | '.$r['dateFrom'].' تا '.$r['dateTo'].' | تاریخ مشاهده: '.$r['updatedAt'];
         $columns=$r['columns'];
@@ -406,6 +406,12 @@ final class OrganizationReport
                 ...(($f['section']??'operations')==='activity'?[['name'=>'کاربرد ماژول‌ها','columns'=>['agency_id'=>'شرکت','module'=>'ماژول','request_count'=>'درخواست','error_count'=>'خطا','recorded_actors'=>'کاربران ثبت‌شده'],'rows'=>$r['moduleUsage']]]:[])
             ]);}catch(\Throwable $e){@unlink($file);throw $e;}
         }
-        ReportOutput::download($file,'organization-report.'.$format,$format);
+        return ['file'=>$file,'format'=>$format];
+    }
+
+    public static function export(array $s,array $f):never
+    {
+        $staged=self::stageExport($s,$f);
+        ReportOutput::download($staged['file'],'organization-report.'.$staged['format'],$staged['format']);
     }
 }

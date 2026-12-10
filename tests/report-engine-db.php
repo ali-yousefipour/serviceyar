@@ -16,6 +16,31 @@ function reportReject(callable $fn,string $code):void{
     try{$fn();}catch(AuthException $e){reportCheck($e->codeName===$code,'Unexpected report rejection '.$e->codeName);return;}
     throw new RuntimeException('Missing report rejection '.$code);
 }
+// Observations are kept only for disposable test data. No personal values are exported.
+$reportEvidence=[];
+function observedReportPreview(int $uid,int $aid,string $key,array $filter):array
+{
+    global $reportEvidence;
+    if(isset($filter['customGroup']))return ReportEngine::preview($uid,$aid,$key,$filter);
+    try{$r=ReportEngine::preview($uid,$aid,$key,$filter);}
+    catch(AuthException $e){if($e->status===403)$reportEvidence[$key]['denied']=true;throw $e;}
+    $ev=&$reportEvidence[$key];$ev['preview']=true;$ev['max_rows']=max($ev['max_rows']??0,$r['pagination']['total']);
+    if(array_diff(array_keys($filter),['limit','page','columns','sortBy','sortDir','summaryVersion']))$ev['filtered']=true;
+    // Verify the actual HTTP export staging path once per report; prefer a
+    // nonempty fixture over a prior empty case. Large raw report coverage is
+    // already measured separately below and must not distort its query count.
+    $n=$r['pagination']['total'];
+    if($n<=10000&&(!isset($ev['export_rows'])||($ev['export_rows']===0&&$n>0))){
+        $q=$filter;unset($q['page'],$q['limit']);$q['format']='csv';$q['summaryVersion']=$r['summaryVersion'];
+        $staged=ReportEngine::stageExport($uid,$aid,$key,$q);
+        $stream=fopen($staged['file'],'rb');$rows=0;
+        try{while(fgetcsv($stream,0,',','"','')!==false)$rows++;}
+        finally{fclose($stream);@unlink($staged['file']);}
+        reportCheck($rows===$n+1,'Version-bound CSV must contain all rows: '.$key);
+        $ev['export_rows']=$n;
+    }
+    return $r;
+}
 $p=Connection::get();$p->beginTransaction();$started=microtime(true);
 try{
     $tag=bin2hex(random_bytes(5));
@@ -40,12 +65,21 @@ try{
     $filters=['columns'=>'id,first_name,last_name,school_name,monthly_fee','schoolId'=>(string)$school,'sortBy'=>'id','sortDir'=>'asc','limit'=>'200'];
     $start=microtime(true);
     $before=(int)$p->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
-    $preview=ReportEngine::preview($user,$agency,'students',$filters);
+    $preview=observedReportPreview($user,$agency,'students',$filters);
     $queries=(int)$p->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1]-$before;
     reportCheck($preview['pagination']['total']===50000&&count($preview['items'])===200,'50k preview count');
     reportCheck($preview['totals']['monthly_fee']==='499999999999500.00','Exact large DECIMAL aggregation');
     reportCheck($preview['items'][0]['school_name']==='Scale school','Named school resolution');
     reportCheck($queries<=50,'Preview must not issue per-row or per-page queries: '.$queries);
+    $group=observedReportPreview($user,$agency,'students',['customGroup'=>'academic_year','customMeasure'=>'count','schoolId'=>(string)$school]);
+    reportCheck($group['pagination']['total']===1&&$group['totals']['record_count']==='50000'&&(int)$group['items'][0]['record_count']===50000,'Custom grouped 50k exact scoped count');
+    reportReject(fn()=>observedReportPreview($user,$agency,'students',['customGroup'=>'national_code']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$agency,'students',['customGroup'=>'academic_year','customMeasure'=>'monthly_fee']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$agency,'students',['customGroup'=>'academic_year; DROP TABLE students']),'INVALID_REPORT_QUERY');
+    try{observedReportPreview($user,$foreign,'students',['customGroup'=>'academic_year']);throw new RuntimeException('Grouped tenant bypass');}catch(AuthException $e){reportCheck($e->status===403,'Grouped tenant denial');}
+    $groupPlan=ReportEngine::plan($user,$agency,'students',['customGroup'=>'academic_year','customMeasure'=>'count','schoolId'=>(string)$school]);
+    $groupFile=ReportOutput::build('csv',$groupPlan['columns'],ReportEngine::rows($p,$groupPlan),1,[],['record_count'=>'50000']);reportCheck(is_file($groupFile),'Grouped CSV');unlink($groupFile);
+    echo "Custom report: 50k grouping, source allowlist, sensitive field denial, tenant isolation and export PASS\n";
     $plan=ReportEngine::plan($user,$agency,'students',$filters);
     $summary=ReportEngine::summary($p,$plan);
     $memory=memory_get_usage(true);$exportStart=microtime(true);
@@ -70,30 +104,34 @@ try{
         fclose($f);reportCheck($count===50001,'CSV must contain all 50k students plus header');
     }finally{@unlink($xlsx);@unlink($csv);}
     reportCheck(memory_get_peak_usage(true)-$memory<64*1024*1024,'Large export exceeded 64 MiB additional peak memory');
+    $reportEvidence['students']['volume']=true;
+    $largeStage=ReportEngine::stageExport($user,$agency,'students',$filters+['format'=>'csv','summaryVersion'=>$preview['summaryVersion']]);
+    $largeStream=fopen($largeStage['file'],'rb');$largeRows=0;while(fgetcsv($largeStream,0,',','"','')!==false)$largeRows++;fclose($largeStream);unlink($largeStage['file']);
+    reportCheck($largeRows===50001,'Exact version-bound large CSV');$reportEvidence['students']['export_rows']=50000;
     echo 'Report 50k preview queries='.$queries.'; preview/export seconds='.round(microtime(true)-$start,3).'; export seconds='.round(microtime(true)-$exportStart,3).'; peak bytes='.memory_get_peak_usage(true)."\n";
     // Row values can change without altering count or aggregate. Even an
     // off-page mutation must invalidate the confirmed snapshot.
-    $same=ReportEngine::preview($user,$agency,'students',$filters+['page'=>'2','summaryVersion'=>$preview['summaryVersion']]);
+    $same=observedReportPreview($user,$agency,'students',$filters+['page'=>'2','summaryVersion'=>$preview['summaryVersion']]);
     reportCheck($same['summaryVersion']===$preview['summaryVersion'],'Stable fingerprint across pages');
     reportCheck(!array_key_exists('__report_id',$same['items'][0]),'Internal identity must not leak');
     $p->prepare("UPDATE students SET last_name='Changed off page' WHERE agency_id=? AND last_name='Pupil 49999'")->execute([$agency]);
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'students',$filters+['summaryVersion'=>$preview['summaryVersion']]),'REPORT_PREVIEW_STALE');
+    reportReject(fn()=>observedReportPreview($user,$agency,'students',$filters+['summaryVersion'=>$preview['summaryVersion']]),'REPORT_PREVIEW_STALE');
     reportReject(fn()=>ReportEngine::export($user,$agency,'students',$filters+['format'=>'csv','summaryVersion'=>$preview['summaryVersion']]),'REPORT_PREVIEW_STALE');
     $p->prepare("UPDATE students SET last_name='Pupil 49999' WHERE agency_id=? AND last_name='Changed off page'")->execute([$agency]);
-    $restored=ReportEngine::preview($user,$agency,'students',$filters+['summaryVersion'=>$preview['summaryVersion']]);
+    $restored=observedReportPreview($user,$agency,'students',$filters+['summaryVersion'=>$preview['summaryVersion']]);
     reportCheck($restored['summaryVersion']===$preview['summaryVersion'],'Exact restored snapshot');
     echo "Report full-row fingerprint, stable paging and stale export: OK\n";
-    $driverPreview=ReportEngine::preview($user,$agency,'drivers',['columns'=>'id,first_name,last_name','limit'=>'200']);
+    $driverPreview=observedReportPreview($user,$agency,'drivers',['columns'=>'id,first_name,last_name','limit'=>'200']);
     reportCheck($driverPreview['pagination']['total']===5000,'5k drivers');
-    reportReject(fn()=>ReportEngine::preview($user,$foreign,'students',[]),'SCOPE_FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'students',['columns'=>'id,agency_id']),'INVALID_REPORT_QUERY');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'students',['sortBy'=>'id; DROP TABLE students']),'INVALID_REPORT_QUERY');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'drivers',['schoolId'=>(string)$school]),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$foreign,'students',[]),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($user,$agency,'students',['columns'=>'id,agency_id']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$agency,'students',['sortBy'=>'id; DROP TABLE students']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$agency,'drivers',['schoolId'=>(string)$school]),'INVALID_REPORT_QUERY');
     // Real ledger beyond the historical 5,000-row cap and DECIMAL totals.
     $q=$p->prepare("INSERT INTO ledger_entries(agency_id,party_type,party_id,direction,amount,entry_date,created_by,is_active)
         SELECT ?,'school',?,IF(n<4000,'receipt','payment'),1000.25,'2026-11-01',?,1 FROM $sequence WHERE n<6001");
     $q->execute([$agency,$school,$user]);
-    $ledger=ReportEngine::preview($user,$agency,'ledger',['columns'=>'id,direction,amount','limit'=>'200']);
+    $ledger=observedReportPreview($user,$agency,'ledger',['columns'=>'id,direction,amount','limit'=>'200']);
     reportCheck($ledger['pagination']['total']===6001,'Ledger must count beyond 5,000');
     reportCheck($ledger['totals']['receipts']==='4001000.00'&&$ledger['totals']['payments']==='2001500.25'&&$ledger['totals']['balance']==='1999499.75','Exact ledger totals');
     $overflow=ReportEngine::summary($p,['summarySql'=>"SELECT 1 AS total,CAST('9223372036854775808.01' AS DECIMAL(30,2)) AS amount",'params'=>[]]);
@@ -133,23 +171,23 @@ try{
     $journal('PAY','2026-11-21','liability','cash_asset','50.05');
     $journal('DRAFT','2026-11-21','asset','income','999.99',false);
     $period=['dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'];
-    $trial=ReportEngine::preview($user,$agency,'trial-balance',$period);
+    $trial=observedReportPreview($user,$agency,'trial-balance',$period);
     reportCheck($trial['totals']['debit']==='850.90'&&$trial['totals']['credit']==='850.90','Trial balance turnover and draft exclusion');
     reportCheck($trial['totals']['opening']==='0.00'&&$trial['totals']['closing']==='0.00','Trial balance opening and closing');
-    $pl=ReportEngine::preview($user,$agency,'profit-loss',$period);
+    $pl=observedReportPreview($user,$agency,'profit-loss',$period);
     reportCheck($pl['totals']['income']==='500.50'&&$pl['totals']['expense']==='100.10'&&$pl['totals']['profit']==='400.40','Accrual result must not double count collection');
-    $balance=ReportEngine::preview($user,$agency,'balance-sheet',['dateTo'=>'2026-11-21']);
+    $balance=observedReportPreview($user,$agency,'balance-sheet',['dateTo'=>'2026-11-21']);
     reportCheck($balance['totals']['assets']==='1450.45'&&$balance['totals']['liabilities']==='50.05'&&$balance['totals']['equation_difference']==='0.00','Balance sheet equation');
-    $cash=ReportEngine::preview($user,$agency,'cash-flow',$period);
+    $cash=observedReportPreview($user,$agency,'cash-flow',$period);
     reportCheck($cash['totals']['opening']==='1000.00'&&$cash['totals']['closing']==='1150.20'&&$cash['totals']['debit']==='200.25'&&$cash['totals']['credit']==='50.05','Cash movement opening and closing');
-    $monthly=ReportEngine::preview($user,$agency,'monthly-results',$period);
+    $monthly=observedReportPreview($user,$agency,'monthly-results',$period);
     reportCheck($monthly['pagination']['total']===1&&$monthly['items'][0]['period']==='1405/08','Persian period comparison');
-    $yearly=ReportEngine::preview($user,$agency,'yearly-results',$period);
+    $yearly=observedReportPreview($user,$agency,'yearly-results',$period);
     reportCheck($yearly['items'][0]['period']==='1405','Persian annual comparison');
-    $lines=ReportEngine::preview($user,$agency,'accounting-journal',$period+['accountId'=>(string)$accounts['cash_asset']]);
+    $lines=observedReportPreview($user,$agency,'accounting-journal',$period+['accountId'=>(string)$accounts['cash_asset']]);
     reportCheck($lines['pagination']['total']===2,'Account-level journal drilldown');
     $journal('UNCLASS','2026-11-21','unknown','cash_asset','1.00');
-    $partial=ReportEngine::preview($user,$agency,'profit-loss',$period);
+    $partial=observedReportPreview($user,$agency,'profit-loss',$period);
     reportCheck($partial['totals']['profit']===null&&$partial['totals']['unclassified']==='1.00','Unclassified accounts must invalidate complete profit');
     $plan=ReportEngine::plan($user,$agency,'profit-loss',$period);
     $summary=ReportEngine::summary($p,$plan);
@@ -162,13 +200,17 @@ try{
         $inv->execute([$agency,$studentId,$amount,$status]);$id=(int)$p->lastInsertId();
         $pay->execute([$agency,$id,$received,'test-reference-'.$i]);
     }
-    $aging=ReportEngine::preview($user,$agency,'invoice-aging',['schoolId'=>(string)$school]);
+    $groupedPayments=observedReportPreview($user,$agency,'payments',['customGroup'=>'method','customMeasure'=>'amount']);
+    reportCheck($groupedPayments['totals']['measure_sum']==='325.00'&&(int)$groupedPayments['totals']['record_count']===4,'Custom exact original payment amount sum');
+    $groupedInvoices=observedReportPreview($user,$agency,'invoices',['customGroup'=>'status','customMeasure'=>'amount']);
+    reportCheck($groupedInvoices['totals']['measure_sum']==='1250.00'&&(int)$groupedInvoices['totals']['record_count']===4,'Custom original invoice sum includes explicit cancelled status group, not net income');
+    $aging=observedReportPreview($user,$agency,'invoice-aging',['schoolId'=>(string)$school]);
     reportCheck($aging['totals']['billed']==='350.00'&&$aging['totals']['received']==='325.00'&&$aging['totals']['receivable']==='60.00'&&$aging['totals']['credit_balance']==='35.00','Partial, full, excess and cancelled invoice balances');
-    $unposted=ReportEngine::preview($user,$agency,'unposted-finance',$period);
+    $unposted=observedReportPreview($user,$agency,'unposted-finance',$period);
     reportCheck($unposted['pagination']['total']===6005,'Unposted records remain separate and read-only');
-    $audit=ReportEngine::preview($user,$agency,'journal-audit',$period);
+    $audit=observedReportPreview($user,$agency,'journal-audit',$period);
     reportCheck($audit['pagination']['total']===6&&$audit['totals']['difference']==='0.00','Journal audit includes draft, approved and source balance');
-    reportReject(fn()=>ReportEngine::preview($user,$foreign,'trial-balance',[]),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($user,$foreign,'trial-balance',[]),'SCOPE_FORBIDDEN');
     reportCheck(count(\ServiceYar\Reports\FinancialReportSource::definitions())>=16,'Financial catalog');
     echo "Financial reports: exact trial balance, cash, accrual profit, balance equation, Jalali periods, payment cases, incomplete classification and scope: OK\n";
     // Statement evidence must reconcile exactly. A duplicate reference/amount
@@ -183,13 +225,13 @@ try{
     $ambiguous=\ServiceYar\Reports\BankReconciliationReport::compare($user,$agency,$duplicate);
     reportCheck($ambiguous['matched']===0&&$ambiguous['unmatched']===3,'Ambiguous duplicate must not auto-match');
     reportReject(fn()=>\ServiceYar\Reports\BankReconciliationReport::compare($user,$agency,array_replace($bankInput,['closing'=>'0'])),'INVALID_BANK_STATEMENT');
-    reportCheck(ReportEngine::preview($user,$agency,'posting-audit',[])['pagination']['total']===0,'Empty posting discrepancy report');
-    reportCheck(ReportEngine::preview($user,$agency,'installment-due',[])['pagination']['total']===0,'No inferred installment lineage');
+    reportCheck(observedReportPreview($user,$agency,'posting-audit',[])['pagination']['total']===0,'Empty posting discrepancy report');
+    reportCheck(observedReportPreview($user,$agency,'installment-due',[])['pagination']['total']===0,'No inferred installment lineage');
     $pay->execute([$agency,$id,'10','test-reference-3']);
-    $duplicates=ReportEngine::preview($user,$agency,'duplicate-transactions',$period);
+    $duplicates=observedReportPreview($user,$agency,'duplicate-transactions',$period);
     reportCheck($duplicates['pagination']['total']===2&&$duplicates['totals']===[],'Duplicate candidate rows are not aggregated as valid cash');
     $p->prepare("INSERT INTO ledger_entries(agency_id,party_type,party_id,direction,amount,entry_date,created_by,is_active) VALUES(?,'student',?,'payment',15.25,'2026-11-02',?,1)")->execute([$agency,$studentId,$user]);
-    $balanceReport=ReportEngine::preview($user,$agency,'student-balances',['balanceState'=>'debt']);
+    $balanceReport=observedReportPreview($user,$agency,'student-balances',['balanceState'=>'debt']);
     // 350 valid invoice amount - (335 registered payments - 15.25 outgoing).
     reportCheck($balanceReport['totals']['receivable']==='30.25','Student balance includes recorded outflow without treating cancelled charge as debt');
     $balanceSql=\ServiceYar\Domain\StudentBalance::groupedSql($agency);
@@ -199,16 +241,16 @@ try{
         FROM students LEFT JOIN ($balanceSql) g ON g.student_id=students.id WHERE students.id=? AND students.agency_id=?");
     $balanceCompare->execute([$studentId,$agency]);$compared=$balanceCompare->fetch(PDO::FETCH_ASSOC);
     reportCheck($compared['billed']===$compared['grouped_billed']&&$compared['received']===$compared['grouped_received'],'Grouped and directory financial sources agree exactly');
-    $allBalances=ReportEngine::preview($user,$agency,'student-balances',['limit'=>'10']);
+    $allBalances=observedReportPreview($user,$agency,'student-balances',['limit'=>'10']);
     reportCheck($allBalances['pagination']['total']===50000&&$allBalances['totals']['billed']==='350.00'&&$allBalances['totals']['received']==='319.75','Grouped full tenant student balance at 50k scale');
 
-    $outflow=ReportEngine::preview($user,$agency,'student-ledger-outflows',$period);
+    $outflow=observedReportPreview($user,$agency,'student-ledger-outflows',$period);
     reportCheck($outflow['totals']['amount']==='15.25','Recorded refund candidate outflow');
     $installStudent=(int)$p->query('SELECT MAX(id) FROM students WHERE agency_id='.(int)$agency)->fetchColumn();
     $planBody=['studentId'=>$installStudent,'issueDate'=>'2026-10-23','total'=>'101','advance'=>'20','count'=>2,'dates'=>['2026-11-21','2026-12-21'],'requestKey'=>'report-installment-'.$tag];
     $planBody['approvalDigest']=\ServiceYar\Domain\InstallmentPlan::preview($planBody)['approvalDigest'];
     $installment=\ServiceYar\Domain\InstallmentPlan::create($user,$agency,$planBody);
-    $installmentReport=ReportEngine::preview($user,$agency,'installment-due',[]);
+    $installmentReport=observedReportPreview($user,$agency,'installment-due',[]);
     reportCheck($installmentReport['pagination']['total']===3&&$installmentReport['totals']['billed']==='101.00','Installment reports follow actual generated invoice identifiers and conserve total');
     reportCheck(\ServiceYar\Domain\InstallmentPlan::create($user,$agency,$planBody)===$installment,'Repeated request does not duplicate installments');
     echo "Refund candidate, duplicate payment review and installment report conservation: OK\n";
@@ -224,17 +266,17 @@ try{
     reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$alloc),'REPORT_ALLOCATION_STALE');
     $cross=array_replace($alloc,['dimensionId'=>$foreignSchool,'expectedVersion'=>(int)$allocated['allocations']['school']['id'],'fingerprint'=>$allocated['fingerprint']]);
     reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$cross),'INVALID_REPORT_EVIDENCE');
-    $bySchool=ReportEngine::preview($user,$agency,'profit-by-school',$period);
+    $bySchool=observedReportPreview($user,$agency,'profit-by-school',$period);
     reportCheck($bySchool['totals']['income']==='500.50'&&$bySchool['totals']['expense']==='100.10'
         &&$bySchool['totals']['unallocated_income']==='0.00'&&$bySchool['totals']['unallocated_expense']==='100.10'
         &&$bySchool['totals']['profit']===null,'Cost allocation and unclassified amounts conserve journal values');
     $allocatedRow=array_values(array_filter($bySchool['items'],static fn($r)=>(int)$r['id']===$school))[0];
     reportCheck($allocatedRow['income']==='500.50'&&$allocatedRow['dimension_name']==='Scale school','Named documented cost center');
-    $otherDimension=ReportEngine::preview($user,$agency,'profit-by-service',$period);
+    $otherDimension=observedReportPreview($user,$agency,'profit-by-service',$period);
     reportCheck($otherDimension['totals']['unallocated_income']==='500.50','Allocation does not propagate by current assignment');
     $cleared=$evidence::saveAllocation($user,$agency,$incomeLine,array_replace($alloc,['dimensionId'=>0,'expectedVersion'=>(int)$allocated['allocations']['school']['id'],'fingerprint'=>$allocated['fingerprint']]));
     reportCheck($cleared['allocations']['school']['dimension_id']===null,'Append-only clearing version');
-    reportCheck(ReportEngine::preview($user,$agency,'profit-by-school',$period)['totals']['unallocated_income']==='500.50','Cleared allocation remains unallocated');
+    reportCheck(observedReportPreview($user,$agency,'profit-by-school',$period)['totals']['unallocated_income']==='500.50','Cleared allocation remains unallocated');
     // A new revision may split an exact source amount across multiple
     // cost centers without replacing the underlying journal line.
     reportCheck($evidence::splitReady($p),'0202 allocation parts ready');
@@ -251,13 +293,13 @@ try{
     reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$bad),'INVALID_REPORT_EVIDENCE');
     $split=$evidence::saveAllocation($user,$agency,$incomeLine,$splitBody);
     reportCheck(count($split['allocations']['school']['parts'])===2,'Exact split parts persisted');
-    $report=ReportEngine::preview($user,$agency,'profit-by-school',$period);
+    $report=observedReportPreview($user,$agency,'profit-by-school',$period);
     $named=array_column($report['items'],'income','id');
     reportCheck($named[$school]==='200.20'&&$named[$secondSchool]==='300.30'&&$report['totals']['income']==='500.50'&&$report['totals']['unallocated_income']==='0.00','Split conserves income and identities');
     reportReject(fn()=>$evidence::saveAllocation($user,$agency,$incomeLine,$splitBody),'REPORT_ALLOCATION_STALE');
     // Simulate incomplete evidence only inside this rolled-back fixture.
     $p->prepare('DELETE FROM report_line_allocation_parts WHERE version_id=? AND dimension_id=?')->execute([$split['allocations']['school']['id'],$secondSchool]);
-    $invalidSplit=ReportEngine::preview($user,$agency,'profit-by-school',$period);
+    $invalidSplit=observedReportPreview($user,$agency,'profit-by-school',$period);
     reportCheck($invalidSplit['totals']['income']==='500.50'&&$invalidSplit['totals']['unallocated_income']==='500.50','Incomplete split falls back to original amount once');
     $fresh=$evidence::allocation($user,$agency,$incomeLine);
     $repair=$evidence::saveAllocation($user,$agency,$incomeLine,array_replace($splitBody,['expectedVersion'=>(int)$fresh['allocations']['school']['id'],'fingerprint'=>$fresh['fingerprint']]));
@@ -271,17 +313,17 @@ try{
     $forecast=$evidence::saveScenario($user,$agency,$forecastBody);
     reportCheck($evidence::saveScenario($user,$agency,$forecastBody)['alreadySaved'],'Forecast request retry');
     $scenario=$forecast['id'];
-    $projected=ReportEngine::preview($user,$agency,'forecast-scenario',['scenarioId'=>(string)$scenario]);
+    $projected=observedReportPreview($user,$agency,'forecast-scenario',['scenarioId'=>(string)$scenario]);
     reportCheck($projected['totals']['projected_profit']==='999999999999999998'&&$projected['totals']['cash_in']==='30'&&$projected['totals']['commitment']==='70','Forecast exact and separate');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'forecast-scenario',[]),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$agency,'forecast-scenario',[]),'INVALID_REPORT_QUERY');
     $wallet=\ServiceYar\Domain\DomainService::save($user,$agency,'wallets',['ownerType'=>'student','ownerId'=>$studentId,'balance'=>'100.25']);
     \ServiceYar\Domain\DomainService::save($user,$agency,'wallets',['balance'=>'130.50'],(int)$wallet['id']);
-    $observed=ReportEngine::preview($user,$agency,'wallet-observations',['walletId'=>(string)$wallet['id'],'sortDir'=>'asc']);
+    $observed=observedReportPreview($user,$agency,'wallet-observations',['walletId'=>(string)$wallet['id'],'sortDir'=>'asc']);
     reportCheck($observed['pagination']['total']===2&&$observed['items'][0]['before_balance']===null&&$observed['items'][0]['balance_change']===null
         &&$observed['items'][1]['balance_change']==='30.25'&&$observed['totals']===[],'Wallet initial observation and exact change, not fabricated cash');
-    $classHistory=ReportEngine::preview($user,$agency,'account-class-history',[]);
+    $classHistory=observedReportPreview($user,$agency,'account-class-history',[]);
     reportCheck($classHistory['pagination']['total']===1,'Versioned account class evidence');
-    $baseReport=ReportEngine::preview($user,$agency,'trial-balance',$period);
+    $baseReport=observedReportPreview($user,$agency,'trial-balance',$period);
     $archiveBody=['resource'=>'trial-balance','filter'=>$period,'summaryVersion'=>$baseReport['summaryVersion'],'title'=>'Fixture approved report archive',
         'evidenceReference'=>'Fixture observed accounting report','requestKey'=>'archive-'.$tag,'confirmed'=>true];
     $archive=$evidence::archive($user,$agency,$archiveBody);
@@ -299,16 +341,16 @@ try{
     $payroll=(int)$p->lastInsertId();
     $p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary) VALUES(?,?,500,0,100,500)')->execute([$payroll,$driver]);
     $p->prepare("INSERT INTO driver_payments(agency_id,driver_id,amount,payment_date,reference_no) VALUES(?,?,100,'2026-11-01','REPORT-CASH')")->execute([$agency,$driver]);
-    $review=ReportEngine::preview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
+    $review=observedReportPreview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
     reportCheck($review['pagination']['total']===1&&$review['items'][0]['documented_balance']==='400.00','Exact approved payroll less ordinary cash');
     $p->prepare("INSERT INTO ledger_entries(agency_id,party_type,party_id,direction,amount,entry_date,reference_no,created_by,is_active) VALUES(?,'driver',?,'payment',100,'2026-11-01','REPORT-CASH',?,1)")->execute([$agency,$driver,$user]);
-    $review=ReportEngine::preview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
+    $review=observedReportPreview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
     reportCheck($review['items'][0]['documented_balance']===null&&(int)$review['items'][0]['duplicate_cash_count']===2,'Cross-channel duplicate blocks balance');
     echo "Reporting evidence: allocation versions, exact forecast, wallet observation, immutable archive and driver cash reconciliation: OK\n";
     // Audit rows are documentary fixtures, isolated in this rollback transaction.
     $auditClass=\ServiceYar\Reports\FinancialAuditReport::class;
     $auditScope=['payrollId'=>(string)$payroll];
-    $missing=ReportEngine::preview($user,$agency,'fm-06',$auditScope);
+    $missing=observedReportPreview($user,$agency,'fm-06',$auditScope);
     reportCheck($missing['pagination']['total']===1&&$missing['items'][0]['audit_state']==='UNVERIFIED','Missing payroll evidence not inferred');
     $p->prepare('INSERT INTO services(uuid,agency_id,title,driver_id) VALUES(?,?,?,?)')->execute([Uuid::v4(),$agency,'FM test service',$driver]);
     $auditService=(int)$p->lastInsertId();
@@ -317,25 +359,25 @@ try{
     $p->prepare("INSERT INTO payroll_report_detail_snapshots(document_id,driver_id,source_mode,details_json) VALUES(?,?,'assignment_estimate',?)")
         ->execute([$payroll,$driver,json_encode($snapshot,JSON_THROW_ON_ERROR)]);
     $p->prepare("UPDATE payroll_document_lines SET total_deductions=0,net_earned=500,deductible_gross=0,exempt_gross=500,supervision_deduction=0,coordination_deduction=0,overhead_deduction=0,insurance_deduction=0,policy_version='source_aware_rational_v3' WHERE document_id=?")->execute([$payroll]);
-    $detail=ReportEngine::preview($user,$agency,'fm-03',$auditScope);
+    $detail=observedReportPreview($user,$agency,'fm-03',$auditScope);
     reportCheck($detail['pagination']['total']===1&&$detail['items'][0]['gross']==='500.00'&&(int)$detail['items'][0]['active_days']===30,'Stored member provenance');
-    reportCheck(ReportEngine::preview($user,$agency,'fm-06',$auditScope)['pagination']['total']===0,'Documented member evidence is not flagged');
+    reportCheck(observedReportPreview($user,$agency,'fm-06',$auditScope)['pagination']['total']===0,'Documented member evidence is not flagged');
     $incomplete=$snapshot;
     unset($incomplete[0]['members'][0]['tariffEvidence']);
     $updateSnapshot=$p->prepare('UPDATE payroll_report_detail_snapshots SET details_json=? WHERE document_id=? AND driver_id=?');
     $updateSnapshot->execute([json_encode($incomplete,JSON_THROW_ON_ERROR),$payroll,$driver]);
-    $finding=ReportEngine::preview($user,$agency,'fm-06',$auditScope);
+    $finding=observedReportPreview($user,$agency,'fm-06',$auditScope);
     reportCheck($finding['pagination']['total']===1&&$finding['items'][0]['reason']==='INCOMPLETE_MEMBER_EVIDENCE'&&$finding['items'][0]['audit_state']==='UNVERIFIED','Missing member tariff evidence is flagged even in a nonempty snapshot');
     $incomplete=$snapshot;$incomplete[0]['members']=[];
     $updateSnapshot->execute([json_encode($incomplete,JSON_THROW_ON_ERROR),$payroll,$driver]);
-    $finding=ReportEngine::preview($user,$agency,'fm-06',$auditScope);
+    $finding=observedReportPreview($user,$agency,'fm-06',$auditScope);
     reportCheck($finding['pagination']['total']===1&&$finding['items'][0]['reason']==='MISSING_MEMBER_ROWS','Nonempty service array with no members is not proof');
     $updateSnapshot->execute([json_encode($snapshot,JSON_THROW_ON_ERROR),$payroll,$driver]);
-    reportCheck(ReportEngine::preview($user,$agency,'fm-06',$auditScope)['pagination']['total']===0,'Restored evidence clears finding');
-    $check=ReportEngine::preview($user,$agency,'fm-04',$auditScope);
+    reportCheck(observedReportPreview($user,$agency,'fm-06',$auditScope)['pagination']['total']===0,'Restored evidence clears finding');
+    $check=observedReportPreview($user,$agency,'fm-04',$auditScope);
     reportCheck($check['items'][0]['audit_state']==='MATCHED'&&$check['items'][0]['difference']==='0.00','Exact snapshot to document conservation');
     $p->prepare('UPDATE payroll_document_lines SET net_earned=499 WHERE document_id=?')->execute([$payroll]);
-    reportCheck(ReportEngine::preview($user,$agency,'fm-04',$auditScope)['items'][0]['audit_state']==='ERROR','Certain net conservation failure');
+    reportCheck(observedReportPreview($user,$agency,'fm-04',$auditScope)['items'][0]['audit_state']==='ERROR','Certain net conservation failure');
     $p->prepare('UPDATE payroll_document_lines SET net_earned=500 WHERE document_id=?')->execute([$payroll]);
     $hash=str_repeat('a',64);
     $p->prepare("INSERT INTO financial_reconstruction_runs(agency_id,source_type,source_id,version,request_key,status,evidence_hash,options_json,preview_json,created_by) VALUES(?,'student_distance',?,1,?,'applied',?,'{}','{}',?)")->execute([$agency,$auditService,hash('sha256','audit-'.$tag),$hash,$user]);
@@ -347,9 +389,9 @@ try{
     $p->prepare("INSERT INTO financial_reconstruction_lines(run_id,agency_id,service_id,student_id,driver_id,effective_from,effective_to,vehicle_class,distance_km,rate_source,parent_monthly_irr,driver_monthly_irr,parent_delta_irr,payroll_gross_irr,evidence_json) VALUES(?,?,?,?,?,'2026-10-23','2026-11-22',2,7,'documented_taxi',800,701,200,701,?)")
         ->execute([$auditRun,$agency,$auditService,$studentId,$driver,json_encode(['grossExact'=>'1401/2','feeSource'=>'taxi'],JSON_THROW_ON_ERROR)]);
     $scope=['runId'=>(string)$auditRun];
-    $comparison=ReportEngine::preview($user,$agency,'fm-01',$scope+['effectKind'=>'payroll_adjustment']);
+    $comparison=observedReportPreview($user,$agency,'fm-01',$scope+['effectKind'=>'payroll_adjustment']);
     reportCheck($comparison['pagination']['total']===1&&(string)$comparison['items'][0]['gross_delta']==='200'&&$comparison['items'][0]['school_snapshot']===null,'Posted before-after delta, no invented school');
-    $unknownParent=ReportEngine::preview($user,$agency,'fm-01',$scope+['effectKind'=>'parent_receivable']);
+    $unknownParent=observedReportPreview($user,$agency,'fm-01',$scope+['effectKind'=>'parent_receivable']);
     reportCheck($unknownParent['pagination']['total']===1&&$unknownParent['items'][0]['audit_state']==='UNVERIFIED'&&$unknownParent['items'][0]['parent_posted']===null,'Missing amendment is not a zero parent effect');
     // Independent historical contract evidence; deliberately differs from live school.
     $p->prepare("INSERT INTO contracts(agency_id,title,contract_no,party_type,party_id,start_date,end_date,amount,status,snapshot_json) VALUES(?,'FM contract',?,'student',?,'2026-09-23','2027-06-21',1000,'active',?)")
@@ -362,65 +404,65 @@ try{
     $p->prepare("INSERT INTO financial_reconstruction_contract_amendments(run_id,agency_id,contract_id,student_id,effective_from,change_snapshot) VALUES(?,?,?,?,'2026-10-23',?)")->execute([$auditRun,$agency,$contract,$studentId,json_encode($amend,JSON_THROW_ON_ERROR)]);
     $p->prepare("INSERT INTO financial_reconstruction_student_debt_adjustments(run_id,agency_id,student_id,academic_year,effective_from,amount_irr,evidence_json) VALUES(?,?,?,'1405-1406','2026-10-23',200,?)")->execute([$auditRun,$agency,$studentId,json_encode($amend,JSON_THROW_ON_ERROR)]);
     $p->prepare("INSERT INTO financial_reconstruction_invoice_adjustments(run_id,agency_id,invoice_id,student_id,effective_from,amount_irr) VALUES(?,?,?,?,'2026-10-23',200)")->execute([$auditRun,$agency,$invoice,$studentId]);
-    $effects=ReportEngine::preview($user,$agency,'fm-01',$scope+['schoolName'=>'Recorded historical school','contractId'=>(string)$contract]);
+    $effects=observedReportPreview($user,$agency,'fm-01',$scope+['schoolName'=>'Recorded historical school','contractId'=>(string)$contract]);
     reportCheck($effects['pagination']['total']===2&&count($effects['items'])===2,'Separate linked payroll and parent effects by snapshot school');
     reportCheck((int)$effects['totals']['gross_delta']===200&&(int)$effects['totals']['parent_posted']===200,'Scoped sums remain independent');
-    reportCheck(ReportEngine::preview($user,$agency,'fm-01',$scope+['schoolName'=>'Scale school'])['pagination']['total']===0,'Never substitute live school in history');
+    reportCheck(observedReportPreview($user,$agency,'fm-01',$scope+['schoolName'=>'Scale school'])['pagination']['total']===0,'Never substitute live school in history');
     foreach(['student','driver','service','school','contract','invoice','payroll'] as $dimension){
-        $groups=ReportEngine::preview($user,$agency,'fm-01',$scope+['groupDimension'=>$dimension,'effectKind'=>'payroll_adjustment']);
+        $groups=observedReportPreview($user,$agency,'fm-01',$scope+['groupDimension'=>$dimension,'effectKind'=>'payroll_adjustment']);
         reportCheck($groups['pagination']['total']===1&&(int)$groups['items'][0]['gross_delta']===200&&(int)$groups['items'][0]['effect_count']===1,'Exact grouped payroll '.$dimension);
     }
-    $parentGroup=ReportEngine::preview($user,$agency,'fm-01',$scope+['groupDimension'=>'school','effectKind'=>'parent_receivable']);
+    $parentGroup=observedReportPreview($user,$agency,'fm-01',$scope+['groupDimension'=>'school','effectKind'=>'parent_receivable']);
     reportCheck($parentGroup['pagination']['total']===1&&(int)$parentGroup['items'][0]['parent_posted']===200&&$parentGroup['items'][0]['gross_delta']===null,'Parent groups never net payroll');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-01',['groupDimension'=>'school']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$agency,'fm-01',['groupDimension'=>'school']),'INVALID_REPORT_QUERY');
     // Multiple amendments for the same student/run cannot allocate a
     // student-level debt to either contract without distinct evidence.
     $p->prepare("INSERT INTO contracts(agency_id,title,contract_no,party_type,party_id,amount,status) VALUES(?,'Ambiguous contract',?,'student',?,1000,'active')")->execute([$agency,'FM-AMB-'.$tag,$studentId]);
     $ambiguousContract=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO financial_reconstruction_contract_amendments(run_id,agency_id,contract_id,student_id,effective_from,change_snapshot) VALUES(?,?,?,?,'2026-10-23',?)")->execute([$auditRun,$agency,$ambiguousContract,$studentId,json_encode($amend,JSON_THROW_ON_ERROR)]);
-    $ambiguous=ReportEngine::preview($user,$agency,'fm-01',$scope+['effectKind'=>'parent_receivable']);
+    $ambiguous=observedReportPreview($user,$agency,'fm-01',$scope+['effectKind'=>'parent_receivable']);
     reportCheck($ambiguous['pagination']['total']===2&&$ambiguous['totals']['parent_posted']===null,'Ambiguous contracts cannot multiply scoped debt');
     foreach($ambiguous['items'] as $row)reportCheck($row['audit_state']==='UNVERIFIED'&&$row['parent_posted']===null,'Unallocated debt fails closed');
     $p->prepare('DELETE FROM financial_reconstruction_contract_amendments WHERE agency_id=? AND run_id=? AND contract_id=?')->execute([$agency,$auditRun,$ambiguousContract]);
     $p->prepare('DELETE FROM contracts WHERE agency_id=? AND id=?')->execute([$agency,$ambiguousContract]);
-    $tariffs=ReportEngine::preview($user,$agency,'fm-11',$scope+['effectKind'=>'parent_receivable']);
+    $tariffs=observedReportPreview($user,$agency,'fm-11',$scope+['effectKind'=>'parent_receivable']);
     reportCheck($tariffs['pagination']['total']===1&&(int)$tariffs['items'][0]['parent_posted']===200&&$tariffs['items'][0]['gross_delta']===null,'Posted receivable separate from nominal tariff');
-    $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
+    $chain=observedReportPreview($user,$agency,'fm-14',$scope);
     reportCheck($chain['pagination']['total']===1&&$chain['items'][0]['audit_state']==='MATCHED','Linked documented chain without payment');
     $p->prepare("INSERT INTO payments(agency_id,invoice_id,amount,payment_date,reference_no) VALUES(?,?,60,'2026-11-10','FM-PARENT')")->execute([$agency,$invoice]);
     $receiptId=(int)$p->lastInsertId();
-    $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
+    $chain=observedReportPreview($user,$agency,'fm-14',$scope);
     reportCheck($chain['items'][0]['verified_cash']===null&&$chain['items'][0]['audit_state']==='UNVERIFIED'&&(int)$chain['items'][0]['unverified_cash_count']===1,'Missing journal never proves cash reconciliation');
     $receiptJournal=$journal('FM-PARENT-JOURNAL','2026-11-10','cash_asset','asset','60.00');
     $p->prepare("INSERT INTO financial_postings(agency_id,resource,source_id,document_id) VALUES(?,'payments',?,?)")->execute([$agency,$receiptId,$receiptJournal['id']]);
-    $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
+    $chain=observedReportPreview($user,$agency,'fm-14',$scope);
     reportCheck((int)$chain['items'][0]['verified_cash']===60&&$chain['items'][0]['audit_state']==='MATCHED','Exact linked payment and balanced journal');
     $p->prepare('UPDATE payments SET amount=61 WHERE id=?')->execute([$receiptId]);
-    $chain=ReportEngine::preview($user,$agency,'fm-14',$scope);
+    $chain=observedReportPreview($user,$agency,'fm-14',$scope);
     reportCheck($chain['items'][0]['verified_cash']===null&&$chain['items'][0]['audit_state']==='ERROR'&&(int)$chain['items'][0]['cash_error_count']===1,'Journal and cash amount mismatch');
-    $health=ReportEngine::preview($user,$agency,'fm-15',['limit'=>'50']);
+    $health=observedReportPreview($user,$agency,'fm-15',['limit'=>'50']);
     $healthByCheck=array_column($health['items'],null,'check_name');
     reportCheck(count($healthByCheck)===15&&$healthByCheck['CASH_JOURNAL_CHAIN']['audit_state']==='ERROR'&&$healthByCheck['EXACT_ROUNDING_POLICY']['audit_state']==='NO_FINDINGS','Health preserves highest severity across all check families');
     $p->prepare('UPDATE payments SET amount=60 WHERE id=?')->execute([$receiptId]);
 
-    $rounding=ReportEngine::preview($user,$agency,'fm-10',$scope);
+    $rounding=observedReportPreview($user,$agency,'fm-10',$scope);
     reportCheck($rounding['items'][0]['audit_state']==='ALLOWED_ROUNDING'&&$rounding['items'][0]['rounding_note']==='EXACT_POLICY_MATCH','Use existing exact rounding policy');
     $roundingPlan=ReportEngine::plan($user,$agency,'fm-10',$scope);
     $roundingRows=iterator_to_array(ReportEngine::rows($p,$roundingPlan));
     reportCheck($roundingRows[0]['audit_state']==='ALLOWED_ROUNDING'&&!isset($roundingRows[0]['__audit_before_exact']),'Export and preview same verified row');
-    $beforeRoundingHealth=ReportEngine::preview($user,$agency,'fm-15',[]);
+    $beforeRoundingHealth=observedReportPreview($user,$agency,'fm-15',[]);
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute([json_encode(['evidence'=>['beforeExact'=>'1000/1','afterExact'=>'701/1']],JSON_THROW_ON_ERROR),$auditDelta]);
-    $badRound=ReportEngine::preview($user,$agency,'fm-10',$scope);
+    $badRound=observedReportPreview($user,$agency,'fm-10',$scope);
     reportCheck($badRound['items'][0]['audit_state']==='ERROR','Wrong stored rounding detected');
-    $badHealth=ReportEngine::preview($user,$agency,'fm-15',['sortBy'=>'error_count','sortDir'=>'desc']);
+    $badHealth=observedReportPreview($user,$agency,'fm-15',['sortBy'=>'error_count','sortDir'=>'desc']);
     $badHealthRows=array_column($badHealth['items'],null,'check_name');
     reportCheck($badHealthRows['EXACT_ROUNDING_POLICY']['audit_state']==='ERROR'&&(int)$badHealthRows['EXACT_ROUNDING_POLICY']['error_count']===1,'Health uses exact rounding engine, including sorting');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-15',['summaryVersion'=>$beforeRoundingHealth['summaryVersion']]),'REPORT_PREVIEW_STALE');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'fm-10',$scope+['summaryVersion'=>$rounding['summaryVersion']]),'REPORT_PREVIEW_STALE');
+    reportReject(fn()=>observedReportPreview($user,$agency,'fm-15',['summaryVersion'=>$beforeRoundingHealth['summaryVersion']]),'REPORT_PREVIEW_STALE');
+    reportReject(fn()=>observedReportPreview($user,$agency,'fm-10',$scope+['summaryVersion'=>$rounding['summaryVersion']]),'REPORT_PREVIEW_STALE');
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute(['{}',$auditDelta]);
-    reportCheck(ReportEngine::preview($user,$agency,'fm-10',$scope)['items'][0]['audit_state']==='UNVERIFIED','Missing exact fraction fails closed');
+    reportCheck(observedReportPreview($user,$agency,'fm-10',$scope)['items'][0]['audit_state']==='UNVERIFIED','Missing exact fraction fails closed');
     $p->prepare('UPDATE financial_reconstruction_finalized_payroll_deltas SET evidence_json=? WHERE id=?')->execute([json_encode($proof,JSON_THROW_ON_ERROR),$auditDelta]);
-    $unpaid=ReportEngine::preview($user,$agency,'fm-07',$scope);
+    $unpaid=observedReportPreview($user,$agency,'fm-07',$scope);
     reportCheck((string)$unpaid['items'][0]['remaining']==='200'&&$unpaid['items'][0]['audit_state']==='REVIEW','Unsettled documented entitlement');
     // A linked cash row with a blank reference is invalid evidence, not
     // proof that the full entitlement is still unpaid.
@@ -431,26 +473,26 @@ try{
     $p->prepare("INSERT INTO financial_postings(agency_id,resource,source_id,document_id) VALUES(?,'driver-payments',?,?)")->execute([$agency,$cashId,$cashJournal['id']]);
     $p->prepare("INSERT INTO finalized_payroll_adjustment_settlements(agency_id,adjustment_id,driver_id,source_resource,source_id,accounting_document_id,payment_date,amount_irr,request_key,evidence_json,recorded_by) VALUES(?,?,?,'driver-payments',?,?,?,50,?,'{}',?)")
         ->execute([$agency,$auditDelta,$driver,$cashId,$cashJournal['id'],$cashDate,'fm-settlement-'.$tag,$user]);
-    $partial=ReportEngine::preview($user,$agency,'fm-07',$scope);
+    $partial=observedReportPreview($user,$agency,'fm-07',$scope);
     reportCheck((string)$partial['items'][0]['remaining']==='150'&&(int)$partial['items'][0]['invalid_settlements']===0,'Valid partial settlement retains exact remainder');
-    $settledReport=ReportEngine::preview($user,$agency,'payroll-adjustments',['driverId'=>(string)$driver]);
+    $settledReport=observedReportPreview($user,$agency,'payroll-adjustments',['driverId'=>(string)$driver]);
     reportCheck((int)$settledReport['items'][0]['settled_delta']===50&&(int)$settledReport['items'][0]['remaining_delta']===150,'Shared payroll adjustment report verifies partial cash');
     $p->prepare("UPDATE driver_payments SET reference_no='' WHERE id=?")->execute([$cashId]);
-    $invalidCash=ReportEngine::preview($user,$agency,'fm-07',$scope);
+    $invalidCash=observedReportPreview($user,$agency,'fm-07',$scope);
     reportCheck($invalidCash['items'][0]['remaining']===null&&(int)$invalidCash['items'][0]['invalid_settlements']===1&&$invalidCash['items'][0]['audit_state']==='UNVERIFIED','Missing reference invalidates amount and remaining balance');
-    $settledReport=ReportEngine::preview($user,$agency,'payroll-adjustments',['driverId'=>(string)$driver]);
+    $settledReport=observedReportPreview($user,$agency,'payroll-adjustments',['driverId'=>(string)$driver]);
     reportCheck($settledReport['items'][0]['settled_delta']===null&&$settledReport['items'][0]['remaining_delta']===null&&$settledReport['totals']['remaining_delta']===null,'Shared payroll report fails closed for invalid evidence');
     $p->prepare("UPDATE driver_payments SET reference_no='FM-CASH-REF' WHERE id=?")->execute([$cashId]);
-    reportCheck(ReportEngine::preview($user,$agency,'fm-02',$scope)['pagination']['total']===1,'Historical segment projection');
+    reportCheck(observedReportPreview($user,$agency,'fm-02',$scope)['pagination']['total']===1,'Historical segment projection');
     $counts=static function()use($p,$agency){$out=[];foreach(['financial_reconstruction_runs','financial_reconstruction_lines','financial_reconstruction_finalized_payroll_deltas','financial_reconstruction_audit','accounting_documents','invoices','payroll_documents'] as $table)$out[$table]=(int)$p->query("SELECT COUNT(*) FROM $table WHERE agency_id=".(int)$agency)->fetchColumn();return $out;};
     $beforeAudit=$counts();
     foreach($auditClass::definitions() as $key=>$definition){
         $filter=array_intersect_key($period,array_flip($definition['filters']));
-        $data=ReportEngine::preview($user,$agency,$key,$filter+['limit'=>'10']);
+        $data=observedReportPreview($user,$agency,$key,$filter+['limit'=>'10']);
         reportCheck(is_array($data['items'])&&is_array($data['totals']),'Execute audit report '.$key);
     }
     reportCheck($beforeAudit===$counts(),'Financial engine audit is read only');
-    reportReject(fn()=>ReportEngine::preview($user,$foreign,'fm-04',$auditScope),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($user,$foreign,'fm-04',$auditScope),'SCOPE_FORBIDDEN');
     echo "Financial engine audit FM-01..15: documentary rows, conservation, exact rounding, missing evidence and scope: OK\n";
     // All definitions must actually compile and execute, including reports
     // whose test dataset is empty. No report can silently write journal data.
@@ -460,7 +502,7 @@ try{
         $filter=array_intersect_key($period,array_flip($definition['filters']));
         if($key==='forecast-scenario')$filter['scenarioId']=(string)$scenario;
         $reportStart=microtime(true);
-        $data=ReportEngine::preview($user,$agency,$key,$filter+['limit'=>'10']);
+        $data=observedReportPreview($user,$agency,$key,$filter+['limit'=>'10']);
         echo 'Financial report timing '.$key.' seconds='.round(microtime(true)-$reportStart,3)."\n";
         reportCheck(is_array($data['items'])&&is_array($data['totals']),'Execute report '.$key);
     }
@@ -493,7 +535,7 @@ try{
     $event->execute([$agency,$oldSvc,$moved,'school_transfer','2026-10-30',json_encode(['targetServiceId'=>$newSvc]),hash('sha256','pupil-transfer-'.$tag),$user]);$transferEvent=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO school_service_school_transfers(agency_id,student_id,source_service_id,target_service_id,old_school_id,new_school_id,last_old_service_date,first_new_service_date,event_id,recorded_by) VALUES(?,?,?,?,?,?,'2026-10-30','2026-10-31',?,?)")->execute([$agency,$moved,$oldSvc,$newSvc,$school,$school2,$transferEvent,$user]);
     $event->execute([$agency,$oldSvc,$suspended,'suspend','2026-11-02','{}',hash('sha256','pupil-suspend-'.$tag),$user]);
-    $roster=static fn(int $id,string $date)=>ReportEngine::preview($user,$agency,'student-effective-roster',['studentId'=>(string)$id,'asOf'=>$date])['items'][0];
+    $roster=static fn(int $id,string $date)=>observedReportPreview($user,$agency,'student-effective-roster',['studentId'=>(string)$id,'asOf'=>$date])['items'][0];
     $old=$roster($moved,'2026-10-29');$new=$roster($moved,'2026-11-01');
     reportCheck((int)$old['service_id']===$oldSvc&&(int)$old['driver_id']===(int)$driverIds[0]&&(int)$old['school_id']===$school,'Historical transfer keeps source school and driver');
     reportCheck((int)$new['service_id']===$newSvc&&(int)$new['driver_id']===(int)$driverIds[1]&&(int)$new['school_id']===$school2&&(int)$new['assignment_count']===1,'Transferred pupil counted once');
@@ -503,33 +545,33 @@ try{
     $overlap=$roster($moved,'2026-11-02');
     reportCheck((int)$overlap['assignment_count']===2&&$overlap['service_id']===null&&$overlap['audit_state']==='ERROR','Overlapping assignments do not choose a service');
     $p->prepare("DELETE FROM service_assignment_effective_dates WHERE agency_id=? AND student_id=? AND service_id=? AND effective_from='2026-11-01'")->execute([$agency,$moved,$oldSvc]);
-    $directory=ReportEngine::preview($user,$agency,'students',['columns'=>'id,assignment_state','serviceAssignmentState'=>'inactive_service','serviceId'=>(string)$oldSvc,'shift'=>'morning']);
+    $directory=observedReportPreview($user,$agency,'students',['columns'=>'id,assignment_state','serviceAssignmentState'=>'inactive_service','serviceId'=>(string)$oldSvc,'shift'=>'morning']);
     reportCheck($directory['pagination']['total']===1&&(int)$directory['items'][0]['id']===$suspended,'Directory filters inactive service and shift');
-    $directory=ReportEngine::preview($user,$agency,'students',['columns'=>'id,assignment_state','serviceId'=>(string)$newSvc,'driverId'=>(string)$driverIds[1]]);
+    $directory=observedReportPreview($user,$agency,'students',['columns'=>'id,assignment_state','serviceId'=>(string)$newSvc,'driverId'=>(string)$driverIds[1]]);
     reportCheck($directory['pagination']['total']===1&&(int)$directory['items'][0]['id']===$moved,'Directory driver and service filters share the same membership');
     $p->prepare("INSERT INTO contracts(agency_id,title,party_type,party_id,start_date,end_date,amount,status) VALUES(?,'Cancelled fixture','student',?,'2026-09-23','2027-06-22',999,'cancelled')")->execute([$agency,$moved]);$cancelContract=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO invoices(agency_id,title,party_type,party_id,amount,status,issue_date) VALUES(?,'Cancelled fixture','student',?,999,'cancelled','2026-10-23')")->execute([$agency,$moved]);$cancelInvoice=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO student_contract_invoices(agency_id,student_id,academic_year,contract_id,invoice_id) VALUES(?,?,'1404-1405',?,?)")->execute([$agency,$moved,$cancelContract,$cancelInvoice]);
-    $contracts=ReportEngine::preview($user,$agency,'student-contract-status',['studentId'=>(string)$moved]);
+    $contracts=observedReportPreview($user,$agency,'student-contract-status',['studentId'=>(string)$moved]);
     reportCheck($contracts['pagination']['total']===1&&$contracts['items'][0]['validity']==='cancelled'&&$contracts['items'][0]['invoice_status']==='cancelled','Cancelled contracts and invoices remain historical only');
-    reportCheck(ReportEngine::preview($user,$agency,'student-contract-status',['studentId'=>(string)$missing])['items'][0]['validity']==='missing','Missing contract explicit');
-    $monthly=ReportEngine::preview($user,$agency,'student-monthly-movement',['dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21']);
+    reportCheck(observedReportPreview($user,$agency,'student-contract-status',['studentId'=>(string)$missing])['items'][0]['validity']==='missing','Missing contract explicit');
+    $monthly=observedReportPreview($user,$agency,'student-monthly-movement',['dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21']);
     reportCheck($monthly['pagination']['total']===1&&$monthly['items'][0]['period']==='1405/08'&&(int)$monthly['items'][0]['registered_count']===3&&(int)$monthly['items'][0]['transfer_count']===1&&(int)$monthly['items'][0]['suspended_count']===1,'Jalali monthly distinct pupil movements');
-    $years=ReportEngine::preview($user,$agency,'student-year-comparison',['academicYear'=>'1404-1405']);
+    $years=observedReportPreview($user,$agency,'student-year-comparison',['academicYear'=>'1404-1405']);
     reportCheck((int)$years['items'][0]['documented_students']===1&&(int)$years['items'][0]['current_records']===0,'Previous year evidence is not current enrollment');
-    $quality=ReportEngine::preview($user,$agency,'student-data-quality',['studentId'=>(string)$missing]);
+    $quality=observedReportPreview($user,$agency,'student-data-quality',['studentId'=>(string)$missing]);
     reportCheck($quality['pagination']['total']===1&&(int)$quality['items'][0]['missing_identity']===1,'Missing identity flag without disclosing identity');
-    $dossier=ReportEngine::preview($user,$agency,'student-dossier',['studentId'=>(string)$moved,'limit'=>'200']);
+    $dossier=observedReportPreview($user,$agency,'student-dossier',['studentId'=>(string)$moved,'limit'=>'200']);
     reportCheck($dossier['pagination']['total']>=9&&!array_key_exists('national_code',$dossier['items'][0]),'Complete dossier without sensitive defaults');
     $balanceRows=array_values(array_filter($dossier['items'],static fn($r)=>$r['section']==='balance'));
     reportCheck(count($balanceRows)===1&&(int)$balanceRows[0]['amount']===0&&(int)$balanceRows[0]['secondary_amount']===0&&$dossier['totals']===[],'Cancelled invoice excluded from balance; unrelated sources not summed');
     $plan=ReportEngine::plan($user,$agency,'student-dossier',['studentId'=>(string)$moved]);
     $file=ReportOutput::build('xlsx',$plan['columns'],ReportEngine::rows($p,$plan),$dossier['pagination']['total'],$plan['money'],[]);
     reportCheck(is_file($file)&&filesize($file)>0,'Detailed dossier XLSX');@unlink($file);
-    $historyDossier=ReportEngine::preview($user,$agency,'student-dossier',['studentId'=>(string)$studentId,'section'=>'correction']);
+    $historyDossier=observedReportPreview($user,$agency,'student-dossier',['studentId'=>(string)$studentId,'section'=>'correction']);
     reportCheck($historyDossier['pagination']['total']>=1,'Applied historical financial reconstruction appears in dossier');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'student-dossier',[]),'INVALID_REPORT_QUERY');
-    reportReject(fn()=>ReportEngine::preview($user,$foreign,'student-dossier',['studentId'=>(string)$moved]),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($user,$agency,'student-dossier',[]),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$foreign,'student-dossier',['studentId'=>(string)$moved]),'SCOPE_FORBIDDEN');
     echo "Student reporting: historical identity, transfer, overlap, suspension, cancelled and missing documents, monthly and yearly evidence, dossier export: OK\n";
 
     // Fleet reports: same vehicle, two disjoint school shifts, then overlap.
@@ -558,7 +600,7 @@ try{
     }
     [$fs1,$fs2]=$fleetServices;
     $fleetFilter=['vehicleId'=>(string)$fleetVehicle,'asOf'=>$fleetDate];
-    $fleetRow=static fn(array $extra=[])=>ReportEngine::preview($user,$agency,'fleet-capacity',$fleetFilter+$extra)['items'][0];
+    $fleetRow=static fn(array $extra=[])=>observedReportPreview($user,$agency,'fleet-capacity',$fleetFilter+$extra)['items'][0];
     $row=$fleetRow();reportCheck((int)$row['peak_used']===2&&(int)$row['free_capacity']===1&&(int)$row['overlap_peak']===1&&$row['capacity_state']==='free','Disjoint adjacent shifts do not double count seats');
     $row=$fleetRow(['schoolId'=>(string)$fleetSchool,'shift'=>'morning']);reportCheck((int)$row['peak_used']===2,'Scope filters preserve vehicle-wide peak');
     $plans[1]['start']='11:00';$p->prepare('UPDATE school_shift_plans SET plan_json=? WHERE school_id=?')->execute([json_encode($plans),$fleetSchool]);
@@ -567,19 +609,19 @@ try{
     $event->execute([$agency,$fs1,$pid,'temporary_driver',$fleetDate,'{}',hash('sha256','fleet-temp-'.$tag),$user]);$tempEvent=(int)$p->lastInsertId();
     $p->prepare('INSERT INTO service_student_temporary_drivers(agency_id,service_id,student_id,original_driver_id,temporary_driver_id,temporary_vehicle_id,effective_from,effective_to,temporary_monthly_irr,change_event_id,recorded_by) VALUES(?,?,?,?,?,?,?,?,100,?,?)')->execute([$agency,$fs1,$pid,$fd1,$fd3,$tempVehicle,$fleetDate,$fleetDate,$tempEvent,$user]);
     $row=$fleetRow();reportCheck((int)$row['peak_used']===3&&$row['capacity_state']==='overlap','Temporary member moves to other vehicle, no double count');
-    $temp=ReportEngine::preview($user,$agency,'fleet-capacity',['vehicleId'=>(string)$tempVehicle,'asOf'=>$fleetDate])['items'][0];
+    $temp=observedReportPreview($user,$agency,'fleet-capacity',['vehicleId'=>(string)$tempVehicle,'asOf'=>$fleetDate])['items'][0];
     reportCheck((int)$temp['peak_used']===1&&(int)$temp['free_capacity']===2,'Temporary vehicle carries exactly one assigned member');
-    $temp=ReportEngine::preview($user,$agency,'driver-temporary-activity',['driverId'=>(string)$fd3])['items'][0];reportCheck((int)$temp['days_count']===1,'Temporary duration inclusive');
+    $temp=observedReportPreview($user,$agency,'driver-temporary-activity',['driverId'=>(string)$fd3])['items'][0];reportCheck((int)$temp['days_count']===1,'Temporary duration inclusive');
     $plans[1]['pattern']='odd_weeks';$p->prepare('UPDATE school_shift_plans SET plan_json=? WHERE school_id=?')->execute([json_encode($plans),$fleetSchool]);
     $row=$fleetRow();reportCheck($row['free_capacity']===null&&$row['capacity_state']==='unverified','Missing rotating-week anchor suppresses free capacity');
     $plans[1]['pattern']='all';$p->prepare('UPDATE school_shift_plans SET plan_json=? WHERE school_id=?')->execute([json_encode($plans),$fleetSchool]);
     $p->prepare("INSERT INTO driver_documents(driver_id,document_type,document_no,expires_at,status) VALUES(?, 'license','L1',DATE_SUB(?,INTERVAL 1 DAY),'valid'),(?, 'medical','M1',DATE_ADD(?,INTERVAL 10 DAY),'valid'),(?, 'identity','I1',NULL,'valid')")->execute([$fd1,$fleetDate,$fd1,$fleetDate,$fd1]);
     foreach(['expired','expiring','unverified'] as $state){
-        $docs=ReportEngine::preview($user,$agency,'driver-document-status',['driverId'=>(string)$fd1,'asOf'=>$fleetDate,'documentState'=>$state]);reportCheck($docs['pagination']['total']===1,'Driver document state '.$state);
+        $docs=observedReportPreview($user,$agency,'driver-document-status',['driverId'=>(string)$fd1,'asOf'=>$fleetDate,'documentState'=>$state]);reportCheck($docs['pagination']['total']===1,'Driver document state '.$state);
     }
-    $missingDoc=ReportEngine::preview($user,$agency,'driver-document-status',['driverId'=>(string)$fd1,'documentType'=>'insurance','documentState'=>'missing']);
+    $missingDoc=observedReportPreview($user,$agency,'driver-document-status',['driverId'=>(string)$fd1,'documentType'=>'insurance','documentState'=>'missing']);
     reportCheck($missingDoc['pagination']['total']===1&&$missingDoc['items'][0]['document_type']==='insurance','Explicit missing document type');
-    $vd=ReportEngine::preview($user,$agency,'vehicle-document-status',['vehicleId'=>(string)$fleetVehicle]);
+    $vd=observedReportPreview($user,$agency,'vehicle-document-status',['vehicleId'=>(string)$fleetVehicle]);
     reportCheck($vd['pagination']['total']===2&&count(array_filter($vd['items'],static fn($r)=>$r['document_state']==='unverified'))===2,'Insurance number cannot certify vehicle document expiry');
     $documentClass=\ServiceYar\Domain\VehicleDocumentEvidence::class;
     $beforeDate=(new \DateTimeImmutable($fleetDate))->modify('-1 day')->format('Y-m-d');
@@ -589,60 +631,60 @@ try{
     $oldDoc=$documentClass::record($user,$agency,$fleetVehicle,$oldEvidence);
     $dup=$documentClass::record($user,$agency,$fleetVehicle,$oldEvidence);
     reportCheck($dup['alreadyRecorded']&&$dup['id']===$oldDoc['id'],'Vehicle evidence retry is idempotent');
-    $expired=ReportEngine::preview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'insurance'])['items'][0];
+    $expired=observedReportPreview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'insurance'])['items'][0];
     reportCheck($expired['document_state']==='expired','Recorded insurance expiration');
     $renewal=array_replace($oldEvidence,['documentNo'=>'V-NEW','effectiveFrom'=>$fleetDate,'expiresAt'=>$renewalEnd,'evidenceReference'=>'Synthetic renewal']);
     $documentClass::record($user,$agency,$fleetVehicle,$renewal);
     $documentClass::record($user,$agency,$fleetVehicle,array_replace($renewal,['documentType'=>'inspection','documentNo'=>'INSPECT','expiresAt'=>$nearEnd]));
-    $currentDoc=ReportEngine::preview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'insurance'])['items'][0];
+    $currentDoc=observedReportPreview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'insurance'])['items'][0];
     reportCheck($currentDoc['document_state']==='valid'&&count($documentClass::list($user,$agency,$fleetVehicle))===3,'Renewal retains old evidence');
-    $pastDoc=ReportEngine::preview($user,$agency,'vehicle-document-status',['vehicleId'=>(string)$fleetVehicle,'documentType'=>'insurance','asOf'=>$beforeDate])['items'][0];
+    $pastDoc=observedReportPreview($user,$agency,'vehicle-document-status',['vehicleId'=>(string)$fleetVehicle,'documentType'=>'insurance','asOf'=>$beforeDate])['items'][0];
     reportCheck($pastDoc['expires_at']===$beforeDate&&$pastDoc['document_state']==='expiring','Historical expiry does not adopt renewal');
-    $inspection=ReportEngine::preview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'inspection'])['items'][0];
+    $inspection=observedReportPreview($user,$agency,'vehicle-document-status',$fleetFilter+['documentType'=>'inspection'])['items'][0];
     reportCheck($inspection['document_state']==='expiring'&&(int)$inspection['days_remaining']===10,'Inspection expiry warning');
     reportReject(fn()=>$documentClass::record($user,$agency,$fleetVehicle,array_replace($renewal,['confirmed'=>false])),'INVALID_VEHICLE_DOCUMENT');
     reportReject(fn()=>$documentClass::record($user,$foreign,$fleetVehicle,$renewal),'SCOPE_FORBIDDEN');
     $p->prepare("INSERT INTO driver_ratings(agency_id,driver_id,score,is_active) VALUES(?,?,4.5,1),(?,?,0,0)")->execute([$agency,$fd1,$agency,$fd1]);
-    $rating=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
+    $rating=observedReportPreview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
     reportCheck((int)$rating['rating_count']===1&&(float)$rating['average_score']===4.5,'Inactive rating excluded');
-    $rating=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd2])['items'][0];
+    $rating=observedReportPreview($user,$agency,'driver-performance',['driverId'=>(string)$fd2])['items'][0];
     reportCheck($rating['average_score']===null&&$rating['audit_state']==='UNVERIFIED','No rating is not zero performance');
     $p->prepare("INSERT INTO driver_work(agency_id,driver_id,service_id,work_date,amount,amount_basis,status) VALUES(?,?,?,'2026-10-23',123,'gross_before_deductions','approved'),(?,?,?,'2026-10-24',45,'driver_share','approved')")->execute([$agency,$fd1,$fs1,$agency,$fd1,$fs1]);
-    $work=ReportEngine::preview($user,$agency,'driver-work-summary',['driverId'=>(string)$fd1,'periodKind'=>'monthly','dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21']);
+    $work=observedReportPreview($user,$agency,'driver-work-summary',['driverId'=>(string)$fd1,'periodKind'=>'monthly','dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21']);
     reportCheck($work['pagination']['total']===2&&$work['items'][0]['period']==='1405/08'&&$work['totals']===[],'Recorded work bases stay independent in Persian month');
-    $history=ReportEngine::preview($user,$agency,'vehicle-history',['vehicleId'=>(string)$fleetVehicle]);reportCheck($history['pagination']['total']===4,'Historical vehicle identity visible');
+    $history=observedReportPreview($user,$agency,'vehicle-history',['vehicleId'=>(string)$fleetVehicle]);reportCheck($history['pagination']['total']===4,'Historical vehicle identity visible');
     foreach(['driver-dossier'=>['driverId'=>(string)$fd1],'vehicle-dossier'=>['vehicleId'=>(string)$fleetVehicle]] as $key=>$f){
-        $dossier=ReportEngine::preview($user,$agency,$key,$f);reportCheck($dossier['pagination']['total']>2&&$dossier['totals']===[],'Complete independent dossier '.$key);
+        $dossier=observedReportPreview($user,$agency,$key,$f);reportCheck($dossier['pagination']['total']>2&&$dossier['totals']===[],'Complete independent dossier '.$key);
         $plan=ReportEngine::plan($user,$agency,$key,$f);$file=ReportOutput::build('xlsx',$plan['columns'],ReportEngine::rows($p,$plan),$dossier['pagination']['total'],$plan['money'],[]);reportCheck(filesize($file)>0,'Fleet dossier XLSX');@unlink($file);
     }
     $monthFilter=['driverId'=>(string)$driver,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'];
-    $monthlyPayroll=ReportEngine::preview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
+    $monthlyPayroll=observedReportPreview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
     reportCheck($monthlyPayroll['period']==='1405/08'&&(int)$monthlyPayroll['covered_days']===30&&(int)$monthlyPayroll['salary']===500&&(int)$monthlyPayroll['paid']===100&&(int)$monthlyPayroll['adjustment_net']===200,'Approved monthly payroll and independent adjustments');
     $p->prepare('UPDATE payroll_document_lines SET supervision_deduction=NULL,total_deductions=NULL WHERE document_id=?')->execute([$payroll]);
-    $monthUnknown=ReportEngine::preview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
+    $monthUnknown=observedReportPreview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
     reportCheck($monthUnknown['supervision_deduction']===null&&$monthUnknown['total_deductions']===null&&$monthUnknown['audit_state']==='UNVERIFIED','Unknown deductions never become zero');
     $p->prepare('UPDATE payroll_document_lines SET supervision_deduction=0,total_deductions=0 WHERE document_id=?')->execute([$payroll]);
     $p->prepare("INSERT INTO payroll_documents(agency_id,document_no,date_from,date_to,status,total_amount,created_by) VALUES(?,'FLEET-OVERLAP','2026-11-01','2026-11-10','approved',1,?)")->execute([$agency,$user]);$overlapDoc=(int)$p->lastInsertId();
     $p->prepare('INSERT INTO payroll_document_lines(document_id,driver_id,earned,agreed,paid,salary) VALUES(?,?,1,0,0,1)')->execute([$overlapDoc,$driver]);
-    $overlapMonth=ReportEngine::preview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
+    $overlapMonth=observedReportPreview($user,$agency,'driver-payroll-monthly',$monthFilter)['items'][0];
     reportCheck($overlapMonth['audit_state']==='ERROR'&&$overlapMonth['salary']===null&&$overlapMonth['covered_days']===null,'Overlapping approved payroll is not summed');
-    $snap=ReportEngine::preview($user,$agency,'payroll-snapshots',$monthFilter);
+    $snap=observedReportPreview($user,$agency,'payroll-snapshots',$monthFilter);
     reportCheck($snap['totals']['salary']===null&&count($snap['items'])===2,'Overlapping snapshot totals suppressed');
     $p->prepare('DELETE FROM payroll_documents WHERE id=?')->execute([$overlapDoc]);
     // Explicit old/new handover; approval time is not a historical date.
     $p->prepare("INSERT INTO driver_changes(agency_id,service_id,old_driver_id,new_driver_id,status,reason,reviewed_by) VALUES(?,?,?,?,'approved','Fleet history fixture',?)")->execute([$agency,$fs1,$fd1,$fd3,$user]);$driverChange=(int)$p->lastInsertId();
     $p->prepare("INSERT INTO service_driver_transitions(agency_id,service_id,driver_change_id,old_driver_id,new_driver_id,old_last_service_date,new_first_service_date,reason,recorded_by) VALUES(?,?,?,?,?,'2026-11-01','2026-11-03','Documented handover',?)")->execute([$agency,$fs1,$driverChange,$fd1,$fd3,$user]);
-    $handover=ReportEngine::preview($user,$agency,'driver-transitions',['driverId'=>(string)$fd1])['items'][0];
+    $handover=observedReportPreview($user,$agency,'driver-transitions',['driverId'=>(string)$fd1])['items'][0];
     reportCheck($handover['effective_from']==='2026-11-01'&&$handover['effective_to']==='2026-11-03'&&(int)$handover['new_driver_id']===$fd3,'Historical handover can be filtered by original driver');
     $p->prepare("INSERT INTO vehicle_class_changes(agency_id,driver_id,vehicle_id,old_vehicle_model,new_vehicle_model,old_vehicle_class,new_vehicle_class,contract_effective_date,old_vehicle_snapshot,new_vehicle_snapshot,decision_snapshot,created_by) VALUES(?,?,?,'Original model','Replacement model',1,2,'2026-11-01','{}','{}','{}',?)")->execute([$agency,$fd1,$fleetVehicle,$user]);
-    $classHistory=ReportEngine::preview($user,$agency,'vehicle-history',['vehicleId'=>(string)$fleetVehicle])['items'];
+    $classHistory=observedReportPreview($user,$agency,'vehicle-history',['vehicleId'=>(string)$fleetVehicle])['items'];
     $classRows=array_values(array_filter($classHistory,static fn($r)=>$r['event_type']==='vehicle_class_change'));
     reportCheck(count($classRows)===1&&(int)$classRows[0]['old_class']===1&&(int)$classRows[0]['new_class']===2,'Recorded class change not derived from current model');
     // Documentary historical fleet: no inference from the live capacity or
     // mutable school shift plan, and no fabricated parent ratings.
     $fleetEvidence=\ServiceYar\Domain\FleetHistoricalEvidence::class;
     $pastFilter=['vehicleId'=>(string)$fleetVehicle,'asOf'=>$beforeDate];
-    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    $historical=observedReportPreview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
     reportCheck($historical['capacity_state']==='unverified'&&$historical['free_capacity']===null,'Missing archive must not claim historical seats');
     $preview=$fleetEvidence::capacityPreview($user,$agency,$fleetVehicle,$beforeDate);
     reportCheck(count($preview['groups'])===2&&$preview['unknownMembers']===0&&$preview['expectedVersion']===0,'Historical roster uses dated identities');
@@ -654,22 +696,22 @@ try{
     reportCheck($saved['peakUsed']===2&&$saved['freeCapacity']===2,'Exact historical half-open intervals');
     $retry=$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,$capacityBody);
     reportCheck($retry['alreadyRecorded']&&$retry['id']===$saved['id'],'Capacity archive retry idempotent');
-    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    $historical=observedReportPreview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
     reportCheck((int)$historical['nominal_capacity']===4&&(int)$historical['free_capacity']===2,'Historical capacity independent of current three seats');
     $revisionSlots=$slots;foreach($revisionSlots as &$slot)if($slot['serviceId']===$fs2)$slot['start']='11:00';unset($slot);
     $revisionBody=array_replace($capacityBody,['slots'=>$revisionSlots,'nominalCapacity'=>3,'evidenceReference'=>'Independent corrected historical shift sheet']);
     reportReject(fn()=>$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,$revisionBody),'FLEET_EVIDENCE_STALE');
     $revised=$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,array_replace($revisionBody,['expectedVersion'=>$saved['id']]));
-    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    $historical=observedReportPreview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
     reportCheck((int)$historical['peak_used']===4&&(int)$historical['overlap_peak']===2&&$historical['capacity_state']==='over_capacity','Overlapping documentary shifts detected');
     $archived=$fleetEvidence::capacityPreview($user,$agency,$fleetVehicle,$beforeDate);
     reportCheck((int)$archived['latest']['id']===$revised['id']&&count($archived['latest']['slots'])===2,'Archived slot proof can be read without student identities');
     $p->prepare('UPDATE vehicles SET capacity=9 WHERE id=?')->execute([$fleetVehicle]);
-    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    $historical=observedReportPreview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
     reportCheck((int)$historical['nominal_capacity']===3&&$historical['capacity_state']==='over_capacity','Live vehicle capacity cannot overwrite archive');
     $p->prepare('UPDATE vehicles SET capacity=3 WHERE id=?')->execute([$fleetVehicle]);
     $incomplete=$fleetEvidence::recordCapacity($user,$agency,$fleetVehicle,array_replace($capacityBody,['rosterComplete'=>false,'expectedVersion'=>$revised['id'],'evidenceReference'=>'Partial historical source only']));
-    $historical=ReportEngine::preview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
+    $historical=observedReportPreview($user,$agency,'fleet-historical-capacity',$pastFilter)['items'][0];
     reportCheck($historical['free_capacity']===null&&$historical['capacity_state']==='unverified','Incomplete evidence cannot imply free capacity');
     // Conflict across vehicles: keep candidate member unknown, never assign twice.
     $p->prepare("INSERT INTO school_service_identity_periods(agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,service_state,recorded_by) VALUES(?,?,?,?,?,?,?,'active',?)")->execute([$agency,$fs2,$fleetPupils[0],$fd3,$tempVehicle,$beforeDate,$beforeDate,$user]);
@@ -687,8 +729,8 @@ try{
     $condition=$fleetEvidence::recordCondition($user,$agency,$fleetVehicle,$conditionBody);
     reportCheck($fleetEvidence::recordCondition($user,$agency,$fleetVehicle,$conditionBody)['alreadyRecorded'],'Condition retry idempotent');
     $fleetEvidence::recordCondition($user,$agency,$fleetVehicle,array_replace($conditionBody,['effectiveFrom'=>$fleetDate,'operationalState'=>'operational','regulatoryState'=>'eligible','evidenceReference'=>'Later certified inspection fixture']));
-    $pastCondition=ReportEngine::preview($user,$agency,'fleet-condition',$pastFilter)['items'][0];
-    $currentCondition=ReportEngine::preview($user,$agency,'fleet-condition',$fleetFilter)['items'][0];
+    $pastCondition=observedReportPreview($user,$agency,'fleet-condition',$pastFilter)['items'][0];
+    $currentCondition=observedReportPreview($user,$agency,'fleet-condition',$fleetFilter)['items'][0];
     reportCheck($pastCondition['operational_state']==='maintenance'&&$pastCondition['regulatory_state']==='restricted'&&$currentCondition['operational_state']==='operational','Effective condition independent of live state');
     reportCheck((int)$p->query('SELECT is_active FROM vehicles WHERE id='.$fleetVehicle)->fetchColumn()===1,'Documentary condition never changes operational active flag');
     $feedbackIds=[];
@@ -705,14 +747,14 @@ try{
     $temporaryPreview=$fleetEvidence::feedbackPreview($user,$agency,$temporaryFeedbackId,$fleetDate);
     reportCheck((int)$temporaryPreview['identity']['driver_id']===$fd3,'Temporary driver is attributed on actual service date');
     $temporaryFeedback=$fleetEvidence::recordFeedback($user,$agency,$temporaryFeedbackId,array_replace($feedbackBody,['date'=>$fleetDate,'identityId'=>(int)$temporaryPreview['identity']['identity_id'],'score'=>'4.0','evidenceReference'=>'Parent explicitly rated replacement driver']));
-    $performance=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
+    $performance=observedReportPreview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
     reportCheck((int)$performance['rating_count']===1&&(float)$performance['average_score']===4.5&&(int)$performance['parent_feedback_count']===2&&(int)$performance['parent_score_count']===1&&(float)$performance['parent_average_score']===3.5,'Independent scores, unscored messages not zero');
     $p->prepare("UPDATE school_service_identity_periods SET service_state='suspended' WHERE id=?")->execute([$replacementIdentity]);
-    $badAttribution=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd3])['items'][0];
+    $badAttribution=observedReportPreview($user,$agency,'driver-performance',['driverId'=>(string)$fd3])['items'][0];
     reportCheck($badAttribution['parent_average_score']===null&&(int)$badAttribution['parent_unverified_count']===1,'Later historical conflict invalidates score rather than rewriting evidence');
     $p->prepare("UPDATE school_service_identity_periods SET service_state='active' WHERE id=?")->execute([$replacementIdentity]);
     $fleetEvidence::recordFeedback($user,$agency,$feedbackId,array_replace($feedbackBody,['state'=>'withdrawn','score'=>null,'expectedVersion'=>$feedback['id'],'evidenceReference'=>'Explicit withdrawal of prior attribution']));
-    $performance=ReportEngine::preview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
+    $performance=observedReportPreview($user,$agency,'driver-performance',['driverId'=>(string)$fd1])['items'][0];
     reportCheck((int)$performance['parent_feedback_count']===1&&(int)$performance['parent_score_count']===0&&$performance['parent_average_score']===null,'Withdrawn score not counted and unscored message still recorded');
     reportReject(fn()=>$fleetEvidence::recordCapacity($user,$foreign,$fleetVehicle,$capacityBody),'SCOPE_FORBIDDEN');
     reportReject(fn()=>$fleetEvidence::recordFeedback($user,$foreign,$feedbackId,$feedbackBody),'SCOPE_FORBIDDEN');
@@ -722,7 +764,7 @@ try{
     $event->execute([$agency,$fs1,$fleetPupils[1],'temporary_driver',$fleetDate,'{}',hash('sha256','fleet-temp-second-'.$tag),$user]);$secondTempEvent=(int)$p->lastInsertId();
     $p->prepare('INSERT INTO service_student_temporary_drivers(agency_id,service_id,student_id,original_driver_id,temporary_driver_id,temporary_vehicle_id,effective_from,effective_to,temporary_monthly_irr,change_event_id,recorded_by) VALUES(?,?,?,?,?,?,?,?,100,?,?)')->execute([$agency,$fs1,$fleetPupils[1],$fd1,$fd3,$tempVehicle,$fleetDate,$fleetDate,$secondTempEvent,$user]);
     $p->prepare("INSERT INTO driver_work(agency_id,driver_id,service_id,work_date,amount,amount_basis,status) VALUES(?,?,?,?,100,'driver_share','approved')")->execute([$agency,$fd3,$fs1,$fleetDate]);
-    $tempSummary=ReportEngine::preview($user,$agency,'driver-temporary-summary',['driverId'=>(string)$fd3,'dateFrom'=>$beforeDate,'dateTo'=>$fleetDate])['items'][0];
+    $tempSummary=observedReportPreview($user,$agency,'driver-temporary-summary',['driverId'=>(string)$fd3,'dateFrom'=>$beforeDate,'dateTo'=>$fleetDate])['items'][0];
     reportCheck((int)$tempSummary['documented_days']===1&&(int)$tempSummary['student_count']===2&&(int)$tempSummary['recorded_work_days']===1,'Overlapping temporary pupil periods and work days deduplicated');
 
     // Every SQL definition must execute without changing a source record.
@@ -732,11 +774,11 @@ try{
     foreach(\ServiceYar\Reports\FleetReportSource::definitions() as $key=>$definition){
         if($key==='driver-payroll-estimate')continue;
         $f=array_intersect_key(['driverId'=>(string)$fd1,'vehicleId'=>(string)$fleetVehicle,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'],array_flip($definition['filters']));
-        $result=ReportEngine::preview($user,$agency,$key,$f);reportCheck(is_array($result['items']),'Execute fleet report '.$key);
+        $result=observedReportPreview($user,$agency,$key,$f);reportCheck(is_array($result['items']),'Execute fleet report '.$key);
     }
     reportCheck($fleetEvidenceBefore===(int)$p->query('SELECT COUNT(*) FROM vehicle_document_evidence WHERE agency_id='.(int)$agency)->fetchColumn()&&$fleetFinancialBefore===$counts(),'Fleet reports do not mutate source records');
-    reportReject(fn()=>ReportEngine::preview($user,$foreign,'fleet-capacity',[]),'SCOPE_FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'driver-dossier',[]),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($user,$foreign,'fleet-capacity',[]),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($user,$agency,'driver-dossier',[]),'INVALID_REPORT_QUERY');
     echo "Fleet reporting: disjoint/overlapping shifts, temporary replacement, unknown schedules, documents, performance, work and dossiers: OK\n";
 
     // School operations use current scoped applicant records, not all pupils
@@ -749,16 +791,16 @@ try{
     $p->prepare("INSERT INTO service_schools(service_id,school_id) VALUES(?,?),(?,?)")->execute([$fs1,$fleetSchool,$fs1,$sharedSchool]);
     $p->prepare("UPDATE students SET school_id=? WHERE id=?")->execute([$sharedSchool,$fleetPupils[1]]);
     $p->prepare("INSERT INTO students(uuid,agency_id,school_id,first_name,last_name,service_status,shift,is_active) VALUES(?,?,?,'Waiting','Fixture','waiting','morning',1),(?,?,?,'Not requested','Fixture','no_request','morning',1)")->execute([Uuid::v4(),$agency,$sharedSchool,Uuid::v4(),$agency,$sharedSchool]);
-    $schoolReport=static fn(int $id)=>ReportEngine::preview($user,$agency,'school-coverage',['schoolId'=>(string)$id])['items'][0];
+    $schoolReport=static fn(int $id)=>observedReportPreview($user,$agency,'school-coverage',['schoolId'=>(string)$id])['items'][0];
     $shared=$schoolReport($sharedSchool);
     reportCheck((int)$shared['registered_count']===3&&(int)$shared['applicant_count']===2&&(int)$shared['assigned_count']===1&&(float)$shared['coverage_percent']===50.0&&(int)$shared['active_services']===1&&(int)$shared['shared_services']===1,'Multi-school coverage denominator and distinct service');
     $empty=$schoolReport($emptySchool);
     reportCheck($empty['coverage_percent']===null&&(int)$empty['active_services']===0,'No applicant must not be 100 percent');
-    $regional=ReportEngine::preview($user,$agency,'school-region-comparison',['region'=>'1'])['items'][0];
+    $regional=observedReportPreview($user,$agency,'school-region-comparison',['region'=>'1'])['items'][0];
     reportCheck((int)$regional['active_services']===2&&(int)$regional['vehicle_count']===1&&(int)$regional['applicant_count']===5,'Region deduplicates shared services and vehicles');
-    $gradeShift=ReportEngine::preview($user,$agency,'school-grade-shift',['schoolId'=>(string)$sharedSchool,'shift'=>'morning']);
+    $gradeShift=observedReportPreview($user,$agency,'school-grade-shift',['schoolId'=>(string)$sharedSchool,'shift'=>'morning']);
     reportCheck($gradeShift['pagination']['total']>=1,'Grade and shift report uses actual pupil school');
-    $tempScope=ReportEngine::preview($user,$agency,'service-operations',['serviceId'=>(string)$fs1,'driverId'=>(string)$fd3,'vehicleId'=>(string)$tempVehicle,'asOf'=>$fleetDate]);
+    $tempScope=observedReportPreview($user,$agency,'service-operations',['serviceId'=>(string)$fs1,'driverId'=>(string)$fd3,'vehicleId'=>(string)$tempVehicle,'asOf'=>$fleetDate]);
     reportCheck($tempScope['pagination']['total']===1,'Temporary replacement participates in service report filters');
     // Use a clean day before the synthetic temporary assignment, or remove
     // only the two disposable fixture replacement rows for current-plan checks.
@@ -769,44 +811,44 @@ try{
     // The full driver transition fixture can describe a future handover
     // relative to the test date. Remove it before current-plan assertions.
     $p->prepare('DELETE FROM service_driver_transitions WHERE agency_id=? AND service_id=?')->execute([$agency,$fs1]);
-    $op=static fn(int $id,array $extra=[])=>ReportEngine::preview($user,$agency,'service-operations',['serviceId'=>(string)$id,'asOf'=>$fleetDate]+$extra)['items'][0];
+    $op=static fn(int $id,array $extra=[])=>observedReportPreview($user,$agency,'service-operations',['serviceId'=>(string)$id,'asOf'=>$fleetDate]+$extra)['items'][0];
     $row=$op($fs1,['schoolId'=>(string)$sharedSchool]);
     reportCheck((int)$row['school_count']===2&&(int)$row['student_count']===2&&(int)$row['peak_used']===2&&(int)$row['conflict_count']===0,'Multi-school service retains vehicle-wide and service-wide load');
-    $schoolCapacity=ReportEngine::preview($user,$agency,'school-capacity-status',['schoolId'=>(string)$sharedSchool,'asOf'=>$fleetDate])['items'][0];
+    $schoolCapacity=observedReportPreview($user,$agency,'school-capacity-status',['schoolId'=>(string)$sharedSchool,'asOf'=>$fleetDate])['items'][0];
     reportCheck((int)$schoolCapacity['free_services']===1&&(int)$schoolCapacity['shared_services']===1&&(int)$schoolCapacity['exclusive_free_capacity']===0,'Shared free service count without counting shared seats as exclusive');
-    $conflicts=ReportEngine::preview($user,$agency,'service-shift-conflicts',['serviceId'=>(string)$fs1,'asOf'=>$fleetDate]);
+    $conflicts=observedReportPreview($user,$agency,'service-shift-conflicts',['serviceId'=>(string)$fs1,'asOf'=>$fleetDate]);
     reportCheck($conflicts['pagination']['total']===0,'Adjacent school shifts do not conflict');
     $plans[1]['start']='11:00';$p->prepare('UPDATE school_shift_plans SET plan_json=? WHERE school_id=?')->execute([json_encode($plans),$fleetSchool]);
     $row=$op($fs1);
     reportCheck((int)$row['conflict_count']===1&&(int)$row['vehicle_overload']===1&&$row['capacity_state']==='over_capacity','Shared vehicle simultaneous capacity and distinct conflicting service');
-    $conflicts=ReportEngine::preview($user,$agency,'service-shift-conflicts',['serviceId'=>(string)$fs2,'asOf'=>$fleetDate]);
+    $conflicts=observedReportPreview($user,$agency,'service-shift-conflicts',['serviceId'=>(string)$fs2,'asOf'=>$fleetDate]);
     reportCheck($conflicts['pagination']['total']===1,'Conflict filter resolves either service and deduplicates same intervals');
     $p->prepare('UPDATE services SET is_active=0 WHERE id=?')->execute([$fs2]);
     $row=$op($fs2);reportCheck($row['operation_state']==='inactive'&&$row['free_capacity']===null,'Inactive service not usable capacity');
     $p->prepare('UPDATE services SET is_active=1 WHERE id=?')->execute([$fs2]);
     $p->prepare('INSERT INTO school_catalog(education_code,name,region) VALUES(?,?,?)')->execute(['fixture-'.$tag,'Shared catalog fixture','1']);$catalogSchool=(int)$p->lastInsertId();
     $p->prepare('INSERT INTO agency_school_catalog(agency_id,catalog_school_id,linked_school_id) VALUES(?,?,?),(?,?,?)')->execute([$agency,$catalogSchool,$fleetSchool,$foreign,$catalogSchool,$foreignSchool]);
-    $companies=ReportEngine::preview($user,$agency,'school-company-comparison',['catalogSchoolId'=>(string)$catalogSchool]);
+    $companies=observedReportPreview($user,$agency,'school-company-comparison',['catalogSchoolId'=>(string)$catalogSchool]);
     reportCheck($companies['pagination']['total']===1&&(int)$companies['items'][0]['company_id']===$agency,'Shared school comparison never leaks unauthorized company');
     $quote=\ServiceYar\Domain\TaxiOrganizationTariffs::quoteStudent($p,$agency,$fleetSchool,1,6);
     $p->prepare("UPDATE students SET fee_source='taxi',tariff_vehicle_class=1,tariff_distance_km=6,monthly_fee=?,driver_base_monthly=? WHERE id=?")->execute([$quote['parentMonthly']+123,$quote['driverMonthly'],$fleetPupils[0]]);
-    $tariffs=ReportEngine::preview($user,$agency,'service-tariff-review',['serviceId'=>(string)$fs1,'academicYear'=>'1405-1406'])['items'];
+    $tariffs=observedReportPreview($user,$agency,'service-tariff-review',['serviceId'=>(string)$fs1,'academicYear'=>'1405-1406'])['items'];
     $tariffRow=array_values(array_filter($tariffs,static fn($x)=>(int)$x['student_id']===$fleetPupils[0]))[0];
     reportCheck((int)$tariffRow['reference_parent']===$quote['parentMonthly']&&(int)$tariffRow['parent_difference']===123&&(int)$tariffRow['driver_difference']===0&&$tariffRow['audit_state']==='REVIEW','Current reference rate exactly matches canonical quote');
-    $dossier=ReportEngine::preview($user,$agency,'school-dossier',['schoolId'=>(string)$sharedSchool]);
+    $dossier=observedReportPreview($user,$agency,'school-dossier',['schoolId'=>(string)$sharedSchool]);
     reportCheck(count(array_filter($dossier['items'],static fn($x)=>$x['section']==='identity'))===1&&count(array_filter($dossier['items'],static fn($x)=>$x['section']==='finance'))>=1,'Combined school dossier uses scoped current balances and operational evidence');
-    $dossier=ReportEngine::preview($user,$agency,'service-dossier',['serviceId'=>(string)$fs1,'section'=>'history']);
+    $dossier=observedReportPreview($user,$agency,'service-dossier',['serviceId'=>(string)$fs1,'section'=>'history']);
     reportCheck(count(array_filter($dossier['items'],static fn($x)=>$x['section']!=='history'))===0&&$dossier['pagination']['total']>0,'Service dossier historical identity');
-    reportReject(fn()=>ReportEngine::preview($user,$agency,'school-dossier',['schoolId'=>(string)$foreignSchool]),'NOT_FOUND');
+    reportReject(fn()=>observedReportPreview($user,$agency,'school-dossier',['schoolId'=>(string)$foreignSchool]),'NOT_FOUND');
     foreach(\ServiceYar\Reports\SchoolOperationsReport::definitions() as $key=>$definition){
         $filter=array_intersect_key(['schoolId'=>(string)$fleetSchool,'serviceId'=>(string)$fs1,'dateFrom'=>$beforeDate,'dateTo'=>$fleetDate],array_flip($definition['filters']));
-        $result=ReportEngine::preview($user,$agency,$key,$filter);reportCheck(is_array($result['items']),'Execute school report '.$key);
+        $result=observedReportPreview($user,$agency,$key,$filter);reportCheck(is_array($result['items']),'Execute school report '.$key);
     }
     $serviceFilter=['serviceId'=>(string)$fs1,'asOf'=>$fleetDate];
-    $serviceReport=ReportEngine::capture($user,$agency,'service-operations',$serviceFilter,ReportEngine::preview($user,$agency,'service-operations',$serviceFilter)['summaryVersion']);
+    $serviceReport=ReportEngine::capture($user,$agency,'service-operations',$serviceFilter,observedReportPreview($user,$agency,'service-operations',$serviceFilter)['summaryVersion']);
     $export=ReportOutput::build('xlsx',$serviceReport['columns'],$serviceReport['items'],1,$serviceReport['money'],[]);
     reportCheck(filesize($export)>0,'School service full XLSX');@unlink($export);
-    reportReject(fn()=>ReportEngine::preview($user,$foreign,'school-coverage',[]),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($user,$foreign,'school-coverage',[]),'SCOPE_FORBIDDEN');
     echo "School operations: applicant denominator, shared schools, distinct region assets, half-open shift conflicts, inactive services, company isolation and full XLSX: OK\n";
 
     // Audit row evidence is part of the actual source transaction and
@@ -839,9 +881,9 @@ try{
     reportCheck($auditCount('students',$auditStudent)===4,'Rollback must erase audit row as well as mutation');
     $p->prepare('DELETE FROM students WHERE id=?')->execute([$auditStudent]);
     reportCheck($auditCount('students',$auditStudent)===5,'Permanent deletion has independent retained history');
-    $history=ReportEngine::preview($user,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent]);
+    $history=observedReportPreview($user,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent]);
     reportCheck($history['pagination']['total']===5&&in_array('delete',array_column($history['items'],'operation'),true),'Deleted record history remains readable');
-    reportReject(fn()=>ReportEngine::preview($user,$foreign,'supervision-history',[]),'SCOPE_FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($user,$foreign,'supervision-history',[]),'SCOPE_FORBIDDEN');
     try{$p->prepare('UPDATE supervision_change_events SET operation=? WHERE id=?')->execute(['forged',$auditRows[0]['id']]);throw new \LogicException('Audit update was allowed');}
     catch(\PDOException $e){reportCheck((string)$e->getCode()==='45000','Audit update denied');}
     try{$p->prepare('DELETE FROM supervision_change_events WHERE id=?')->execute([$auditRows[0]['id']]);throw new \LogicException('Audit deletion was allowed');}
@@ -851,7 +893,7 @@ try{
     $p->prepare("INSERT INTO students(uuid,agency_id,school_id,first_name,last_name,mobile,is_active) VALUES(?,?,?,?,?,'09121111111',1)")->execute([Uuid::v4(),$agency,$school,'Sensitive','Fixture']);
     $privateStudent=(int)$p->lastInsertId();
     $p->prepare("UPDATE students SET mobile='09122222222' WHERE id=?")->execute([$privateStudent]);
-    $sensitive=ReportEngine::preview($user,$agency,'supervision-sensitive',['entityType'=>'students','entityId'=>(string)$privateStudent]);
+    $sensitive=observedReportPreview($user,$agency,'supervision-sensitive',['entityType'=>'students','entityId'=>(string)$privateStudent]);
     reportCheck($sensitive['pagination']['total']===1&&$sensitive['items'][0]['operation']==='update','Restricted-field change must appear in sensitive report regardless of origin');
     // A cross-tenant move hides the previous image. It is not evidence of
     // a new response: only an actual documented absent-to-present transition is.
@@ -860,21 +902,21 @@ try{
     $p->prepare("INSERT INTO parent_reports(agency_id,student_id,subject,body,response,status,is_active) VALUES(?,?,'Foreign fixture','Synthetic','Prior response','closed',1)")->execute([$foreign,$otherStudent]);
     $transferredReport=(int)$p->lastInsertId();
     $p->prepare('UPDATE parent_reports SET agency_id=?,student_id=? WHERE id=?')->execute([$agency,$fleetPupils[0],$transferredReport]);
-    $transferredResponse=ReportEngine::preview($user,$agency,'supervision-parent-response',['status'=>'closed']);
+    $transferredResponse=observedReportPreview($user,$agency,'supervision-parent-response',['status'=>'closed']);
     $transferredRows=array_values(array_filter($transferredResponse['items'],static fn($r)=>(int)$r['id']===$transferredReport));
     reportCheck(count($transferredRows)===1&&$transferredRows[0]['history_state']==='incomplete'&&$transferredRows[0]['first_response_at']===null,'Suppressed cross-tenant before image is not a documented response transition');
     $p->prepare("UPDATE parent_reports SET response='private fixture response',status='closed' WHERE id=?")->execute([$unscoredId]);
-    $responseReport=ReportEngine::preview($user,$agency,'supervision-parent-response',['status'=>'closed']);
+    $responseReport=observedReportPreview($user,$agency,'supervision-parent-response',['status'=>'closed']);
     $responseRows=array_values(array_filter($responseReport['items'],static fn($r)=>(int)$r['id']===$unscoredId));
     reportCheck(count($responseRows)===1&&$responseRows[0]['history_state']==='recorded'&&$responseRows[0]['first_response_at']!==null,'First response date from documentary transition, not mutable current status');
     $p->prepare("INSERT INTO supervision_request_events(agency_id,actor_id,correlation_id,module,operation,origin,http_status,result_code,duration_ms) VALUES(?,?,?,'students','update','api',409,'TEST_CONFLICT',12)")->execute([$agency,$user,'abcdef1234567890']);
-    $errors=ReportEngine::preview($user,$agency,'supervision-errors',['correlationId'=>'abcdef1234567890']);
+    $errors=observedReportPreview($user,$agency,'supervision-errors',['correlationId'=>'abcdef1234567890']);
     reportCheck($errors['pagination']['total']===1&&(int)$errors['items'][0]['http_status']===409,'HTTP failure kept separate from row history');
     $p->prepare("SET @sy_audit_actor=NULL,@sy_audit_request=NULL,@sy_audit_origin=NULL,@sy_audit_agency=NULL")->execute();
     foreach(\ServiceYar\Reports\SupervisionReport::definitions() as $key=>$definition){
-        if(!empty($definition['globalOnly'])){reportReject(fn()=>ReportEngine::preview($user,$agency,$key,[]),'FORBIDDEN');continue;}
+        if(!empty($definition['globalOnly'])){reportReject(fn()=>observedReportPreview($user,$agency,$key,[]),'FORBIDDEN');continue;}
         $filter=$key==='supervision-history'||$key==='supervision-sensitive'?['entityType'=>'students','entityId'=>(string)$auditStudent]:[];
-        $result=ReportEngine::preview($user,$agency,$key,$filter);reportCheck(is_array($result['items']),'Execute supervision '.$key);
+        $result=observedReportPreview($user,$agency,$key,$filter);reportCheck(is_array($result['items']),'Execute supervision '.$key);
     }
     // Exercise global audit and session query paths with a disposable super admin.
     $superRole=(int)$p->query("SELECT id FROM roles WHERE name='super_admin' LIMIT 1")->fetchColumn();
@@ -882,11 +924,11 @@ try{
     $p->prepare('INSERT INTO users(uuid,username,password_hash,is_active) VALUES(?,?,?,1)')->execute([Uuid::v4(),'report_audit_admin_'.$tag,password_hash('test-only',PASSWORD_DEFAULT)]);
     $superUser=(int)$p->lastInsertId();
     $p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$superUser,$superRole]);
-    $global=ReportEngine::preview($superUser,$agency,'supervision-auth',['entityType'=>'user_roles','entityId'=>(string)$superUser]);
+    $global=observedReportPreview($superUser,$agency,'supervision-auth',['entityType'=>'user_roles','entityId'=>(string)$superUser]);
     reportCheck($global['pagination']['total']>=1,'Global role change available to authorized super admin');
-    $sessionReport=ReportEngine::preview($superUser,$agency,'supervision-sessions',[]);
+    $sessionReport=observedReportPreview($superUser,$agency,'supervision-sessions',[]);
     reportCheck(!array_key_exists('token_hash',$sessionReport['columns'])&&!array_key_exists('csrf_token',$sessionReport['columns'])&&!array_key_exists('ip_address',$sessionReport['columns']),'Global session report excludes secrets and addresses');
-    $globalRequests=ReportEngine::preview($superUser,$agency,'supervision-auth-requests',[]);
+    $globalRequests=observedReportPreview($superUser,$agency,'supervision-auth-requests',[]);
     reportCheck(is_array($globalRequests['items']),'Authorized global request report');
     echo "Global supervision: authorized role changes, session metadata, request report, and restricted columns: OK\n";
     $capture=ReportEngine::capture($user,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent],$history['summaryVersion']);
@@ -903,34 +945,34 @@ try{
     $catalog=ReportRegistry::catalog($limited,$agency);
     reportCheck(array_column($catalog,'key')===['students','student-effective-roster','student-service-events','student-monthly-movement','student-data-quality','student-dossier'],'Limited catalog leaks modules');
     reportCheck(!in_array('monthly_fee',array_column($catalog[0]['columns'],'key'),true),'Finance column leaked');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'students',['columns'=>'id,monthly_fee']),'INVALID_REPORT_QUERY');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'students',['columns'=>'id,national_code']),'INVALID_REPORT_QUERY');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'student-contract-status',[]),'FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'student-dossier',['studentId'=>(string)$moved,'section'=>'finance']),'INVALID_REPORT_QUERY');
-    $restricted=ReportEngine::preview($limited,$agency,'student-dossier',['studentId'=>(string)$moved]);
+    reportReject(fn()=>observedReportPreview($limited,$agency,'students',['columns'=>'id,monthly_fee']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'students',['columns'=>'id,national_code']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'student-contract-status',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'student-dossier',['studentId'=>(string)$moved,'section'=>'finance']),'INVALID_REPORT_QUERY');
+    $restricted=observedReportPreview($limited,$agency,'student-dossier',['studentId'=>(string)$moved]);
     foreach($restricted['items'] as $row)reportCheck(in_array($row['section'],['identity','service','audit'],true)&&!array_key_exists('amount',$row)&&!array_key_exists('national_code',$row),'Restricted dossier cannot leak financial or sensitive rows');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'ledger',[]),'FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'fm-04',[]),'FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'fleet-capacity',[]),'FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'school-coverage',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'ledger',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'fm-04',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'fleet-capacity',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'school-coverage',[]),'FORBIDDEN');
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name='drivers.view'")->execute([$limitedRole]);
-    $restrictedFleet=ReportEngine::preview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
+    $restrictedFleet=observedReportPreview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
     foreach($restrictedFleet['items'] as $row)reportCheck($row['section']!=='finance'&&!array_key_exists('amount',$row),'Restricted fleet dossier cannot expose financial amounts');
     reportReject(fn()=>$documentClass::record($limited,$agency,$fleetVehicle,$renewal),'FORBIDDEN');
     reportReject(fn()=>$fleetEvidence::recordCapacity($limited,$agency,$fleetVehicle,$capacityBody),'FORBIDDEN');
     reportReject(fn()=>$fleetEvidence::feedbackPreview($limited,$agency,$feedbackId,$beforeDate),'FORBIDDEN');
-    $privatePerformance=ReportEngine::preview($limited,$agency,'driver-performance',['driverId'=>(string)$fd1]);
+    $privatePerformance=observedReportPreview($limited,$agency,'driver-performance',['driverId'=>(string)$fd1]);
     reportCheck(!array_key_exists('parent_score_count',$privatePerformance['columns']),'Parent score columns require messages.view');
-    $privateDossier=ReportEngine::preview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
+    $privateDossier=observedReportPreview($limited,$agency,'driver-dossier',['driverId'=>(string)$fd1]);
     foreach($privateDossier['items'] as $row)reportCheck($row['event_type']!=='parent_feedback','Restricted driver dossier cannot leak parent score evidence');
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name IN ('schools.view','services.view')")->execute([$limitedRole]);
-    $privateSchool=ReportEngine::preview($limited,$agency,'school-dossier',['schoolId'=>(string)$sharedSchool]);
+    $privateSchool=observedReportPreview($limited,$agency,'school-dossier',['schoolId'=>(string)$sharedSchool]);
     foreach($privateSchool['items'] as $row)reportCheck(!in_array($row['section'],['finance','performance'],true)&&!array_key_exists('amount',$row),'Restricted school dossier excludes financial and parent feedback');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'school-parent-feedback',[]),'FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'service-tariff-review',[]),'FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'supervision-history',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'school-parent-feedback',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'service-tariff-review',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'supervision-history',[]),'FORBIDDEN');
     $p->prepare("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE name='monitoring.view'")->execute([$limitedRole]);
-    $privateAudit=ReportEngine::preview($limited,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent]);
+    $privateAudit=observedReportPreview($limited,$agency,'supervision-history',['entityType'=>'students','entityId'=>(string)$auditStudent]);
     reportCheck($privateAudit['pagination']['total']===5,'Operational record audit available with supervision permission');
     foreach($privateAudit['items'] as $row){
         foreach(['before_json','after_json'] as $field){
@@ -938,12 +980,26 @@ try{
             reportCheck(!array_key_exists('monthly_fee',$image)&&!array_key_exists('driver_base_monthly',$image),'Finance fields hidden from monitoring role without finance');
         }
     }
-    $privateFinance=ReportEngine::preview($limited,$agency,'supervision-history',['auditModule'=>'finance']);
+    $privateFinance=observedReportPreview($limited,$agency,'supervision-history',['auditModule'=>'finance']);
     reportCheck($privateFinance['pagination']['total']===0,'Finance audit row permission isolation');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'supervision-auth',[]),'FORBIDDEN');
-    reportReject(fn()=>ReportEngine::preview($limited,$agency,'supervision-message-status',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'supervision-auth',[]),'FORBIDDEN');
+    reportReject(fn()=>observedReportPreview($limited,$agency,'supervision-message-status',[]),'FORBIDDEN');
+    // Exercise every remaining registry source using the actual fixture IDs.
+    foreach(ReportRegistry::keys() as $key){
+        if(!empty($reportEvidence[$key]['preview'])||$key==='driver-payroll-estimate')continue;
+        $d=ReportRegistry::definition($key);
+        $f=array_intersect_key(['studentId'=>(string)$moved,'schoolId'=>(string)$fleetSchool,'serviceId'=>(string)$fs1,'driverId'=>(string)$fd1,'vehicleId'=>(string)$fleetVehicle,'dateFrom'=>'2026-10-23','dateTo'=>'2026-11-21'],array_flip($d['filters']));
+        observedReportPreview(!empty($d['globalOnly'])?$superUser:$user,$agency,$key,$f);
+    }
+    foreach(ReportRegistry::keys() as $key){
+        // All registered reports must reject another tenant for a scoped
+        // manager even if the supplied filters are otherwise incomplete.
+        reportReject(fn()=>observedReportPreview($user,$foreign,$key,[]),'SCOPE_FORBIDDEN');
+    }
     // Explicit failure on a short source, never a successful truncated file.
     reportReject(fn()=>ReportOutput::build('csv',['id'=>'ID'],[['id'=>1]],2),'REPORT_EXPORT_FAILED');
     $p->rollBack();
+    file_put_contents('/tmp/serviceyar-report-engine-evidence.json',json_encode($reportEvidence,JSON_THROW_ON_ERROR));
+    echo 'Report engine evidence sources: '.count(array_filter($reportEvidence,static fn($e)=>!empty($e['preview'])))."\n";
     echo 'Report engine scale, exact totals, XLSX/CSV counts, tenant/field permissions and row-count guard: OK ('.round(microtime(true)-$started,3)."s)\n";
 }catch(Throwable $e){if($p->inTransaction())$p->rollBack();throw $e;}
