@@ -169,7 +169,7 @@ final class SupervisionReport
             CASE WHEN f.first_response_at IS NOT NULL THEN 'recorded' WHEN NULLIF(TRIM(p.response),'') IS NOT NULL THEN 'incomplete' ELSE 'unverified' END history_state
             FROM parent_reports p LEFT JOIN (SELECT entity_id,MIN(recorded_at) first_response_at FROM supervision_change_events
                 WHERE agency_id=$a AND entity_type='parent_reports' AND JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.response_present'))='1'
-                AND (before_json IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(before_json,'$.response_present'))='0') GROUP BY entity_id) f ON f.entity_id=p.id
+                AND ((operation='insert' AND before_json IS NULL) OR JSON_UNQUOTE(JSON_EXTRACT(before_json,'$.response_present'))='0') GROUP BY entity_id) f ON f.entity_id=p.id
             WHERE p.agency_id=$a";
     }
     public static function plan(int $uid,int $a,string $key,array $d,array $filter):array
@@ -195,7 +195,7 @@ final class SupervisionReport
             'supervision-message-status'=>self::messageSource($a),'supervision-parent-response'=>self::parentSource($a),
             default=>throw new \LogicException('Unregistered supervision report')};
         if($key==='supervision-errors')$where[]='r.http_status>=400';
-        if($key==='supervision-sensitive')$where[]="(r.module IN ('finance','users') OR r.operation IN ('delete','permanent_delete','restore','deactivate') OR r.impersonator_id IS NOT NULL OR r.origin IN ('bulk','import'))";
+        if($key==='supervision-sensitive')$where[]="(r.module IN ('finance','users') OR r.operation IN ('delete','permanent_delete','restore','deactivate') OR r.restricted_change=1 OR r.impersonator_id IS NOT NULL OR r.origin IN ('bulk','import'))";
         foreach(['actorId'=>'actor_id','auditModule'=>'module','entityType'=>'entity_type','entityId'=>'entity_id','auditOperation'=>'operation','correlationId'=>'correlation_id','httpStatus'=>'http_status','status'=>'status'] as $name=>$col)
             if(isset($q[$name])){$where[]="r.$col=:$name";$params[$name]=$q[$name];}
         if(isset($q['dateFrom'])){$where[]='r.recorded_at>=:dateFrom';$params['dateFrom']=$q['dateFrom'];}
