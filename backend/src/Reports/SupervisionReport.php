@@ -7,6 +7,7 @@ use ServiceYar\Auth\Authorization;
 use ServiceYar\Auth\AuthException;
 use ServiceYar\Database\Connection;
 use ServiceYar\Domain\OperationsService;
+use ServiceYar\Monitoring\AuditTriggerPolicy;
 
 final class SupervisionReport
 {
@@ -52,7 +53,7 @@ final class SupervisionReport
         preg_match_all('/^CREATE TRIGGER IF NOT EXISTS (sy_[a-z0-9_]+) (BEFORE|AFTER) (INSERT|UPDATE|DELETE) ON ([a-z0-9_]+) FOR EACH ROW\s+([\s\S]*?);\s*$/m',$sql,$matches,PREG_SET_ORDER);
         $expected=[];$required=[];
         foreach($matches as $m){
-            $expected[$m[1]]=[$m[4],$m[2],$m[3],trim($m[5])];
+            $expected[$m[1]]=[$m[4],$m[2],$m[3],AuditTriggerPolicy::canonicalBody($m[5])];
             preg_match_all('/\b(?:NEW|OLD)\.([a-z0-9_]+)/i',$m[5],$columns);
             $required[$m[4]]??=[];
             foreach($columns[1] as $column)$required[$m[4]][$column]=true;
@@ -76,7 +77,7 @@ final class SupervisionReport
         $installed=[];
         foreach($p->query("SELECT TRIGGER_NAME,EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION,ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()")->fetchAll(PDO::FETCH_ASSOC) as $r){
             $name=$r['TRIGGER_NAME'];$table=$r['EVENT_OBJECT_TABLE'];
-            if(isset($expected[$name]))$installed[$name]=[$table,$r['ACTION_TIMING'],$r['EVENT_MANIPULATION'],trim($r['ACTION_STATEMENT'])];
+            if(isset($expected[$name]))$installed[$name]=[$table,$r['ACTION_TIMING'],$r['EVENT_MANIPULATION'],AuditTriggerPolicy::canonicalBody((string)$r['ACTION_STATEMENT'])];
             elseif(in_array($table,['supervision_change_events','supervision_request_events'],true))$issues[]='unexpected_sink_trigger:'.$name;
         }
         foreach($expected as $name=>$definition){
