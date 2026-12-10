@@ -29,6 +29,7 @@ const remediationRoutes=['preview','apply','preview-batch','apply-batch','basis-
 for(const route of remediationRoutes)
  await request('/api/v1/operations/payroll/remediation/'+route,{method:'POST',body:{},status:401});
 const readiness=(await request('/api/v1/health/ready')).data;
+assert.equal(readiness.supervisionReady,true,'Supervision audit readiness on migrated test database'); checks++;
 assert.equal(readiness.api,true);assert.equal(readiness.database,true);assert.equal(readiness.payrollRemediation,true);
 assert.equal(readiness.financialReconstructionSchema,true);
 assert.equal(readiness.financialReconstructionEnabled,true);

@@ -64,7 +64,9 @@ try {
     $financial=\ServiceYar\Domain\FinancialProductionReadiness::inspect($pdo);
     $financialSchema=$financial['schemaReady'];$financialEnabled=$financial['enabled'];
    }catch(\Throwable $e){/* Do not expose internal schema details or interrupt ordinary health. */}
-   Response::json(['ok'=>true,'data'=>['api'=>true,'database'=>true,'payrollRemediation'=>$payrollReady,
+   $supervisionReady=false;
+   try{$supervisionReady=\ServiceYar\Reports\SupervisionReport::inspect($pdo)['ready'];}catch(\Throwable $e){/* Aggregate only. */}
+   Response::json(['ok'=>true,'data'=>['api'=>true,'database'=>true,'payrollRemediation'=>$payrollReady,'supervisionReady'=>$supervisionReady,
     'financialReconstructionSchema'=>$financialSchema,'financialReconstructionEnabled'=>$financialEnabled,
     'financialReconstructionReady'=>$financialSchema&&$financialEnabled,'time'=>gmdate('c')]]);
   }catch(\Throwable $e){Response::json(['ok'=>false,'error'=>['code'=>'NOT_READY','message'=>'پایگاه داده آماده نیست.']],503);}

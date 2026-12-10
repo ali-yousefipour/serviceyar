@@ -284,6 +284,12 @@ def verify_live(base_url, build_id, expected_digests):
     if not ready_data["financialReconstructionReady"]:
         print("WARNING: Historical financial correction is not ready; inspect schema and configuration on the host before enabling writes", flush=True)
 
+    if type(ready_data.get("supervisionReady")) is not bool:
+        raise RuntimeError("Production supervision readiness response is missing or stale")
+    print(f"Production supervisionReady: {str(ready_data['supervisionReady']).lower()}", flush=True)
+    if not ready_data["supervisionReady"]:
+        print("WARNING: Supervision audit schema incomplete; DBA must verify migration 0205 and its prerequisites", flush=True)
+
     # Verify host access controls against direct and percent-encoded paths.
     # This is a read-only check; never print or download private file contents.
     for path in (
