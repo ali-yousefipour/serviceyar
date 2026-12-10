@@ -245,6 +245,7 @@ jobs:
           extensions: pdo_mysql,zip,curl,soap,mbstring,zlib
       - name: Validate audit definitions against MySQL
         run: |
+          trap 'status=$?; if [ "$status" -ne 0 ]; then tail -50 storage/logs/serviceyar-error.log 2>/dev/null || true; fi' EXIT
           php backend/bin/migrate.php
-          php tests/supervision-production-readiness.php
           php backend/bin/supervision-audit.php
+          php tests/supervision-production-readiness.php
