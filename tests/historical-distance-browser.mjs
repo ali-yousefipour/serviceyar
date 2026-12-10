@@ -52,7 +52,20 @@ try{
  }
  // Real report center: server metadata, preview, export and filter invalidation.
  await page.evaluate(()=>location.hash='reports');
+ await page.locator('#reportSearch').fill('دانش‌آموزان');
+ await page.locator('[data-report-pick="students"]').waitFor();
+ await page.locator('[data-report-star="students"]').click();
+ await page.locator('#reportCollection').selectOption('favorites');
+ assert.equal(await page.locator('[data-report-pick="students"]').count(),1);
+ await page.locator('[data-report-pick="students"]').click();
+ await page.locator('#reportCustomGroup').evaluate(el=>el.closest('details').open=true);
+ await page.locator('#reportCustomGroup').selectOption('academic_year');
+ const customResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?')&&r.url().includes('customGroup=academic_year'));
+ await page.locator('#reportPreview').click();assert.equal((await customResponse).status(),200);
+ await page.locator('#reportEngineResult table').waitFor();
+ await page.locator('#reportCustomGroup').selectOption('');
  await page.locator('#reportResource').selectOption('students');
+ console.log('Unified report discovery, favorite and custom grouping browser: OK');
  const previewResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?'));
  await page.locator('#reportPreview').click();
  const reportResponse=await previewResponse;assert.equal(reportResponse.status(),200);
