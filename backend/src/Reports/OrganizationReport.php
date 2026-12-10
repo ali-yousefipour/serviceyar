@@ -143,7 +143,7 @@ final class OrganizationReport
         $relations="SELECT s.agency_id,s.id service_id,sc.id school_id FROM services s JOIN schools sc ON sc.id=s.school_id AND sc.agency_id=s.agency_id WHERE s.agency_id IN ($scope)
             UNION SELECT s.agency_id,s.id,sc.id FROM services s JOIN service_schools ss ON ss.service_id=s.id JOIN schools sc ON sc.id=ss.school_id AND sc.agency_id=s.agency_id WHERE s.agency_id IN ($scope)";
         $base="WITH pupils AS ($cohort), relations AS ($relations), membership AS (
-            SELECT p.id,COUNT(DISTINCT s.id) n,COUNT(DISTINCT CASE WHEN rel.school_id IS NOT NULL THEN s.id END) valid_n
+            SELECT p.id,COUNT(DISTINCT s.id) n,COUNT(DISTINCT CASE WHEN rel.school_id IS NOT NULL AND p.invalid_school=0 THEN s.id END) valid_n
             FROM pupils p JOIN service_students ss ON ss.student_id=p.id JOIN services s ON s.id=ss.service_id AND s.agency_id=p.agency_id AND s.is_active=1 AND s.status='active'
             LEFT JOIN relations rel ON rel.agency_id=s.agency_id AND rel.service_id=s.id AND rel.school_id=p.school_id GROUP BY p.id
         ), duplicates AS (SELECT agency_id,TRIM(national_code) code FROM students WHERE agency_id IN ($scope) AND is_active=1 AND deleted_at IS NULL AND NULLIF(TRIM(national_code),'') IS NOT NULL GROUP BY agency_id,TRIM(national_code) HAVING COUNT(*)>1),
@@ -199,7 +199,12 @@ final class OrganizationReport
         }unset($r);
         $daily=self::query($p,"SELECT agency_id,DATE(created_at) day,COUNT(*) registrations FROM ($all) x WHERE created_at>='$from' AND created_at<DATE_ADD('$to',INTERVAL 1 DAY) GROUP BY agency_id,day ORDER BY day,agency_id",$allArgs);
         $series=self::periodCounts($daily,['registrations']);
-        return ['active_students'=>$total,'unique_catalog_schools'=>count($unique),'catalog_denominator'=>$catalog,'catalog_coverage'=>self::ratio(count($unique),$catalog),'series'=>$series,'series_basis'=>'ماه و سال شمسی ایجاد پرونده‌های باقی‌مانده؛ نه تعداد ثبت‌نام تاریخی'];
+        if($v['region']===''&&$v['year']===''){
+            $movement=self::periodCounts(self::query($p,"SELECT agency_id,effective_from day,SUM(event_type IN ('terminate','detach')) termination_events,SUM(event_type IN ('transfer','school_transfer')) transfer_events FROM school_service_change_events WHERE agency_id IN ($scope) AND status='applied' AND student_id IS NOT NULL AND effective_from BETWEEN '$from' AND '$to' AND event_type IN ('terminate','detach','transfer','school_transfer') GROUP BY agency_id,day"),['termination_events','transfer_events']);
+            $combined=[];foreach($series as $r)$combined[$r['kind'].':'.$r['period'].':'.$r['agency_id']]=$r+['termination_events'=>0,'transfer_events'=>0];
+            foreach($movement as $r){$k=$r['kind'].':'.$r['period'].':'.$r['agency_id'];$combined[$k]=array_replace($combined[$k]??['registrations'=>0],$r);}ksort($combined,SORT_STRING);$series=array_values($combined);
+        }
+        return ['active_students'=>$total,'unique_catalog_schools'=>count($unique),'catalog_denominator'=>$catalog,'catalog_coverage'=>self::ratio(count($unique),$catalog),'series'=>$series,'series_basis'=>'ماه و سال شمسی ایجاد پرونده‌های باقی‌مانده و تعداد رویداد مستند خاتمه/انتقال؛ رویدادها در فیلتر ناحیه/سال تحصیلی نامشخص‌اند؛ شمارش افراد تاریخی نیست'];
     }
     private static function finance(PDO $p,int $uid,array &$rows,string $scope,array $v):array
     {
@@ -247,7 +252,8 @@ final class OrganizationReport
         foreach($rows as &$r){$r['active_user_rate']=self::ratio($r['active_users'],$r['registered_users']);$r['error_rate']=self::ratio($r['error_count'],$r['request_count']);$r['parent_rate']=self::ratio($r['parent_reports'],$r['active_students']);$r['evidence_state']='partial';}unset($r);
         $daily=$ready?self::query($p,"SELECT agency_id,DATE(recorded_at) day,COUNT(*) requests,SUM(http_status>=400) errors FROM supervision_request_events WHERE agency_id IN ($scope) AND $date GROUP BY agency_id,day ORDER BY day,agency_id"):[];
         $series=self::periodCounts($daily,['requests','errors']);
-        return ['series'=>$series,'series_basis'=>'ماه و سال شمسی ثبت UTC درخواست؛ فقط شواهد ثبت‌شده'];
+        $modules=$ready?self::query($p,"SELECT agency_id,module,COUNT(*) request_count,SUM(http_status>=400) error_count,COUNT(DISTINCT actor_id) recorded_actors FROM supervision_request_events WHERE agency_id IN ($scope) AND $date GROUP BY agency_id,module ORDER BY agency_id,module"):[];
+        return ['series'=>$series,'module_usage'=>$modules,'series_basis'=>'ماه و سال شمسی ثبت UTC درخواست؛ فقط شواهد ثبت‌شده'];
     }
     private static function definitions(string $section):array
     {
@@ -275,17 +281,18 @@ final class OrganizationReport
             $rows=[];
             foreach(self::query($p,"SELECT id agency_id,name company_name,is_active company_active FROM agencies WHERE id IN ($scope) ORDER BY id") as $r)$rows[(int)$r['agency_id']]=$r;
             $summary=match($v['section']){'finance'=>self::finance($p,$uid,$rows,$scope,$v),'activity'=>self::activity($p,$rows,$scope,$v,$permissions),default=>self::operational($p,$rows,$scope,$v)};
-            $series=$summary['series'];unset($summary['series']);
+            $series=$summary['series'];$moduleUsage=$summary['module_usage']??[];unset($summary['series'],$summary['module_usage']);
             $columns=self::fields($v['section']);$note=self::note($v['section']);
-            $version=hash('sha256',json_encode([$scope,$v['region'],$v['year'],$v['from'],$v['to'],$v['section'],$rows,$summary,$series],JSON_THROW_ON_ERROR));
+            $version=hash('sha256',json_encode([$scope,$v['region'],$v['year'],$v['from'],$v['to'],$v['section'],$rows,$summary,$series,$moduleUsage],JSON_THROW_ON_ERROR));
             if(isset($f['summaryVersion'])&&!hash_equals($version,(string)$f['summaryVersion']))throw new AuthException(409,'اطلاعات گزارش تغییر کرده است؛ پیش‌نمایش را دوباره بگیرید.','REPORT_PREVIEW_STALE');
             $total=count($rows);$summary['companies']=$total;
             $metric=match($v['section']){'finance'=>'posting_issue_rate','activity'=>'error_rate',default=>'conflict_rate'};
             $ranked=array_values(array_filter($rows,static fn($r)=>isset($r[$metric])));
             usort($ranked,static fn($a,$b)=>(float)$b[$metric]<=>(float)$a[$metric]?:((int)$a['agency_id']<=>(int)$b['agency_id']));
-            $ranking=array_map(static fn($r)=>['agency_id'=>$r['agency_id'],'company_name'=>$r['company_name'],$metric=>$r[$metric]],array_slice($ranked,0,10));
+            [$num,$den]=match($v['section']){'finance'=>['posting_issues','source_count'],'activity'=>['error_count','request_count'],default=>['assignment_conflicts','applicants']};
+            $ranking=array_map(static fn($r)=>['agency_id'=>$r['agency_id'],'company_name'=>$r['company_name'],$metric=>$r[$metric],'numerator'=>$r[$num],'denominator'=>$r[$den]],array_slice($ranked,0,10));
             $alerts=[];foreach($rows as $r)foreach(['assignment_conflicts','incomplete_students','unposted_sources','posting_issues','unanswered','driver_doc_issues','vehicle_doc_issues','error_count'] as $k)if(isset($r[$k])&&(int)$r[$k]>0)$alerts[]=['agency_id'=>$r['agency_id'],'company_name'=>$r['company_name'],'metric'=>$k,'count'=>$r[$k]];
-            return ['items'=>$export?array_values($rows):array_slice(array_values($rows),($v['page']-1)*$v['limit'],$v['limit']),'columns'=>$columns,'definitions'=>self::definitions($v['section']),'summary'=>$summary,'series'=>$series,'ranking'=>$ranking,'alerts'=>$alerts,'note'=>$note,'asOf'=>$v['today'],'updatedAt'=>gmdate('c'),'dateFrom'=>$v['from'],'dateTo'=>$v['to'],'summaryVersion'=>$version,'pagination'=>['total'=>$total,'page'=>$v['page'],'limit'=>$v['limit'],'pages'=>(int)ceil($total/$v['limit'])]];
+            return ['items'=>$export?array_values($rows):array_slice(array_values($rows),($v['page']-1)*$v['limit'],$v['limit']),'columns'=>$columns,'definitions'=>self::definitions($v['section']),'summary'=>$summary,'series'=>$series,'moduleUsage'=>$moduleUsage,'ranking'=>$ranking,'alerts'=>$alerts,'note'=>$note,'asOf'=>$v['today'],'updatedAt'=>gmdate('c'),'dateFrom'=>$v['from'],'dateTo'=>$v['to'],'summaryVersion'=>$version,'pagination'=>['total'=>$total,'page'=>$v['page'],'limit'=>$v['limit'],'pages'=>(int)ceil($total/$v['limit'])]];
         });
     }
     public static function drill(array $s,array $f):array
@@ -321,15 +328,25 @@ final class OrganizationReport
         $format=$f['format']??'xlsx';if(!in_array($format,['xlsx','html'],true))self::invalid();
         $r=self::build($s,$f,true);$money=array_values(array_intersect(array_keys($r['columns']),['income','expense','student_receivable','student_credit','driver_payable','approved_salary','unclassified']));
         $note=$r['note'].' | '.$r['dateFrom'].' تا '.$r['dateTo'].' | تاریخ مشاهده: '.$r['updatedAt'];
-        $file=ReportOutput::build($format,$r['columns'],$r['items'],count($r['items']),$money,[],$note);
+        $columns=$r['columns'];
+        if($format==='html'){
+            $brief=match($f['section']??'operations'){
+                'finance'=>['company_name','income','expense','student_receivable','driver_payable','approved_salary','posting_issue_rate','evidence_state'],
+                'activity'=>['company_name','registered_users','active_user_rate','request_count','error_rate','parent_reports','parent_rate','response_seconds','evidence_state'],
+                default=>['company_name','active_students','coverage_rate','student_share','active_schools','active_drivers','active_vehicles','active_services','free_seats','quality_issue_rate','conflict_rate','evidence_state']
+            };
+            $columns=array_intersect_key($columns,array_flip($brief));$note='خلاصه مدیریتی؛ جزئیات همه شاخص‌ها در فایل Excel موجود است. '.$note;
+        }
+        $file=ReportOutput::build($format,$columns,$r['items'],count($r['items']),$money,[],$note);
         if($format==='xlsx'){
             $periodCols=['agency_id'=>'شناسه شرکت','kind'=>'نوع دوره','period'=>'دوره شمسی']+match($f['section']??'operations'){
                 'finance'=>['income'=>'درآمد','expense'=>'هزینه','profit'=>'نتیجه','unclassified'=>'طبقه‌بندی‌نشده'],
-                'activity'=>['requests'=>'درخواست','errors'=>'خطا'],default=>['registrations'=>'ایجاد پرونده']};
+                'activity'=>['requests'=>'درخواست','errors'=>'خطا'],default=>['registrations'=>'ایجاد پرونده','termination_events'=>'رویداد خاتمه','transfer_events'=>'رویداد انتقال']};
             try{ReportOutput::appendSheets($file,[
                 ['name'=>'تعاریف شاخص‌ها','columns'=>['metric'=>'شناسه شاخص','label'=>'عنوان','source'=>'مبنای محاسبه','numerator'=>'صورت','denominator'=>'مخرج','missing'=>'اعتبار داده'],'rows'=>$r['definitions']],
                 ['name'=>'مقایسه دوره‌ای','columns'=>$periodCols,'rows'=>$r['series'],'money'=>['income','expense','profit','unclassified']],
-                ['name'=>'هشدارها','columns'=>['agency_id'=>'شرکت','company_name'=>'نام شرکت','metric'=>'شاخص','count'=>'تعداد'],'rows'=>$r['alerts']]
+                ['name'=>'هشدارها','columns'=>['agency_id'=>'شرکت','company_name'=>'نام شرکت','metric'=>'شاخص','count'=>'تعداد'],'rows'=>$r['alerts']],
+                ...(($f['section']??'operations')==='activity'?[['name'=>'کاربرد ماژول‌ها','columns'=>['agency_id'=>'شرکت','module'=>'ماژول','request_count'=>'درخواست','error_count'=>'خطا','recorded_actors'=>'کاربران ثبت‌شده'],'rows'=>$r['moduleUsage']]]:[])
             ]);}catch(\Throwable $e){@unlink($file);throw $e;}
         }
         ReportOutput::download($file,'organization-report.'.$format,$format);

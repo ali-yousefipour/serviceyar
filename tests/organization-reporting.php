@@ -35,7 +35,7 @@ try{
     }
     $p->exec("INSERT INTO agency_users(agency_id,user_id) VALUES({$ids[0]},$manager)");
     $s=['id'=>$admin];$m=['id'=>$manager];$f=['scope'=>'selected','agencyIds'=>implode(',',$ids),'region'=>'org-test-region','academicYear'=>'1405-1406','limit'=>20];
-    $r=R::build($s,$f,true);okOrg($r['pagination']['total']===65,'65 companies');
+    $queryStart=microtime(true);$r=R::build($s,$f,true);printf("Organization operational aggregation: %.3fs\n",microtime(true)-$queryStart);okOrg($r['pagination']['total']===65,'65 companies');
     okOrg($r['summary']['active_students']===52000,'52k active students');
     okOrg(array_sum(array_column($r['items'],'active_drivers'))===65,'Region limits drivers to linked service assets');
     okOrg(array_sum(array_column($r['items'],'covered'))===52000,'Unique assignments reconcile');
@@ -58,6 +58,22 @@ try{
     $current=R::build($m,['scope'=>'current','agencyId'=>$ids[0]],true);okOrg($current['summary']['active_students']===800,'Manager current scope');
     $financial=R::build($s,['scope'=>'current','agencyId'=>$ids[0],'section'=>'finance'],true);okOrg($financial['items'][0]['income']===null&&$financial['items'][0]['approved_salary']===null,'No accounting/payroll evidence remains unknown');
     $activity=R::build($s,['scope'=>'current','agencyId'=>$ids[0],'section'=>'activity'],true);okOrg($activity['items'][0]['request_count']===null,'No request evidence remains unknown');
+    $a=$ids[0];$today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+    $p->exec("INSERT INTO accounting_accounts(agency_id,code,title) VALUES($a,'ORG-REV','Revenue fixture')");$revenue=(int)$p->lastInsertId();
+    $p->exec("INSERT INTO accounting_accounts(agency_id,code,title) VALUES($a,'ORG-CASH','Cash fixture')");$cash=(int)$p->lastInsertId();
+    \ServiceYar\Domain\ReportAccountClasses::save($admin,$a,['classes'=>[$revenue=>'income',$cash=>'cash_asset']]);
+    $p->exec("INSERT INTO accounting_documents(agency_id,document_no,document_date,status,total_amount) VALUES($a,'ORG-DOC','$today','approved',123456789.25)");$doc=(int)$p->lastInsertId();
+    $p->exec("INSERT INTO accounting_document_lines(document_id,account_id,debit,credit) VALUES($doc,$revenue,0,123456789.25),($doc,$cash,123456789.25,0)");
+    $p->exec("INSERT INTO supervision_request_events(agency_id,actor_id,correlation_id,module,operation,origin,http_status,duration_ms,recorded_at) VALUES($a,$manager,'abababababababab','students','update','api',409,10,'$today 12:00:00')");
+    $financial=R::build($s,['scope'=>'current','agencyId'=>$a,'section'=>'finance','dateFrom'=>$today,'dateTo'=>$today],true);
+    okOrg($financial['items'][0]['income']==='123456789.25','Exact classified income from approved journal');
+    $activity=R::build($s,['scope'=>'current','agencyId'=>$a,'section'=>'activity','dateFrom'=>$today,'dateTo'=>$today],true);
+    okOrg((int)$activity['items'][0]['request_count']===1&&(int)$activity['items'][0]['active_users']===1&&$activity['items'][0]['error_rate']==='100.00','Observed scoped request metrics');
+    okOrg(count($activity['moduleUsage'])===1&&$activity['moduleUsage'][0]['module']==='students','Module evidence');
+    $f2=['scope'=>'selected','agencyIds'=>implode(',',$ids),'section'=>'finance','dateFrom'=>$today,'dateTo'=>$today];
+    $queryStart=microtime(true);$financialAll=R::build($s,$f2,true);printf("Organization 65-company finance aggregation: %.3fs\n",microtime(true)-$queryStart);
+    okOrg($financialAll['pagination']['total']===65&&$financialAll['items'][0]['income']==='123456789.25'&&$financialAll['items'][1]['income']===null,'Exact organization finance, no invented values');
+    deniedOrg(fn()=>R::build($m,['scope'=>'current','agencyId'=>$ids[1],'section'=>'finance'],true));
     $file=\ServiceYar\Reports\ReportOutput::build('xlsx',$r['columns'],$r['items'],65,[],[],$r['note']);\ServiceYar\Reports\ReportOutput::appendSheets($file,[['name'=>'تعاریف','columns'=>['metric'=>'شاخص'],'rows'=>$r['definitions']]]);$zip=new ZipArchive();okOrg($zip->open($file)===true,'XLSX opens');okOrg($zip->locateName('xl/worksheets/sheet2.xml')!==false&&$zip->locateName('xl/worksheets/sheet3.xml')!==false,'Summary and definitions sheets');$zip->close();unlink($file);
     printf("Organization scale: 65 companies, 52000 students, 5200 drivers, distinct catalog and scope/drill/export checks PASS (%.2fs)\n",microtime(true)-$start);
 }finally{if($p->inTransaction())$p->rollBack();}
