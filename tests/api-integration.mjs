@@ -29,11 +29,12 @@ const remediationRoutes=['preview','apply','preview-batch','apply-batch','basis-
 for(const route of remediationRoutes)
  await request('/api/v1/operations/payroll/remediation/'+route,{method:'POST',body:{},status:401});
 const readiness=(await request('/api/v1/health/ready')).data;
+assert.equal(readiness.supervisionReady,true,'Supervision audit readiness on migrated test database'); checks++;
 assert.equal(readiness.api,true);assert.equal(readiness.database,true);assert.equal(readiness.payrollRemediation,true);
 assert.equal(readiness.financialReconstructionSchema,true);
 assert.equal(readiness.financialReconstructionEnabled,true);
 assert.equal(readiness.financialReconstructionReady,true);
-assert.deepEqual(Object.keys(readiness).sort(),['api','database','payrollRemediation','financialReconstructionSchema','financialReconstructionEnabled','financialReconstructionReady','time'].sort());checks+=7;
+assert.deepEqual(Object.keys(readiness).sort(),['api','database','payrollRemediation','financialReconstructionSchema','financialReconstructionEnabled','financialReconstructionReady','supervisionReady','time'].sort());checks+=7;
 const publicOverview=(await request('/api/v1/public/overview')).data;
 for(const field of ['agencies','schools','students','drivers','services'])assert.ok(Number.isInteger(publicOverview.counts[field])&&publicOverview.counts[field]>=0,'Public '+field+' must be a nonnegative count');
 assert.deepEqual(Object.keys(publicOverview),['counts'],'Public overview must not expose tenant/user information');checks+=6;

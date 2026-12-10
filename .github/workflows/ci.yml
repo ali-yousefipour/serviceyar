@@ -157,6 +157,7 @@ jobs:
           php backend/bin/migrate.php
           php backend/bin/migrate.php
           php tests/financial-production-readiness.php
+          php tests/supervision-production-readiness.php
           php backend/tests/payroll_assignment_dates_schema_test.php
           php backend/bin/audit_vehicle_class_0168.php --strict
           php tests/company-manager-authorization.php
@@ -216,3 +217,35 @@ jobs:
           name: historical-distance-browser-evidence
           path: /tmp/serviceyar-browser-evidence/
           if-no-files-found: ignore
+  supervision-mysql-readiness:
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: serviceyar-local-test
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: serviceyar_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pserviceyar-local-test"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: serviceyar_test
+      DB_USERNAME: root
+      DB_PASSWORD: serviceyar-local-test
+      SERVICEYAR_TEST_DATABASE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql,zip,curl,soap,mbstring,zlib
+      - name: Validate audit definitions against MySQL
+        run: |
+          trap 'status=$?; if [ "$status" -ne 0 ]; then tail -50 storage/logs/serviceyar-error.log 2>/dev/null || true; fi' EXIT
+          php backend/bin/migrate.php
+          php backend/bin/supervision-audit.php
+          php tests/supervision-production-readiness.php

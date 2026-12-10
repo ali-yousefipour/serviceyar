@@ -6,6 +6,15 @@ use PDO;
 
 final class AuditTriggerPolicy
 {
+    /** MySQL can retain the terminal delimiter of a statement in a multi-query
+     * migration; MariaDB omits it. Ignore exactly one trailing delimiter only.
+     * Never rewrite whitespace inside literals, keywords or expressions. */
+    public static function canonicalBody(string $body):string
+    {
+        $body=trim($body);
+        return str_ends_with($body,';')?rtrim(substr($body,0,-1)):$body;
+    }
+
     /** No wildcard or name-only allowlist: each installed trigger must exactly
      * match the reviewed migration's table, timing, event and statement.
      * The sole side effect is an InnoDB audit insert in the same transaction. */
@@ -27,10 +36,10 @@ final class AuditTriggerPolicy
         if(!is_file($file))return false;
         $sql=file_get_contents($file);if($sql===false)return false;
         preg_match_all('/^CREATE TRIGGER IF NOT EXISTS (sy_at_[a-z0-9_]+) AFTER (INSERT|UPDATE|DELETE) ON ([a-z0-9_]+) FOR EACH ROW\s*\n\s*(INSERT INTO supervision_change_events\([\s\S]*?);\s*$/m',$sql,$matches,PREG_SET_ORDER);
-        $expected=[];foreach($matches as $m)$expected[$m[1]]=[$m[3],'AFTER',$m[2],trim($m[4])];
+        $expected=[];foreach($matches as $m)$expected[$m[1]]=[$m[3],'AFTER',$m[2],self::canonicalBody($m[4])];
         foreach($installed as $row){
             $entry=$expected[$row['TRIGGER_NAME']]??null;
-            if($entry===null||$entry!==[$row['EVENT_OBJECT_TABLE'],$row['ACTION_TIMING'],$row['EVENT_MANIPULATION'],trim($row['ACTION_STATEMENT'])])return false;
+            if($entry===null||$entry!==[$row['EVENT_OBJECT_TABLE'],$row['ACTION_TIMING'],$row['EVENT_MANIPULATION'],self::canonicalBody((string)$row['ACTION_STATEMENT'])])return false;
         }
         return true;
     }

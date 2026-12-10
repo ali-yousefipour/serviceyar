@@ -7,6 +7,7 @@ use ServiceYar\Auth\Authorization;
 use ServiceYar\Auth\AuthException;
 use ServiceYar\Database\Connection;
 use ServiceYar\Domain\OperationsService;
+use ServiceYar\Monitoring\AuditTriggerPolicy;
 
 final class SupervisionReport
 {
@@ -42,17 +43,55 @@ final class SupervisionReport
             'supervision-parent-response'=>self::d('پیگیری گزارش والدین و زمان رسیدگی',['agency_id'=>'شرکت','student_id'=>'شناسه دانش‌آموز','recorded_at'=>'زمان ثبت','status'=>'وضعیت فعلی','first_response_at'=>'اولین پاسخ مستند پس از آغاز ممیزی','elapsed_seconds'=>'فاصله ثبت تا پاسخ مستند (ثانیه)','history_state'=>'اعتبار زمان رسیدگی'],['dateFrom','dateTo','status'],'زمان اولین ثبت پاسخ فقط برای رویداد دارای گذار مستند از بدون پاسخ به دارای پاسخ؛ سوابق قبلی دارای پاسخ بدون شاهد زمانی، نامشخص هستند. محتوا نمایش داده نمی‌شود.'),
         ];
     }
+    /** Uncached structural inspection for deployment and DBA diagnostics. */
+    public static function inspect(PDO $p):array
+    {
+        $issues=[];
+        $migration=dirname(__DIR__,3).'/database/migrations/0205_supervision_audit_trail.sql';
+        $sql=is_file($migration)?file_get_contents($migration):false;
+        if($sql===false)return ['ready'=>false,'expectedTriggers'=>0,'installedTriggers'=>0,'issues'=>['migration_unavailable']];
+        preg_match_all('/^CREATE TRIGGER IF NOT EXISTS (sy_[a-z0-9_]+) (BEFORE|AFTER) (INSERT|UPDATE|DELETE) ON ([a-z0-9_]+) FOR EACH ROW\s+([\s\S]*?);\s*$/m',$sql,$matches,PREG_SET_ORDER);
+        $expected=[];$required=[];
+        foreach($matches as $m){
+            $expected[$m[1]]=[$m[4],$m[2],$m[3],AuditTriggerPolicy::canonicalBody($m[5])];
+            preg_match_all('/\b(?:NEW|OLD)\.([a-z0-9_]+)/i',$m[5],$columns);
+            $required[$m[4]]??=[];
+            foreach($columns[1] as $column)$required[$m[4]][$column]=true;
+        }
+        if(count($expected)!==132)$issues[]='migration_trigger_inventory_incomplete';
+        foreach([
+            'supervision_change_events'=>['id','agency_id','actor_id','impersonator_id','correlation_id','origin','module','entity_type','entity_id','operation','effective_date','document_id','source_log_id','before_json','after_json','restricted_change','recorded_at'],
+            'supervision_request_events'=>['id','agency_id','actor_id','impersonator_id','correlation_id','module','operation','origin','entity_id','http_status','result_code','duration_ms','recorded_at'],
+            'messages'=>['created_at'],'parent_reports'=>['created_at'],'user_sessions'=>['created_at','last_seen_at'],
+            'activity_logs'=>['created_at'],'audit_logs'=>['created_at']
+        ] as $table=>$columns)foreach($columns as $column)$required[$table][$column]=true;
+        $engines=[];
+        foreach($p->query("SELECT TABLE_NAME,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'")->fetchAll(PDO::FETCH_ASSOC) as $r)$engines[$r['TABLE_NAME']]=$r['ENGINE'];
+        $columns=[];
+        foreach($p->query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")->fetchAll(PDO::FETCH_ASSOC) as $r)$columns[$r['TABLE_NAME']][$r['COLUMN_NAME']]=true;
+        foreach($required as $table=>$fields){
+            if(!isset($engines[$table])){$issues[]='missing_table:'.$table;continue;}
+            if(strtoupper((string)$engines[$table])!=='INNODB')$issues[]='nontransactional_table:'.$table;
+            foreach($fields as $column=>$_)if(!isset($columns[$table][$column]))$issues[]='missing_column:'.$table.'.'.$column;
+        }
+        $installed=[];
+        foreach($p->query("SELECT TRIGGER_NAME,EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION,ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()")->fetchAll(PDO::FETCH_ASSOC) as $r){
+            $name=$r['TRIGGER_NAME'];$table=$r['EVENT_OBJECT_TABLE'];
+            if(isset($expected[$name]))$installed[$name]=[$table,$r['ACTION_TIMING'],$r['EVENT_MANIPULATION'],AuditTriggerPolicy::canonicalBody((string)$r['ACTION_STATEMENT'])];
+            elseif(in_array($table,['supervision_change_events','supervision_request_events'],true))$issues[]='unexpected_sink_trigger:'.$name;
+        }
+        foreach($expected as $name=>$definition){
+            if(!isset($installed[$name]))$issues[]='missing_trigger:'.$name;
+            elseif($installed[$name]!==$definition)$issues[]='changed_trigger:'.$name;
+        }
+        return ['ready'=>!$issues,'expectedTriggers'=>count($expected),'installedTriggers'=>count($installed),'issues'=>$issues];
+    }
     public static function ready(PDO $p):bool
     {
         static $cache=null;
-        if($cache!==null)return $cache;
-        if((int)$p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('supervision_change_events','supervision_request_events')")->fetchColumn()!==2)return $cache=false;
-        $migration=dirname(__DIR__,3).'/database/migrations/0205_supervision_audit_trail.sql';
-        $sql=is_file($migration)?file_get_contents($migration):false;
-        if($sql===false)return $cache=false;
-        preg_match_all('/^CREATE TRIGGER IF NOT EXISTS (sy_[a-z0-9_]+)/m',$sql,$matches);
-        $installed=$p->query("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()")->fetchAll(PDO::FETCH_COLUMN);
-        return $cache=count($matches[1])>=100&&!array_diff($matches[1],$installed);
+        $cache??=new \WeakMap();
+        if(!isset($cache[$p]))$cache[$p]=self::inspect($p)['ready'];
+        return $cache[$p];
     }
     public static function authorize(int $uid,string $key):void
     {
@@ -131,7 +170,7 @@ final class SupervisionReport
             CASE WHEN f.first_response_at IS NOT NULL THEN 'recorded' WHEN NULLIF(TRIM(p.response),'') IS NOT NULL THEN 'incomplete' ELSE 'unverified' END history_state
             FROM parent_reports p LEFT JOIN (SELECT entity_id,MIN(recorded_at) first_response_at FROM supervision_change_events
                 WHERE agency_id=$a AND entity_type='parent_reports' AND JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.response_present'))='1'
-                AND (before_json IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(before_json,'$.response_present'))='0') GROUP BY entity_id) f ON f.entity_id=p.id
+                AND ((operation='insert' AND before_json IS NULL) OR JSON_UNQUOTE(JSON_EXTRACT(before_json,'$.response_present'))='0') GROUP BY entity_id) f ON f.entity_id=p.id
             WHERE p.agency_id=$a";
     }
     public static function plan(int $uid,int $a,string $key,array $d,array $filter):array
@@ -157,7 +196,7 @@ final class SupervisionReport
             'supervision-message-status'=>self::messageSource($a),'supervision-parent-response'=>self::parentSource($a),
             default=>throw new \LogicException('Unregistered supervision report')};
         if($key==='supervision-errors')$where[]='r.http_status>=400';
-        if($key==='supervision-sensitive')$where[]="(r.module IN ('finance','users') OR r.operation IN ('delete','permanent_delete','restore','deactivate') OR r.impersonator_id IS NOT NULL OR r.origin IN ('bulk','import'))";
+        if($key==='supervision-sensitive')$where[]="(r.module IN ('finance','users') OR r.operation IN ('delete','permanent_delete','restore','deactivate') OR r.restricted_change=1 OR r.impersonator_id IS NOT NULL OR r.origin IN ('bulk','import'))";
         foreach(['actorId'=>'actor_id','auditModule'=>'module','entityType'=>'entity_type','entityId'=>'entity_id','auditOperation'=>'operation','correlationId'=>'correlation_id','httpStatus'=>'http_status','status'=>'status'] as $name=>$col)
             if(isset($q[$name])){$where[]="r.$col=:$name";$params[$name]=$q[$name];}
         if(isset($q['dateFrom'])){$where[]='r.recorded_at>=:dateFrom';$params['dateFrom']=$q['dateFrom'];}

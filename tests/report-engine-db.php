@@ -846,6 +846,23 @@ try{
     catch(\PDOException $e){reportCheck((string)$e->getCode()==='45000','Audit update denied');}
     try{$p->prepare('DELETE FROM supervision_change_events WHERE id=?')->execute([$auditRows[0]['id']]);throw new \LogicException('Audit deletion was allowed');}
     catch(\PDOException $e){reportCheck((string)$e->getCode()==='45000','Audit deletion denied');}
+    // A regular API edit of a restricted field is sensitive even without a bulk operation.
+    $p->exec("SET @sy_audit_origin='api'");
+    $p->prepare("INSERT INTO students(uuid,agency_id,school_id,first_name,last_name,mobile,is_active) VALUES(?,?,?,?,?,'09121111111',1)")->execute([Uuid::v4(),$agency,$school,'Sensitive','Fixture']);
+    $privateStudent=(int)$p->lastInsertId();
+    $p->prepare("UPDATE students SET mobile='09122222222' WHERE id=?")->execute([$privateStudent]);
+    $sensitive=ReportEngine::preview($user,$agency,'supervision-sensitive',['entityType'=>'students','entityId'=>(string)$privateStudent]);
+    reportCheck($sensitive['pagination']['total']===1&&$sensitive['items'][0]['operation']==='update','Restricted-field change must appear in sensitive report regardless of origin');
+    // A cross-tenant move hides the previous image. It is not evidence of
+    // a new response: only an actual documented absent-to-present transition is.
+    $foreignQuery=$p->prepare('SELECT id FROM students WHERE agency_id=? ORDER BY id LIMIT 1');
+    $foreignQuery->execute([$foreign]);$otherStudent=(int)$foreignQuery->fetchColumn();
+    $p->prepare("INSERT INTO parent_reports(agency_id,student_id,subject,body,response,status,is_active) VALUES(?,?,'Foreign fixture','Synthetic','Prior response','closed',1)")->execute([$foreign,$otherStudent]);
+    $transferredReport=(int)$p->lastInsertId();
+    $p->prepare('UPDATE parent_reports SET agency_id=?,student_id=? WHERE id=?')->execute([$agency,$fleetPupils[0],$transferredReport]);
+    $transferredResponse=ReportEngine::preview($user,$agency,'supervision-parent-response',['status'=>'closed']);
+    $transferredRows=array_values(array_filter($transferredResponse['items'],static fn($r)=>(int)$r['id']===$transferredReport));
+    reportCheck(count($transferredRows)===1&&$transferredRows[0]['history_state']==='incomplete'&&$transferredRows[0]['first_response_at']===null,'Suppressed cross-tenant before image is not a documented response transition');
     $p->prepare("UPDATE parent_reports SET response='private fixture response',status='closed' WHERE id=?")->execute([$unscoredId]);
     $responseReport=ReportEngine::preview($user,$agency,'supervision-parent-response',['status'=>'closed']);
     $responseRows=array_values(array_filter($responseReport['items'],static fn($r)=>(int)$r['id']===$unscoredId));
