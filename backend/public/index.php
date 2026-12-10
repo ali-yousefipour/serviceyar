@@ -606,6 +606,16 @@ try {
    Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ContractDocuments::publishTemplate($s['id'],$kind,Request::json())],201);
   }
  }
+ if($method==='GET'&&in_array($path,['/api/v1/reports/organization/options','/api/v1/reports/organization','/api/v1/reports/organization/drill','/api/v1/reports/organization/export'],true)){
+  header('Cache-Control: private, no-store');
+  if($path==='/api/v1/reports/organization/export')\ServiceYar\Reports\OrganizationReport::export($s,$_GET);
+  $data=match($path){
+   '/api/v1/reports/organization/options'=>\ServiceYar\Reports\OrganizationReport::options($s),
+   '/api/v1/reports/organization/drill'=>\ServiceYar\Reports\OrganizationReport::drill($s,$_GET),
+   default=>\ServiceYar\Reports\OrganizationReport::build($s,$_GET)
+  };
+  Response::json(['ok'=>true,'data'=>$data]);
+ }
  $aid=agencyId($s);
  // Activate consented, future-dated vehicle rates on the first authorized
  // company request after their effective date; never alter posted invoices.

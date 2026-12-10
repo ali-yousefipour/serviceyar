@@ -170,6 +170,35 @@ final class ReportOutput
         ];
     }
 
+    /** Add bounded, trusted report sheets to a staged XLSX before sending headers. */
+    public static function appendSheets(string $file,array $sheets):void
+    {
+        $zip=new \ZipArchive();
+        if($zip->open($file)!==true)self::fail();
+        try{
+            $workbook=$zip->getFromName('xl/workbook.xml');$rels=$zip->getFromName('xl/_rels/workbook.xml.rels');$types=$zip->getFromName('[Content_Types].xml');
+            if($workbook===false||$rels===false||$types===false)self::fail();
+            $ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+            $relationship='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+            $i=2;
+            foreach($sheets as $sheet){
+                $i++;$rid=$i+1;$name=$sheet['name'];$cols=$sheet['columns'];$rows=$sheet['rows'];$money=$sheet['money']??[];
+                if(!$cols||mb_strlen($name)>31||count($rows)>1048575||preg_match('~[\\\\/:?*\[\]]~u',$name))self::fail();
+                $xml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="'.$ns.'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetData><row r="1">';
+                $n=0;foreach($cols as $label)$xml.=self::cell(self::label(++$n).'1',ExcelLocalization::header($label),false,true);
+                $xml.='</row>';$r=1;
+                foreach($rows as $row){$r++;$n=0;$xml.='<row r="'.$r.'">';foreach($cols as $field=>$label){$number=in_array($field,$money,true);$xml.=self::cell(self::label(++$n).$r,self::localized($row[$field]??null,$field,$number),$number);}$xml.='</row>';}
+                $xml.='</sheetData></worksheet>';
+                if(!$zip->addFromString("xl/worksheets/sheet$i.xml",$xml))self::fail();
+                $workbook=str_replace('</sheets>','<sheet name="'.self::esc($name).'" sheetId="'.$i.'" r:id="rId'.$rid.'"/></sheets>',$workbook);
+                $rels=str_replace('</Relationships>','<Relationship Id="rId'.$rid.'" Type="'.$relationship.'/worksheet" Target="worksheets/sheet'.$i.'.xml"/></Relationships>',$rels);
+                $types=str_replace('</Types>','<Override PartName="/xl/worksheets/sheet'.$i.'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',$types);
+            }
+            foreach(['xl/workbook.xml'=>$workbook,'xl/_rels/workbook.xml.rels'=>$rels,'[Content_Types].xml'=>$types] as $name=>$xml)if(!$zip->addFromString($name,$xml))self::fail();
+            if(!$zip->close())self::fail();
+        }catch(\Throwable $e){@$zip->close();throw $e;}
+    }
+
     public static function download(string $file,string $filename,string $format):never
     {
         try{
