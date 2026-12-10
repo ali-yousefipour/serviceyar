@@ -21,6 +21,11 @@ jobs:
           from urllib.request import Request, urlopen
           from urllib.parse import urlsplit
           context=ssl.create_default_context()
+          def category(e):
+              reason=getattr(e,'reason',e)
+              if isinstance(reason,ssl.SSLCertVerificationError):
+                  return 'CERT_VERIFY_CODE='+str(reason.verify_code)+'; '+str(reason.verify_message).split(':',1)[0]
+              return type(reason).__name__
           https=False
           ftps=False
           try:
@@ -30,7 +35,7 @@ jobs:
                   print('TRUSTED_HTTPS=PASS; supervisionReady='+str(result.get('data',{}).get('supervisionReady')).lower(),flush=True)
                   https=True
           except Exception as e:
-              print('TRUSTED_HTTPS=FAIL; '+type(e).__name__,flush=True)
+              print('TRUSTED_HTTPS=FAIL; '+category(e),flush=True)
           try:
               with FTP_TLS(context=context,timeout=25) as ftp:
                   ftp.connect(os.environ['FTP_HOST'],21)
@@ -42,6 +47,6 @@ jobs:
                   print('TRUSTED_EXPLICIT_FTPS=PASS; encrypted control/data channel and expected root verified',flush=True)
                   ftps=True
           except Exception as e:
-              print('TRUSTED_EXPLICIT_FTPS=FAIL; '+type(e).__name__,flush=True)
+              print('TRUSTED_EXPLICIT_FTPS=FAIL; '+category(e),flush=True)
           if not (https and ftps): raise SystemExit(1)
           PY
