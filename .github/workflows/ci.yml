@@ -165,6 +165,8 @@ jobs:
           php tests/seed-preview.php
           php tests/payroll-basis-db-integration.php
           php tests/report-engine-db.php
+          php backend/bin/report-acceptance-matrix.php > /tmp/serviceyar-report-acceptance.csv
+          wc -l /tmp/serviceyar-report-acceptance.csv
           php tests/organization-reporting.php
       - name: HTTP contracts and CSRF
         run: |

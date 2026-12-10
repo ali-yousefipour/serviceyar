@@ -46,6 +46,15 @@ try{
     reportCheck($preview['totals']['monthly_fee']==='499999999999500.00','Exact large DECIMAL aggregation');
     reportCheck($preview['items'][0]['school_name']==='Scale school','Named school resolution');
     reportCheck($queries<=50,'Preview must not issue per-row or per-page queries: '.$queries);
+    $group=ReportEngine::preview($user,$agency,'students',['customGroup'=>'academic_year','customMeasure'=>'count','schoolId'=>(string)$school]);
+    reportCheck($group['pagination']['total']===1&&$group['totals']['record_count']==='50000'&&(int)$group['items'][0]['record_count']===50000,'Custom grouped 50k exact scoped count');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'students',['customGroup'=>'national_code']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'students',['customGroup'=>'academic_year','customMeasure'=>'monthly_fee']),'INVALID_REPORT_QUERY');
+    reportReject(fn()=>ReportEngine::preview($user,$agency,'students',['customGroup'=>'academic_year; DROP TABLE students']),'INVALID_REPORT_QUERY');
+    try{ReportEngine::preview($user,$foreign,'students',['customGroup'=>'academic_year']);throw new RuntimeException('Grouped tenant bypass');}catch(AuthException $e){reportCheck($e->status===403,'Grouped tenant denial');}
+    $groupPlan=ReportEngine::plan($user,$agency,'students',['customGroup'=>'academic_year','customMeasure'=>'count','schoolId'=>(string)$school]);
+    $groupFile=ReportOutput::build('csv',$groupPlan['columns'],ReportEngine::rows($p,$groupPlan),1,[],['record_count'=>'50000']);reportCheck(is_file($groupFile),'Grouped CSV');unlink($groupFile);
+    echo "Custom report: 50k grouping, source allowlist, sensitive field denial, tenant isolation and export PASS\n";
     $plan=ReportEngine::plan($user,$agency,'students',$filters);
     $summary=ReportEngine::summary($p,$plan);
     $memory=memory_get_usage(true);$exportStart=microtime(true);

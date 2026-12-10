@@ -16,6 +16,7 @@ final class ReportEngine
     public static function plan(int $uid,int $aid,string $key,array $filter):array
     {
         $d=ReportRegistry::authorize($uid,$aid,$key);
+        if(array_key_exists('customGroup',$filter)||array_key_exists('customMeasure',$filter))return self::groupPlan($uid,$aid,$key,$d,$filter);
         if(!empty($d['supervisionSource']))return SupervisionReport::plan($uid,$aid,$key,$d,$filter);
         if(!empty($d['schoolOperations']))return SchoolOperationsReport::plan($uid,$aid,$key,$d,$filter);
         if(!empty($d['fleetSource']))return FleetReportSource::plan($aid,$key,$d,$filter,$uid);
@@ -126,6 +127,34 @@ final class ReportEngine
         return ['sql'=>'SELECT '.implode(',',$expressions).$from.' ORDER BY '.$order,
             'summarySql'=>'SELECT '.implode(',',$aggregates).$from,'params'=>$base+$params,'columns'=>$labels,
             'money'=>$money,'key'=>$key,'title'=>$d['title']];
+    }
+
+    /** Group only vetted one-row-per-source reports; never accept client SQL. */
+    private static function groupPlan(int $uid,int $aid,string $key,array $d,array $filter):array
+    {
+        $allowed=ReportRegistry::customFields($key,$d);$group=$filter['customGroup']??null;$measure=$filter['customMeasure']??'count';
+        if(!is_string($group)||!in_array($group,$allowed['groups'],true)||!is_string($measure)||($measure!=='count'&&!in_array($measure,$allowed['sums'],true)))self::invalid();
+        if(isset($filter['columns'])||isset($filter['selectedIds'])||isset($filter['exportMode']))self::invalid('گزارش گروهی از انتخاب ردیف یا ستون آزاد پشتیبانی نمی‌کند.');
+        $sort=$filter['sortBy']??'record_count';$dir=$filter['sortDir']??'desc';
+        $sorts=['group_value','record_count'];if($measure!=='count')$sorts[]='measure_sum';
+        if(!is_string($sort)||!in_array($sort,$sorts,true)||!is_string($dir)||!in_array(strtolower($dir),['asc','desc'],true))self::invalid();
+        unset($filter['customGroup'],$filter['customMeasure'],$filter['sortBy'],$filter['sortDir']);
+        $filter['columns']=$group.($measure==='count'?'':','.$measure);
+        $filter['sortBy']='id';$filter['sortDir']='asc';
+        $base=self::plan($uid,$aid,$key,$filter);
+        if(isset($base['rowSql'])||isset($base['rowTransform']))throw new \LogicException('Unsupported derived aggregation source');
+        $from=' FROM ('.$base['sql'].') source_rows';
+        $select="source_rows.$group AS group_value,COUNT(*) AS record_count";
+        $columns=['group_value'=>$d['columns'][$group]['label'],'record_count'=>'تعداد رکورد'];$money=[];
+        if($measure!=='count'){
+            $select.=",SUM(source_rows.$measure) AS measure_sum,COUNT(source_rows.$measure) AS measured_count";
+            $columns['measure_sum']='جمع '.$d['columns'][$measure]['label'];$columns['measured_count']='رکورد دارای مقدار';$money[]='measure_sum';
+        }
+        $grouped='SELECT '.$select.$from." GROUP BY source_rows.$group";
+        $summary='SELECT COUNT(*) AS total,COALESCE(SUM(record_count),0) AS record_count'.($money?',SUM(measure_sum) AS measure_sum,COALESCE(SUM(measured_count),0) AS measured_count':'').' FROM ('.$grouped.') grouped';
+        return ['sql'=>'SELECT group_value AS __report_id,grouped.* FROM ('.$grouped.') grouped ORDER BY '.$sort.' '.strtoupper($dir).',group_value ASC',
+            'summarySql'=>$summary,'params'=>$base['params'],'columns'=>$columns,'money'=>$money,'key'=>$key,'title'=>$d['title'],
+            'note'=>'گروه‌بندی رکوردهای منبع مجاز در محدوده شرکت و فیلترهای انتخاب‌شده؛ گروه خالی جداگانه حفظ می‌شود. جمع مبالغ، جمع مبلغ اولیه ثبت‌شده است نه درآمد خالص یا مانده. تعداد رکورد با تعداد گروه متفاوت است.'];
     }
 
     private static function expression(string $name,array $column):string

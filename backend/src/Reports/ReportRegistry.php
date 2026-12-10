@@ -175,16 +175,47 @@ final class ReportRegistry
         return $d;
     }
 
+    public static function keys():array
+    {
+        return array_values(array_unique(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(SupervisionReport::definitions()),...array_keys(StudentReportSource::definitions()),...array_keys(SchoolOperationsReport::definitions()),...array_keys(FleetReportSource::definitions()),...array_keys(FinancialReportSource::definitions()),...array_keys(FinancialAuditReport::definitions())]));
+    }
+    public static function category(string $key,array $d):string
+    {
+        if(!empty($d['supervisionSource']))return 'supervision';
+        if(!empty($d['financialAudit'])||in_array($key,['posting-audit','unposted-finance','duplicate-transactions','journal-audit'],true))return 'audit';
+        if(!empty($d['studentSource'])||in_array($key,['students','student-balances','discount-effects','student-ledger-outflows'],true))return 'students';
+        if(in_array($key,['driver-payments','driver-work','driver-payable-review','payroll-snapshots','payroll-adjustments'],true)||str_starts_with($key,'driver'))return 'drivers';
+        if(!empty($d['fleetSource'])||$key==='vehicles')return 'fleet';
+        if(!empty($d['schoolOperations'])||in_array($key,['schools','services'],true))return 'schools';
+        return 'finance';
+    }
+    public static function customFields(string $key,array $d):array
+    {
+        $groups=match($key){
+            'students'=>['academic_year','grade','service_status','shift','school_id','is_active'],
+            'schools'=>['region','school_type','is_active'],
+            'drivers'=>['status','is_active'],
+            'vehicles'=>['tariff_vehicle_class','is_active'],
+            'services'=>['shift','status','school_id','is_active'],
+            'payments'=>['method'],
+            'invoices'=>['party_type','status'],
+            default=>[]
+        };
+        $groups=array_values(array_intersect($groups,array_keys($d['columns'])));
+        $sum=in_array($key,['payments','invoices'],true)&&isset($d['columns']['amount'])?['amount']:[];
+        return ['groups'=>$groups,'sums'=>$sum];
+    }
+
     public static function catalog(int $uid,int $aid):array
     {
         Authorization::requireAgencyAccess($uid,$aid);
         Authorization::requirePermission($uid,'reports.view');
         $out=[];
-        foreach(['schools','students','drivers','vehicles','services','invoices','payments','ledger','driver-payments','driver-work','cheques',...array_keys(SupervisionReport::definitions()),...array_keys(StudentReportSource::definitions()),...array_keys(SchoolOperationsReport::definitions()),...array_keys(FleetReportSource::definitions()),...array_keys(FinancialReportSource::definitions()),...array_keys(FinancialAuditReport::definitions())] as $key){
+        foreach(self::keys() as $key){
             try{$d=self::authorize($uid,$aid,$key);}catch(AuthException $e){if($e->status===403||in_array($e->codeName,['REPORT_EVIDENCE_SCHEMA_REQUIRED','FINANCIAL_AUDIT_SCHEMA_REQUIRED','STUDENT_REPORT_SCHEMA_REQUIRED','FLEET_REPORT_SCHEMA_REQUIRED','FLEET_EVIDENCE_SCHEMA_REQUIRED','SCHOOL_OPERATIONS_SCHEMA_REQUIRED','SUPERVISION_SCHEMA_REQUIRED'],true))continue;throw $e;}
             $columns=[];
             foreach($d['columns'] as $name=>$c)$columns[]=['key'=>$name,'label'=>$c['label'],'money'=>$c['money']];
-            $out[]=['key'=>$key,'title'=>$d['title'],'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false,'financialAudit'=>$d['financialAudit']??false,'studentSource'=>$d['studentSource']??false,'fleetSource'=>$d['fleetSource']??false,'schoolOperations'=>$d['schoolOperations']??false,'supervisionSource'=>$d['supervisionSource']??false];
+            $out[]=['key'=>$key,'title'=>$d['title'],'category'=>self::category($key,$d),'customFields'=>self::customFields($key,$d),'columns'=>$columns,'defaultColumns'=>$d['default'],'filters'=>$d['filters'],'note'=>$d['note']??null,'financialSource'=>$d['financialSource']??false,'financialAudit'=>$d['financialAudit']??false,'studentSource'=>$d['studentSource']??false,'fleetSource'=>$d['fleetSource']??false,'schoolOperations'=>$d['schoolOperations']??false,'supervisionSource'=>$d['supervisionSource']??false];
         }
         return $out;
     }

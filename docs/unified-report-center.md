@@ -1,0 +1,6 @@
+# Unified report center
+The shared report engine remains the source of truth. Grouped reports use existing authorization, filters, exact snapshot/fingerprint, streaming output and count guard. Only explicit source/category pairs are permitted; COUNT for operational sources and exact SUM of recorded original amounts for payment/invoice reports. No arbitrary SQL, user-defined joins or inferred historical metrics. NULL groups remain separate. Group totals are distinct from group counts.
+
+TLS: the canonical HTTPS certificate and hostname are validated before any FTP mutation and in all live checks. There is no insecure HTTPS fallback. Existing FTP transport is unchanged; encrypted FTPS/SFTP must be validated with host support before switching. Certificate issuance/renewal is a host operator task.
+
+Acceptance inventory: `php backend/bin/report-acceptance-matrix.php` emits one row per registry report plus organization. PASS denotes definition registration only; PARTIAL denotes shared route/UI implementation without per-report runtime proof; UNVERIFIED is not certification. Existing integration and browser tests provide specific evidence, not universal assurance. Production readiness and authenticated report checks must be performed on production with authorized access, not synthetic financial writes. No new migration.
