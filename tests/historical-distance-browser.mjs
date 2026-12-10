@@ -33,9 +33,23 @@ try{
  const orgDownload=page.waitForEvent('download');
  await page.locator('[data-org-export="xlsx"]').click();
  assert.equal((await orgDownload).suggestedFilename(),'organization-report.xlsx');
+ const orgPdfPromise=page.waitForEvent('download');
+ await page.locator('[data-org-export="pdf"]').click();
+ const orgPdf=await orgPdfPromise;assert.equal(orgPdf.suggestedFilename(),'organization-report.pdf');
+ assert.equal(readFileSync(await orgPdf.path()).subarray(0,5).toString(),'%PDF-');
+ console.log('Real organization management PDF download: OK');
  const orgRow=page.locator('#orgResults [data-org-row]').first();
  await orgRow.click();await page.locator('#orgDrill table').waitFor();
  console.log('Real browser organization workspace, current-only manager scope, XLSX and drilldown: OK');
+ if(await page.locator('#orgForm [name=section] option[value=finance]').count()){
+  await page.locator('#orgForm [name=section]').selectOption('finance');await page.locator('#orgForm button[type=submit],#orgForm button.primary').first().click();
+  await page.locator('#orgResults [data-org-row]').first().click();
+  await page.locator('#orgEvidenceKey').waitFor();
+  assert.equal(await page.locator('#orgEvidenceKey').inputValue(),'profit-loss');
+  await page.locator('#orgEvidenceKey').selectOption('accounting-journal');
+  await page.locator('#orgEvidenceKey').waitFor();
+  console.log('Real organization finance source drill: OK');
+ }
  // Real report center: server metadata, preview, export and filter invalidation.
  await page.evaluate(()=>location.hash='reports');
  await page.locator('#reportResource').selectOption('students');

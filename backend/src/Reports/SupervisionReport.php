@@ -40,7 +40,7 @@ final class SupervisionReport
             'supervision-auth-requests'=>self::d('درخواست‌های احراز هویت و خطاهای سراسری',self::REQUEST_COLUMNS,$request,$reqNote.' داده سراسری فقط برای مدیر کل.',true),
             'supervision-sessions'=>self::d('وضعیت فعلی نشست کاربران (سراسری)',['actor_id'=>'کاربر','recorded_at'=>'زمان ایجاد UTC','expires_at'=>'انقضا UTC','revoked_at'=>'زمان لغو UTC','last_seen_at'=>'آخرین فعالیت UTC','session_state'=>'وضعیت نشست'],['actorId','dateFrom','dateTo'],'نشست‌های موجود در جدول نشست؛ حذف‌های قدیمی قابل بازیابی نیست. توکن، IP، عامل کاربر و اطلاعات ورود نمایش داده نمی‌شود.',true),
             'supervision-message-status'=>self::d('وضعیت فعلی ارسال پیام‌ها',['agency_id'=>'شرکت','recorded_at'=>'زمان ثبت','channel'=>'کانال','status'=>'وضعیت ارسال','provider_status'=>'وضعیت گزارش‌شده درگاه','attempts'=>'تعداد تلاش','sent_at'=>'زمان ثبت ارسال','elapsed_seconds'=>'فاصله ثبت تا ارسال (ثانیه)'],['dateFrom','dateTo','status'],'ارسال ثبت‌شده به معنی تحویل قطعی نیست. محتوا، شماره تماس، شناسه بیرونی درگاه و خطای خام حذف شده‌اند.'),
-            'supervision-parent-response'=>self::d('پیگیری گزارش والدین و زمان رسیدگی',['agency_id'=>'شرکت','student_id'=>'شناسه دانش‌آموز','recorded_at'=>'زمان ثبت','status'=>'وضعیت فعلی','first_response_at'=>'اولین پاسخ مستند پس از آغاز ممیزی','elapsed_seconds'=>'فاصله ثبت تا پاسخ مستند (ثانیه)','history_state'=>'اعتبار زمان رسیدگی'],['dateFrom','dateTo','status'],'زمان اولین ثبت پاسخ فقط برای رویداد دارای گذار مستند از بدون پاسخ به دارای پاسخ؛ سوابق قبلی دارای پاسخ بدون شاهد زمانی، نامشخص هستند. محتوا نمایش داده نمی‌شود.'),
+            'supervision-parent-response'=>self::d('پیگیری گزارش والدین و زمان رسیدگی',['agency_id'=>'شرکت','student_id'=>'شناسه دانش‌آموز','recorded_at'=>'زمان ثبت','status'=>'وضعیت فعلی','first_response_at'=>'اولین پاسخ مستند پس از آغاز ممیزی','elapsed_seconds'=>'فاصله ثبت تا پاسخ مستند (ثانیه)','history_state'=>'اعتبار زمان رسیدگی'],['dateFrom','dateTo','status','activeOnly'],'زمان اولین ثبت پاسخ فقط برای رویداد دارای گذار مستند از بدون پاسخ به دارای پاسخ؛ سوابق قبلی دارای پاسخ بدون شاهد زمانی، نامشخص هستند. محتوا نمایش داده نمی‌شود.'),
         ];
     }
     /** Uncached structural inspection for deployment and DBA diagnostics. */
@@ -146,13 +146,17 @@ final class SupervisionReport
         }else $sql.=' UNION ALL '.self::legacy($a,$modules);
         return $sql;
     }
+    public static function requestModules(array $permissions):array
+    {
+        $modules=[];
+        foreach(array_keys(self::MODULES) as $m)if(in_array($m.'.view',$permissions,true))$modules[]=$m;
+        if(!array_diff(['finance','services','students','drivers'],$modules))$modules[]='operations';
+        return [...$modules,'reports','monitoring'];
+    }
     private static function requestSource(int $uid,int $a,bool $global):string
     {
-        $modules=self::allowedModules($uid);$allowed=self::quote([...$modules,'reports','monitoring']);
+        $allowed=self::quote(self::requestModules(Authorization::permissions($uid)));
         $scope=$global?'agency_id IS NULL':"agency_id=$a AND module IN ($allowed)";
-        // Operations can span finance, services and identity. Require all
-        // relevant scopes for generic operational request metadata.
-        if(!$global&&in_array('finance',$modules,true)&&in_array('services',$modules,true)&&in_array('students',$modules,true)&&in_array('drivers',$modules,true))$scope="agency_id=$a AND module IN (".self::quote([...$modules,'reports','monitoring','operations']).")";
         return "SELECT id,agency_id,actor_id,impersonator_id,recorded_at,module,operation,entity_id,origin,http_status,result_code,duration_ms,correlation_id FROM supervision_request_events WHERE $scope";
     }
     private static function messageSource(int $a):string
@@ -163,7 +167,7 @@ final class SupervisionReport
         return "SELECT id,agency_id,created_at recorded_at,".$safe('channel',['sms','internal','bale'])." channel,$status status,$provider provider_status,attempts,sent_at,
             CASE WHEN sent_at>=created_at THEN TIMESTAMPDIFF(SECOND,created_at,sent_at) END elapsed_seconds FROM messages WHERE agency_id=$a";
     }
-    private static function parentSource(int $a):string
+    private static function parentSource(int $a,bool $activeOnly=false):string
     {
         return "SELECT p.id,p.agency_id,p.student_id,p.created_at recorded_at,CASE WHEN BINARY p.status IN ('open','pending','closed','resolved','approved','rejected','answered','cancelled') THEN p.status ELSE 'other' END status,
             f.first_response_at,CASE WHEN f.first_response_at>=p.created_at THEN TIMESTAMPDIFF(SECOND,p.created_at,f.first_response_at) END elapsed_seconds,
@@ -171,7 +175,7 @@ final class SupervisionReport
             FROM parent_reports p LEFT JOIN (SELECT entity_id,MIN(recorded_at) first_response_at FROM supervision_change_events
                 WHERE agency_id=$a AND entity_type='parent_reports' AND JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.response_present'))='1'
                 AND ((operation='insert' AND before_json IS NULL) OR JSON_UNQUOTE(JSON_EXTRACT(before_json,'$.response_present'))='0') GROUP BY entity_id) f ON f.entity_id=p.id
-            WHERE p.agency_id=$a";
+            WHERE p.agency_id=$a".($activeOnly?' AND p.is_active=1':'');
     }
     public static function plan(int $uid,int $a,string $key,array $d,array $filter):array
     {
@@ -187,13 +191,14 @@ final class SupervisionReport
         foreach(['actorId','entityId'] as $name)if(isset($q[$name])&&!preg_match('/^[1-9][0-9]{0,17}$/D',$q[$name]))self::invalid();
         if(isset($q['correlationId'])&&!preg_match('/^[a-f0-9]{16}$/D',$q['correlationId']))self::invalid();
         if(isset($q['httpStatus'])&&!preg_match('/^[1-5][0-9]{2}$/D',$q['httpStatus']))self::invalid();
+        if(isset($q['activeOnly'])&&!in_array($q['activeOnly'],['0','1'],true))self::invalid();
         $sql=match($key){
             'supervision-history','supervision-sensitive'=>self::rowSource($uid,$a,false),
             'supervision-auth'=>self::rowSource($uid,$a,true),
             'supervision-requests','supervision-errors'=>self::requestSource($uid,$a,false),
             'supervision-auth-requests'=>self::requestSource($uid,$a,true),
             'supervision-sessions'=>"SELECT id,user_id actor_id,created_at recorded_at,expires_at,revoked_at,last_seen_at,CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=UTC_TIMESTAMP() THEN 'expired' ELSE 'active' END session_state FROM user_sessions",
-            'supervision-message-status'=>self::messageSource($a),'supervision-parent-response'=>self::parentSource($a),
+            'supervision-message-status'=>self::messageSource($a),'supervision-parent-response'=>self::parentSource($a,($q['activeOnly']??'0')==='1'),
             default=>throw new \LogicException('Unregistered supervision report')};
         if($key==='supervision-errors')$where[]='r.http_status>=400';
         if($key==='supervision-sensitive')$where[]="(r.module IN ('finance','users') OR r.operation IN ('delete','permanent_delete','restore','deactivate') OR r.restricted_change=1 OR r.impersonator_id IS NOT NULL OR r.origin IN ('bulk','import'))";

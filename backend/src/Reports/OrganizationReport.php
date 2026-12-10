@@ -41,7 +41,9 @@ final class OrganizationReport
         return ['companies'=>$companies,'multiCompany'=>$admin,
             'regions'=>array_column(self::query($p,"SELECT DISTINCT region FROM schools WHERE agency_id IN ($scope) AND NULLIF(TRIM(region),'') IS NOT NULL ORDER BY region"),'region'),
             'academicYears'=>array_column(self::query($p,"SELECT DISTINCT academic_year FROM students WHERE agency_id IN ($scope) AND NULLIF(TRIM(academic_year),'') IS NOT NULL ORDER BY academic_year DESC"),'academic_year'),
-            'financeAllowed'=>in_array('finance.view',$permissions,true),'activityAllowed'=>in_array('monitoring.view',$permissions,true)&&in_array('users.view',$permissions,true)];
+            'financeAllowed'=>in_array('finance.view',$permissions,true),'activityAllowed'=>in_array('monitoring.view',$permissions,true)&&in_array('users.view',$permissions,true),
+            'supervisionReady'=>SupervisionReport::ready($p),
+            'supervisionDiagnostics'=>$admin&&in_array('monitoring.view',$permissions,true)?SupervisionReport::inspect($p):null];
     }
     private static function scope(array $s,array $f):array
     {
@@ -72,7 +74,7 @@ final class OrganizationReport
     }
     private static function filters(array $f):array
     {
-        foreach($f as $k=>$v)if(!in_array($k,['scope','agencyId','agencyIds','region','academicYear','dateFrom','dateTo','page','limit','section','format','summaryVersion','companyId','schoolId','serviceId','level'],true)||!is_scalar($v))self::invalid();
+        foreach($f as $k=>$v)if(!in_array($k,['scope','agencyId','agencyIds','region','academicYear','dateFrom','dateTo','page','limit','section','format','summaryVersion','companyId','schoolId','serviceId','level','detailKey','actorId','auditModule'],true)||!is_scalar($v))self::invalid();
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
         $from=$f['dateFrom']??substr($today,0,7).'-01';$to=$f['dateTo']??$today;
         if(!is_string($from)||!is_string($to)||!OperationsService::validDate($from)||!OperationsService::validDate($to)||$from>$to||$to>$today||(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days>731)self::invalid();
@@ -240,9 +242,11 @@ final class OrganizationReport
         self::merge($rows,self::query($p,"SELECT agency_id,COUNT(*) registered_users,SUM(manager) registered_managers FROM ($users) x GROUP BY agency_id"),['registered_users','registered_managers']);
         self::merge($rows,self::query($p,"SELECT agency_id,COUNT(*) active_students FROM students WHERE agency_id IN ($scope) AND is_active=1 AND deleted_at IS NULL GROUP BY agency_id"),['active_students']);
         $ready=SupervisionReport::ready($p);$parent=in_array('messages.view',$permissions,true);
+        $modules=implode(',',array_map(static fn($m)=>"'".$m."'",SupervisionReport::requestModules($permissions)));
+        $requestScope="agency_id IN ($scope) AND module IN ($modules)";
         foreach($rows as &$r)foreach(['active_users','active_managers','request_count','error_count','used_modules','parent_reports','unanswered','documented_responses','response_seconds'] as $k)$r[$k]=null;unset($r);
         if($ready){
-            self::merge($rows,self::query($p,"SELECT e.agency_id,COUNT(*) request_count,SUM(e.http_status>=400) error_count,COUNT(DISTINCT e.module) used_modules,COUNT(DISTINCT u.id) active_users,COUNT(DISTINCT CASE WHEN u.manager=1 THEN u.id END) active_managers FROM supervision_request_events e LEFT JOIN ($users) u ON u.agency_id=e.agency_id AND u.id=e.actor_id WHERE e.agency_id IN ($scope) AND e.$date GROUP BY e.agency_id"),['request_count','error_count','used_modules','active_users','active_managers'],false);
+            self::merge($rows,self::query($p,"SELECT e.agency_id,COUNT(*) request_count,SUM(e.http_status>=400) error_count,COUNT(DISTINCT e.module) used_modules,COUNT(DISTINCT u.id) active_users,COUNT(DISTINCT CASE WHEN u.manager=1 THEN u.id END) active_managers FROM supervision_request_events e LEFT JOIN ($users) u ON u.agency_id=e.agency_id AND u.id=e.actor_id WHERE e.agency_id IN ($scope) AND e.module IN ($modules) AND e.$date GROUP BY e.agency_id"),['request_count','error_count','used_modules','active_users','active_managers'],false);
         }
         if($parent){
             $response=$ready?" LEFT JOIN (SELECT agency_id,entity_id,MIN(recorded_at) first_response FROM supervision_change_events WHERE agency_id IN ($scope) AND entity_type='parent_reports' AND JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.response_present'))='1' AND ((operation='insert' AND before_json IS NULL) OR JSON_UNQUOTE(JSON_EXTRACT(before_json,'$.response_present'))='0') GROUP BY agency_id,entity_id) e ON e.agency_id=p.agency_id AND e.entity_id=p.id":'';
@@ -250,10 +254,10 @@ final class OrganizationReport
             self::merge($rows,self::query($p,"SELECT p.agency_id,COUNT(*) parent_reports,SUM(NULLIF(TRIM(p.response),'') IS NULL) unanswered $cols FROM parent_reports p $response WHERE p.agency_id IN ($scope) AND p.is_active=1 AND p.created_at>='$from' AND p.created_at<DATE_ADD('$to',INTERVAL 1 DAY) GROUP BY p.agency_id"),['parent_reports','unanswered','documented_responses','response_seconds'],false);
         }
         foreach($rows as &$r){$r['active_user_rate']=self::ratio($r['active_users'],$r['registered_users']);$r['error_rate']=self::ratio($r['error_count'],$r['request_count']);$r['parent_rate']=self::ratio($r['parent_reports'],$r['active_students']);$r['evidence_state']='partial';}unset($r);
-        $daily=$ready?self::query($p,"SELECT agency_id,DATE(recorded_at) day,COUNT(*) requests,SUM(http_status>=400) errors FROM supervision_request_events WHERE agency_id IN ($scope) AND $date GROUP BY agency_id,day ORDER BY day,agency_id"):[];
+        $daily=$ready?self::query($p,"SELECT agency_id,DATE(recorded_at) day,COUNT(*) requests,SUM(http_status>=400) errors FROM supervision_request_events WHERE $requestScope AND $date GROUP BY agency_id,day ORDER BY day,agency_id"):[];
         $series=self::periodCounts($daily,['requests','errors']);
-        $modules=$ready?self::query($p,"SELECT agency_id,module,COUNT(*) request_count,SUM(http_status>=400) error_count,COUNT(DISTINCT actor_id) recorded_actors FROM supervision_request_events WHERE agency_id IN ($scope) AND $date GROUP BY agency_id,module ORDER BY agency_id,module"):[];
-        return ['series'=>$series,'module_usage'=>$modules,'series_basis'=>'ماه و سال شمسی ثبت UTC درخواست؛ فقط شواهد ثبت‌شده'];
+        $modules=$ready?self::query($p,"SELECT agency_id,module,COUNT(*) request_count,SUM(http_status>=400) error_count,COUNT(DISTINCT actor_id) recorded_actors FROM supervision_request_events WHERE $requestScope AND $date GROUP BY agency_id,module ORDER BY agency_id,module"):[];
+        return ['series'=>$series,'module_usage'=>$modules,'series_basis'=>'ماه و سال شمسی ثبت UTC درخواست؛ فقط شواهد ثبت‌شده در ماژول‌های مجاز'];
     }
     private static function definitions(string $section):array
     {
@@ -297,9 +301,9 @@ final class OrganizationReport
     }
     public static function drill(array $s,array $f):array
     {
-        $v=self::filters($f);[,,$ids]=self::scope($s,$f);$id=self::id($f['companyId']??null);
+        $v=self::filters($f);[$uid,$permissions,$ids]=self::scope($s,$f);$id=self::id($f['companyId']??null);
         if(!in_array($id,$ids,true))self::denied();
-        if($v['section']!=='operations')self::invalid();
+        if($v['section']!=='operations')return self::evidenceDrill($uid,$id,$permissions,$v,$f);
         $level=$f['level']??'schools';$args=[];$cohort=self::cohort((string)$id,$v,$args);
         if($level==='schools'){
             $sql="WITH pupils AS ($cohort) SELECT sc.id,sc.name,sc.region,sc.is_active,COUNT(x.id) students FROM schools sc LEFT JOIN pupils x ON x.resolved_school_id=sc.id WHERE sc.agency_id=$id".($v['region']!==''?' AND sc.region=?':'')." GROUP BY sc.id,sc.name,sc.region,sc.is_active HAVING sc.is_active=1 OR COUNT(x.id)>0";
@@ -322,6 +326,59 @@ final class OrganizationReport
             $items=self::query($p,$sql.' ORDER BY id LIMIT '.$v['limit'].' OFFSET '.(($v['page']-1)*$v['limit']),$args);
             return ['level'=>$level,'items'=>$items,'pagination'=>['total'=>$total,'page'=>$v['page'],'pages'=>(int)ceil($total/$v['limit'])]];
         });
+    }
+    /** Each drill uses the very same authorized report source and period as the KPI.
+     * Never accept arbitrary report keys or filters from the organization client. */
+    private static function evidenceDrill(int $uid,int $id,array $permissions,array $v,array $f):array
+    {
+        if($v['region']!==''||$v['year']!==''||isset($f['schoolId'])||isset($f['serviceId']))self::invalid();
+        $finance=$v['section']==='finance';
+        if($finance&&!in_array('finance.view',$permissions,true))self::denied();
+        if(!$finance&&array_diff(['monitoring.view','users.view'],$permissions))self::denied();
+        $catalog=$finance?[
+            'profit-loss'=>'درآمد و هزینه ثبت‌شده به تفکیک حساب',
+            'accounting-journal'=>'ریز سند و ردیف حسابداری مصوب',
+            'student-balances'=>'مطالبات و بستانکاری فعلی دانش‌آموزان',
+            'driver-payable-review'=>'مانده مستند رانندگان',
+            'payroll-snapshots'=>'حقوق مصوب دوره',
+            'unposted-finance'=>'منشأ مالی فاقد ثبت مصوب',
+            'posting-audit'=>'مغایرت سند و منشأ'
+        ]:[
+            'members'=>'عضویت و فعالیت ثبت‌شده کاربران',
+            'supervision-requests'=>'درخواست‌های ثبت‌شده',
+            'supervision-errors'=>'خطاهای ثبت‌شده',
+            'supervision-parent-response'=>'گزارش فعال والدین و زمان پاسخ'
+        ];
+        if(!$finance&&!in_array('messages.view',$permissions,true))unset($catalog['supervision-parent-response']);
+        $key=$f['detailKey']??array_key_first($catalog);
+        if(!isset($catalog[$key]))self::denied();
+        $range=['dateFrom'=>$v['from'],'dateTo'=>$v['to']];
+        if($key==='members'){
+            $allow=implode(',',array_map(static fn($m)=>"'".$m."'",SupervisionReport::requestModules($permissions)));
+            return ReportEngine::snapshot(static function(PDO $p)use($id,$v,$catalog,$key,$allow,$range){
+                $ready=SupervisionReport::ready($p);$args=[];
+                $join=$ready?" LEFT JOIN (SELECT actor_id,COUNT(*) request_count,SUM(http_status>=400) error_count FROM supervision_request_events WHERE agency_id=$id AND module IN ($allow) AND recorded_at>=? AND recorded_at<DATE_ADD(?,INTERVAL 1 DAY) GROUP BY actor_id) e ON e.actor_id=u.id":'';
+                if($ready)$args=[$range['dateFrom'],$range['dateTo']];
+                $sql="SELECT u.id actor_id,EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND r.name IN ('agency_admin','school_company_manager')) manager,".($ready?'e.request_count,e.error_count':'NULL request_count,NULL error_count')." FROM users u JOIN agency_users au ON au.user_id=u.id AND au.agency_id=$id $join WHERE u.is_active=1";
+                $total=(int)self::query($p,"SELECT COUNT(*) n FROM ($sql) x",$args)[0]['n'];
+                $items=self::query($p,$sql.' ORDER BY u.id LIMIT '.$v['limit'].' OFFSET '.(($v['page']-1)*$v['limit']),$args);
+                return ['detailKey'=>$key,'catalog'=>$catalog,'columns'=>['actor_id'=>'شناسه کاربر','manager'=>'نقش مدیریتی فعلی','request_count'=>'درخواست مستند','error_count'=>'خطاهای ثبت‌شده'],'items'=>$items,'note'=>'عضویت و نقش فعلی؛ نبود شاهد فعالیت معادل عدم فعالیت نیست.','pagination'=>['total'=>$total,'page'=>$v['page'],'pages'=>(int)ceil($total/$v['limit'])]];
+            });
+        }
+        $filter=in_array($key,['student-balances','driver-payable-review'],true)?[]:$range;
+        if($key==='accounting-journal')$filter['status']='approved';
+        if($key==='supervision-parent-response')$filter['activeOnly']='1';
+        if(isset($f['actorId'])||isset($f['auditModule'])){
+            if(!in_array($key,['supervision-requests','supervision-errors'],true))self::invalid();
+            if(isset($f['actorId']))$filter['actorId']=(string)self::id($f['actorId']);
+            if(isset($f['auditModule'])){
+                if(!in_array($f['auditModule'],SupervisionReport::requestModules($permissions),true))self::denied();
+                $filter['auditModule']=$f['auditModule'];
+            }
+        }
+        $filter['page']=$v['page'];$filter['limit']=$v['limit'];
+        $result=ReportEngine::preview($uid,$id,$key,$filter);
+        return ['detailKey'=>$key,'catalog'=>$catalog]+$result;
     }
     public static function export(array $s,array $f):never
     {
