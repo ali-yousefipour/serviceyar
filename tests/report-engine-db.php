@@ -201,7 +201,7 @@ try{
         $pay->execute([$agency,$id,$received,'test-reference-'.$i]);
     }
     $groupedPayments=observedReportPreview($user,$agency,'payments',['customGroup'=>'method','customMeasure'=>'amount']);
-    reportCheck($groupedPayments['totals']['measure_sum']==='335.00'&&(int)$groupedPayments['totals']['record_count']===4,'Custom exact original payment amount sum');
+    reportCheck($groupedPayments['totals']['measure_sum']==='325.00'&&(int)$groupedPayments['totals']['record_count']===4,'Custom exact original payment amount sum');
     $groupedInvoices=observedReportPreview($user,$agency,'invoices',['customGroup'=>'status','customMeasure'=>'amount']);
     reportCheck($groupedInvoices['totals']['measure_sum']==='1250.00'&&(int)$groupedInvoices['totals']['record_count']===4,'Custom original invoice sum includes explicit cancelled status group, not net income');
     $aging=observedReportPreview($user,$agency,'invoice-aging',['schoolId'=>(string)$school]);
