@@ -1,0 +1,47 @@
+name: Read-only production TLS transport audit
+on:
+  push:
+    branches: [audit/trusted-deploy-transport-20261210]
+permissions:
+  contents: read
+jobs:
+  tls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Verify trusted HTTPS and explicit FTPS without publication
+        env:
+          FTP_HOST: ${{ secrets.SERVICEYAR_FTP_HOST }}
+          FTP_USER: ${{ secrets.SERVICEYAR_FTP_USERNAME }}
+          FTP_PASS: ${{ secrets.SERVICEYAR_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ssl, os, json
+          from ftplib import FTP_TLS
+          from urllib.request import Request, urlopen
+          from urllib.parse import urlsplit
+          context=ssl.create_default_context()
+          https=False
+          ftps=False
+          try:
+              with urlopen(Request('https://service-yar.ir/api/v1/health/ready',headers={'Cache-Control':'no-store'}),context=context,timeout=35) as r:
+                  result=json.load(r)
+                  assert r.status==200 and urlsplit(r.geturl()).scheme=='https' and urlsplit(r.geturl()).hostname=='service-yar.ir'
+                  print('TRUSTED_HTTPS=PASS; supervisionReady='+str(result.get('data',{}).get('supervisionReady')).lower(),flush=True)
+                  https=True
+          except Exception as e:
+              print('TRUSTED_HTTPS=FAIL; '+type(e).__name__,flush=True)
+          try:
+              with FTP_TLS(context=context,timeout=25) as ftp:
+                  ftp.connect(os.environ['FTP_HOST'],21)
+                  ftp.auth()
+                  ftp.login(os.environ['FTP_USER'],os.environ['FTP_PASS'])
+                  ftp.prot_p()
+                  files=set(name.rsplit('/',1)[-1] for name in ftp.nlst('/'))
+                  assert {'index.html','assets','backend'}<=files
+                  print('TRUSTED_EXPLICIT_FTPS=PASS; encrypted control/data channel and expected root verified',flush=True)
+                  ftps=True
+          except Exception as e:
+              print('TRUSTED_EXPLICIT_FTPS=FAIL; '+type(e).__name__,flush=True)
+          if not (https and ftps): raise SystemExit(1)
+          PY
