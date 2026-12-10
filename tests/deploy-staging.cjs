@@ -33,7 +33,7 @@ assert.match(workflow,/needs:\s*\[validate, finance-mysql, complete-financial-ci
 assert.match(workflow,/uses: \.\/\.github\/workflows\/ci\.yml/,'Publishing must exercise the same end-to-end financial CI on the actual release SHA');
 assert.ok(source.includes('with urlopen(request, timeout=35, context=ssl.create_default_context())'),'Deployment must verify TLS trust and hostname');
 assert.doesNotMatch(source,/_create_unverified_context|--insecure/,'No TLS bypass');
-assert.ok(source.indexOf('Trusted production TLS preflight passed')<source.indexOf('with FTP(timeout=120)'), 'TLS preflight precedes FTP mutation');
+assert.ok(source.indexOf('Trusted production TLS preflight passed')<source.indexOf('with FTP_TLS(timeout=120, context=ssl.create_default_context())'), 'TLS preflight precedes FTP mutation');
 assert.ok(source.includes('sha256(body).hexdigest()'),'Live asset hashes must still be checked');
 const legacyHost=['challi','.ir'].join('');
 const legacyDomainSearch=spawnSync('git',['grep','-n',legacyHost],{encoding:'utf8'});
@@ -74,3 +74,8 @@ assert.ok(source.includes('financialReconstructionSchema'));
 assert.ok(source.includes('financialReconstructionEnabled'));
 assert.ok(source.includes('financialReconstructionReady'));
 assert.ok(source.includes('Inconsistent production historical financial readiness response'));
+
+assert.match(source,/from ftplib import FTP_TLS,/,'No plaintext FTP transport');
+assert.doesNotMatch(source,/\bFTP\(/,'No plaintext fallback');
+assert.match(source,/ftp\.auth\(\)[\s\S]*?ftp\.login\([\s\S]*?ftp\.prot_p\(\)/,'FTPS authenticates after TLS and protects data');
+assert.equal((source.match(/connect_ftps\(ftp\)/g)||[]).length,3,'Initial and retry connections both use protected FTPS');

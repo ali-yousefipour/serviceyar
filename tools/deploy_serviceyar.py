@@ -4,7 +4,7 @@ Changed files are staged and checksum-verified before publication. A last-writte
 manifest records the complete release, so repeated deployments avoid the huge FTP
 round-trip cost of resending and rechecking every unchanged file.
 """
-from ftplib import FTP, error_perm, error_temp
+from ftplib import FTP_TLS, error_perm, error_temp
 from hashlib import sha256
 from pathlib import Path
 import io
@@ -35,7 +35,7 @@ def production_base_url():
     parsed = urlsplit(base)
     if (
         parsed.scheme != "https"
-        or parsed.hostname != CANONICAL_HOST
+        or parsed.netloc != CANONICAL_HOST
         or parsed.path not in ("", "/")
         or parsed.query
         or parsed.fragment
@@ -44,6 +44,14 @@ def production_base_url():
             f"PUBLIC_BASE_URL must be https://{CANONICAL_HOST}; received {base!r}"
         )
     return base
+
+
+def connect_ftps(ftp):
+    """Authenticate only after verified TLS; encrypt both control and data channels."""
+    ftp.connect(os.environ["FTP_HOST"], 21)
+    ftp.auth()
+    ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASS"])
+    ftp.prot_p()
 
 
 def ensure_dir(ftp, path, known):
@@ -86,8 +94,7 @@ def verify(ftp, expected_hex, destination):
     for attempt in range(3):
         try:
             time.sleep(2 ** attempt)
-            ftp.connect(os.environ["FTP_HOST"], 21)
-            ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASS"])
+            connect_ftps(ftp)
             check(ftp)
             return
         except (TimeoutError, ConnectionError, EOFError, error_temp):
@@ -168,7 +175,7 @@ def verify_live(base_url, build_id, expected_digests):
                 print(f"DNS lookup failed for {host}: {dns_error}", flush=True)
             # Diagnostic only: inspect whether the HTTP virtual host serves this release
             # when TLS certificate validation is failing. Never accept this as a pass.
-            for candidate in ("https://www.service-yar.ir/", "http://service-yar.ir/", "http://www.service-yar.ir/"):
+            for candidate in ("https://www.service-yar.ir/",):
                 try:
                     diagnostic = Request(candidate + "?deploy_diagnostic=" + build_id, headers={"Cache-Control": "no-cache", "User-Agent": "ServiceYar-Deploy-Diagnostic/1.0"})
                     with urlopen(diagnostic, timeout=12, context=ssl.create_default_context()) as response:
@@ -335,13 +342,15 @@ def main():
         final = urlsplit(response.geturl())
         if final.scheme != 'https' or final.hostname != CANONICAL_HOST or response.status != 200:
             raise RuntimeError('Trusted production TLS preflight failed')
+        ready = json.load(response)
+        if ready.get("ok") is not True or ready.get("data", {}).get("api") is not True or ready.get("data", {}).get("database") is not True:
+            raise RuntimeError("Production API/database preflight failed")
     print('Trusted production TLS preflight passed', flush=True)
-    with FTP(timeout=120) as ftp:
-        ftp.connect(os.environ["FTP_HOST"], 21)
+    with FTP_TLS(timeout=120, context=ssl.create_default_context()) as ftp:
+        connect_ftps(ftp)
         ftp_peer_ip = ftp.sock.getpeername()[0]
         os.environ["SERVICEYAR_FTP_PEER_IP"] = ftp_peer_ip
         print(f"FTP server peer IP: {ftp_peer_ip}", flush=True)
-        ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASS"])
         print(f"FTP login directory: {ftp.pwd()}", flush=True)
         try:
             print("FTP login directory entries: " + ", ".join(sorted(ftp.nlst())[:40]), flush=True)
