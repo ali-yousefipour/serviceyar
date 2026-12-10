@@ -119,7 +119,7 @@ final class OrganizationReport
     }
     private static function operational(PDO $p,array &$rows,string $scope,array $v):array
     {
-        $cohort=self::cohort($scope,$v,$args);$today=$v['today'];$from=$v['from'];$to=$v['to'];
+        $args=[];$cohort=self::cohort($scope,$v,$args);$today=$v['today'];$from=$v['from'];$to=$v['to'];
         $relations="SELECT s.agency_id,s.id service_id,sc.id school_id FROM services s JOIN schools sc ON sc.id=s.school_id AND sc.agency_id=s.agency_id WHERE s.agency_id IN ($scope)
             UNION SELECT s.agency_id,s.id,sc.id FROM services s JOIN service_schools ss ON ss.service_id=s.id JOIN schools sc ON sc.id=ss.school_id AND sc.agency_id=s.agency_id WHERE s.agency_id IN ($scope)";
         $base="WITH pupils AS ($cohort), relations AS ($relations), membership AS (
@@ -157,7 +157,7 @@ final class OrganizationReport
             self::merge($rows,$data,['verified_vehicles','verified_free_seats'],false);
             foreach($rows as &$r){$r['verified_vehicles']=(int)($r['verified_vehicles']??0);if($r['active_vehicles']>0&&$r['verified_vehicles']===$r['active_vehicles'])$r['free_seats']=$r['verified_free_seats'];}unset($r);
         }
-        $all=self::cohort($scope,$v,$allArgs,false);
+        $allArgs=[];$all=self::cohort($scope,$v,$allArgs,false);
         self::merge($rows,self::query($p,"SELECT agency_id,COUNT(*) registrations FROM ($all) x WHERE created_at>='$from' AND created_at<DATE_ADD('$to',INTERVAL 1 DAY) GROUP BY agency_id",$allArgs),['registrations']);
         // Historical region/year are not inferred from a student's current school/year.
         if($v['region']===''&&$v['year']===''){
@@ -238,8 +238,12 @@ final class OrganizationReport
             $version=hash('sha256',json_encode([$scope,$v['region'],$v['year'],$v['from'],$v['to'],$v['section'],$rows,$summary,$series],JSON_THROW_ON_ERROR));
             if(isset($f['summaryVersion'])&&!hash_equals($version,(string)$f['summaryVersion']))throw new AuthException(409,'اطلاعات گزارش تغییر کرده است؛ پیش‌نمایش را دوباره بگیرید.','REPORT_PREVIEW_STALE');
             $total=count($rows);$summary['companies']=$total;
+            $metric=match($v['section']){'finance'=>'posting_issue_rate','activity'=>'error_rate',default=>'conflict_rate'};
+            $ranked=array_values(array_filter($rows,static fn($r)=>isset($r[$metric])));
+            usort($ranked,static fn($a,$b)=>(float)$b[$metric]<=>(float)$a[$metric]?:((int)$a['agency_id']<=>(int)$b['agency_id']));
+            $ranking=array_map(static fn($r)=>['agency_id'=>$r['agency_id'],'company_name'=>$r['company_name'],$metric=>$r[$metric]],array_slice($ranked,0,10));
             $alerts=[];foreach($rows as $r)foreach(['assignment_conflicts','incomplete_students','unposted_sources','posting_issues','unanswered','driver_doc_issues','vehicle_doc_issues','error_count'] as $k)if(isset($r[$k])&&(int)$r[$k]>0)$alerts[]=['agency_id'=>$r['agency_id'],'company_name'=>$r['company_name'],'metric'=>$k,'count'=>$r[$k]];
-            return ['items'=>$export?array_values($rows):array_slice(array_values($rows),($v['page']-1)*$v['limit'],$v['limit']),'columns'=>$columns,'summary'=>$summary,'series'=>$series,'alerts'=>$alerts,'note'=>$note,'asOf'=>$v['today'],'updatedAt'=>gmdate('c'),'dateFrom'=>$v['from'],'dateTo'=>$v['to'],'summaryVersion'=>$version,'pagination'=>['total'=>$total,'page'=>$v['page'],'limit'=>$v['limit'],'pages'=>(int)ceil($total/$v['limit'])]];
+            return ['items'=>$export?array_values($rows):array_slice(array_values($rows),($v['page']-1)*$v['limit'],$v['limit']),'columns'=>$columns,'summary'=>$summary,'series'=>$series,'ranking'=>$ranking,'alerts'=>$alerts,'note'=>$note,'asOf'=>$v['today'],'updatedAt'=>gmdate('c'),'dateFrom'=>$v['from'],'dateTo'=>$v['to'],'summaryVersion'=>$version,'pagination'=>['total'=>$total,'page'=>$v['page'],'limit'=>$v['limit'],'pages'=>(int)ceil($total/$v['limit'])]];
         });
     }
     public static function drill(array $s,array $f):array
@@ -247,7 +251,7 @@ final class OrganizationReport
         $v=self::filters($f);[,,$ids]=self::scope($s,$f);$id=self::id($f['companyId']??null);
         if(!in_array($id,$ids,true))self::denied();
         if($v['section']!=='operations')self::invalid();
-        $level=$f['level']??'schools';$cohort=self::cohort((string)$id,$v,$args);
+        $level=$f['level']??'schools';$args=[];$cohort=self::cohort((string)$id,$v,$args);
         if($level==='schools'){
             $sql="SELECT sc.id,sc.name,sc.region,COUNT(x.id) students FROM schools sc LEFT JOIN ($cohort) x ON x.school_id=sc.id WHERE sc.agency_id=$id AND sc.is_active=1".($v['region']!==''?' AND sc.region=?':'')." GROUP BY sc.id,sc.name,sc.region";if($v['region']!=='')$args[]=$v['region'];
         }elseif(in_array($level,['services','students'],true)){

@@ -28,6 +28,9 @@ const remediationRoutes=['preview','apply','preview-batch','apply-batch','basis-
  'historical-rate-preview','historical-rate-apply','historical-assignment-preview','historical-assignment-apply','mixed-preview','mixed-apply'];
 for(const route of remediationRoutes)
  await request('/api/v1/operations/payroll/remediation/'+route,{method:'POST',body:{},status:401});
+await request('/api/v1/reports/organization/options',{status:401});
+await request('/api/v1/reports/organization?scope=all',{status:401});
+await request('/api/v1/reports/organization/export?scope=all&format=xlsx',{status:401});
 const readiness=(await request('/api/v1/health/ready')).data;
 assert.equal(readiness.supervisionReady,true,'Supervision audit readiness on migrated test database'); checks++;
 assert.equal(readiness.api,true);assert.equal(readiness.database,true);assert.equal(readiness.payrollRemediation,true);
