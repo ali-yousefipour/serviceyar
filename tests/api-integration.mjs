@@ -141,6 +141,8 @@ assert.equal(preview.rows.length,1);checks++;
 await request(scoped('/api/v1/operations/import'),{method:'POST',body:{schoolId:school.id,rows:preview.rows},status:201});
 const excel=await request(scoped(`/api/v1/reports/export?resource=students&schoolId=${school.id}`),{raw:true});assert.equal(excel.response.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');assert.equal(String.fromCharCode(...excel.data.slice(0,2)),'PK');checks+=2;
 const reportCatalog=(await request(scoped('/api/v1/reports/catalog'))).data;
+const catalogStatus=(await request(scoped('/api/v1/reports/catalog?includeStatus=1'))).data;
+assert.deepEqual(catalogStatus.items,reportCatalog);assert.equal(catalogStatus.schemaUnavailableCount,0);checks+=2;
 assert.ok(reportCatalog.some(r=>r.key==='supervision-history'&&r.supervisionSource));checks++;
 const auditQuery='resource=supervision-history&entityType=students&entityId='+student.id;
 const audit=(await request(scoped('/api/v1/reports/preview?'+auditQuery))).data;

@@ -179,9 +179,10 @@ try{
         &&$estimateLine['calculation_state']==='estimate'&&$estimateReport['totals']===[],'Live estimate report must use the exact same main engine result');
     $estimateCapture=\ServiceYar\Reports\ReportEngine::capture($user,$agency,'driver-payroll-estimate',$estimateFilter,$estimateReport['summaryVersion']);
     $estimateStaged=\ServiceYar\Reports\ReportEngine::stageExport($user,$agency,'driver-payroll-estimate',$estimateFilter+['format'=>'csv','summaryVersion'=>$estimateReport['summaryVersion']]);
-    $estimateStream=fopen($estimateStaged['file'],'rb');$estimateRows=0;while(fgetcsv($estimateStream,0,',','"','')!==false)$estimateRows++;fclose($estimateStream);unlink($estimateStaged['file']);
-    if($estimateRows!==$estimateReport['pagination']['total']+1)throw new RuntimeException('Estimate version-bound export mismatch');
-    file_put_contents('/tmp/serviceyar-report-estimate-evidence.json',json_encode(['driver-payroll-estimate'=>['preview'=>true,'max_rows'=>$estimateReport['pagination']['total'],'filtered'=>true,'export_rows'=>$estimateReport['pagination']['total']]],JSON_THROW_ON_ERROR));
+    require_once __DIR__.'/report-acceptance-assertions.php';
+    $estimatePlan=\ServiceYar\Reports\ReportEngine::plan($user,$agency,'driver-payroll-estimate',$estimateFilter);
+    acceptanceCsv($estimateStaged['file'],$estimateReport['columns'],$estimatePlan['money'],acceptanceRows(\ServiceYar\Reports\ReportEngine::rows(\ServiceYar\Database\Connection::get(),$estimatePlan),$estimateReport,'driver-payroll-estimate'),$estimateReport['pagination']['total'],'driver-payroll-estimate');
+    file_put_contents('/tmp/serviceyar-report-estimate-evidence.json',json_encode(['driver-payroll-estimate'=>['preview'=>true,'max_rows'=>$estimateReport['pagination']['total'],'filtered'=>true,'csv_content'=>true,'page_content'=>true,'export_rows'=>$estimateReport['pagination']['total']]],JSON_THROW_ON_ERROR));
     requireInvariant($estimateCapture['items']===$estimateReport['items'],'Estimate report preview and export capture must agree');
     $estimateFile=\ServiceYar\Reports\ReportOutput::build('xlsx',$estimateCapture['columns'],$estimateCapture['items'],1,$estimateCapture['money'],[]);
     requireInvariant(is_file($estimateFile)&&filesize($estimateFile)>0,'Main engine estimate XLSX');@unlink($estimateFile);
