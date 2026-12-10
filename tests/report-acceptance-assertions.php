@@ -9,9 +9,9 @@ function acceptanceCsv(string $file,array $columns,array $money,iterable $expect
     $stream=fopen($file,'rb');
     if($stream===false)throw new RuntimeException('Cannot open staged CSV: '.$key);
     try{
+        if(fread($stream,3)!=="\xEF\xBB\xBF")rewind($stream);
         $header=fgetcsv($stream,0,',','"','');
         if($header===false)throw new RuntimeException('Missing CSV header: '.$key);
-        $header[0]=preg_replace('/^\xEF\xBB\xBF/','',(string)$header[0]);
         if($header!==array_map([ExcelLocalization::class,'header'],array_values($columns)))throw new RuntimeException('CSV header/order mismatch: '.$key);
         $n=0;
         foreach($expected as $row){
