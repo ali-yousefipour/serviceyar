@@ -44,11 +44,11 @@ final class SupervisionReport
         ];
     }
     /** Uncached structural inspection for deployment and DBA diagnostics. */
-    public static function inspect(PDO $p):array
+    public static function inspect(PDO $p,?string $reviewedSql=null):array
     {
         $issues=[];
         $migration=dirname(__DIR__,3).'/database/migrations/0205_supervision_audit_trail.sql';
-        $sql=is_file($migration)?file_get_contents($migration):false;
+        $sql=$reviewedSql??(is_file($migration)?file_get_contents($migration):false);
         if($sql===false)return ['ready'=>false,'expectedTriggers'=>0,'installedTriggers'=>0,'issues'=>['migration_unavailable']];
         preg_match_all('/^CREATE TRIGGER IF NOT EXISTS (sy_[a-z0-9_]+) (BEFORE|AFTER) (INSERT|UPDATE|DELETE) ON ([a-z0-9_]+) FOR EACH ROW\s+([\s\S]*?);\s*$/m',$sql,$matches,PREG_SET_ORDER);
         $expected=[];$required=[];
