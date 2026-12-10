@@ -186,6 +186,13 @@ const archivedFile=await request(scoped('/api/v1/reports/archive/'+archive.id+'?
 assert.equal(String.fromCharCode(...archivedFile.data.slice(0,2)),'PK');checks++;
 const reportQuery=new URLSearchParams({resource:'students',schoolId:String(school.id),columns:'id,first_name,last_name,school_name,monthly_fee',sortBy:'id',sortDir:'asc',limit:'200'});
 const reportPreview=(await request(scoped('/api/v1/reports/preview?'+reportQuery))).data;
+const groupedQuery=new URLSearchParams({resource:'students',schoolId:String(school.id),customGroup:'academic_year',customMeasure:'count'});
+const grouped=(await request(scoped('/api/v1/reports/preview?'+groupedQuery))).data;
+assert.equal(Number(grouped.totals.record_count),reportPreview.pagination.total);checks++;
+const groupedCsv=await request(scoped('/api/v1/reports/download?'+groupedQuery+'&format=csv&summaryVersion='+grouped.summaryVersion),{raw:true});
+assert.equal(new TextDecoder().decode(groupedCsv.data).trim().split(/\r?\n/).length,grouped.pagination.total+1);checks++;
+await request(scoped('/api/v1/reports/preview?resource=students&customGroup=national_code'),{status:422});
+await request(scoped('/api/v1/reports/preview?resource=students&customGroup=academic_year&customMeasure=monthly_fee'),{status:422});
 assert.equal(reportPreview.pagination.total,reportPreview.items.length);
 assert.ok(reportPreview.items.some(r=>Number(r.id)===Number(student.id)&&r.school_name===school.name));
 assert.equal(typeof reportPreview.totals.monthly_fee,'string');checks+=3;

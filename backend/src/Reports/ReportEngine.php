@@ -279,7 +279,8 @@ final class ReportEngine
         });
     }
 
-    public static function export(int $uid,int $aid,string $key,array $filter):never
+    /** Stage and verify a complete export before HTTP headers; usable by regression tests. */
+    public static function stageExport(int $uid,int $aid,string $key,array $filter):array
     {
         $format=$filter['format']??'xlsx';
         if(!is_string($format)||!in_array($format,['xlsx','csv','html'],true))self::invalid();
@@ -294,6 +295,11 @@ final class ReportEngine
             catch(\Throwable $e){@unlink($file);throw $e;}
             return $file;
         });
-        ReportOutput::download($file,$key.'-report.'.$format,$format);
+        return ['file'=>$file,'format'=>$format];
+    }
+    public static function export(int $uid,int $aid,string $key,array $filter):never
+    {
+        $staged=self::stageExport($uid,$aid,$key,$filter);
+        ReportOutput::download($staged['file'],$key.'-report.'.$staged['format'],$staged['format']);
     }
 }

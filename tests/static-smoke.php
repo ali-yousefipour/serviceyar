@@ -128,7 +128,7 @@ foreach(["'schools' =>","'students' =>","'drivers' =>","'services' =>","'invoice
 }
 $frontend=file_get_contents($root.'/frontend/assets/app.js');
 if($frontend===false)throw new RuntimeException('Cannot read frontend application.');
-foreach(["گزارش‌ها و خروجی Excel","data-export","/api/v1/reports/catalog","/api/v1/reports/preview","/api/v1/reports/download","reportEngineColumns","reportSortBy","reportEngineFilters","dateFrom","dateTo","amountMin","amountMax","پاک کردن فیلترها"] as $token){
+foreach(["مرکز جامع گزارش‌گیری","reportSearch","reportCustomGroup","data-export","/api/v1/reports/catalog","/api/v1/reports/preview","/api/v1/reports/download","reportEngineColumns","reportSortBy","reportEngineFilters","dateFrom","dateTo","amountMin","amountMax","پاک کردن فیلترها"] as $token){
     if(strpos($frontend,$token)===false)throw new RuntimeException("Excel report UI feature missing: $token");
 }
 if(str_contains($export,'LIMIT 5000'))throw new RuntimeException('Silent export row cap remains.');

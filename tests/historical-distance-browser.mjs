@@ -65,7 +65,18 @@ try{
  await page.locator('#reportEngineResult table').waitFor();
  await page.locator('#reportCustomGroup').selectOption('');
  await page.locator('#reportResource').selectOption('students');
- console.log('Unified report discovery, favorite and custom grouping browser: OK');
+ // Save a safe template, change columns and restore the original ordered projection.
+ await page.locator('#reportEngineColumns').evaluate(el=>el.closest('details').open=true);
+ const firstColumn=await page.locator('#reportEngineColumns [name=reportColumn]').first().inputValue();
+ await page.locator('#reportEngineColumns [data-col-move=down]').first().click();
+ assert.notEqual(await page.locator('#reportEngineColumns [name=reportColumn]').first().inputValue(),firstColumn);
+ await page.locator('#reportSaveTemplate').click();
+ const savedOrder=await page.locator('#reportEngineColumns [name=reportColumn]').evaluateAll(els=>els.map(e=>e.value));
+ await page.locator('#reportEngineColumns [data-col-move=down]').first().click();
+ await page.locator('#reportLoadTemplate').click();
+ assert.deepEqual(await page.locator('#reportEngineColumns [name=reportColumn]').evaluateAll(els=>els.map(e=>e.value)),savedOrder);
+ await page.locator('#reportDeleteTemplate').click();
+ console.log('Unified report discovery, favorite, column ordering, safe template and custom grouping browser: OK');
  const previewResponse=page.waitForResponse(r=>r.url().includes('/api/v1/reports/preview?'));
  await page.locator('#reportPreview').click();
  const reportResponse=await previewResponse;assert.equal(reportResponse.status(),200);

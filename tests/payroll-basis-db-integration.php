@@ -178,6 +178,10 @@ try{
         &&(int)$estimateLine['net_earned']===(int)$agreedRow['net_earned']&&(int)$estimateLine['total_deductions']===(int)$agreedRow['total_deductions']
         &&$estimateLine['calculation_state']==='estimate'&&$estimateReport['totals']===[],'Live estimate report must use the exact same main engine result');
     $estimateCapture=\ServiceYar\Reports\ReportEngine::capture($user,$agency,'driver-payroll-estimate',$estimateFilter,$estimateReport['summaryVersion']);
+    $estimateStaged=\ServiceYar\Reports\ReportEngine::stageExport($user,$agency,'driver-payroll-estimate',$estimateFilter+['format'=>'csv','summaryVersion'=>$estimateReport['summaryVersion']]);
+    $estimateStream=fopen($estimateStaged['file'],'rb');$estimateRows=0;while(fgetcsv($estimateStream,0,',','"','')!==false)$estimateRows++;fclose($estimateStream);unlink($estimateStaged['file']);
+    if($estimateRows!==$estimateReport['pagination']['total']+1)throw new RuntimeException('Estimate version-bound export mismatch');
+    file_put_contents('/tmp/serviceyar-report-estimate-evidence.json',json_encode(['driver-payroll-estimate'=>['preview'=>true,'max_rows'=>$estimateReport['pagination']['total'],'filtered'=>true,'export_rows'=>$estimateReport['pagination']['total']]],JSON_THROW_ON_ERROR));
     requireInvariant($estimateCapture['items']===$estimateReport['items'],'Estimate report preview and export capture must agree');
     $estimateFile=\ServiceYar\Reports\ReportOutput::build('xlsx',$estimateCapture['columns'],$estimateCapture['items'],1,$estimateCapture['money'],[]);
     requireInvariant(is_file($estimateFile)&&filesize($estimateFile)>0,'Main engine estimate XLSX');@unlink($estimateFile);

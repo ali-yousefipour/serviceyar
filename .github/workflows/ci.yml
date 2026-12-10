@@ -165,9 +165,14 @@ jobs:
           php tests/seed-preview.php
           php tests/payroll-basis-db-integration.php
           php tests/report-engine-db.php
+          php tests/organization-reporting.php
           php backend/bin/report-acceptance-matrix.php > /tmp/serviceyar-report-acceptance.csv
           wc -l /tmp/serviceyar-report-acceptance.csv
-          php tests/organization-reporting.php
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serviceyar-report-acceptance
+          path: /tmp/serviceyar-report-acceptance.csv
+          if-no-files-found: error
       - name: HTTP contracts and CSRF
         run: |
           SERVICEYAR_FINANCIAL_RECONSTRUCTION=1 php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-http.log 2>&1 &
