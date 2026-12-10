@@ -89,7 +89,7 @@ final class OrganizationReport
         return ['agency_id'=>'شناسه شرکت','company_name'=>'شرکت','company_active'=>'فعال بودن شرکت']+match($section){
             'finance'=>['income'=>'درآمد ثبت‌شده (ریال)','expense'=>'هزینه ثبت‌شده (ریال)','student_receivable'=>'مطالبات فعلی دانش‌آموز (ریال)','student_credit'=>'بستانکاری فعلی دانش‌آموز (ریال)','driver_payable'=>'مانده مستند رانندگان (ریال)','approved_salary'=>'حقوق مصوب دوره (ریال)','journal_documents'=>'اسناد مصوب دوره','unclassified'=>'گردش طبقه‌بندی‌نشده (ریال)','unposted_sources'=>'منابع فاقد ثبت مصوب','posting_issues'=>'مغایرت پیوند مالی','source_count'=>'تعداد منابع مالی دوره','posting_issue_rate'=>'مغایرت به ازای ۱۰۰ منبع (رویداد/پیوند)','evidence_state'=>'وضعیت شواهد'],
             'activity'=>['registered_users'=>'کاربران فعال عضو فعلی','registered_managers'=>'مدیران فعال عضو فعلی','active_users'=>'کاربران دارای درخواست ثبت‌شده','active_managers'=>'مدیران فعلی دارای فعالیت ثبت‌شده','active_user_rate'=>'نسبت کاربران فعال در گزارش (٪)','request_count'=>'درخواست‌های ثبت‌شده','error_count'=>'خطاهای HTTP ثبت‌شده','error_rate'=>'نرخ خطا (٪)','used_modules'=>'تعداد ماژول‌های ثبت‌شده','parent_reports'=>'گزارش والدین (نه شکایت تأییدشده)','parent_rate'=>'گزارش به ازای ۱۰۰ پرونده فعلی','unanswered'=>'فاقد پاسخ فعلی','documented_responses'=>'پاسخ با زمان مستند','response_seconds'=>'میانگین ثانیه تا پاسخ مستند','active_students'=>'مخرج: پرونده فعال فعلی','evidence_state'=>'وضعیت شواهد'],
-            default=>['active_students'=>'پرونده فعال','applicants'=>'متقاضیان فعال','covered'=>'تخصیص یکتای معتبر','coverage_rate'=>'پوشش متقاضیان (٪)','student_share'=>'سهم پرونده از محدوده انتخابی (٪)','active_schools'=>'مدارس فعال شرکتی','covered_catalog_schools'=>'مدارس مرجع دارای متقاضی تخصیص‌یافته','catalog_denominator'=>'مدارس مرجع در محدوده ناحیه','catalog_coverage'=>'پوشش مدارس مرجع (٪)','regions'=>'ناحیه دارای پرونده فعال','active_drivers'=>'رانندگان فعال','active_vehicles'=>'خودروهای فعال','active_services'=>'سرویس‌های فعال','nominal_seats'=>'ظرفیت اسمی خودروهای فعال','verified_vehicles'=>'خودرو با ظرفیت مستند امروز','verified_free_seats'=>'ظرفیت آزاد مستند در اوج','free_seats'=>'ظرفیت آزاد کل (فقط شواهد کامل)','assignment_conflicts'=>'تعارض تخصیص متقاضی','conflict_rate'=>'تعارض تخصیص (٪ متقاضیان)','incomplete_students'=>'پرونده با نقص فیلدهای پایه','quality_issue_rate'=>'نقص داده (٪ پرونده‌ها)','registrations'=>'ایجاد پرونده باقی‌مانده در دوره','terminations'=>'افراد دارای خاتمه مستند','transfers'=>'افراد دارای انتقال مستند','registration_rate'=>'ایجاد پرونده به ازای ۱۰۰ پرونده فعلی','termination_rate'=>'خاتمه به ازای ۱۰۰ پرونده فعلی','transfer_rate'=>'انتقال به ازای ۱۰۰ پرونده فعلی','driver_docs'=>'مدارک رانندگان ثبت‌شده','driver_doc_issues'=>'مدارک راننده نیازمند بررسی','vehicle_docs'=>'مدارک خودرو ثبت‌شده','vehicle_doc_issues'=>'مدارک خودرو نیازمند بررسی','evidence_state'=>'وضعیت شواهد']
+            default=>['active_students'=>'پرونده فعال','applicants'=>'متقاضیان فعال','covered'=>'تخصیص یکتای معتبر','coverage_rate'=>'پوشش متقاضیان (٪)','student_share'=>'سهم پرونده از محدوده انتخابی (٪)','active_schools'=>'مدارس فعال شرکتی','covered_catalog_schools'=>'مدارس مرجع دارای متقاضی تخصیص‌یافته','catalog_denominator'=>'مدارس مرجع در محدوده ناحیه','catalog_coverage'=>'پوشش مدارس مرجع (٪)','regions'=>'ناحیه دارای پرونده فعال','active_drivers'=>'رانندگان فعال','active_vehicles'=>'خودروهای فعال','active_services'=>'سرویس‌های فعال','nominal_seats'=>'ظرفیت اسمی خودروهای فعال','verified_vehicles'=>'خودرو با ظرفیت مستند امروز','verified_free_seats'=>'ظرفیت آزاد مستند در اوج','free_seats'=>'ظرفیت آزاد کل (فقط شواهد کامل)','assignment_conflicts'=>'تعارض تخصیص متقاضی','conflict_rate'=>'تعارض تخصیص (٪ متقاضیان)','incomplete_students'=>'پرونده دارای حداقل یک نقص','missing_identity'=>'پرونده دارای نقص هویتی پایه','invalid_school'=>'پرونده بدون مدرسه معتبر فعال','missing_history'=>'پرونده با عضویت فعال فاقد سابقه تاریخ‌دار','duplicate_identity'=>'نامزد کد ملی تکراری داخل شرکت','quality_issue_rate'=>'نقص داده (٪ پرونده‌ها)','registrations'=>'ایجاد پرونده باقی‌مانده در دوره','terminations'=>'افراد دارای خاتمه مستند','transfers'=>'افراد دارای انتقال مستند','registration_rate'=>'ایجاد پرونده به ازای ۱۰۰ پرونده فعلی','termination_rate'=>'خاتمه به ازای ۱۰۰ پرونده فعلی','transfer_rate'=>'انتقال به ازای ۱۰۰ پرونده فعلی','driver_docs'=>'مدارک رانندگان ثبت‌شده','driver_doc_issues'=>'مدارک راننده نیازمند بررسی','drivers_with_documents'=>'راننده دارای مدرک ثبت‌شده','driver_document_coverage'=>'پوشش ثبت مدرک راننده (٪)','vehicle_docs'=>'مدارک خودرو ثبت‌شده','vehicle_doc_issues'=>'مدارک خودرو نیازمند بررسی','vehicles_with_documents'=>'خودرو دارای مدرک ثبت‌شده','vehicle_document_coverage'=>'پوشش ثبت مدرک خودرو (٪)','evidence_state'=>'وضعیت شواهد']
         };
     }
     private static function note(string $section):string
@@ -97,7 +97,7 @@ final class OrganizationReport
         return match($section){
             'finance'=>'مبالغ دقیق ریالی از گزارش‌های مالی موجود: درآمد/هزینه بر اساس سند تأییدشده و طبقه‌بندی فعلی؛ مطالبات و بستانکاری دانش‌آموز و بدهی مستند راننده مانده فعلی‌اند. حقوق بر مبنای پایان دوره سند مصوب؛ تداخل یا نبود سند نامشخص است. نرخ مغایرت، تعداد پیوندهای نامعتبر نسبت به تعداد منابع دوره است و ممکن است بیش از ۱۰۰ باشد. فیلتر سال تحصیلی/ناحیه برای مالی قابل اعمال نیست.',
             'activity'=>'آمار فعالیت از درخواست‌های ثبت‌شده ۰۲۰۵، نه همه بازدیدها یا ورودها. مدیران از نقش و عضویت فعلی؛ فعالیت نسبت به اعضای فعال فعلی، نه جمعیت تاریخی. گزارش والدین معادل شکایت تأییدشده نیست؛ زمان پاسخ فقط گذار مستند. نرخ گزارش والدین بر مبنای پرونده فعال فعلی است. فیلتر سال تحصیلی/ناحیه برای فعالیت قابل اعمال نیست.',
-            default=>'پرونده فعال بر اساس وضعیت فعلی؛ هر شناسه پرونده فقط یک‌بار، نه شخص یکتا بین شرکت‌ها. پوشش = متقاضی فعال با دقیقاً یک عضویت فعال سازگار با مدرسه / همه متقاضیان فعال. سهم = پرونده شرکت / کل پرونده‌های محدوده انتخاب‌شده. مدرسه مرجع با پیوند صریح کاتالوگ شمارش می‌شود؛ تعداد مدارس شرکتی قابل جمع به عنوان مدارس فیزیکی نیست. راننده و خودرو در ناحیه بر اساس سرویس اصلی فعال یا جایگزین مستند امروز؛ سال فقط پرونده‌های دانش‌آموز را محدود می‌کند. ظرفیت آزاد فقط شواهد معتبر امروز (۰۲۰۴)؛ نبود شواهد صفر نیست. ثبت‌نام = ایجاد پرونده باقی‌مانده؛ انتقال و خاتمه فقط رویداد مستند و نرخ‌ها نسبت به پرونده فعال فعلی‌اند، نه نرخ ریزش تاریخی. مدارک شمارش رکورد مستند، نه احراز صلاحیت قانونی. وضعیت تاریخی از داده فعلی بازسازی نمی‌شود.'
+            default=>'پرونده فعال بر اساس وضعیت فعلی؛ هر شناسه پرونده فقط یک‌بار، نه شخص یکتا بین شرکت‌ها. پوشش = متقاضی فعال با دقیقاً یک عضویت فعال سازگار با مدرسه / همه متقاضیان فعال. سهم = پرونده شرکت / کل پرونده‌های محدوده انتخاب‌شده. مدرسه مرجع با پیوند صریح و بدون تعارض کاتالوگ شمارش می‌شود؛ تعداد مدارس شرکتی قابل جمع به عنوان مدارس فیزیکی نیست. راننده و خودرو در ناحیه بر اساس سرویس اصلی فعال یا جایگزین مستند امروز؛ سال فقط پرونده‌های دانش‌آموز را محدود می‌کند. ظرفیت آزاد فقط شواهد معتبر امروز (۰۲۰۴)؛ نبود شواهد صفر نیست. ثبت‌نام = ایجاد پرونده باقی‌مانده؛ انتقال و خاتمه فقط رویداد مستند و نرخ‌ها نسبت به پرونده فعال فعلی‌اند، نه نرخ ریزش تاریخی. مدارک شمارش رکورد مستند، نه احراز صلاحیت قانونی؛ پوشش ثبت مدرک با تعداد راننده/خودرو دارای مدرک تقسیم بر تعداد دارایی فعال محاسبه می‌شود. وضعیت تاریخی از داده فعلی بازسازی نمی‌شود.'
         };
     }
     private static function merge(array &$rows,array $data,array $keys,bool $zero=true):void
@@ -113,9 +113,29 @@ final class OrganizationReport
         if($active)$w.=" AND st.is_active=1 AND st.deleted_at IS NULL";
         if($v['year']!==''){$w.=" AND st.academic_year=?";$args[]=$v['year'];}
         if($v['region']!==''){$w.=" AND sc.region=?";$args[]=$v['region'];}
-        return "SELECT st.id,st.agency_id,st.school_id,st.service_status,st.created_at,sc.region,
-            CASE WHEN sc.id IS NULL OR NULLIF(TRIM(st.first_name),'') IS NULL OR NULLIF(TRIM(st.last_name),'') IS NULL OR NULLIF(TRIM(st.mobile),'') IS NULL OR NULLIF(TRIM(st.national_code),'') IS NULL OR NULLIF(TRIM(st.academic_year),'') IS NULL THEN 1 ELSE 0 END incomplete
+        return "SELECT st.id,st.agency_id,st.school_id,st.service_status,st.created_at,sc.region,sc.id resolved_school_id,
+            CASE WHEN sc.id IS NULL OR sc.is_active<>1 THEN 1 ELSE 0 END invalid_school,
+            CASE WHEN NULLIF(TRIM(st.first_name),'') IS NULL OR NULLIF(TRIM(st.last_name),'') IS NULL OR NULLIF(TRIM(st.mobile),'') IS NULL OR NULLIF(TRIM(st.national_code),'') IS NULL OR NULLIF(TRIM(st.academic_year),'') IS NULL THEN 1 ELSE 0 END missing_identity,
+            CASE WHEN sc.id IS NULL OR sc.is_active<>1 OR NULLIF(TRIM(st.first_name),'') IS NULL OR NULLIF(TRIM(st.last_name),'') IS NULL OR NULLIF(TRIM(st.mobile),'') IS NULL OR NULLIF(TRIM(st.national_code),'') IS NULL OR NULLIF(TRIM(st.academic_year),'') IS NULL THEN 1 ELSE 0 END incomplete
             FROM students st LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id WHERE $w";
+    }
+    private static function periodCounts(array $daily,array $metrics):array
+    {
+        $periods=[];
+        foreach($daily as $r){
+            $date=strtr(ExcelLocalization::jalali($r['day']),array_combine(preg_split('//u','۰۱۲۳۴۵۶۷۸۹',-1,PREG_SPLIT_NO_EMPTY),range(0,9)));
+            foreach(['month'=>substr($date,0,7),'year'=>substr($date,0,4)] as $kind=>$period){
+                $key=$kind.':'.$period.':'.$r['agency_id'];
+                $periods[$key]??=['agency_id'=>$r['agency_id'],'kind'=>$kind,'period'=>$period]+array_fill_keys($metrics,0);
+                foreach($metrics as $m)$periods[$key][$m]+=(int)($r[$m]??0);
+            }
+        }
+        ksort($periods,SORT_STRING);return array_values($periods);
+    }
+    /** Only unambiguous, explicit catalog associations qualify for coverage. */
+    private static function catalogLinks(string $scope):string
+    {
+        return "SELECT agency_id,linked_school_id,MIN(catalog_school_id) catalog_school_id FROM agency_school_catalog WHERE agency_id IN ($scope) AND linked_school_id IS NOT NULL GROUP BY agency_id,linked_school_id HAVING COUNT(DISTINCT catalog_school_id)=1";
     }
     private static function operational(PDO $p,array &$rows,string $scope,array $v):array
     {
@@ -126,13 +146,18 @@ final class OrganizationReport
             SELECT p.id,COUNT(DISTINCT s.id) n,COUNT(DISTINCT CASE WHEN rel.school_id IS NOT NULL THEN s.id END) valid_n
             FROM pupils p JOIN service_students ss ON ss.student_id=p.id JOIN services s ON s.id=ss.service_id AND s.agency_id=p.agency_id AND s.is_active=1 AND s.status='active'
             LEFT JOIN relations rel ON rel.agency_id=s.agency_id AND rel.service_id=s.id AND rel.school_id=p.school_id GROUP BY p.id
-        ), scored AS (SELECT p.*,CASE WHEN p.service_status IN ('pending','prepayment','waiting','assigned') THEN 1 ELSE 0 END applicant,COALESCE(m.n,0) n,COALESCE(m.valid_n,0) valid_n FROM pupils p LEFT JOIN membership m ON m.id=p.id)";
+        ), duplicates AS (SELECT agency_id,TRIM(national_code) code FROM students WHERE agency_id IN ($scope) AND is_active=1 AND deleted_at IS NULL AND NULLIF(TRIM(national_code),'') IS NOT NULL GROUP BY agency_id,TRIM(national_code) HAVING COUNT(*)>1),
+        scored AS (SELECT p.*,CASE WHEN p.service_status IN ('pending','prepayment','waiting','assigned') THEN 1 ELSE 0 END applicant,COALESCE(m.n,0) n,COALESCE(m.valid_n,0) valid_n,
+            EXISTS(SELECT 1 FROM duplicates du JOIN students st ON st.id=p.id AND st.agency_id=du.agency_id WHERE du.code=TRIM(st.national_code)) duplicate_identity,
+            EXISTS(SELECT 1 FROM service_students ss JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=p.agency_id AND sv.is_active=1 AND sv.status='active' WHERE ss.student_id=p.id
+               AND NOT EXISTS(SELECT 1 FROM service_assignment_effective_dates h WHERE h.agency_id=p.agency_id AND h.student_id=p.id AND h.service_id=ss.service_id AND h.effective_from<='$today' AND (h.effective_to IS NULL OR h.effective_to>='$today'))) missing_history
+            FROM pupils p LEFT JOIN membership m ON m.id=p.id)";
         self::merge($rows,self::query($p,$base." SELECT agency_id,COUNT(*) active_students,SUM(applicant) applicants,SUM(applicant=1 AND n=1 AND valid_n=1) covered,
-            SUM(applicant=1 AND (n>1 OR (n=1 AND valid_n<>1))) assignment_conflicts,SUM(incomplete) incomplete_students,COUNT(DISTINCT NULLIF(TRIM(region),'')) regions FROM scored GROUP BY agency_id",$args),
-            ['active_students','applicants','covered','assignment_conflicts','incomplete_students','regions']);
+            SUM(applicant=1 AND (n>1 OR (n=1 AND valid_n<>1))) assignment_conflicts,SUM(incomplete=1 OR duplicate_identity=1 OR missing_history=1) incomplete_students,SUM(missing_identity) missing_identity,SUM(invalid_school) invalid_school,SUM(missing_history) missing_history,SUM(duplicate_identity) duplicate_identity,COUNT(DISTINCT NULLIF(TRIM(region),'')) regions FROM scored GROUP BY agency_id",$args),
+            ['active_students','applicants','covered','assignment_conflicts','incomplete_students','missing_identity','invalid_school','missing_history','duplicate_identity','regions']);
         $catalogFilter=$v['region']!==''?' WHERE region=?':'';$catalogArgs=$v['region']!==''?[$v['region']]:[];
         $catalog=(int)self::query($p,"SELECT COUNT(*) n FROM school_catalog".$catalogFilter,$catalogArgs)[0]['n'];
-        $catalogRows=self::query($p,$base." SELECT DISTINCT x.agency_id,c.id catalog_id FROM scored x JOIN agency_school_catalog l ON l.agency_id=x.agency_id AND l.linked_school_id=x.school_id JOIN school_catalog c ON c.id=l.catalog_school_id WHERE x.applicant=1 AND x.n=1 AND x.valid_n=1".($v['region']!==''?' AND c.region=?':''),array_merge($args,$catalogArgs));
+        $catalogRows=self::query($p,$base." SELECT DISTINCT x.agency_id,c.id catalog_id FROM scored x JOIN (".self::catalogLinks($scope).") l ON l.agency_id=x.agency_id AND l.linked_school_id=x.school_id JOIN school_catalog c ON c.id=l.catalog_school_id WHERE x.applicant=1 AND x.n=1 AND x.valid_n=1".($v['region']!==''?' AND c.region=?':''),array_merge($args,$catalogArgs));
         $unique=[];foreach($rows as &$r){$r['covered_catalog_schools']=0;$r['catalog_denominator']=$catalog;}unset($r);
         foreach($catalogRows as $r){$rows[(int)$r['agency_id']]['covered_catalog_schools']++;$unique[(int)$r['catalog_id']]=true;}
         $regionCondition=$v['region']!==''?' AND region=?':'';
@@ -163,17 +188,18 @@ final class OrganizationReport
         if($v['region']===''&&$v['year']===''){
             self::merge($rows,self::query($p,"SELECT agency_id,COUNT(DISTINCT CASE WHEN event_type IN ('terminate','detach') THEN student_id END) terminations,COUNT(DISTINCT CASE WHEN event_type IN ('transfer','school_transfer') THEN student_id END) transfers FROM school_service_change_events WHERE agency_id IN ($scope) AND status='applied' AND effective_from BETWEEN '$from' AND '$to' GROUP BY agency_id"),['terminations','transfers']);
         }else foreach($rows as &$r){$r['terminations']=null;$r['transfers']=null;}unset($r);
-        self::merge($rows,self::query($p,$asset." SELECT d.agency_id,COUNT(*) driver_docs,SUM(x.expires_at IS NULL OR x.expires_at<'$today' OR x.status<>'valid' OR NULLIF(TRIM(x.document_no),'') IS NULL) driver_doc_issues FROM ($driverScope) d JOIN driver_documents x ON x.driver_id=d.id GROUP BY d.agency_id",$catalogArgs),['driver_docs','driver_doc_issues']);
+        self::merge($rows,self::query($p,$asset." SELECT d.agency_id,COUNT(*) driver_docs,COUNT(DISTINCT d.id) drivers_with_documents,SUM(x.expires_at IS NULL OR x.expires_at<'$today' OR x.status<>'valid' OR NULLIF(TRIM(x.document_no),'') IS NULL) driver_doc_issues FROM ($driverScope) d JOIN driver_documents x ON x.driver_id=d.id GROUP BY d.agency_id",$catalogArgs),['driver_docs','driver_doc_issues','drivers_with_documents']);
         $docReady=(bool)$p->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='vehicle_document_evidence'")->fetchColumn();
-        if($docReady)self::merge($rows,self::query($p,$asset." SELECT v.agency_id,COUNT(*) vehicle_docs,SUM(e.expires_at IS NULL OR e.expires_at<'$today' OR e.status<>'valid' OR NULLIF(TRIM(e.document_no),'') IS NULL) vehicle_doc_issues FROM ($vehicleScope) v JOIN vehicle_document_evidence e ON e.vehicle_id=v.id AND e.agency_id=v.agency_id AND e.effective_from<='$today' AND e.id=(SELECT MAX(z.id) FROM vehicle_document_evidence z WHERE z.agency_id=v.agency_id AND z.vehicle_id=v.id AND z.document_type=e.document_type AND z.effective_from<='$today') GROUP BY v.agency_id",$catalogArgs),['vehicle_docs','vehicle_doc_issues']);
-        else foreach($rows as &$r){$r['vehicle_docs']=null;$r['vehicle_doc_issues']=null;}unset($r);
+        if($docReady)self::merge($rows,self::query($p,$asset." SELECT v.agency_id,COUNT(*) vehicle_docs,COUNT(DISTINCT v.id) vehicles_with_documents,SUM(e.expires_at IS NULL OR e.expires_at<'$today' OR e.status<>'valid' OR NULLIF(TRIM(e.document_no),'') IS NULL) vehicle_doc_issues FROM ($vehicleScope) v JOIN vehicle_document_evidence e ON e.vehicle_id=v.id AND e.agency_id=v.agency_id AND e.effective_from<='$today' AND e.id=(SELECT MAX(z.id) FROM vehicle_document_evidence z WHERE z.agency_id=v.agency_id AND z.vehicle_id=v.id AND z.document_type=e.document_type AND z.effective_from<='$today') GROUP BY v.agency_id",$catalogArgs),['vehicle_docs','vehicle_doc_issues','vehicles_with_documents']);
+        else foreach($rows as &$r){$r['vehicle_docs']=null;$r['vehicle_doc_issues']=null;$r['vehicles_with_documents']=null;}unset($r);
         $total=array_sum(array_column($rows,'active_students'));
         foreach($rows as &$r){
-            foreach(['coverage_rate'=>['covered','applicants'],'student_share'=>['active_students',null],'catalog_coverage'=>['covered_catalog_schools','catalog_denominator'],'conflict_rate'=>['assignment_conflicts','applicants'],'quality_issue_rate'=>['incomplete_students','active_students'],'registration_rate'=>['registrations','active_students'],'termination_rate'=>['terminations','active_students'],'transfer_rate'=>['transfers','active_students']] as $key=>[$n,$d])$r[$key]=self::ratio($r[$n],$d===null?$total:$r[$d]);
+            foreach(['coverage_rate'=>['covered','applicants'],'student_share'=>['active_students',null],'catalog_coverage'=>['covered_catalog_schools','catalog_denominator'],'conflict_rate'=>['assignment_conflicts','applicants'],'quality_issue_rate'=>['incomplete_students','active_students'],'registration_rate'=>['registrations','active_students'],'termination_rate'=>['terminations','active_students'],'transfer_rate'=>['transfers','active_students'],'driver_document_coverage'=>['drivers_with_documents','active_drivers'],'vehicle_document_coverage'=>['vehicles_with_documents','active_vehicles']] as $key=>[$n,$d])$r[$key]=self::ratio($r[$n],$d===null?$total:$r[$d]);
             $r['evidence_state']=($r['free_seats']===null||$r['terminations']===null||$r['driver_docs']===0||!$r['vehicle_docs'])?'partial':'observed';
         }unset($r);
-        $series=self::query($p,"SELECT agency_id,DATE_FORMAT(created_at,'%Y-%m') period,COUNT(*) registrations FROM ($all) x WHERE created_at>='$from' AND created_at<DATE_ADD('$to',INTERVAL 1 DAY) GROUP BY agency_id,period ORDER BY period,agency_id",$allArgs);
-        return ['active_students'=>$total,'unique_catalog_schools'=>count($unique),'catalog_denominator'=>$catalog,'catalog_coverage'=>self::ratio(count($unique),$catalog),'series'=>$series,'series_basis'=>'Gregorian calendar month of retained student record creation; not historical enrollment'];
+        $daily=self::query($p,"SELECT agency_id,DATE(created_at) day,COUNT(*) registrations FROM ($all) x WHERE created_at>='$from' AND created_at<DATE_ADD('$to',INTERVAL 1 DAY) GROUP BY agency_id,day ORDER BY day,agency_id",$allArgs);
+        $series=self::periodCounts($daily,['registrations']);
+        return ['active_students'=>$total,'unique_catalog_schools'=>count($unique),'catalog_denominator'=>$catalog,'catalog_coverage'=>self::ratio(count($unique),$catalog),'series'=>$series,'series_basis'=>'ماه و سال شمسی ایجاد پرونده‌های باقی‌مانده؛ نه تعداد ثبت‌نام تاریخی'];
     }
     private static function finance(PDO $p,int $uid,array &$rows,string $scope,array $v):array
     {
@@ -196,11 +222,11 @@ final class OrganizationReport
                 $payroll=$sum('payroll-snapshots',$range);if($payroll['total']>0)$r['approved_salary']=$payroll['totals']['salary'];
                 $r['unposted_sources']=$sum('unposted-finance',$range)['total'];$r['posting_issues']=$sum('posting-audit',$range)['total'];
                 $r['posting_issue_rate']=self::ratio($r['posting_issues'],$r['source_count']);
-                foreach(ReportEngine::rows($p,ReportEngine::plan($uid,$id,'monthly-results',$range)) as $x)$series[]=['agency_id'=>$id,'period'=>$x['period'],'income'=>$x['income'],'expense'=>$x['expense'],'profit'=>$x['profit'],'unclassified'=>$x['unclassified']];
+                foreach(['month'=>'monthly-results','year'=>'yearly-results'] as $kind=>$key)foreach(ReportEngine::rows($p,ReportEngine::plan($uid,$id,$key,$range)) as $x)$series[]=['agency_id'=>$id,'kind'=>$kind,'period'=>$x['period'],'income'=>$x['income'],'expense'=>$x['expense'],'profit'=>$x['profit'],'unclassified'=>$x['unclassified']];
                 if($r['income']!==null&&$r['driver_payable']!==null&&$r['approved_salary']!==null)$r['evidence_state']='observed';
             }catch(AuthException $e){if($e->status!==503)throw $e;}
         }unset($r);
-        return ['series'=>$series,'series_basis'=>'ماه شمسی؛ دفتر حسابداری تأییدشده؛ نبود دوره، صفر قطعی نیست'];
+        return ['series'=>$series,'series_basis'=>'ماه و سال شمسی؛ دفتر حسابداری تأییدشده؛ نبود دوره، صفر قطعی نیست'];
     }
     private static function activity(PDO $p,array &$rows,string $scope,array $v,array $permissions):array
     {
@@ -219,8 +245,24 @@ final class OrganizationReport
             self::merge($rows,self::query($p,"SELECT p.agency_id,COUNT(*) parent_reports,SUM(NULLIF(TRIM(p.response),'') IS NULL) unanswered $cols FROM parent_reports p $response WHERE p.agency_id IN ($scope) AND p.is_active=1 AND p.created_at>='$from' AND p.created_at<DATE_ADD('$to',INTERVAL 1 DAY) GROUP BY p.agency_id"),['parent_reports','unanswered','documented_responses','response_seconds'],false);
         }
         foreach($rows as &$r){$r['active_user_rate']=self::ratio($r['active_users'],$r['registered_users']);$r['error_rate']=self::ratio($r['error_count'],$r['request_count']);$r['parent_rate']=self::ratio($r['parent_reports'],$r['active_students']);$r['evidence_state']='partial';}unset($r);
-        $series=$ready?self::query($p,"SELECT agency_id,DATE_FORMAT(recorded_at,'%Y-%m') period,COUNT(*) requests,SUM(http_status>=400) errors FROM supervision_request_events WHERE agency_id IN ($scope) AND $date GROUP BY agency_id,period ORDER BY period,agency_id"):[];
-        return ['series'=>$series,'series_basis'=>'Gregorian calendar month of captured request evidence only'];
+        $daily=$ready?self::query($p,"SELECT agency_id,DATE(recorded_at) day,COUNT(*) requests,SUM(http_status>=400) errors FROM supervision_request_events WHERE agency_id IN ($scope) AND $date GROUP BY agency_id,day ORDER BY day,agency_id"):[];
+        $series=self::periodCounts($daily,['requests','errors']);
+        return ['series'=>$series,'series_basis'=>'ماه و سال شمسی ثبت UTC درخواست؛ فقط شواهد ثبت‌شده'];
+    }
+    private static function definitions(string $section):array
+    {
+        $sources=[
+            'agency_id'=>'agencies.id','company_name'=>'agencies.name','company_active'=>'agencies.is_active',
+            'active_students'=>'students: active, not deleted','applicants'=>'students.service_status: pending/prepayment/waiting/assigned','covered'=>'service_students + services + service_schools: exactly one valid active assignment','active_schools'=>'schools.is_active=1','covered_catalog_schools'=>'agency_school_catalog: unambiguous linked school with covered applicant','catalog_denominator'=>'school_catalog: distinct IDs in selected region','regions'=>'students joined to current schools.region','active_drivers'=>'drivers: active flag and active status','active_vehicles'=>'vehicles.is_active=1','active_services'=>'services: active flag and active status','nominal_seats'=>'SUM vehicles.capacity; distinct vehicle','verified_vehicles'=>'fleet_capacity_evidence: latest today, complete roster, SHA256, no overlap or overload, nominal capacity matches','verified_free_seats'=>'SUM documented nominal minus peak, only verified vehicles','free_seats'=>'verified_free_seats only when verified_vehicles=active_vehicles>0','assignment_conflicts'=>'active applicant with multiple or incompatible active memberships','incomplete_students'=>'union of missing identity, invalid school, missing history, duplicate identity','missing_identity'=>'students: missing name, mobile, national code or academic year','invalid_school'=>'schools: invalid tenant relation or inactive school','missing_history'=>'service_assignment_effective_dates: missing covering period for active membership','duplicate_identity'=>'students: same nonblank national code among active records within company','registrations'=>'students.created_at; retained rows including inactive','terminations'=>'school_service_change_events: applied terminate/detach; distinct student','transfers'=>'school_service_change_events: applied transfer/school_transfer; distinct student','driver_docs'=>'driver_documents: registered records for scoped active drivers','driver_doc_issues'=>'driver_documents: invalid, expired or undated/missing reference','drivers_with_documents'=>'distinct active driver IDs with any document','vehicle_docs'=>'vehicle_document_evidence: latest effective record per vehicle/type','vehicle_doc_issues'=>'vehicle_document_evidence: invalid, expired or undated/missing reference','vehicles_with_documents'=>'distinct active vehicle IDs with any documented type',
+            'income'=>'profit-loss: approved journal and current account classification','expense'=>'profit-loss: approved journal and current account classification','student_receivable'=>'student-balances: exact current receivable','student_credit'=>'student-balances: exact current credit','driver_payable'=>'driver-payable-review: exact documented balance','approved_salary'=>'payroll-snapshots: approved salary, no overlapping periods','journal_documents'=>'accounting_documents: approved, date range','unclassified'=>'profit-loss: unclassified journal movement','unposted_sources'=>'unposted-finance: missing approved posting links','posting_issues'=>'posting-audit: invalid posting links','source_count'=>'active ledger entries + payments + driver payments in range',
+            'registered_users'=>'agency_users + users.is_active','registered_managers'=>'current membership and agency_admin/school_company_manager roles','active_users'=>'supervision_request_events.actor_id among current active members','active_managers'=>'captured actor among current managers','request_count'=>'supervision_request_events: captured requests','error_count'=>'supervision_request_events.http_status>=400','used_modules'=>'distinct captured module codes','parent_reports'=>'active parent_reports created within date range','unanswered'=>'parent_reports.response currently blank','documented_responses'=>'supervision_change_events: first proven response transition','response_seconds'=>'mean elapsed seconds among documented responses only','evidence_state'=>'partial where required evidence is absent; observed is not certification'
+        ];
+        $ratios=['coverage_rate'=>['covered','applicants'],'student_share'=>['active_students','selected_scope_active_students'],'catalog_coverage'=>['covered_catalog_schools','catalog_denominator'],'conflict_rate'=>['assignment_conflicts','applicants'],'quality_issue_rate'=>['incomplete_students','active_students'],'registration_rate'=>['registrations','active_students'],'termination_rate'=>['terminations','active_students'],'transfer_rate'=>['transfers','active_students'],'driver_document_coverage'=>['drivers_with_documents','active_drivers'],'vehicle_document_coverage'=>['vehicles_with_documents','active_vehicles'],'posting_issue_rate'=>['posting_issues','source_count'],'active_user_rate'=>['active_users','registered_users'],'error_rate'=>['error_count','request_count'],'parent_rate'=>['parent_reports','active_students'],'response_seconds'=>['sum documented response elapsed seconds','documented_responses']];
+        $out=[];
+        foreach(self::fields($section) as $key=>$label){
+            $ratio=$ratios[$key]??[null,null];$out[]=['metric'=>$key,'label'=>$label,'source'=>$sources[$key]??'derived from stated numerator and denominator','numerator'=>$ratio[0],'denominator'=>$ratio[1],'missing'=>'NULL = unavailable or undefined; zero = observed source count only, not evidence of historical completeness'];
+        }
+        return $out;
     }
     public static function build(array $s,array $f,bool $export=false):array
     {
@@ -243,7 +285,7 @@ final class OrganizationReport
             usort($ranked,static fn($a,$b)=>(float)$b[$metric]<=>(float)$a[$metric]?:((int)$a['agency_id']<=>(int)$b['agency_id']));
             $ranking=array_map(static fn($r)=>['agency_id'=>$r['agency_id'],'company_name'=>$r['company_name'],$metric=>$r[$metric]],array_slice($ranked,0,10));
             $alerts=[];foreach($rows as $r)foreach(['assignment_conflicts','incomplete_students','unposted_sources','posting_issues','unanswered','driver_doc_issues','vehicle_doc_issues','error_count'] as $k)if(isset($r[$k])&&(int)$r[$k]>0)$alerts[]=['agency_id'=>$r['agency_id'],'company_name'=>$r['company_name'],'metric'=>$k,'count'=>$r[$k]];
-            return ['items'=>$export?array_values($rows):array_slice(array_values($rows),($v['page']-1)*$v['limit'],$v['limit']),'columns'=>$columns,'summary'=>$summary,'series'=>$series,'ranking'=>$ranking,'alerts'=>$alerts,'note'=>$note,'asOf'=>$v['today'],'updatedAt'=>gmdate('c'),'dateFrom'=>$v['from'],'dateTo'=>$v['to'],'summaryVersion'=>$version,'pagination'=>['total'=>$total,'page'=>$v['page'],'limit'=>$v['limit'],'pages'=>(int)ceil($total/$v['limit'])]];
+            return ['items'=>$export?array_values($rows):array_slice(array_values($rows),($v['page']-1)*$v['limit'],$v['limit']),'columns'=>$columns,'definitions'=>self::definitions($v['section']),'summary'=>$summary,'series'=>$series,'ranking'=>$ranking,'alerts'=>$alerts,'note'=>$note,'asOf'=>$v['today'],'updatedAt'=>gmdate('c'),'dateFrom'=>$v['from'],'dateTo'=>$v['to'],'summaryVersion'=>$version,'pagination'=>['total'=>$total,'page'=>$v['page'],'limit'=>$v['limit'],'pages'=>(int)ceil($total/$v['limit'])]];
         });
     }
     public static function drill(array $s,array $f):array
@@ -253,9 +295,11 @@ final class OrganizationReport
         if($v['section']!=='operations')self::invalid();
         $level=$f['level']??'schools';$args=[];$cohort=self::cohort((string)$id,$v,$args);
         if($level==='schools'){
-            $sql="SELECT sc.id,sc.name,sc.region,COUNT(x.id) students FROM schools sc LEFT JOIN ($cohort) x ON x.school_id=sc.id WHERE sc.agency_id=$id AND sc.is_active=1".($v['region']!==''?' AND sc.region=?':'')." GROUP BY sc.id,sc.name,sc.region";if($v['region']!=='')$args[]=$v['region'];
+            $sql="WITH pupils AS ($cohort) SELECT sc.id,sc.name,sc.region,sc.is_active,COUNT(x.id) students FROM schools sc LEFT JOIN pupils x ON x.resolved_school_id=sc.id WHERE sc.agency_id=$id".($v['region']!==''?' AND sc.region=?':'')." GROUP BY sc.id,sc.name,sc.region,sc.is_active HAVING sc.is_active=1 OR COUNT(x.id)>0";
+            if($v['region']!=='')$args[]=$v['region'];
+            else $sql.=" UNION ALL SELECT NULL,'مدرسه فاقد انتساب معتبر',NULL,0,COUNT(*) FROM pupils WHERE resolved_school_id IS NULL HAVING COUNT(*)>0";
         }elseif(in_array($level,['services','students'],true)){
-            $school=self::id($f['schoolId']??null);$schoolArgs=[$school,$id];$check='SELECT id FROM schools WHERE id=? AND agency_id=? AND is_active=1';
+            $school=self::id($f['schoolId']??null);$schoolArgs=[$school,$id];$check='SELECT id FROM schools WHERE id=? AND agency_id=?';
             if($v['region']!==''){$check.=' AND region=?';$schoolArgs[]=$v['region'];}
             if(!self::query(Connection::get(),$check,$schoolArgs))self::denied();
             if($level==='services'){
@@ -278,6 +322,16 @@ final class OrganizationReport
         $r=self::build($s,$f,true);$money=array_values(array_intersect(array_keys($r['columns']),['income','expense','student_receivable','student_credit','driver_payable','approved_salary','unclassified']));
         $note=$r['note'].' | '.$r['dateFrom'].' تا '.$r['dateTo'].' | تاریخ مشاهده: '.$r['updatedAt'];
         $file=ReportOutput::build($format,$r['columns'],$r['items'],count($r['items']),$money,[],$note);
+        if($format==='xlsx'){
+            $periodCols=['agency_id'=>'شناسه شرکت','kind'=>'نوع دوره','period'=>'دوره شمسی']+match($f['section']??'operations'){
+                'finance'=>['income'=>'درآمد','expense'=>'هزینه','profit'=>'نتیجه','unclassified'=>'طبقه‌بندی‌نشده'],
+                'activity'=>['requests'=>'درخواست','errors'=>'خطا'],default=>['registrations'=>'ایجاد پرونده']};
+            try{ReportOutput::appendSheets($file,[
+                ['name'=>'تعاریف شاخص‌ها','columns'=>['metric'=>'شناسه شاخص','label'=>'عنوان','source'=>'مبنای محاسبه','numerator'=>'صورت','denominator'=>'مخرج','missing'=>'اعتبار داده'],'rows'=>$r['definitions']],
+                ['name'=>'مقایسه دوره‌ای','columns'=>$periodCols,'rows'=>$r['series'],'money'=>['income','expense','profit','unclassified']],
+                ['name'=>'هشدارها','columns'=>['agency_id'=>'شرکت','company_name'=>'نام شرکت','metric'=>'شاخص','count'=>'تعداد'],'rows'=>$r['alerts']]
+            ]);}catch(\Throwable $e){@unlink($file);throw $e;}
+        }
         ReportOutput::download($file,'organization-report.'.$format,$format);
     }
 }

@@ -24,6 +24,18 @@ try{
  await page.locator('#loginSubmit').click();
  await page.locator('#app').waitFor({state:'visible'});
  await page.waitForFunction(()=>window.__serviceYarOperationsReady===true);
+ // Organization workspace must work through the actual operations.js router.
+ await page.evaluate(()=>location.hash='organization');
+ await page.locator('#orgForm').waitFor();
+ await page.locator('#orgResults table').first().waitFor();
+ assert.equal(await page.locator('#orgForm [name=scope] option').count(),1);
+ const orgDenied=await context.request.get(base+'/api/v1/reports/organization?scope=all');assert.equal(orgDenied.status(),403);
+ const orgDownload=page.waitForEvent('download');
+ await page.locator('[data-org-export="xlsx"]').click();
+ assert.equal((await orgDownload).suggestedFilename(),'organization-report.xlsx');
+ const orgRow=page.locator('#orgResults [data-org-row]').first();
+ await orgRow.click();await page.locator('#orgDrill table').waitFor();
+ console.log('Real browser organization workspace, current-only manager scope, XLSX and drilldown: OK');
  // Real report center: server metadata, preview, export and filter invalidation.
  await page.evaluate(()=>location.hash='reports');
  await page.locator('#reportResource').selectOption('students');

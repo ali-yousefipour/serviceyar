@@ -41,6 +41,9 @@ try{
     okOrg(array_sum(array_column($r['items'],'covered'))===52000,'Unique assignments reconcile');
     okOrg($r['summary']['unique_catalog_schools']===1,'Shared school counted only once in organization');
     okOrg($r['items'][0]['free_seats']===null,'Unknown free capacity not zero');
+    okOrg($r['items'][0]['missing_history']===800&&$r['items'][0]['incomplete_students']===800,'Quality flags deduplicate affected students');
+    okOrg(count($r['definitions'])===count($r['columns']),'Every metric has provenance');
+    okOrg(count(array_filter($r['series'],static fn($x)=>$x['kind']==='year'))===65,'Annual civil-date comparison');
     $unfiltered=$f;unset($unfiltered['region']);$all=R::build($s,$unfiltered,true);
     okOrg(array_sum(array_column($all['items'],'active_drivers'))===5200,'5200 active driver records');
     $page=R::build($s,$f+['page'=>2,'summaryVersion'=>$r['summaryVersion']]);okOrg(count($page['items'])===20,'Pagination');
@@ -55,6 +58,6 @@ try{
     $current=R::build($m,['scope'=>'current','agencyId'=>$ids[0]],true);okOrg($current['summary']['active_students']===800,'Manager current scope');
     $financial=R::build($s,['scope'=>'current','agencyId'=>$ids[0],'section'=>'finance'],true);okOrg($financial['items'][0]['income']===null&&$financial['items'][0]['approved_salary']===null,'No accounting/payroll evidence remains unknown');
     $activity=R::build($s,['scope'=>'current','agencyId'=>$ids[0],'section'=>'activity'],true);okOrg($activity['items'][0]['request_count']===null,'No request evidence remains unknown');
-    $file=\ServiceYar\Reports\ReportOutput::build('xlsx',$r['columns'],$r['items'],65,[],[],$r['note']);$zip=new ZipArchive();okOrg($zip->open($file)===true,'XLSX opens');okOrg($zip->locateName('xl/worksheets/sheet2.xml')!==false,'Summary sheet');$zip->close();unlink($file);
+    $file=\ServiceYar\Reports\ReportOutput::build('xlsx',$r['columns'],$r['items'],65,[],[],$r['note']);\ServiceYar\Reports\ReportOutput::appendSheets($file,[['name'=>'تعاریف','columns'=>['metric'=>'شاخص'],'rows'=>$r['definitions']]]);$zip=new ZipArchive();okOrg($zip->open($file)===true,'XLSX opens');okOrg($zip->locateName('xl/worksheets/sheet2.xml')!==false&&$zip->locateName('xl/worksheets/sheet3.xml')!==false,'Summary and definitions sheets');$zip->close();unlink($file);
     printf("Organization scale: 65 companies, 52000 students, 5200 drivers, distinct catalog and scope/drill/export checks PASS (%.2fs)\n",microtime(true)-$start);
 }finally{if($p->inTransaction())$p->rollBack();}
