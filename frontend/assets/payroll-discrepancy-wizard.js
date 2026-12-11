@@ -25,6 +25,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const current=()=>!closed&&app.isCurrent();
     const readValue=(id)=>document.getElementById(id)?.value;
     const group=()=>all[index];
+    const isAuthorization=()=>group().reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE';
+    let authorizationPlan=null;
+    let authorizationDiagnosis=null;
+    const changeNames={referenceShare:'جمع سهم مرجع (ریال)',referenceEarned:'سهم مرجع دانش‌آموز (ریال)',activeDays:'روزهای فعال',serviceDays:'روزهای خدمت',periodDiscount:'تخفیف دوره (ریال)',feeSource:'منبع نرخ',memberAdded:'عضو اضافه‌شده',memberRemoved:'عضو حذف‌شده',driverMissing:'راننده خارج از محاسبه دوره'};
+    const changeMarkup=c=>'<p>'+safe(c.serviceName||((c.serviceId!=null)?'سرویس '+app.number(c.serviceId):'جمع راننده'))+' · '+safe(c.studentName||((c.studentId!=null)?'دانش‌آموز '+app.number(c.studentId):''))+' · '+safe(changeNames[c.field]||c.field)+': '+safe(c.before??'ناموجود')+' ← '+safe(c.after??'ناموجود')+'</p>';
+    const diagnosisMarkup=()=>authorizationDiagnosis?'<section aria-label="گزارش تشخیص دوره"><h4>تشخیص خواندنی کل دوره</h4><p>این گزارش هیچ اصلاح یا تأیید مالی ثبت نکرده است. رانندگان دارای مغایرت: '+safe(app.number(authorizationDiagnosis.drivers.length))+'</p>'+authorizationDiagnosis.drivers.map(d=>'<section><h4>'+safe(d.driverName||app.number(d.driverId))+'</h4>'+d.changes.map(changeMarkup).join('')+'<p>'+safe(d.blockReason||'تجدید تأیید با حفظ مبالغ قبلی، فقط در صورت وجود مستند مستقل معتبر بودن آن مبالغ امکان‌پذیر است.')+'</p></section>').join('')+'</section>':'';
+    const authorizationPayload=()=>({driverId:Number(group().driverId),from:period.from,to:period.to,startReason:startReason.trim()});
     const action=()=>detail?.action||'manual_review';
     const isDateAction=()=>action()==='document_actual_start';
     const isHistoricRate=()=>group().reasonCode==='INVALID_HISTORIC_DRIVER_RATE';
@@ -118,6 +125,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const embeddedCorrection=()=>{const t=correctionTarget();return t&&Number.isInteger(t.id)&&t.id>0&&app.canEditCorrection?.(t.resource)?t:null;};
     const error=x=>{const node=document.getElementById('syRemediationError');if(node){node.hidden=false;node.textContent=x?.message||String(x);}else app.notify(x?.message||String(x),true);};
     const instructions=()=>{
+      if(isAuthorization())return 'شواهد دوره با مبنای مصوب قبلی یکسان نیست. سامانه تفاوت‌ها را بررسی می‌کند و با حفظ ناخالص مصوب هر دانش‌آموز، پیشنهاد تجدید تأیید همین دوره را می‌سازد. این انتخاب فقط هنگامی درست است که طبق مستند شما مبالغ مصوب قبلی همچنان معتبر باشند. تغییر اعضا یا نقص شواهد، اصلاح خودکار را متوقف می‌کند.';
       if(group().reasonCode==='DUPLICATE_ACTIVE_SERVICE_ASSIGNMENT')return 'فهرست اعضای همین سرویس را بررسی کنید. فقط تخصیص اضافیِ مستند را از گردش رسمی مدیریت اعضا حذف کنید؛ پرونده دانش‌آموز حذف نمی‌شود.';
       if(group().reasonCode==='INVALID_DRIVER_ASSIGNMENT')return 'پرونده راننده یا تخصیص همین سرویس را بررسی کنید. تغییر راننده دارای سابقه باید از مسیر تأیید تغییر راننده انجام شود.';
       if(isBasisRepair())return 'فقط مبنای مستقل حقوق راننده را با نرخ‌نامه معتبر یا مستند توافق اصلاح کنید؛ شهریه والدین و اسناد صادرشده تغییر نمی‌کنند.';
@@ -232,6 +240,8 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       }
       if(step===1){
         body='<p><strong>علت:</strong> '+safe(g.reason||g.reasonCode)+'</p>'+
+          '<p><strong>دوره بررسی:</strong> '+safe(displayDate(period.from))+' تا '+safe(displayDate(period.to))+'</p>'+
+          (g.reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE'?'<p class="sy-remediation-warning">'+safe(instructions())+'</p>':'')+
           '<p><strong>روش اصلاح:</strong> '+safe(g.suggestedAction||instructions())+'</p>'+
           '<div class="sy-remediation-facts">'+[
             ['سرویس',d?.service?.title||g.serviceName],
@@ -242,8 +252,10 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           ].map(([title,value])=>'<div><small>'+safe(title)+'</small><strong>'+safe(value||'—')+'</strong></div>').join('')+'</div>'+
           '<p>تشخیص «خطای کاربر» یا «ایراد سیستمی» بدون سابقه تغییرات قطعی نیست.</p>';
       }
+      if((step===0||step===1)&&all.some(g=>g.reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE'))body+='<button type="button" id="syAuthorizationDiagnose">تشخیص دقیق همه مغایرت‌های دوره</button>'+diagnosisMarkup();
       if(step===2){
         body='<p>'+safe(instructions())+'</p>';
+        if(isAuthorization())body+='<label>مستند معتبر بودن مبالغ مصوب قبلی در همین دوره<textarea id="syAuthorizationReason" rows="3" maxlength="250" required>'+safe(startReason)+'</textarea></label><p>پیشنهاد برای تمام سرویس‌های همین راننده در دوره است؛ ثبت نهایی پس از نمایش تفاوت‌ها انجام می‌شود.</p>';
         if(isDateAction()){
           body+='<label><input type="checkbox" id="syRemediationBatch" '+(batchIds.length?'checked':'')+'> اصلاح گروهی با تاریخ و مستند مشترک</label>'+
             '<fieldset id="syRemediationBatchList" '+(batchIds.length?'':'hidden')+'><legend>دانش‌آموزان دارای مستند مشترک (حداکثر ۵۰ نفر)</legend>'+options().map(st=>'<label><input type="checkbox" data-batch-student="'+Number(st.id)+'" '+(batchIds.includes(Number(st.id))?'checked':'')+'> '+safe([st.first_name,st.last_name].join(' '))+'</label>').join('')+'</fieldset>'+
@@ -336,12 +348,18 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         }
         else body+='<p class="sy-remediation-warning">'+(embeddedCorrection()?'پیش‌نمایش وابستگی مالی و تأیید نهایی در فرم تخصصی بعدی انجام می‌شود. هنوز تغییری ثبت نشده است.':'برای این مورد اصلاح مستقیم در دسترس نیست؛ گردش تخصصی لازم است.')+'</p>';
       }
+      if(step===3&&isAuthorization()){
+        const names={referenceShare:'جمع سهم مرجع راننده (ریال)',referenceEarned:'سهم مرجع راننده (ریال)',activeDays:'روزهای فعال',serviceDays:'روزهای خدمت',periodDiscount:'تخفیف دوره (ریال)',feeSource:'منبع نرخ'};
+        body='<p>'+safe(authorizationPlan?.explanation)+'</p><p>دوره: '+safe(displayDate(period.from))+' تا '+safe(displayDate(period.to))+'</p>'+financialMarkup(authorizationPlan)+
+          '<h4>تفاوت شواهد قبلی و جدید</h4>'+(authorizationPlan?.changes||[]).map(c=>'<p>سرویس '+safe(app.number(c.serviceId))+' · دانش‌آموز '+safe(app.number(c.studentId))+' · '+safe(names[c.field]||c.field)+': '+safe(c.before??'ثبت نشده')+' ← '+safe(c.after)+'</p>').join('')+
+          '<p>مستند تأیید مجدد: '+safe(startReason)+'</p>';
+      }
       if(step===4){
         body='<p class="sy-remediation-warning"><strong>تأیید نهایی:</strong> '+safe(instructions())+'</p>'+
           (canQueue()&&queuedPayloads().length?'<p>برای اصلاح چند نوع مغایرت، این پیشنهاد را به صف اضافه کنید؛ افزودن به صف هیچ داده‌ای را ثبت نمی‌کند.</p>':'')+
           '<label class="sy-remediation-confirm"><input id="syRemediationConfirm" type="checkbox"> اطلاعات و آثار این اصلاح را بررسی کردم و ثبت آن را تأیید می‌کنم.</label>'+
           (isDateAction()?'<p>پس از ثبت، سامانه مغایرت‌ها را دوباره بررسی می‌کند. در اصلاح گروهی، تنها دانش‌آموزان انتخاب‌شده با مستند مشترک ثبت می‌شوند.</p>':
-            '<p>ویرایش واقعی در فرم تخصصی انجام می‌شود؛ صرف باز کردن فرم به معنای ثبت یا رفع مغایرت نیست.</p>');
+            isAuthorization()?'<p>با تأیید، مبنای همین راننده و دوره با حفظ مبالغ مصوب تجدید می‌شود؛ نسخه قبل و بعد و مستند در تاریخچه ثبت و سلامت دوره دوباره بررسی می‌شود.</p>':'<p>ویرایش واقعی در فرم تخصصی انجام می‌شود؛ صرف باز کردن فرم به معنای ثبت یا رفع مغایرت نیست.</p>');
       }
       app.dialog('مرکز هوشمند رفع مغایرت‌های مالی',
         '<div class="sy-remediation-wizard" dir="rtl">'+
@@ -351,8 +369,16 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         (canQueue()&&step===4&&queuedPayloads().length?'<button type="button" id="syQueueAdd">افزودن به صف اصلاحات</button>':'')+
         (canQueue()&&queue.length?'<button type="button" id="syQueueReview">بررسی صف ('+app.number(queue.length)+')</button>':'')+
         '<button type="button" id="syRemediationBack" '+(step===0?'disabled':'')+'>قبلی</button>'+
-        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
+        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isAuthorization()||isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
       document.getElementById('syRemediationExit').onclick=()=>{if(busy)return;if(queue.length&&!window.confirm('اصلاحات صف هنوز ثبت نشده‌اند. از بستن مطمئن هستید؟'))return;closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
+      const diagnose=document.getElementById('syAuthorizationDiagnose');
+      if(diagnose)diagnose.onclick=async()=>{
+        if(busy)return;busy=true;diagnose.disabled=true;
+        try{const result=await app.write('/api/v1/operations/payroll/remediation/authorization-diagnose',{from:period.from,to:period.to});
+          if(!current())return;if(result?.readOnly!==true||!Array.isArray(result.drivers))throw new Error('گزارش تشخیص معتبر نیست.');
+          authorizationDiagnosis=result;render();
+        }catch(e){if(current())error(e);}finally{busy=false;if(current())diagnose.disabled=false;}
+      };
       const addQueue=document.getElementById('syQueueAdd');if(addQueue)addQueue.onclick=addToQueue;
       const reviewQueue=document.getElementById('syQueueReview');if(reviewQueue)reviewQueue.onclick=()=>{if(!busy){queuePlan=null;renderQueue();}};
       document.getElementById('syRemediationBack').onclick=()=>{if(busy)return;capture();if(step>0){step--;render();}};
@@ -431,6 +457,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
       document.getElementById('syRemediationNext').onclick=next;
     }
     function capture(){
+      if(step===2&&isAuthorization())startReason=String(readValue('syAuthorizationReason')||'').trim();
       if(step===2&&isBasisRepair()){
         basisDraft=String(readValue('syBasisAmount')??'').trim().replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٬,]/g,'');
         startReason=readValue('syRemediationReason')||'';
@@ -480,6 +507,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     }
     async function next(){
       if(busy||!current())return;
+      if(step===4&&!document.getElementById('syRemediationConfirm')?.checked){error(new Error('برای ثبت، تأیید آگاهانه ضروری است.'));return;}
       const button=document.getElementById('syRemediationNext');
       busy=true;if(button)button.disabled=true;
       try {
@@ -493,7 +521,14 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         }
         if(step===2){
           capture();
-          if(isDateAction()){
+          if(isAuthorization()){
+            startReason=String(readValue('syAuthorizationReason')||'').trim();authorizationPlan=null;
+            if(!startReason||startReason.length>250)throw new Error('مستند معتبر بودن مبالغ مصوب را در حداکثر ۲۵۰ نویسه وارد کنید.');
+            authorizationPlan=await app.write('/api/v1/operations/payroll/remediation/authorization-preview',authorizationPayload());
+            if(!current())return;
+            if(!authorizationPlan?.previewVersion||authorizationPlan.verified!==true)throw new Error('پیش‌نمایش تأیید مجدد معتبر نیست.');
+          }
+          else if(isDateAction()){
             if((!selectedStudent&&!batchIds.length)||!validDate(actualServiceStart)||!startReason.trim())
               throw new Error('دانش‌آموز، تاریخ شروع واقعی و علت مستند را تکمیل کنید.');
             if(startReason.trim().length>500)throw new Error('علت اصلاح باید حداکثر ۵۰۰ نویسه باشد.');
@@ -537,6 +572,13 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           if(queue.length)throw new Error('ابتدا صف اصلاحات را ثبت یا خالی کنید تا پیش‌نمایش‌ها از بین نروند.');
           if(!document.getElementById('syRemediationConfirm')?.checked)
             throw new Error('برای ثبت، تأیید آگاهانه ضروری است.');
+          if(isAuthorization()){
+            if(!authorizationPlan?.previewVersion)throw new Error('پیش‌نمایش را دوباره دریافت کنید.');
+            await app.write('/api/v1/operations/payroll/remediation/authorization-apply',{...authorizationPayload(),confirmed:true,previewVersion:authorizationPlan.previewVersion});
+            if(!current())return;
+            app.notify('مبنای دوره با حفظ مبالغ مصوب تجدید شد؛ نتیجه کنترل مجدد دریافت می‌شود.');
+            await advanceResolved();return;
+          }
           if(isBasisRepair()){
             if(!basisPlan?.previewVersion)throw new Error('پیش‌نمایش مبنا را دوباره دریافت کنید.');
             await app.write('/api/v1/operations/payroll/remediation/basis-apply',{...basisPayload(),confirmed:true,previewVersion:basisPlan.previewVersion});
@@ -607,7 +649,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         }
         if(!current())return;
         step++;render();
-      }catch(err){if(current()){if(step===4&&(isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())){step=2;preview=null;historicPlan=null;assignmentPlan=null;basisPlan=null;batchPreviews=[];render();}error(err);}}
+      }catch(err){if(current()){if(step===4&&(isAuthorization()||isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())){step=2;authorizationPlan=null;preview=null;historicPlan=null;assignmentPlan=null;basisPlan=null;batchPreviews=[];render();}error(err);}}
       finally {busy=false;const live=document.getElementById('syRemediationNext');if(live)live.disabled=false;}
     }
     render();

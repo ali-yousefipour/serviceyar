@@ -979,6 +979,18 @@ try {
   $auth->requireCsrf($s);header('Cache-Control: private, no-store');
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollMixedRemediation::apply((int)$s['id'],$aid,Request::json())]);
  }
+ if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/authorization-diagnose'){
+  $auth->requireCsrf($s);header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollAuthorizationReview::diagnose((int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/authorization-preview'){
+  $auth->requireCsrf($s);header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollAuthorizationReview::preview((int)$s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/authorization-apply'){
+  $auth->requireCsrf($s);header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollAuthorizationReview::apply((int)$s['id'],$aid,Request::json())]);
+ }
  if($method==='POST'&&$path==='/api/v1/operations/payroll/remediation/basis-preview'){
   $auth->requireCsrf($s);header('Cache-Control: private, no-store');
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollDriverBasisCorrection::preview((int)$s['id'],$aid,Request::json())]);

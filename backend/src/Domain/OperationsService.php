@@ -459,14 +459,19 @@ final class OperationsService
         return $out;
     }
 
-    private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null,bool $includeMembers=false): array
+    public static function authorizedBasisReviewRows(int $uid,int $aid,string $from,string $to):array
+    {
+        return self::calculatePayroll($uid,$aid,['from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'],null,true,true);
+    }
+
+    private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null,bool $includeMembers=false,bool $reviewAuthorization=false): array
     {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
         $estimateRequested=($filter['calculationMode']??'recorded')==='assignment_estimate';
         if(!in_array(($filter['calculationMode']??'recorded'),['recorded','assignment_estimate'],true))throw new AuthException(422,'روش محاسبه حقوق نامعتبر است.','VALIDATION_ERROR');
         $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
         if($estimateRequested&&($periodDays<28||$periodDays>31))throw new AuthException(422,'برآورد ماهانه فقط برای بازه کامل ۲۸ تا ۳۱ روزه مجاز است.','INVALID_ESTIMATE_PERIOD');
-        $approvedBasis=$estimateRequested?PayrollAuthorizedBasis::load($p,$aid,$from,$to):[];
+        $approvedBasis=$estimateRequested&&!$reviewAuthorization?PayrollAuthorizedBasis::load($p,$aid,$from,$to):[];
         $requestedMembers=$includeMembers;
         if($approvedBasis)$includeMembers=true;
         $assignmentEvidence=$estimateRequested?PayrollHistoricalAssignments::load($p,$aid,$from,$to):[];
