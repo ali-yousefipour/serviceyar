@@ -12,7 +12,7 @@ async function run(stale=false){
    if(['syRemediationCards','syRemediationSearch'].includes(m[1]))continue;
    nodes.set(m[1],{value:'',checked:false,hidden:false,textContent:''});}},
   write:async(url,payload)=>{calls.push({url,payload});
-   if(url.endsWith('/authorization-diagnose'))return {readOnly:true,drivers:[{driverId:7,driverName:'Test driver',changes:[{field:'activeDays',before:30,after:29}],canReconfirm:true}]};
+   if(url.endsWith('/authorization-diagnose'))return {readOnly:true,drivers:[{driverId:7,driverName:'Test driver',basisReference:'source-document-9',changes:[{field:'referenceEarned',before:100,after:101}],canReconfirm:true}]};
    if(url.endsWith('/authorization-preview'))return {verified:true,previewVersion:'token',explanation:'preserve gross',changes:[{field:'activeDays',before:30,after:29}],grossRials:100,deductionsRials:20,netRials:80,paidRials:0,balanceRials:80};
    if(url.endsWith('/authorization-apply')){if(stale)throw new Error('stale evidence');return {updated:true};}
    return {resolved:false,action:'manual_review',students:[],service:{}};
@@ -20,7 +20,8 @@ async function run(stale=false){
  window.ServiceYarPayrollRemediationWizard.open([{key:'a',serviceId:11,driverId:7,reasonCode:'AUTHORIZED_PAYROLL_BASIS_STALE'}],{from:'2026-10-23',to:'2026-11-21'},app);
  const next=()=>nodes.get('syRemediationNext').onclick();
  await nodes.get('syAuthorizationDiagnose').onclick();
- assert.match(html,/روزهای فعال/);assert.match(html,/Test driver/);
+ assert.match(html,/سهم مرجع دانش‌آموز/);assert.match(html,/Test driver/);assert.match(html,/source-document-9/);
+ assert.match(html,/به معنی بازیابی یا تطبیق محتوای سند نیست/);
  assert.equal(calls.length,1);assert.ok(calls[0].url.endsWith('/authorization-diagnose'));
  await next();await next();
  await next();assert.equal(calls.length,2,'Missing evidence must not request preview');
