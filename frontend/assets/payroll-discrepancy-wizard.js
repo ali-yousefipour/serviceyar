@@ -28,6 +28,16 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     const isAuthorization=()=>group().reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE';
     let authorizationPlan=null;
     let authorizationDiagnosis=null;
+    let datedPolicyPlan=null,datedPolicyReason='';
+    const datedPolicyMarkup=()=>'<section aria-label="محاسبه تاریخ‌دار تعرفه"><h4>محاسبه روزشمار با نرخ مصوب و تاریخ اثر</h4><p>برای تغییر مسافت، خودرو، راننده یا عضویت: مبنای ثابت قدیمی با سابقه کامل حفظ و از محاسبه کنار گذاشته می‌شود. اسناد قطعی و پرداخت‌ها تغییر نمی‌کنند.</p>'+
+      '<label>مستند تغییر روش محاسبه<textarea id="syDatedPolicyReason" rows="3" maxlength="500" '+(datedPolicyPlan?'readonly':'')+'>'+safe(datedPolicyReason)+'</textarea></label>'+
+      (!datedPolicyPlan?'<button type="button" id="syDatedPolicyPreview">پیش‌نمایش روزشمار همه رانندگان متأثر</button>':
+        '<p>'+safe(datedPolicyPlan.explanation)+'</p><p>اجرای خودکار تغییرات بعدی شرکت از '+safe(displayDate(datedPolicyPlan.effectiveFrom))+'</p>'+
+        '<table><thead><tr><th>راننده</th><th>ناخالص قبلی</th><th>ناخالص روزشمار</th><th>کسورات جدید</th><th>خالص جدید</th><th>پرداخت قبلی</th><th>مانده جدید</th></tr></thead><tbody>'+
+        datedPolicyPlan.drivers.map(d=>'<tr>'+[d.driverName||d.driverId,d.beforeGrossRials,d.grossRials,d.deductionsRials,d.netRials,d.paidRials,d.balanceRials].map((v,i)=>'<td>'+safe(i?app.number(v):v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+
+        '<p>تعداد رانندگان متأثر: '+safe(app.number(datedPolicyPlan.drivers.length))+'؛ هر راننده فقط یک بار اصلاح می‌شود، حتی اگر چند گروه هشدار داشته باشد.</p>'+
+        '<label><input id="syDatedPolicyConfirm" type="checkbox"> مبالغ جدید، روش کسورات و محاسبه خودکار تغییرات بعدی را بررسی و تأیید کردم.</label>'+
+        '<button type="button" id="syDatedPolicyReset">بازبینی مستند</button><button type="button" id="syDatedPolicyApply">ثبت محاسبه تاریخ‌دار و فعال‌سازی پیشگیری</button>')+'</section>';
     const changeNames={referenceShare:'جمع سهم مرجع (ریال)',referenceEarned:'سهم مرجع دانش‌آموز (ریال)',activeDays:'روزهای فعال',serviceDays:'روزهای خدمت',periodDiscount:'تخفیف دوره (ریال)',feeSource:'منبع نرخ',memberAdded:'عضو اضافه‌شده',memberRemoved:'عضو حذف‌شده',driverMissing:'راننده خارج از محاسبه دوره'};
     const changeMarkup=c=>'<p>'+safe(c.serviceName||((c.serviceId!=null)?'سرویس '+app.number(c.serviceId):'جمع راننده'))+' · '+safe(c.studentName||((c.studentId!=null)?'دانش‌آموز '+app.number(c.studentId):''))+' · '+safe(changeNames[c.field]||c.field)+': '+safe(c.before??'ناموجود')+' ← '+safe(c.after??'ناموجود')+'</p>';
     const diagnosisMarkup=()=>authorizationDiagnosis?'<section aria-label="گزارش تشخیص دوره"><h4>تشخیص خواندنی کل دوره</h4><p>این گزارش هیچ اصلاح یا تأیید مالی ثبت نکرده است. رانندگان دارای مغایرت: '+safe(app.number(authorizationDiagnosis.drivers.length))+'</p>'+authorizationDiagnosis.drivers.map(d=>'<section><h4>'+safe(d.driverName||app.number(d.driverId))+'</h4><p>مرجع ثبت‌شده مبنای قبلی: '+safe(d.basisReference||'ثبت نشده')+'</p><p>وجود نام مرجع، به معنی بازیابی یا تطبیق محتوای سند نیست. تغییر روز، تخفیف، منبع کسورات یا اعضا به بازسازی تاریخی نیاز دارد.</p>'+d.changes.map(changeMarkup).join('')+'<p>'+safe(d.blockReason||'تجدید تأیید با حفظ مبالغ قبلی، فقط در صورت وجود مستند مستقل معتبر بودن آن مبالغ امکان‌پذیر است.')+'</p></section>').join('')+'</section>':'';
@@ -253,6 +263,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           '<p>تشخیص «خطای کاربر» یا «ایراد سیستمی» بدون سابقه تغییرات قطعی نیست.</p>';
       }
       if((step===0||step===1)&&all.some(g=>g.reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE'))body+='<button type="button" id="syAuthorizationDiagnose">تشخیص دقیق همه مغایرت‌های دوره</button>'+diagnosisMarkup();
+      if(step===0&&all.some(g=>g.reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE'))body+=datedPolicyMarkup();
       if(step===2){
         body='<p>'+safe(instructions())+'</p>';
         if(isAuthorization())body+='<label>مستند معتبر بودن مبالغ مصوب قبلی در همین دوره<textarea id="syAuthorizationReason" rows="3" maxlength="250" required>'+safe(startReason)+'</textarea></label><p>پیشنهاد برای تمام سرویس‌های همین راننده در دوره است؛ ثبت نهایی پس از نمایش تفاوت‌ها انجام می‌شود.</p>';
@@ -372,6 +383,29 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isAuthorization()||isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
       document.getElementById('syRemediationExit').onclick=()=>{if(busy)return;if(queue.length&&!window.confirm('اصلاحات صف هنوز ثبت نشده‌اند. از بستن مطمئن هستید؟'))return;closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
       const diagnose=document.getElementById('syAuthorizationDiagnose');
+      const datedReason=document.getElementById('syDatedPolicyReason');
+      if(datedReason)datedReason.oninput=e=>{datedPolicyReason=e.target.value;};
+      const datedReset=document.getElementById('syDatedPolicyReset');
+      if(datedReset)datedReset.onclick=()=>{if(!busy){datedPolicyPlan=null;render();}};
+      const datedPreview=document.getElementById('syDatedPolicyPreview');
+      if(datedPreview)datedPreview.onclick=async()=>{
+        if(busy)return;datedPolicyReason=String(readValue('syDatedPolicyReason')||'').trim();
+        if(!datedPolicyReason||datedPolicyReason.length>500){error(new Error('مستند تغییر روش محاسبه الزامی است.'));return;}
+        busy=true;datedPreview.disabled=true;
+        try{const plan=await app.write('/api/v1/operations/payroll/remediation/dated-tariff-preview',{from:period.from,to:period.to,reason:datedPolicyReason});
+          if(!current())return;if(plan?.verified!==true||!plan.previewVersion||!Array.isArray(plan.drivers))throw new Error('پیش‌نمایش روزشمار معتبر نیست.');
+          datedPolicyPlan=plan;render();
+        }catch(e){if(current())error(e);}finally{busy=false;if(current())datedPreview.disabled=false;}
+      };
+      const datedApply=document.getElementById('syDatedPolicyApply');
+      if(datedApply)datedApply.onclick=async()=>{
+        if(busy)return;if(!document.getElementById('syDatedPolicyConfirm')?.checked){error(new Error('تأیید مبالغ و سیاست جدید الزامی است.'));return;}
+        busy=true;datedApply.disabled=true;
+        try{const result=await app.write('/api/v1/operations/payroll/remediation/dated-tariff-apply',{from:period.from,to:period.to,reason:datedPolicyReason,previewVersion:datedPolicyPlan.previewVersion,confirmed:true});
+          if(!current())return;if(result?.updated!==true)throw new Error('ثبت محاسبه روزشمار تأیید نشد.');
+          await advanceResolved();
+        }catch(e){if(current()){datedPolicyPlan=null;render();error(e);}}finally{busy=false;if(current())datedApply.disabled=false;}
+      };
       if(diagnose)diagnose.onclick=async()=>{
         if(busy)return;busy=true;diagnose.disabled=true;
         try{const result=await app.write('/api/v1/operations/payroll/remediation/authorization-diagnose',{from:period.from,to:period.to});

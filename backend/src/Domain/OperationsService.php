@@ -153,6 +153,7 @@ final class OperationsService
         if($order!==null&&$order<1)throw new AuthException(422,'ترتیب توقف نامعتبر است.','VALIDATION_ERROR');
         $canSetTariff=Authorization::isSuperAdmin($uid)||in_array('students.manage',Authorization::permissions($uid),true);
         self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd){
+            $p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
             // A fully ended service cannot quietly accept new students while
@@ -227,6 +228,7 @@ final class OperationsService
                 $p->prepare("UPDATE students SET service_status='assigned' WHERE id=? AND agency_id=?")->execute([$studentId,$aid]);
                 $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
                 $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
+                PayrollDatedTariffPolicy::reconcile($p,$uid,$aid);
                 return;
             }
             // A new assignment establishes the authoritative vehicle class.
@@ -280,6 +282,7 @@ final class OperationsService
             $driverGross=ServiceFinancialBasis::grossOfService($p,$aid,$serviceId);
             $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
             $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
+            PayrollDatedTariffPolicy::reconcile($p,$uid,$aid);
         });
         self::audit($uid,$aid,'assign_student','services',$serviceId);
     }
@@ -1422,7 +1425,9 @@ final class OperationsService
             $p->prepare('UPDATE driver_changes SET status=:s,reviewed_by=:u,reviewed_at=CURRENT_TIMESTAMP
                 WHERE id=:id AND agency_id=:a')->execute(['s'=>$status,'u'=>$uid,'id'=>$id,'a'=>$aid]);
             self::audit($uid,$aid,'driver_change_'.$status,'driver_changes',$id);
+            $datedPayroll=$status==='approved'?PayrollDatedTariffPolicy::reconcile($p,$uid,$aid):[];
             return ['status'=>$status,'actualServiceStart'=>$status==='approved'?$effectiveStart:null,
+                'datedPayroll'=>$datedPayroll,
                 'previousServiceEnd'=>$status==='approved'?$previousEnd:null,
                 'partialTransfer'=>$status==='approved'&&$selectedStudentIds!==null,
                 'targetServiceId'=>$selectedStudentIds!==null?$targetServiceId:null,

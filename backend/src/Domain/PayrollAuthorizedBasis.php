@@ -11,13 +11,19 @@ final class PayrollAuthorizedBasis
 {
     public const VERSION='authorized-gross-188-v1';
 
-    public static function load(PDO $p,int $aid,string $from,string $to):array
+    public static function load(PDO $p,int $aid,string $from,string $to,bool $includeRetired=false):array
     {
         try{
             $q=$p->prepare('SELECT driver_id,reference_share,members_json,evidence_reference FROM payroll_authorized_gross WHERE agency_id=? AND period_from=? AND period_to=? ORDER BY driver_id');
             $q->execute([$aid,$from,$to]);$out=[];
             foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
-                $row['members']=json_decode($row['members_json'],true,512,JSON_THROW_ON_ERROR);
+                $decoded=json_decode($row['members_json'],true,512,JSON_THROW_ON_ERROR);
+                if(($decoded['mode']??null)==='dated_tariff_v1'){
+                    $row=$decoded['archivedDecision'];
+                    if(!$includeRetired)$row['retired_to_dated_tariff']=true;
+                    $out[(int)$row['driver_id']]=$row;continue;
+                }
+                $row['members']=$decoded;
                 unset($row['members_json']);$out[(int)$row['driver_id']]=$row;
             }
             return $out;
@@ -58,6 +64,7 @@ final class PayrollAuthorizedBasis
         $byId=[];foreach($rows as $row)$byId[(int)$row['id']]=$row;
         $out=[];
         foreach($approved as $id=>$decision){
+            if(!empty($decision['retired_to_dated_tariff']))continue;
             $id=(int)$id;$row=$byId[$id]??null;
             try{self::apply($row===null?[]:[$row],[$id=>$decision]);continue;}
             catch(AuthException $e){if($e->codeName!=='AUTHORIZED_PAYROLL_BASIS_STALE')throw $e;}
@@ -86,6 +93,14 @@ final class PayrollAuthorizedBasis
 
     public static function apply(array $rows,array $approved):array
     {
+        if(!$approved)return $rows;
+        // Keep original rounding anchors for untouched approvals. Retiring one
+        // driver must not redistribute a rial of another approved deduction.
+        $anchors=[];
+        foreach($approved as $id=>$decision)if(!empty($decision['retired_to_dated_tariff'])){
+            $sum=0;foreach($decision['members'] as $member)$sum=\ServiceYar\Domain\Math\FractionOverflowGuard::add($sum,self::integer($member['gross']));
+            $anchors[$id]=$sum;unset($approved[$id]);
+        }
         if(!$approved)return $rows;
         $grosses=[];$located=[];$memberGross=[];
         foreach($rows as $i=>&$row){
@@ -133,8 +148,9 @@ final class PayrollAuthorizedBasis
             $grosses[$id]=$gross;
         }unset($row);
         if(count($located)!==count($approved))self::reject();
-        $final=PayrollEngine::finalize($grosses);
+        $final=PayrollEngine::finalize($grosses+$anchors);
         foreach($final as $id=>$result){
+            if(isset($anchors[$id]))continue;
             $i=$located[$id];$row=&$rows[$i];
             $capacities=self::allocate($result['total_deductions'],$memberGross[$id]??[]);
             $parts=[];

@@ -505,8 +505,40 @@ try{
 
     try{\ServiceYar\Domain\PayrollDocuments::update($user,$agency,$docId,['lines'=>[['driverId'=>$driver,'amount'=>1]]]);throw new RuntimeException('Manual salary override accepted');}
     catch(AuthException $e){requireInvariant($e->codeName==='AUTHORIZED_PAYROLL_SALARY_MISMATCH','Manual authorized salary change rejected');}
+    $p->exec('SAVEPOINT dated_tariff_transition_fixture');
+    try{
+        $staleMembers=$approvedMembers;$staleMembers[0]['activeDays']=29;
+        $p->prepare('UPDATE payroll_authorized_gross SET members_json=? WHERE agency_id=? AND period_from=? AND period_to=? AND driver_id=?')
+            ->execute([json_encode($staleMembers),$agency,$from,$to,$driver]);
+        $request=['from'=>$from,'to'=>$to,'reason'=>'CI approved transition to dated tariff and company deduction settings'];
+        $raw=OperationsService::authorizedBasisReviewRows($user,$agency,$from,$to);
+        $rawRow=array_column($raw['items'],null,'id')[$driver];
+        $dated=\ServiceYar\Domain\PayrollDatedTariffPolicy::preview($user,$agency,$request);
+        requireInvariant(count($dated['drivers'])===1,'Only stale approval should transition');
+        requireInvariant((int)$dated['drivers'][0]['grossRials']===(int)$rawRow['gross_earned'],'Preview uses dated engine, not old gross scaling');
+        $apply=$request+['confirmed'=>true,'previewVersion'=>$dated['previewVersion']];
+        try{\ServiceYar\Domain\PayrollDatedTariffPolicy::apply($user,$agency,array_replace($apply,['reason'=>'Changed decision']));throw new RuntimeException('Changed dated preview accepted');}
+        catch(AuthException $e){requireInvariant($e->codeName==='STALE_DATED_PAYROLL_PREVIEW','Dated preview stale reason');}
+        $result=\ServiceYar\Domain\PayrollDatedTariffPolicy::apply($user,$agency,$apply);
+        requireInvariant($result['updated']&&$result['transitionedDrivers']===1,'Dated policy transaction failed');
+        $after=array_column(OperationsService::payroll($user,$agency,$filter,true)['items'],null,'id')[$driver];
+        foreach(['gross_earned','net_earned','total_deductions','paid','balance'] as $key)
+            requireInvariant($after[$key]===$rawRow[$key],'Dated settlement/payment mismatch: '.$key);
+        $history=\ServiceYar\Domain\PayrollAuthorizedBasis::load($p,$agency,$from,$to,true);
+        requireInvariant($history[$driver]['members']===$staleMembers,'Original member evidence was rewritten');
+        requireInvariant(\ServiceYar\Domain\PayrollDatedTariffPolicy::reconcile($p,$user,$agency)===[],'Reconciliation must be idempotent');
+        try{\ServiceYar\Domain\PayrollDatedTariffPolicy::apply($user,$agency,$apply);throw new RuntimeException('Consumed dated receipt reused');}
+        catch(AuthException $e){requireInvariant($e->codeName==='STALE_DATED_PAYROLL_PREVIEW','Consumed receipt rejection');}
+        $unchanged=\ServiceYar\Domain\PayrollDocuments::get($user,$agency,$docId,true);
+        requireInvariant($unchanged['lines']===$repaired['lines'],'Policy activation must not silently rewrite an issued draft');
+    }finally{$p->exec('ROLLBACK TO SAVEPOINT dated_tariff_transition_fixture');$p->exec('RELEASE SAVEPOINT dated_tariff_transition_fixture');}
     $approved=\ServiceYar\Domain\PayrollDocuments::approve($user,$agency,$docId,['confirmEstimate'=>true]);
     requireInvariant($approved['status']==='approved','Authorized corrected draft approves');
+    $staleMembers=$approvedMembers;$staleMembers[0]['activeDays']=29;
+    $p->prepare('UPDATE payroll_authorized_gross SET members_json=? WHERE agency_id=? AND period_from=? AND period_to=? AND driver_id=?')
+        ->execute([json_encode($staleMembers),$agency,$from,$to,$driver]);
+    try{\ServiceYar\Domain\PayrollDatedTariffPolicy::preview($user,$agency,['from'=>$from,'to'=>$to,'reason'=>'CI posted guard']);throw new RuntimeException('Posted payroll replaced');}
+    catch(AuthException $e){requireInvariant($e->codeName==='DATED_PAYROLL_POSTED_ADJUSTMENT_REQUIRED','Posted payroll requires independent adjustment');}
     $p->exec('ROLLBACK TO SAVEPOINT authorized_basis_fixture');$p->exec('RELEASE SAVEPOINT authorized_basis_fixture');
     $p->exec('SAVEPOINT report_snapshot_fixture');
     $p->prepare("UPDATE students SET first_name='Changed later',tariff_distance_km=99 WHERE agency_id=? AND id=?")->execute([$agency,$student]);

@@ -64,6 +64,7 @@ final class VehicleClassChangeWorkflow
 
         VehicleClassSchema::ensure();
         return OperationsService::transaction(function(PDO $pdo) use($uid,$aid,$vehicleId,$body,$class,$choices){
+            $pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
             self::assertSchema($pdo);
             $q=$pdo->prepare('SELECT * FROM vehicles WHERE id=? AND agency_id=? FOR UPDATE');
             $q->execute([$vehicleId,$aid]);$target=$q->fetch(PDO::FETCH_ASSOC);
@@ -126,7 +127,8 @@ final class VehicleClassChangeWorkflow
             $q=$pdo->prepare('SELECT * FROM vehicles WHERE id=? AND agency_id=?');
             $q->execute([$vehicleId,$aid]);$new=$q->fetch(PDO::FETCH_ASSOC);
 
-            return self::recordFinancialChange($pdo,$uid,$aid,$vehicleId,$driverId,$old,$new,(int)$class,$choices,$oldRates,$linked,$capacityWarnings);
+            $result=self::recordFinancialChange($pdo,$uid,$aid,$vehicleId,$driverId,$old,$new,(int)$class,$choices,$oldRates,$linked,$capacityWarnings);
+            return $result+['datedPayroll'=>PayrollDatedTariffPolicy::reconcile($pdo,$uid,$aid)];
         });
     }
 

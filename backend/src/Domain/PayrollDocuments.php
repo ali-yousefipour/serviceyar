@@ -115,7 +115,7 @@ final class PayrollDocuments
             if($delete){
                 $q=$pdo->prepare('SELECT date_from,date_to FROM payroll_documents WHERE id=? AND agency_id=?');
                 $q->execute([$id,$aid]);$period=$q->fetch(PDO::FETCH_ASSOC);
-                if(PayrollAuthorizedBasis::load($pdo,$aid,$period['date_from'],$period['date_to']))
+                if(PayrollAuthorizedBasis::load($pdo,$aid,$period['date_from'],$period['date_to'],true))
                     throw new AuthException(409,'سند دارای مبنای ناخالص مصوب است؛ به جای حذف از بازسازی پیش‌نویس استفاده کنید.','PAYROLL_AUTHORIZED_BASIS_DELETE_FORBIDDEN');
             }
             OperationsService::audit($uid,$aid,$delete?'delete_payroll':'reopen_payroll','payroll_documents',$id);

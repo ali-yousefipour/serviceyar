@@ -4,6 +4,8 @@
     "tests/payroll-gross-policy.php",
     "tests/payroll-authorized-basis.php",
     "tests/payroll-authorization-review.php",
+    "tests/payroll-dated-tariff-policy.php",
+    "tests/payroll-dated-tariff-wizard.cjs",
     "tests/payroll-authorization-wizard-runtime.cjs",
     "tests/payroll-shadow-policy.php",
     "tests/temporary-driver-segments.php",
