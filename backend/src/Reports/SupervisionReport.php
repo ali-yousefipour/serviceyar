@@ -80,11 +80,17 @@ final class SupervisionReport
             if(isset($expected[$name]))$installed[$name]=[$table,$r['ACTION_TIMING'],$r['EVENT_MANIPULATION'],AuditTriggerPolicy::canonicalBody((string)$r['ACTION_STATEMENT'])];
             elseif(in_array($table,['supervision_change_events','supervision_request_events'],true))$issues[]='unexpected_sink_trigger:'.$name;
         }
+        $differences=[];
         foreach($expected as $name=>$definition){
             if(!isset($installed[$name]))$issues[]='missing_trigger:'.$name;
-            elseif($installed[$name]!==$definition)$issues[]='changed_trigger:'.$name;
+            elseif($installed[$name]!==$definition){
+                $issues[]='changed_trigger:'.$name;
+                $differences[$name]=['expectedBodyHash'=>hash('sha256',$definition[3]),'installedBodyHash'=>hash('sha256',$installed[$name][3]),
+                    'expectedBodyBytes'=>strlen($definition[3]),'installedBodyBytes'=>strlen($installed[$name][3]),
+                    'identityMatches'=>array_slice($definition,0,3)===array_slice($installed[$name],0,3)];
+            }
         }
-        return ['ready'=>!$issues,'expectedTriggers'=>count($expected),'installedTriggers'=>count($installed),'issues'=>$issues];
+        return ['ready'=>!$issues,'expectedTriggers'=>count($expected),'installedTriggers'=>count($installed),'issues'=>$issues,'triggerDifferences'=>$differences];
     }
     public static function ready(PDO $p):bool
     {

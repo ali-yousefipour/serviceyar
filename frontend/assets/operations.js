@@ -211,6 +211,8 @@ function renderNav(){
   $('nav').innerHTML=
    `<a class="nav" href="#admin-dashboard" title="داشبورد مدیریتی">${samarMenuIcon('dashboard')}<span>داشبورد مدیریتی</span></a>`+
    `<a class="nav" href="#organization" title="مرکز گزارش‌گیری سازمانی">${navIcon('reports')}<span>مرکز گزارش‌گیری سازمانی</span></a>`+
+   `<a class="nav" href="#reports">${navIcon('reports')}<span>مرکز جامع گزارش‌گیری</span></a>`+
+   `<a class="nav" href="#reports/supervision">${navIcon('monitoring')}<span>گزارش‌های نظارتی و سراسری</span></a>`+
    `<details class="nav-group"><summary title="مدیریت سامانه">${samarMenuIcon('company')}<span>مدیریت سامانه</span></summary><div class="nav-popup" aria-label="مدیریت سامانه"><a href="#admin-agencies">${samarMenuIcon('company')}<span>مدیریت شرکت‌ها</span></a><a href="#admin-users">${samarMenuIcon('students')}<span>مدیریت کاربران</span></a></div></details>`+
    `<details class="nav-group"><summary title="تنظیمات سامانه">${navIcon('settings')}<span>تنظیمات سامانه</span></summary><div class="nav-popup" aria-label="تنظیمات سامانه"><a href="#admin-platform">${navIcon('settings')}<span>کلیدهای سامانه و نقشه</span></a><a href="#admin-sms">${navIcon('messages')}<span>سرویس پیامک نگین</span></a><a href="#admin-bale">${navIcon('messages')}<span>ربات پیام‌رسان بله</span></a><a href="#admin-login">${navIcon('settings')}<span>روش‌های ورود کاربران</span></a><a href="#admin-taxi-tariffs">${navIcon('accounts')}<span>نرخ‌نامه سازمان تاکسیرانی</span></a><a href="#admin-vehicle-classes">${navIcon('vehicles')}<span>کلاس‌های تعرفه خودرو</span></a><a href="#admin-contract-templates">${navIcon('settings')}<span>مدیریت قالب قراردادها</span></a><a href="#admin-sepand">${navIcon('drivers')}<span>ورود اطلاعات سپند</span></a></div></details>`+
    `<button type="button" class="nav sy-admin-impersonation-trigger" id="syOpenImpersonation" title="ورود نیابتی به پنل شرکت">${navIcon('company')}<span>ورود نیابتی به پنل شرکت</span><span class="sy-nav-action-arrow" aria-hidden="true">↗</span></button>`+
@@ -314,6 +316,35 @@ function renderNav(){
  $('sessionFooter').textContent='سال تحصیلی '+year()+' • '+(currentAgency?.name||'مدیریت سامانه')+' • '+(session?.user?.firstName||session?.user?.username||'')+' • '+new Intl.DateTimeFormat('fa-IR',{dateStyle:'full',timeZone:'Asia/Tehran'}).format(new Date());
 
 }
+async function adminReportsPage(token,section){
+ if(!isPlatformAdminSession())return;
+ const root=$('content'),live=()=>token===pageToken&&isPlatformAdminSession()&&location.hash.startsWith('#reports');
+ const options=await api('/api/v1/reports/organization/options');
+ if(!live())return;
+ const companies=options.companies||[];
+ const panel=document.createElement('section');panel.className='panel';
+ panel.innerHTML='<label>شرکت مورد بررسی<select id="adminReportAgency"><option value="">یک شرکت انتخاب کنید</option>'+companies.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+(Number(a.is_active)===0?' (غیرفعال)':'')+'</option>').join('')+'</select></label><p>گزارش با مجوز مدیر کل و محدوده شرکت انتخاب‌شده اجرا می‌شود؛ ورود نیابتی انجام نمی‌شود. گزارش‌های سراسری با عنوان سراسری مشخص‌اند.</p>';
+ if(options.supervisionDiagnostics&&!options.supervisionReady){
+  const details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('pre');
+  summary.textContent='علت آماده نبودن گزارش‌های نظارتی';body.textContent=JSON.stringify(options.supervisionDiagnostics,null,2);
+  details.append(summary,body);panel.append(details);
+ }
+ root.replaceChildren(panel);
+ const select=panel.querySelector('select');
+ select.onchange=async()=>{
+  if(!live())return;
+  currentAgency=companies.find(a=>String(a.id)===select.value)||null;
+  if(!currentAgency){root.replaceChildren(panel);return;}
+  try{
+   await reportsPage();
+   if(!live())return;
+   root.prepend(panel);
+   if(section==='supervision'&&$('reportCategory')){
+    $('reportCategory').value='supervision';$('reportCategory').dispatchEvent(new Event('change'));
+   }
+  }catch(error){if(live()){root.replaceChildren(panel);const message=document.createElement('p');message.className='error';message.textContent=error.message;root.append(message);}}
+ };
+}
 function render(){
  if(!session)return;
  if(!document.getElementById('syMenuPalette')?.hidden)document.querySelector('#syMenuPalette [data-menu-close]')?.click();
@@ -325,6 +356,7 @@ function render(){
  const adminTitles={
   'admin-dashboard':'داشبورد مدیریتی',
   'organization':'مرکز گزارش‌گیری سازمانی',
+  'reports':'مرکز جامع گزارش‌گیری',
   'admin-agencies':'مدیریت شرکت‌ها',
   'admin-users':'مدیریت کاربران',
   'admin-platform':'کلیدهای سامانه و نقشه',
@@ -348,7 +380,7 @@ function render(){
   $('pageTitle').textContent=adminTitles[key];$('app').classList.toggle('dashboard-active',key==='admin-dashboard');$('content').classList.toggle('dashboard-content',key==='admin-dashboard');
   $('content').innerHTML='<div class="loading sy-page-state" role="status">در حال آماده‌سازی پنل مدیریت کل…</div>';
   document.querySelector('.sidebar').classList.remove('nav-open');if($('navigationShade'))$('navigationShade').hidden=true;if($('navigationToggle'))$('navigationToggle').setAttribute('aria-expanded','false');
-  const task=key==='organization'?organizationPage():key==='admin-dashboard'?adminDashboardPage(token):adminSectionPage(key,token);
+  const task=key==='reports'?adminReportsPage(token,action):key==='organization'?organizationPage():key==='admin-dashboard'?adminDashboardPage(token):adminSectionPage(key,token);
   Promise.resolve(task).catch(error=>{if(token===pageToken)$('content').innerHTML='<div class="error sy-page-state" role="alert">'+esc(error.message||'بارگذاری بخش مدیریت ناموفق بود.')+'</div>';});
   return;
  }
