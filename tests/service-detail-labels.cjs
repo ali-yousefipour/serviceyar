@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('frontend/assets/operations.js','utf8');
+const start=source.indexOf('  const detailValue=f=>');
+const code=source.slice(start,source.indexOf('  const detailRows=',start))+'\nthis.display=detailValue;';
+const context={key:'services',r:{driver_id:42},detailDriver:{first_name:'راننده',last_name:'آزمایشی'},detailSchool:{name:'مدرسه آزمایشی'},person:r=>[r.first_name,r.last_name].join(' ')};
+vm.createContext(context);vm.runInContext(code,context);
+assert.equal(context.display('driverId'),'راننده آزمایشی');
+assert.equal(context.display('schoolId'),'مدرسه آزمایشی');
+context.r.driver_name='نام مستند سرویس';assert.equal(context.display('driverId'),'نام مستند سرویس');
+delete context.r.driver_name;context.detailDriver=null;
+assert.equal(context.display('driverId'),'نام راننده در دسترس نیست');
+assert(!context.display('driverId').includes('42'),'Unavailable names must not masquerade as names');
+console.log('Service detail driver name, school label and unavailable-name fallback: PASS');

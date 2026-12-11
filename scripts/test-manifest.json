@@ -1,5 +1,6 @@
 {
   "financial": [
+    "tests/service-detail-labels.cjs",
     "tests/student-distance-change.php",
     "tests/payroll-gross-policy.php",
     "tests/payroll-authorized-basis.php",

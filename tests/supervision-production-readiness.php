@@ -14,7 +14,7 @@ checkAuditReady(AuditTriggerPolicy::safeForRehearsal($p,['installment_plans','st
 checkAuditReady(AuditTriggerPolicy::canonicalBody("SELECT 'a; b';\n")==="SELECT 'a; b'",'Only trailing SQL delimiter may be removed');
 checkAuditReady(AuditTriggerPolicy::canonicalBody("SELECT 'a  b'")!==AuditTriggerPolicy::canonicalBody("SELECT 'a b'"),'Literal whitespace remains significant');
 $sql=file_get_contents(dirname(__DIR__).'/database/migrations/0205_supervision_audit_trail.sql');
-preg_match('/^CREATE TRIGGER IF NOT EXISTS sy_at_15_i [\s\S]*?;$/m',$sql,$m);
+preg_match('/^CREATE TRIGGER IF NOT EXISTS sy_at_15_i [\s\S]*?;\r?$/m',$sql,$m);
 checkAuditReady(isset($m[0]),'Reviewed installment trigger missing');
 $p->exec('DROP TRIGGER sy_at_15_i');
 try{
