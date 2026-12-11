@@ -153,6 +153,7 @@ final class OperationsService
         if($order!==null&&$order<1)throw new AuthException(422,'ترتیب توقف نامعتبر است.','VALIDATION_ERROR');
         $canSetTariff=Authorization::isSuperAdmin($uid)||in_array('students.manage',Authorization::permissions($uid),true);
         self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd){
+            $p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
             // A fully ended service cannot quietly accept new students while
