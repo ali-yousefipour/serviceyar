@@ -18,6 +18,12 @@ preg_match('/^CREATE TRIGGER IF NOT EXISTS sy_at_15_i [\s\S]*?;$/m',$sql,$m);
 checkAuditReady(isset($m[0]),'Reviewed installment trigger missing');
 $p->exec('DROP TRIGGER sy_at_15_i');
 try{
+    $p->exec(str_replace("\n","\r\n",str_replace("\r\n","\n",$m[0])));
+    checkAuditReady(R::inspect($p)['ready'],'CRLF SQL transport outside literals must retain readiness');
+    checkAuditReady(AuditTriggerPolicy::safeForRehearsal($p,['installment_plans']),'CRLF transport retains exact reviewed trigger policy');
+}finally{$p->exec('DROP TRIGGER IF EXISTS sy_at_15_i');$p->exec($m[0]);}
+$p->exec('DROP TRIGGER sy_at_15_i');
+try{
     $s=R::inspect($p);
     checkAuditReady(!$s['ready']&&in_array('missing_trigger:sy_at_15_i',$s['issues'],true),'Partial import must not be ready');
     $plan=Recovery::run($p);
