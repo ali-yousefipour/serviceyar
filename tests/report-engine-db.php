@@ -1008,6 +1008,55 @@ try{
         reportReject(fn()=>observedReportPreview($user,$foreign,$key,[]),'SCOPE_FORBIDDEN');
         $reportEvidence[$key]['tenant_preview_denied']=true;
     }
+    // Nonempty cases for the 19 sources that previously only compiled on
+    // empty or out-of-period fixtures. All writes remain rollback-only.
+    $case=static function(string $key,array $filters,callable $check,?int $actor=null,array $proved=[])use($user,$agency,&$reportEvidence):array{
+        $r=observedReportPreview($actor??$user,$agency,$key,$filters);
+        reportCheck($r['pagination']['total']>0&&$check($r),'Nonempty semantic fixture: '.$key);
+        foreach($proved as $flag)$reportEvidence[$key][$flag]=true;
+        $reportEvidence[$key]['nonempty_semantic']=true;
+        return $r;
+    };
+    foreach(['schools'=>$fleetSchool,'vehicles'=>$fleetVehicle,'services'=>$fs1] as $key=>$id)
+        $case($key,['columns'=>'id','limit'=>'200'],static fn($r)=>in_array($id,array_map('intval',array_column($r['items'],'id')),true));
+    $case('driver-payments',['driverId'=>(string)$driver,'columns'=>'id,amount','dateFrom'=>'2026-11-01','dateTo'=>'2026-11-01'],static fn($r)=>in_array('100.00',array_column($r['items'],'amount'),true),null,['semantic_filter']);
+    $p->prepare("INSERT INTO cheque_receipts(agency_id,bank_name,serial_no,received_from,account_id,amount,received_date,due_date,created_by) VALUES(?,'Fixture bank',?,'Fixture',?,125.25,'2026-11-01','2026-11-10',?)")->execute([$agency,'AUDIT-'.$tag,$accounts['cash_asset'],$user]);
+    $ch=(int)$p->lastInsertId();
+    $case('cheques',['dateFrom'=>'2026-11-10','dateTo'=>'2026-11-10','columns'=>'id,amount'],static fn($r)=>$r['pagination']['total']===1&&(int)$r['items'][0]['id']===$ch&&$r['totals']['amount']==='125.25',null,['semantic_filter','semantic_totals']);
+    $p->prepare("INSERT INTO cheque_events(cheque_id,actor_id,event_type,event_date) VALUES(?,?,'received','2026-11-01'),(?,?,'collected','2026-11-10')")->execute([$ch,$user,$ch,$user]);
+    $case('cheque-history',['dateFrom'=>'2026-11-01','dateTo'=>'2026-11-10'],static fn($r)=>$r['pagination']['total']===2&&$r['totals']===[]&&count(array_unique(array_column($r['items'],'cheque_id')))===1,null,['semantic_filter','semantic_dedup','semantic_totals']);
+    $p->prepare("INSERT INTO supervision_request_events(agency_id,actor_id,correlation_id,module,operation,origin,http_status,result_code,duration_ms) VALUES(NULL,?,?,'auth','login','api',401,'TEST_DENIED',5)")->execute([$superUser,substr(hash('sha256','global-'.$tag),0,16)]);
+    $case('supervision-auth-requests',['correlationId'=>substr(hash('sha256','global-'.$tag),0,16)],static fn($r)=>$r['pagination']['total']===1&&(int)$r['items'][0]['http_status']===401&&$r['items'][0]['agency_id']===null,$superUser,['semantic_filter']);
+    $p->prepare("INSERT INTO messages(agency_id,channel,body,status,provider_status,attempts) VALUES(?,'sms','PRIVATE_MESSAGE_FIXTURE','sent','accepted',1)")->execute([$agency]);
+    $case('supervision-message-status',['status'=>'sent'],static fn($r)=>$r['pagination']['total']===1&&$r['items'][0]['provider_status']==='accepted'&&!str_contains(json_encode($r,JSON_THROW_ON_ERROR),'PRIVATE_MESSAGE_FIXTURE'),null,['semantic_filter']);
+    $case('student-service-events',['studentId'=>(string)$moved,'eventType'=>'school_transfer','dateFrom'=>'2026-10-30','dateTo'=>'2026-10-30'],static fn($r)=>$r['pagination']['total']===1&&(int)$r['items'][0]['target_service_id']===$newSvc,null,['semantic_filter','semantic_dates','semantic_dedup']);
+    $case('school-service-movements',['schoolId'=>(string)$school2,'eventType'=>'school_transfer','dateFrom'=>'2026-10-30','dateTo'=>'2026-10-30'],static fn($r)=>$r['pagination']['total']===1&&(int)$r['items'][0]['target_school_id']===$school2,null,['semantic_filter','semantic_dates','semantic_dedup']);
+    $p->prepare("INSERT INTO vehicle_class_changes(agency_id,driver_id,vehicle_id,old_vehicle_model,new_vehicle_model,old_vehicle_class,new_vehicle_class,contract_effective_date,old_vehicle_snapshot,new_vehicle_snapshot,decision_snapshot,created_by) VALUES(?,?,?,'Fixture','Fixture',1,1,'2026-11-01','{}','{}',?,?)")->execute([$agency,$fd1,$fleetVehicle,json_encode(['source'=>'student_distance','studentId'=>$moved,'oldDistanceKm'=>6,'input'=>['distanceKm'=>7]],JSON_THROW_ON_ERROR),$user]);
+    $distanceChange=(int)$p->lastInsertId();
+    $case('student-distance-history',['studentId'=>(string)$moved,'dateFrom'=>'2026-11-01','dateTo'=>'2026-11-01'],static fn($r)=>$r['pagination']['total']===1&&(int)$r['items'][0]['change_id']===$distanceChange&&(float)$r['items'][0]['old_distance']===6.0&&(float)$r['items'][0]['new_distance']===7.0&&$r['items'][0]['parent_delta']===null&&$r['items'][0]['audit_state']==='UNVERIFIED',null,['semantic_filter','semantic_dates','semantic_dedup']);
+    $p->prepare("INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id,created_at) VALUES(?,?,'bulk_status_inactive','services',?,'2026-11-02 12:00:00')")->execute([$agency,$user,$fs1]);
+    $case('service-activity-history',['serviceId'=>(string)$fs1,'eventType'=>'bulk_status_inactive','dateFrom'=>'2026-11-02','dateTo'=>'2026-11-02'],static fn($r)=>$r['pagination']['total']===1&&$r['items'][0]['status']==='inactive',null,['semantic_filter','semantic_dates']);
+    $case('service-financial-evidence',['serviceId'=>(string)$auditService,'dateFrom'=>'2026-11-21','dateTo'=>'2026-11-21'],static fn($r)=>$r['pagination']['total']===1&&(int)$r['items'][0]['run_id']===$auditRun&&(int)$r['items'][0]['parent_delta_irr']===200&&$r['totals']===[],null,['semantic_filter','semantic_dates','semantic_dedup','semantic_totals']);
+    reportCheck(observedReportPreview($user,$agency,'service-financial-evidence',['serviceId'=>(string)$auditService,'dateFrom'=>'2026-11-22','dateTo'=>'2026-11-22'])['pagination']['total']===0,'Exclusive reconstruction end is not a service day');
+    $case('financial-snapshot-list',[],static fn($r)=>in_array((int)$archive['id'],array_map('intval',array_column($r['items'],'id')),true));
+    $p->prepare('UPDATE payments SET amount=61 WHERE id=?')->execute([$receiptId]);
+    $case('posting-audit',['dateFrom'=>'2026-11-10','dateTo'=>'2026-11-10'],static fn($r)=>count(array_filter($r['items'],static fn($x)=>$x['resource']==='payments'&&(int)$x['source_id']===$receiptId&&$x['difference']==='1.00'))===1,null,['semantic_filter','semantic_totals','semantic_dedup']);
+    $p->prepare('UPDATE payments SET amount=60 WHERE id=?')->execute([$receiptId]);
+    $p->prepare("INSERT INTO student_discounts(agency_id,student_id,contract_id,rate_milli_percent,reason,effective_from,apply_to_student,apply_to_driver,request_key,created_by) VALUES(?,?,?,10000,'Fixture','2026-11-01',1,1,?,?)")->execute([$agency,$studentId,$contract,Uuid::v4(),$user]);
+    $discount=(int)$p->lastInsertId();
+    $discountInsert=$p->prepare("INSERT INTO student_discount_financial_effects(agency_id,discount_id,student_id,driver_id,service_id,contract_id,invoice_id,academic_year,effective_date,event_type,student_discount_irr,driver_discount_irr,journal_document_id,request_key,calculation_snapshot) VALUES(?,?,?,?,?,?,?,'1405-1406',?,?,40,20,?,?,'{}')");
+    foreach([['2026-11-01','create'],['2026-11-02','revoke']] as [$date,$kind])$discountInsert->execute([$agency,$discount,$studentId,$driver,$auditService,$contract,$invoice,$date,$kind,$receiptJournal['id'],Uuid::v4()]);
+    $case('discount-effects',['serviceId'=>(string)$auditService,'dateFrom'=>'2026-11-01','dateTo'=>'2026-11-02'],static fn($r)=>$r['pagination']['total']===2&&(int)$r['totals']['student_discount']===0&&(int)$r['totals']['driver_discount']===0,null,['semantic_filter','semantic_dates','semantic_totals']);
+    $p->prepare("INSERT INTO financial_reconstruction_runs(agency_id,source_type,source_id,version,request_key,status,evidence_hash,options_json,preview_json,created_by) VALUES(?,'student_distance',?,1,?,'preview',?,'{}','{}',?)")->execute([$agency,$distanceChange,hash('sha256','audit-pending-'.$tag),$hash,$user]);
+    $pendingRun=(int)$p->lastInsertId();
+    $case('fm-05',['runId'=>(string)$pendingRun],static fn($r)=>$r['pagination']['total']===1&&$r['items'][0]['reason']==='RECONSTRUCTION_NOT_APPLIED',null,['semantic_filter','semantic_dedup']);
+    $assignment->execute([$agency,$oldSvc,$moved,'2026-11-01','2026-11-03',$user]);
+    $case('fm-12',['studentId'=>(string)$moved],static fn($r)=>$r['pagination']['total']===1&&$r['items'][0]['reason']==='OVERLAPPING_ASSIGNMENTS',null,['semantic_filter','semantic_dates','semantic_dedup']);
+    $p->prepare("INSERT INTO financial_reconstruction_audit(run_id,agency_id,source_type,source_id,action,user_id,evidence_hash,detail_json) VALUES(?,?,'student_distance',?,'preview',?,?,'{}')")->execute([$pendingRun,$agency,$distanceChange,$user,$hash]);
+    $case('fm-13',['runId'=>(string)$pendingRun],static fn($r)=>$r['pagination']['total']===1&&$r['items'][0]['action']==='preview'&&$r['items'][0]['evidence_hash']===$hash,null,['semantic_filter','semantic_dedup']);
+    foreach(ReportRegistry::keys() as $key)if($key!=='driver-payroll-estimate')
+        reportCheck(($reportEvidence[$key]['export_rows']??0)>0,'Nonempty version-bound export missing: '.$key);
+    echo "Nonempty report acceptance: all 19 previously empty sources, explicit filter/date/amount assertions PASS\n";
     // Explicit failure on a short source, never a successful truncated file.
     reportReject(fn()=>ReportOutput::build('csv',['id'=>'ID'],[['id'=>1]],2),'REPORT_EXPORT_FAILED');
     $p->rollBack();

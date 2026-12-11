@@ -13,3 +13,5 @@ Organization CSV now uses the same authorization, full row selection and summary
 
 ## Acceptance evidence hardening
 The catalog's opt-in includeStatus mode reports schema-unavailable counts without exposing SQL or denied report definitions. The report workspace explicitly warns instead of silently appearing complete. The test matrix distinguishes full CSV field/order checks, preview page content, unknown filter rejection and missing-role/foreign-tenant rejection in preview and export. These are fixture observations only; no universal financial correctness or historical completeness is asserted.
+
+Nonempty acceptance cases are run only in the opt-in rollback fixture. The matrix separately records nonempty exports and specific semantic filter, total, effective-date and deduplication assertions. These flags describe the exact fixture, not a blanket production certification. The 19 formerly empty sources must each produce a nonempty verified export.
