@@ -12,6 +12,8 @@ async function run(stale=false){
    if(url.endsWith('dated-tariff-preview'))return {verified:true,previewVersion:'token',effectiveFrom:'2026-10-23',explanation:'dated source-aware policy',drivers:[{driverId:7,driverName:'Driver',beforeGrossRials:200,grossRials:100,deductionsRials:0,netRials:100,paidRials:10,balanceRials:90}]};
    if(stale)throw new Error('stale preview');return {updated:true};}};
  window.ServiceYarPayrollRemediationWizard.open([{key:'a',serviceId:11,driverId:7,reasonCode:'AUTHORIZED_PAYROLL_BASIS_STALE'}],{from:'2026-10-23',to:'2026-11-21'},app);
+ assert.ok(html.indexOf('aria-label="محاسبه تاریخ‌دار تعرفه"')<html.indexOf('id="syRemediationCards"'));
+ assert.match(html,/بررسی موردی و حفظ ناخالص قبلی/);
  await nodes.get('syDatedPolicyPreview').onclick();assert.equal(calls.length,0);
  nodes.get('syDatedPolicyReason').value='approved dated calculation';await nodes.get('syDatedPolicyPreview').onclick();
  assert.match(html,/dated source-aware policy/);assert.match(html,/Driver/);assert.equal(calls.length,1);
