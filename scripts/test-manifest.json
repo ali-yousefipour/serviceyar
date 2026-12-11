@@ -3,6 +3,8 @@
     "tests/student-distance-change.php",
     "tests/payroll-gross-policy.php",
     "tests/payroll-authorized-basis.php",
+    "tests/payroll-authorization-review.php",
+    "tests/payroll-authorization-wizard-runtime.cjs",
     "tests/payroll-shadow-policy.php",
     "tests/temporary-driver-segments.php",
     "tests/effective-dated-financial-reconstruction.php",
