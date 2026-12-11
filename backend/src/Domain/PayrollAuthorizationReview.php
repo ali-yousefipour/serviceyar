@@ -50,6 +50,8 @@ final class PayrollAuthorizationReview
             catch(AuthException $e){$blocked=$e->getMessage();}
             $drivers[]=['driverId'=>(int)$id,'driverName'=>trim(($row['first_name']??'').' '.($row['last_name']??'')),
                 'changes'=>$changes,'canReconfirm'=>$blocked===null,'blockReason'=>$blocked,
+                'basisReference'=>$decision['evidence_reference'],
+                'remediationKind'=>$blocked===null?'documented_gross_reconfirmation':'historical_reconstruction_required',
                 'requiresIndependentEvidence'=>true];
         }
         return ['from'=>$from,'to'=>$to,'drivers'=>$drivers,'readOnly'=>true];
@@ -74,6 +76,11 @@ final class PayrollAuthorizationReview
                 $next=$saved;
                 foreach(['earnedGross'=>'referenceEarned','activeDays'=>'activeDays','serviceDays'=>'serviceDays','periodDiscount'=>'periodDiscount','feeSource'=>'feeSource'] as $actual=>$field){
                     if(!array_key_exists($actual,$member))throw new AuthException(409,'شواهد دوره ناقص است.','INCOMPLETE_AUTHORIZATION_MEMBERS');
+                    // A change in entitlement or deduction policy is not a tariff
+                    // reference refresh. Never clear it by retaining the old gross.
+                    if(in_array($field,['activeDays','serviceDays','periodDiscount','feeSource'],true)
+                        &&(string)($saved[$field]??'')!==(string)$member[$actual])
+                        throw new AuthException(409,'روزهای خدمت، تخفیف یا منبع کسورات تغییر کرده است؛ بازسازی تاریخی با مبلغ و سیاست مستند لازم است. تأیید مجدد با حفظ مبلغ قبلی مجاز نیست.','AUTHORIZATION_ENTITLEMENT_CHANGED');
                     $next[$field]=$member[$actual];
                     if((string)($saved[$field]??'')!==(string)$next[$field])$changes[]=[
                         'serviceId'=>(int)$service['serviceId'],'studentId'=>(int)$member['id'],
