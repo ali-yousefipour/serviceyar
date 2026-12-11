@@ -26,14 +26,14 @@ final class PayrollDatedTariffPolicy
     }
 
     /** Pure comparison; the existing engine supplies exact dated settlement. */
-    public static function proposals(array $rows,array $approved):array
+    public static function proposals(array $rows,array $approved,array $reconfirmed=[]):array
     {
         $byId=[];foreach($rows as $row)$byId[(int)$row['id']]=$row;
         $plans=[];
         foreach($approved as $id=>$old){
             if(!empty($old['retired_to_dated_tariff']))continue;
             $row=$byId[(int)$id]??null;
-            if(!PayrollAuthorizedBasis::staleConflicts($row?[$row]:[],[$id=>$old]))continue;
+            if(!PayrollAuthorizedBasis::staleConflicts($row?[$row]:[],[$id=>$old])&&!in_array((int)$id,$reconfirmed,true))continue;
             if(!$row)throw new AuthException(409,'سابقه راننده برای محاسبه بازه کامل نیست.','DATED_PAYROLL_DRIVER_MISSING');
             $before=0;
             foreach($old['members'] as $member)$before=\ServiceYar\Domain\Math\FractionOverflowGuard::add($before,(int)$member['gross']);
@@ -41,6 +41,7 @@ final class PayrollDatedTariffPolicy
                 'beforeGrossRials'=>$before,'grossRials'=>$row['gross_earned'],'deductionsRials'=>$row['total_deductions'],
                 'netRials'=>$row['net_earned'],'paidRials'=>$row['paid'],'balanceRials'=>$row['balance'],
                 'deductionOrigin'=>$row['deduction_origin']??null,
+                'previouslyReconfirmed'=>in_array((int)$id,$reconfirmed,true),
                 'changes'=>PayrollAuthorizationReview::differences($row,$old),
                 'before'=>$old,'after'=>$row];
         }
@@ -53,7 +54,16 @@ final class PayrollDatedTariffPolicy
         $approved=PayrollAuthorizedBasis::load($pdo,$aid,$from,$to);
         if(!array_filter($approved,static fn($a)=>empty($a['retired_to_dated_tariff'])))return [];
         $report=OperationsService::authorizedBasisReviewRows($uid,$aid,$from,$to);
-        $plans=self::proposals($report['items'],$approved);
+        // A prior gross-preserving reconfirmation can hide the original stale
+        // reference without implementing the requested tariff calculation.
+        // Include only documented reconfirmations of this exact tenant/period.
+        $q=$pdo->prepare("SELECT DISTINCT entity_id FROM financial_dependency_change_audit
+            WHERE agency_id=? AND entity_type='payroll_authorized_gross'
+              AND JSON_UNQUOTE(JSON_EXTRACT(changes_snapshot,'$.periodFrom'))=?
+              AND JSON_UNQUOTE(JSON_EXTRACT(changes_snapshot,'$.periodTo'))=?
+              AND JSON_LENGTH(JSON_EXTRACT(changes_snapshot,'$.differences'))>0");
+        $q->execute([$aid,$from,$to]);$reconfirmed=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+        $plans=self::proposals($report['items'],$approved,$reconfirmed);
         if($plans){
             $q=$pdo->prepare("SELECT id FROM payroll_documents WHERE agency_id=? AND status='approved' AND date_from<=? AND date_to>=? LIMIT 1");
             $q->execute([$aid,$to,$from]);

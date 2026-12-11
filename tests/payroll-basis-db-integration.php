@@ -513,8 +513,21 @@ try{
         $request=['from'=>$from,'to'=>$to,'reason'=>'CI approved transition to dated tariff and company deduction settings'];
         $raw=OperationsService::authorizedBasisReviewRows($user,$agency,$from,$to);
         $rawRow=array_column($raw['items'],null,'id')[$driver];
+        // A prior gross-preserving reconfirmation can remove the stale warning
+        // without switching to tariff settlement. Its exact-period audit must
+        // still bring it into the documented policy preview.
+        foreach($rawRow['service_details'] as $s)foreach($s['members']??[] as $m)
+            if((int)$s['serviceId']===$staleMembers[0]['serviceId']&&(int)$m['id']===$staleMembers[0]['studentId']){
+                foreach(['earnedGross'=>'referenceEarned','activeDays'=>'activeDays','serviceDays'=>'serviceDays','periodDiscount'=>'periodDiscount','feeSource'=>'feeSource'] as $actual=>$saved)
+                    $staleMembers[0][$saved]=$m[$actual];
+            }
+        $p->prepare('UPDATE payroll_authorized_gross SET members_json=?,reference_share=? WHERE agency_id=? AND period_from=? AND period_to=? AND driver_id=?')
+            ->execute([json_encode($staleMembers),$rawRow['earned'],$agency,$from,$to,$driver]);
+        \ServiceYar\Domain\FinancialDependencyReview::recordApproval($p,$user,$agency,'payroll_authorized_gross',$driver,[
+            'reason'=>'CI prior reconfirmation','affectedRecords'=>1,'changes'=>['periodFrom'=>$from,'periodTo'=>$to,'differences'=>[['field'=>'activeDays','before'=>29,'after'=>30]]]]);
         $dated=\ServiceYar\Domain\PayrollDatedTariffPolicy::preview($user,$agency,$request);
         requireInvariant(count($dated['drivers'])===1,'Only stale approval should transition');
+        requireInvariant($dated['drivers'][0]['previouslyReconfirmed']===true,'Reconfirmed fixed gross must remain eligible for tariff transition');
         requireInvariant((int)$dated['drivers'][0]['grossRials']===(int)$rawRow['gross_earned'],'Preview uses dated engine, not old gross scaling');
         $apply=$request+['confirmed'=>true,'previewVersion'=>$dated['previewVersion']];
         try{\ServiceYar\Domain\PayrollDatedTariffPolicy::apply($user,$agency,array_replace($apply,['reason'=>'Changed decision']));throw new RuntimeException('Changed dated preview accepted');}

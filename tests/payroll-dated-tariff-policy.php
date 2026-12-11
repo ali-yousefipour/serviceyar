@@ -21,6 +21,12 @@ check($approved===$saved); // No rescaling, deleting or editing original decisio
 $row['service_details'][0]['members'][0]['id']=999;
 check(count(Policy::proposals([$row],[7=>$approved[7]]))===1); // Added/removed membership is computed by the engine.
 check(Policy::proposals($rows,$approved)===[]);
+$unchanged=$rows[0];$unchanged['gross_earned']=56250000;$unchanged['total_deductions']=0;
+$unchanged['net_earned']=56250000;$unchanged['balance']=56249900;
+$included=Policy::proposals([$unchanged],[7=>$approved[7]],[7]);
+check(count($included)===1&&$included[0]['previouslyReconfirmed']===true);
+check($included[0]['beforeGrossRials']===67681932&&$included[0]['grossRials']===56250000);
+check(Policy::proposals([$unchanged],[7=>$approved[7]],[99])===[]);
 try{Policy::proposals([], [7=>$approved[7]]);throw new RuntimeException('Missing ownership accepted');}
 catch(\ServiceYar\Auth\AuthException $e){check($e->codeName==='DATED_PAYROLL_DRIVER_MISSING');}
 

@@ -31,11 +31,12 @@ window.ServiceYarPayrollRemediationWizard=(function(){
     let datedPolicyPlan=null,datedPolicyReason='';
     const datedPolicyMarkup=()=>'<section aria-label="محاسبه تاریخ‌دار تعرفه"><h4>محاسبه روزشمار با نرخ مصوب و تاریخ اثر</h4><p>برای تغییر مسافت، خودرو، راننده یا عضویت: مبنای ثابت قدیمی با سابقه کامل حفظ و از محاسبه کنار گذاشته می‌شود. اسناد قطعی و پرداخت‌ها تغییر نمی‌کنند.</p>'+
       '<label>مستند تغییر روش محاسبه<textarea id="syDatedPolicyReason" rows="3" maxlength="500" '+(datedPolicyPlan?'readonly':'')+'>'+safe(datedPolicyReason)+'</textarea></label>'+
-      (!datedPolicyPlan?'<button type="button" id="syDatedPolicyPreview">پیش‌نمایش روزشمار همه رانندگان متأثر</button>':
+      (!datedPolicyPlan?'<button type="button" class="primary" id="syDatedPolicyPreview">پیش‌نمایش روزشمار همه رانندگان متأثر</button>':
         '<p>'+safe(datedPolicyPlan.explanation)+'</p><p>اجرای خودکار تغییرات بعدی شرکت از '+safe(displayDate(datedPolicyPlan.effectiveFrom))+'</p>'+
         '<table><thead><tr><th>راننده</th><th>ناخالص قبلی</th><th>ناخالص روزشمار</th><th>کسورات جدید</th><th>خالص جدید</th><th>پرداخت قبلی</th><th>مانده جدید</th></tr></thead><tbody>'+
         datedPolicyPlan.drivers.map(d=>'<tr>'+[d.driverName||d.driverId,d.beforeGrossRials,d.grossRials,d.deductionsRials,d.netRials,d.paidRials,d.balanceRials].map((v,i)=>'<td>'+safe(i?app.number(v):v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+
         '<p>تعداد رانندگان متأثر: '+safe(app.number(datedPolicyPlan.drivers.length))+'؛ هر راننده فقط یک بار اصلاح می‌شود، حتی اگر چند گروه هشدار داشته باشد.</p>'+
+        (datedPolicyPlan.drivers.some(d=>d.previouslyReconfirmed)?'<p>این پیش‌نمایش شامل '+safe(app.number(datedPolicyPlan.drivers.filter(d=>d.previouslyReconfirmed).length))+' مبنایی است که قبلاً با حفظ ناخالص ثابت تجدید تأیید شده‌اند؛ اکنون آن‌ها نیز مطابق نرخ تاریخ‌دار محاسبه می‌شوند.</p>':'')+
         '<label><input id="syDatedPolicyConfirm" type="checkbox"> مبالغ جدید، روش کسورات و محاسبه خودکار تغییرات بعدی را بررسی و تأیید کردم.</label>'+
         '<button type="button" id="syDatedPolicyReset">بازبینی مستند</button><button type="button" id="syDatedPolicyApply">ثبت محاسبه تاریخ‌دار و فعال‌سازی پیشگیری</button>')+'</section>';
     const changeNames={referenceShare:'جمع سهم مرجع (ریال)',referenceEarned:'سهم مرجع دانش‌آموز (ریال)',activeDays:'روزهای فعال',serviceDays:'روزهای خدمت',periodDiscount:'تخفیف دوره (ریال)',feeSource:'منبع نرخ',memberAdded:'عضو اضافه‌شده',memberRemoved:'عضو حذف‌شده',driverMissing:'راننده خارج از محاسبه دوره'};
@@ -263,7 +264,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           '<p>تشخیص «خطای کاربر» یا «ایراد سیستمی» بدون سابقه تغییرات قطعی نیست.</p>';
       }
       if((step===0||step===1)&&all.some(g=>g.reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE'))body+='<button type="button" id="syAuthorizationDiagnose">تشخیص دقیق همه مغایرت‌های دوره</button>'+diagnosisMarkup();
-      if(step===0&&all.some(g=>g.reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE'))body+=datedPolicyMarkup();
+      if(step===0&&all.some(g=>g.reasonCode==='AUTHORIZED_PAYROLL_BASIS_STALE'))body=datedPolicyMarkup()+body;
       if(step===2){
         body='<p>'+safe(instructions())+'</p>';
         if(isAuthorization())body+='<label>مستند معتبر بودن مبالغ مصوب قبلی در همین دوره<textarea id="syAuthorizationReason" rows="3" maxlength="250" required>'+safe(startReason)+'</textarea></label><p>پیشنهاد برای تمام سرویس‌های همین راننده در دوره است؛ ثبت نهایی پس از نمایش تفاوت‌ها انجام می‌شود.</p>';
@@ -380,7 +381,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
         (canQueue()&&step===4&&queuedPayloads().length?'<button type="button" id="syQueueAdd">افزودن به صف اصلاحات</button>':'')+
         (canQueue()&&queue.length?'<button type="button" id="syQueueReview">بررسی صف ('+app.number(queue.length)+')</button>':'')+
         '<button type="button" id="syRemediationBack" '+(step===0?'disabled':'')+'>قبلی</button>'+
-        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isAuthorization()||isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):'مرحله بعد')+'</button></footer></div>');
+        '<button type="button" id="syRemediationNext" class="primary">'+(step===4?((isAuthorization()||isDateAction()||isHistoricRate()||isHistoricAssignment()||isBasisRepair())?'تأیید و ثبت اصلاح':embeddedCorrection()?'باز کردن فرم اصلاح':'رفتن به بخش اصلاح'):step===0&&isAuthorization()?'بررسی موردی و حفظ ناخالص قبلی':'مرحله بعد')+'</button></footer></div>');
       document.getElementById('syRemediationExit').onclick=()=>{if(busy)return;if(queue.length&&!window.confirm('اصلاحات صف هنوز ثبت نشده‌اند. از بستن مطمئن هستید؟'))return;closed=true;window.__syPayrollWizardSuppressed=true;app.closeDialog();};
       const diagnose=document.getElementById('syAuthorizationDiagnose');
       const datedReason=document.getElementById('syDatedPolicyReason');
