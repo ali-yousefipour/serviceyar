@@ -6,13 +6,34 @@ use PDO;
 
 final class AuditTriggerPolicy
 {
-    /** MySQL can retain the terminal delimiter of a statement in a multi-query
-     * migration; MariaDB omits it. Ignore exactly one trailing delimiter only.
-     * Never rewrite whitespace inside literals, keywords or expressions. */
+    /** Accept transport line endings outside quoted SQL only. Preserve every
+     * literal, quoted identifier and comment byte; never collapse whitespace.
+     * MySQL may also retain one terminal delimiter that MariaDB omits. */
     public static function canonicalBody(string $body):string
     {
         $body=trim($body);
-        return str_ends_with($body,';')?rtrim(substr($body,0,-1)):$body;
+        $body=str_ends_with($body,';')?rtrim(substr($body,0,-1)):$body;
+        $out='';$quote=null;$comment=null;$length=strlen($body);
+        for($i=0;$i<$length;$i++){
+            $c=$body[$i];$next=$body[$i+1]??'';
+            if($comment!==null){
+                $out.=$c;
+                if($comment==='block'&&$c==='*'&&$next==='/'){$out.=$next;$i++;$comment=null;}
+                elseif($comment==='line'&&$c==="\n")$comment=null;
+                continue;
+            }
+            if($quote!==null){
+                $out.=$c;
+                if($c==='\\'&&$next!==''){$out.=$next;$i++;}
+                elseif($c===$quote){if($next===$quote){$out.=$next;$i++;}else $quote=null;}
+                continue;
+            }
+            if($c==='/'&&$next==='*'){$out.='/*';$i++;$comment='block';continue;}
+            if($c==='#'||($c==='-'&&$next==='-'&&isset($body[$i+2])&&ctype_space($body[$i+2])))$comment='line';
+            if(in_array($c,["'",'"','`'],true))$quote=$c;
+            if($c==="\r"&&$next==="\n"){$out.="\n";$i++;}else $out.=$c;
+        }
+        return $out;
     }
 
     /** No wildcard or name-only allowlist: each installed trigger must exactly
