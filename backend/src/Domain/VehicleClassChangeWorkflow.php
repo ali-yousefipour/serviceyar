@@ -126,7 +126,8 @@ final class VehicleClassChangeWorkflow
             $q=$pdo->prepare('SELECT * FROM vehicles WHERE id=? AND agency_id=?');
             $q->execute([$vehicleId,$aid]);$new=$q->fetch(PDO::FETCH_ASSOC);
 
-            return self::recordFinancialChange($pdo,$uid,$aid,$vehicleId,$driverId,$old,$new,(int)$class,$choices,$oldRates,$linked,$capacityWarnings);
+            $result=self::recordFinancialChange($pdo,$uid,$aid,$vehicleId,$driverId,$old,$new,(int)$class,$choices,$oldRates,$linked,$capacityWarnings);
+            return $result+['datedPayroll'=>PayrollDatedTariffPolicy::reconcile($pdo,$uid,$aid)];
         });
     }
 

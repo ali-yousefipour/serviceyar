@@ -388,6 +388,7 @@ final class SchoolServiceChangeCenter
                 OperationsService::audit($user,$agency,'school_service_scheduled_end','services',$service);
                 $applied++;
             }
+            if($applied)PayrollDatedTariffPolicy::reconcile($pdo,$user,$agency);
             return ['applied'=>$applied,'conflictIds'=>$conflicts,'checked'=>count($due)];
         });
     }
@@ -613,7 +614,8 @@ final class SchoolServiceChangeCenter
                     $b['from'],$event,$user,$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
             }
             OperationsService::audit($user,$agency,'school_service_change_'.$b['type'],'services',$b['serviceId']);
-            return ['id'=>$event,'status'=>$status,'alreadyApplied'=>false,'impact'=>$impact];
+            return ['id'=>$event,'status'=>$status,'alreadyApplied'=>false,'impact'=>$impact,
+                'datedPayroll'=>PayrollDatedTariffPolicy::reconcile($pdo,$user,$agency)];
         });
     }
 }

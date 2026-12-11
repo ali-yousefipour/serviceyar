@@ -319,7 +319,8 @@ final class StudentDistanceChange
                 if($q->fetchColumn())throw new AuthException(409,'شناسه یکی از اصلاحات قبلاً مصرف شده است.','DISTANCE_BATCH_REQUEST_CONFLICT');
                 $result[]=['studentId'=>$sid]+FinancialReconstructionService::applyHistoricalDistance($pdo,$uid,$aid,$p,$rowKey);
             }
-            $saved=['items'=>$result,'summary'=>$summary,'applied'=>count($result)];
+            $saved=['items'=>$result,'summary'=>$summary,'applied'=>count($result),
+                'datedPayroll'=>PayrollDatedTariffPolicy::reconcile($pdo,$uid,$aid)];
             $pdo->prepare('INSERT INTO historical_distance_batches(agency_id,request_key,request_hash,preview_hash,result_json,created_by) VALUES(?,?,?,?,?,?)')
                 ->execute([$aid,$key,$requestHash,$fingerprint,json_encode($saved,JSON_THROW_ON_ERROR),$uid]);
             return $saved+['alreadyApplied'=>false];
@@ -371,7 +372,8 @@ final class StudentDistanceChange
             $result=!empty($p['historical'])
                 ?FinancialReconstructionService::applyHistoricalDistance($pdo,$uid,$aid,$p,$key)
                 :VehicleClassChangeWorkflow::applyStudentDistance($pdo,$uid,$aid,$p,$key);
-            return $result+['preview'=>self::summary($p),'alreadyApplied'=>false];
+            return $result+['preview'=>self::summary($p),'alreadyApplied'=>false,
+                'datedPayroll'=>PayrollDatedTariffPolicy::reconcile($pdo,$uid,$aid)];
         });
     }
 }
