@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {normalizeGuideText}=require('../frontend/guide/guide.js');
+assert.equal(normalizeGuideText('  كيفيت  اقساط  '),'کیفیت اقساط');
+assert.equal(normalizeGuideText('آزمایش\u200cشده'),'ازمایش شده');
+const chapters=[{textContent:'حقوق راننده و اقساط',hidden:false},{textContent:'شیفت مدرسه',hidden:false}],links=[{hidden:false},{hidden:false}];
+const handlers={},search={value:'',addEventListener:(name,fn)=>handlers[name]=fn,dispatchEvent:event=>handlers[event.type](),focus:()=>{}},status={},clear={};
+const document={getElementById:id=>({guideSearch:search,guideStatus:status,guideClear:clear})[id],querySelectorAll:selector=>selector==='article'?chapters:links};
+vm.runInNewContext(fs.readFileSync('frontend/guide/guide.js','utf8'),{document,Intl,Event:class{constructor(type){this.type=type;}}});
+search.value='اقساط حقوق';handlers.input();assert.equal(chapters[0].hidden,false);assert.equal(chapters[1].hidden,true);assert.equal(links[1].hidden,true);
+search.value='عبارت بدون نتیجه';handlers.input();assert(chapters.every(c=>c.hidden));assert.match(status.textContent,/نتیجه‌ای پیدا نشد/);
+clear.onclick();assert(chapters.every(c=>!c.hidden));assert(links.every(c=>!c.hidden));
+const source=fs.readFileSync('frontend/assets/operations.js','utf8');assert(source.includes("guideLink.href='/guide/'"));
+const html=fs.readFileSync('frontend/guide/index.html','utf8');assert(html.includes('serviceyar-guide.pdf'));assert(html.includes('id="guideSearch"'));
+assert(fs.readFileSync('.github/workflows/deploy-serviceyar.yml','utf8').includes('cp -a frontend/guide deploy-payload/guide'));
+assert(fs.readFileSync('tools/deploy_serviceyar.py','utf8').includes('("/guide/index.html", "guide/index.html")'));
+console.log('Guide: Persian search, multiple terms, empty result, reset, menu and PDF link PASS');

@@ -1,5 +1,6 @@
 {
   "financial": [
+    "tests/service-detail-labels.cjs",
     "tests/student-distance-change.php",
     "tests/payroll-gross-policy.php",
     "tests/payroll-authorized-basis.php",
@@ -29,6 +30,7 @@
     "tests/payroll-period-audit.php"
   ],
   "contracts": [
+    "tests/user-guide.cjs",
     "tests/api-route-guard-contract.cjs",
     "tests/tenant-identifier-contract.cjs",
     "tests/portal-access-contract.cjs",
