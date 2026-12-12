@@ -1,7 +1,7 @@
 {
   "inputs": {
     "docs/user-guide/guide.json": "8c10f5b933cac8f2ab4a63c23b06cdfda83b2268fa8e230f10a1692a51a9b1d7",
-    "scripts/build-user-guide.cjs": "6167fce17a7a2d88b6a1ab23bc65911cc240d037f26e78a5c1f2040331b8d0f5",
+    "scripts/build-user-guide.cjs": "7594325afef59daad5132332e7fedf8bf6a8e5a5ce00c3360ba0066e0a0fc100",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
     "frontend/guide/guide.css": "99b753fd0580d58239f00a08796a20f02f7d3ddfa79f374638da11d88a19e189",
