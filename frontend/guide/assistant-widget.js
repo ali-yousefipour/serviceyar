@@ -136,6 +136,10 @@
   document.body.append(launcher, dialog);
 
   function open() {
+    frame.addEventListener('load', () => {
+      const name = document.getElementById('syAccountName')?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 80) || '';
+      frame.contentWindow?.postMessage({ type: 'serviceyar:assistant:user-name', name }, window.location.origin);
+    }, { once: true });
     frame.src = '/guide/assistant.html?embed=1';
     dialog.showModal();
     launcher.setAttribute('aria-expanded', 'true');
