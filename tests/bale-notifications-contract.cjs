@@ -1,0 +1,31 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8').replace(/\r\n/g,'\n');
+
+const service=read('backend/src/Integrations/BaleBotService.php');
+const routes=read('backend/public/index.php');
+const botUi=read('frontend/assets/bale-bot.js');
+const operations=read('frontend/assets/operations.js');
+const css=read('frontend/assets/brand-theme.css');
+const guide=read('docs/BALE-BOT.md');
+
+assert.match(service,/private const NOTIFICATION_DEFINITIONS=/,'notification sections have server-owned keys and labels');
+assert.match(service,/\$value\['enabled'\]\?\?false/,'all new notification sections default to disabled');
+assert.match(service,/\$allowed=\['agency','section','action','record_id'\]/,'templates accept only the safe documented placeholders');
+assert.match(service,/r\.name IN \('agency_admin','school_company_manager'\)/,'automatic messages are restricted to linked company managers');
+assert.match(service,/au\.agency_id=\?/, 'notification recipients remain scoped to the agency that owns the event');
+assert.match(service,/Activity notification delivery failed/,'delivery failures are isolated from application writes');
+assert.match(routes,/GET\|PUT|notifications/,'admin notification configuration API is registered');
+assert.ok(routes.includes("BaleBotService::notificationSettings((int)$s['id'])"),'notification settings GET uses the super-admin service guard');
+assert.ok(routes.includes("BaleBotService::saveNotificationSettings((int)$s['id'],Request::json())"),'notification settings PUT persists validated templates');
+const createRoute=routes.slice(routes.indexOf("if($path===$base&&$method==='POST')"),routes.indexOf("if(preg_match('#^'.preg_quote($base",routes.indexOf("if($path===$base&&$method==='POST')")));
+assert.ok(createRoute.indexOf('DomainService::save')<createRoute.indexOf('BaleBotService::notifyCreated'),'new-record notifications run only after successful creation');
+assert.ok(botUi.includes("/api/v1/admin/bale-bot/notifications"),'settings UI loads and saves event templates');
+assert.ok(botUi.includes('ensureAdminSettingsPanel'),'Bale settings panel can be created directly by its route');
+assert.ok(operations.includes('Promise.allSettled([api(\'/api/v1/admin/users\'),api(\'/api/v1/admin/platform-settings\')])'),'unrelated admin data failures do not block settings panels');
+assert.ok(operations.includes('ensureAdminSettingsPanel(integrations)'),'Bale route has a direct panel fallback');
+assert.ok(css.includes('.sy-bale-notification-event textarea'),'notification templates have responsive form styling');
+assert.ok(guide.includes('همه اعلان‌ها در شروع خاموش‌اند'),'operator documentation describes opt-in notifications');
+console.log('Bale settings route, tenant-scoped notification templates and safe delivery contract: OK');

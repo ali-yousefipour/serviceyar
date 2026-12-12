@@ -1161,6 +1161,10 @@ try {
   header('Cache-Control: no-store');
   Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\BaleBotService::inspectUserLink((int)$s['id'],(string)($_GET['username']??''))]);
  }
+ if($path==='/api/v1/admin/bale-bot/notifications'){
+   if($method==='GET'){header('Cache-Control: private, no-store, max-age=0');Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\BaleBotService::notificationSettings((int)$s['id'])]);}
+   if($method==='PUT'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\BaleBotService::saveNotificationSettings((int)$s['id'],Request::json())]);}
+  }
  if($method==='GET'&&$path==='/api/v1/admin/bale-bot/check')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\BaleBotService::health((int)$s['id'])]);
  if($path==='/api/v1/admin/bale-bot'){
   if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\BaleBotService::overview((int)$s['id'])]);
@@ -1405,7 +1409,7 @@ try {
  foreach($domainMap as $resource){
   $base='/api/v1/'.$resource;
   if($path===$base&&$method==='GET')Response::json(['ok'=>true,'data'=>DomainService::list($s['id'],$aid,$resource,$_GET)]);
-  if($path===$base&&$method==='POST'){ $auth->requireCsrf($s);if($resource==='contracts')throw new AuthException(409,'صدور قرارداد جدید تنها از فرآیند نسخه‌دار قراردادها امکان‌پذیر است.','CONTRACT_ISSUANCE_REQUIRED');$body=Request::json();Response::json(['ok'=>true,'data'=>$resource==='vehicles'?DomainService::createVehicleFromForm($s['id'],$aid,$body):DomainService::save($s['id'],$aid,$resource,$body)],201); }
+  if($path===$base&&$method==='POST'){ $auth->requireCsrf($s);if($resource==='contracts')throw new AuthException(409,'صدور قرارداد جدید تنها از فرآیند نسخه‌دار قراردادها امکان‌پذیر است.','CONTRACT_ISSUANCE_REQUIRED');$body=Request::json();$data=$resource==='vehicles'?DomainService::createVehicleFromForm($s['id'],$aid,$body):DomainService::save($s['id'],$aid,$resource,$body);\ServiceYar\Integrations\BaleBotService::notifyCreated($aid,$resource,(int)($data['id']??0));Response::json(['ok'=>true,'data'=>$data],201); }
   if(preg_match('#^'.preg_quote($base,'#').'/(\d+)$#',$path,$m)){
    $id=(int)$m[1];if($method==='PUT'||$method==='PATCH'){
     $auth->requireCsrf($s);
