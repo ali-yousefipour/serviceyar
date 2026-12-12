@@ -53,5 +53,9 @@ assert(widget.includes("new URLSearchParams(window.location.search).get('embed')
 assert.doesNotMatch(widget, /window\.self\s*!==\s*window\.top/);
 assert(fs.readFileSync('frontend/guide/assistant-widget.css','utf8').includes('.sy-assistant-launcher{position:fixed'));
 assert(ui.includes('typeAnswer(answer)') && ui.includes('نمایش کامل پاسخ'));
+assert(ui.includes("(index + 1) + '. '") && ui.includes('assistant-step-number'));
+assert(ui.includes("answer.style.display = 'none'") && ui.includes('item.reveal.forEach'));
+assert(ui.indexOf("window.matchMedia('(prefers-reduced-motion: reduce)').matches") < ui.indexOf("nodes.forEach(item => { item.node.data = ''; });"));
+assert(fs.readFileSync('frontend/guide/assistant.css','utf8').includes('.assistant-answer ol{padding-right:0;list-style:none}'));
 assert(fs.readFileSync('frontend/index.html','utf8').includes('/guide/assistant-widget.js'));
 console.log('Guide assistant: retrieval, ambiguity, privacy/action boundaries, typing modal and guide corpus passed.');
