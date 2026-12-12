@@ -22,11 +22,7 @@
   function showChapter(parent, chapter) {
     parent.append(element('h3', chapter.title), element('p', chapter.summary), element('p', 'مسیر دسترسی: ' + chapter.path, 'assistant-route'));
     const steps = element('ol');
-    chapter.steps.forEach((step, index) => {
-      const item = element('li');
-      item.append(element('span', (index + 1) + '. ', 'assistant-step-number'), document.createTextNode(step));
-      steps.append(item);
-    });
+    chapter.steps.forEach((step, index) => steps.append(element('li', (index + 1) + '. ' + step)));
     parent.append(steps);
     if (chapter.note) parent.append(element('p', chapter.note, 'assistant-note'));
     const source = element('a', 'مشاهده آموزش کامل در راهنما ↗', 'assistant-source');
@@ -98,7 +94,10 @@
         answer.style.display = answerDisplay;
         item.reveal.forEach(node => { node.style.display = hidden.get(node); });
       }
-      const count = /[،؛.!؟:\n]/.test(item.text[charIndex]) ? 1 : 2 + Math.floor(Math.random() * 2);
+      const stepPrefix = charIndex === 0 && item.node.parentElement?.tagName === 'LI'
+        ? (item.text.match(/^\d+[.)]\s/)?.[0].length || 0)
+        : 0;
+      const count = stepPrefix ? stepPrefix + 1 : /[،؛.!؟:\n]/.test(item.text[charIndex]) ? 1 : 2 + Math.floor(Math.random() * 2);
       item.node.data += item.text.slice(charIndex, charIndex + count);
       charIndex += count;
       if (charIndex % 100 < count) answer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
