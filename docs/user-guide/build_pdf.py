@@ -41,21 +41,28 @@ with tempfile.TemporaryDirectory() as temp:
         c.bookmarkPage(chapter['id']);c.addOutlineEntry(chapter['title'],chapter['id'],0)
         c.setFillColorRGB(.02,.30,.21);c.rect(0,746,595,96,fill=1,stroke=0)
         c.setFillColorRGB(1,1,1);line(chapter['title'],795,17)
-        line('سرویس‌یار | راهنمای تصویری | '+DATA['date'],768,9)
+        line('سرویس‌یار | '+chapter['group']+' | '+DATA['date'],768,9)
         c.setFillColorRGB(.08,.20,.16);y=718
+        y=block(chapter['summary'],y)-8
+        c.setFillColorRGB(.14,.37,.29)
+        y=block('مسیر دسترسی: '+chapter['path'],y)-12
+        c.setFillColorRGB(.08,.20,.16)
         for n,step in enumerate(chapter['steps'],1):y=block(str(n)+'. '+step,y)-6
+        if chapter['note']:
+            y=block('نکته کاربردی: '+chapter['note'],y)-12
         if chapter['image']:
             image=ROOT/'frontend/guide'/chapter['image']
             with Image.open(image) as im:w,h=im.size
-            width=508;height=width*h/w;limit=min(360,y-155)
+            width=508;height=width*h/w;limit=min(340,y-88)
+            if limit<100:raise ValueError('Insufficient image space: '+chapter['id'])
             if height>limit:height=limit;width=height*w/h
-            c.drawImage(ImageReader(str(image)),(595-width)/2,y-height,width,height);y-=height+20
-        y=block(chapter['note'],y)
+            c.drawImage(ImageReader(str(image)),(595-width)/2,y-height,width,height);y-=height+16
+            line(chapter['imageCaption'],y,8);y-=16
         if y<50:raise ValueError('Page overflow: '+chapter['id'])
-        line('صفحه '+str(i)+' | تصاویر و داده‌های آموزشی',30,8)
+        line('راهنمای کار با سامانه سرویس‌یار | صفحه '+str(i),30,8)
         # Like an OCR layer: normal Unicode remains searchable in Persian PDF viewers.
         logical=c.beginText(44,735);logical.setFont('PersianGuide',8);logical.setTextRenderMode(3)
-        for value in [chapter['title'],*chapter['steps'],chapter['note']]:
+        for value in [chapter['title'],chapter['summary'],chapter['path'],*chapter['steps'],chapter['note']]:
             words=value.split();current=''
             for word in words:
                 if len(current)+len(word)>95:
