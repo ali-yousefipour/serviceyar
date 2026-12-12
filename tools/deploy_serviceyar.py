@@ -160,6 +160,11 @@ def verify_live(base_url, build_id, expected_digests):
         ("/guide/index.html", "guide/index.html"),
         ("/guide/guide.js", "guide/guide.js"),
         ("/guide/guide.css", "guide/guide.css"),
+        ("/guide/assistant.html", "guide/assistant.html"),
+        ("/guide/assistant-engine.js", "guide/assistant-engine.js"),
+        ("/guide/assistant-ui.js", "guide/assistant-ui.js"),
+        ("/guide/assistant-data.js", "guide/assistant-data.js"),
+        ("/guide/assistant.css", "guide/assistant.css"),
         ("/assets/portal.js", "assets/portal.js"),
         ("/assets/portal.css", "assets/portal.css"),
         ("/assets/app.js", "assets/app.js"),
@@ -356,7 +361,7 @@ def main():
         for path in sorted(PAYLOAD.rglob("*"))
         if path.is_file()
     }
-    required = {"index.html", ".htaccess", "assets/serviceyar-guide.pdf", "guide/index.html", "guide/guide.js", "guide/guide.css", "backend/public/index.php"}
+    required = {"index.html", ".htaccess", "assets/serviceyar-guide.pdf", "guide/index.html", "guide/guide.js", "guide/guide.css", "guide/assistant.html", "guide/assistant-engine.js", "guide/assistant-ui.js", "guide/assistant-data.js", "guide/assistant.css", "backend/public/index.php"}
     if not required <= files.keys():
         raise RuntimeError("Deployment payload is incomplete")
     digests = {name: sha256(source.read_bytes()).hexdigest() for name, source in files.items()}

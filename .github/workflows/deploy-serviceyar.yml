@@ -185,6 +185,8 @@ jobs:
           cp frontend/index.html deploy-payload/index.html
           cp frontend/portal.html deploy-payload/portal.html
           cp -a frontend/guide deploy-payload/guide
+          test -s deploy-payload/guide/assistant.html
+          test -s deploy-payload/guide/assistant-data.js
           sed -i "s/__BUILD_ID__/${GITHUB_SHA}/g" deploy-payload/index.html deploy-payload/portal.html
           cp frontend/assets/* deploy-payload/assets/
           # Vendor SDK at build time: no external CDN fetch in the visitor's browser.
