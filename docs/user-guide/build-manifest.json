@@ -1,15 +1,15 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "185efb8eb147b2f7bda3a29a88332174e53619d163c47fefef8f743bfca78df8",
-    "scripts/build-user-guide.cjs": "b04a609fb016c8fd99d64c34de0b3265eedf46dba05335bee8adc613bc9913d9",
+    "docs/user-guide/guide.json": "e5fdd356370a7c1b62466da99c26778c370859534b669027fdac28d2f6791a80",
+    "scripts/build-user-guide.cjs": "a3235a457e73fc304d30d1ab06255feff6d623486913504196939885851707ee",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
     "frontend/guide/guide.css": "99b753fd0580d58239f00a08796a20f02f7d3ddfa79f374638da11d88a19e189",
     "frontend/guide/assistant-engine.js": "7634bea977a009eefdb43d878d7802cfdbaeaa1006d3a44556fcd3ff9bf43874",
-    "frontend/guide/assistant-ui.js": "8deabe16270a2d991ee061a0dcb15c9181eb7288636903e4e5f02580cfd7868a",
+    "frontend/guide/assistant-ui.js": "0cb3f06f42b878a40fad514a13a99b564228dc1d95304393afa7c12af6da80d0",
     "frontend/guide/assistant.css": "b81e42c496403fb53464a62de8ca0744ba5e5cb4cf5a06cfe5e8c58752b76e4d",
-    "frontend/guide/assistant-widget.js": "22d9be25f1eea6fe4a66585580da5dbb6fd2cd26d872aefd5ecb541884b4eebc",
-    "frontend/guide/assistant-widget.css": "0837e5656801385edfe52bcaa4355d5b10178cf0ac2543e03d855e9893689c7e",
+    "frontend/guide/assistant-widget.js": "b02af2d822a5b4761d2d85df0ddf8222ad6d2997b4cfc5b9ae5d47a44fed8ca2",
+    "frontend/guide/assistant-widget.css": "b67b158fd55388b4d90c5ddedb8b2d2f6e3ec07f8da7559b3347624f1902470f",
     "frontend/guide/images/assistant-modal.jpg": "ebb3e590e18827f452b2b59f410cf87056fb477c56408fe44be931ef886490ea",
     "frontend/guide/images/dashboard.png": "0d605699894ae2b63b19916aa2a1781a3996efb91305caa5cb0c07fd43a0cb11",
     "frontend/guide/images/023-school-catalog.jpg": "6a76f404a7624e862d0c027dab71857d868c6f9afca424c4b233e06b79075a18",
@@ -63,5 +63,5 @@
     "frontend/guide/images/02-report-explicit-company.jpg": "e5f61c8d5f115867dd32520455d0486a3424c47a819429b04fe42c3e8304134a",
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa"
   },
-  "pdf": "3588e97334aa0287603149352f4dc4b963261b8d5585317f24358b509dcf13fe"
+  "pdf": "50a0513684402136dc3583249f820ffc270cfd8d296ddf219ce975d1981961c0"
 }

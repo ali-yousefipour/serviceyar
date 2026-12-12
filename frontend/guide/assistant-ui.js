@@ -19,6 +19,20 @@
     if (className) node.className = className;
     return node;
   }
+  let followFrame = 0;
+  function followText(node) {
+    if (followFrame) return;
+    followFrame = requestAnimationFrame(() => {
+      followFrame = 0;
+      if (feed.scrollHeight > feed.clientHeight + 1) {
+        feed.scrollTop = feed.scrollHeight;
+        return;
+      }
+      const bottom = node?.parentElement?.getBoundingClientRect().bottom;
+      const safeBottom = window.innerHeight - 88;
+      if (Number.isFinite(bottom) && bottom > safeBottom) window.scrollBy(0, bottom - safeBottom);
+    });
+  }
   function showChapter(parent, chapter) {
     parent.append(element('h3', chapter.title), element('p', chapter.summary), element('p', 'مسیر دسترسی: ' + chapter.path, 'assistant-route'));
     const steps = element('ol');
@@ -31,9 +45,14 @@
     parent.append(source);
     if (chapter.image && /^images\/[a-zA-Z0-9._-]+\.(png|jpg)$/.test(chapter.image)) {
       const figure = element('figure');
-      const link = element('a'); link.href = '/guide/' + chapter.image; link.target = '_blank'; link.rel = 'noopener';
+      const link = element('a'); link.href = '/guide/' + chapter.image; link.dataset.syImageViewer = 'true'; link.setAttribute('aria-label', 'بزرگ‌نمایی: ' + chapter.title);
       const image = element('img'); image.src = link.href; image.alt = chapter.imageCaption || chapter.title; image.loading = 'lazy';
-      link.append(image); figure.append(link, element('figcaption', 'تصویر نمونه؛ برای بزرگ‌نمایی انتخاب کنید.')); parent.append(figure);
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        if (window.parent !== window) window.parent.postMessage({ type: 'serviceyar:image-viewer:open', src: link.href, alt: image.alt }, location.origin);
+        else window.ServiceYarImageViewer?.open(link.href, image.alt, link);
+      });
+      link.append(image); figure.append(link, element('figcaption', 'تصویر نمونه؛ برای نمایش تمام‌صفحه و بزرگ‌نمایی انتخاب کنید.')); parent.append(figure);
     }
   }
   const messages = {
@@ -81,6 +100,8 @@
       hidden.forEach((display, node) => { node.style.display = display; });
       answer.style.display = answerDisplay;
       answer.classList.remove('assistant-typing'); skip.remove();
+      if (followFrame) { cancelAnimationFrame(followFrame); followFrame = 0; }
+      followText(nodes[nodes.length - 1].node);
       if (activeTyping && activeTyping.finish === finish) activeTyping = null;
     }
     skip.addEventListener('click', () => { finish(); status.textContent = 'پاسخ کامل نمایش داده شد.'; });
@@ -100,7 +121,7 @@
       const count = stepPrefix ? stepPrefix + 1 : /[،؛.!؟:\n]/.test(item.text[charIndex]) ? 1 : 2 + Math.floor(Math.random() * 2);
       item.node.data += item.text.slice(charIndex, charIndex + count);
       charIndex += count;
-      if (charIndex % 100 < count) answer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      followText(item.node);
       const pause = /[،؛.!؟]/.test(item.text[charIndex - 1]) ? 115 : 28 + Math.random() * 27;
       timer = setTimeout(typeNext, pause);
     }

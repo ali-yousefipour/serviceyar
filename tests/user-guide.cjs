@@ -11,6 +11,10 @@ search.value='عبارت بدون نتیجه';handlers.input();assert(chapters.e
 clear.onclick();assert(chapters.every(c=>!c.hidden));assert(links.every(c=>!c.hidden));
 const source=fs.readFileSync('frontend/assets/operations.js','utf8');assert(source.includes("guideLink.href='/guide/'"));
 const html=fs.readFileSync('frontend/guide/index.html','utf8');assert(html.includes('serviceyar-guide.pdf'));assert(html.includes('id="guideSearch"'));
+const builder=fs.readFileSync('scripts/build-user-guide.cjs','utf8');
+assert(builder.includes('data-sy-image-viewer') && builder.includes('برای نمایش تمام‌صفحه و بزرگ‌نمایی'));
+assert(!builder.includes('target="_blank" rel="noopener" aria-label="بزرگ‌نمایی:'));
+assert(html.includes('data-sy-image-viewer') && !html.includes('target="_blank" rel="noopener" aria-label="بزرگ‌نمایی:'));
 const deploy=fs.readFileSync('.github/workflows/deploy-serviceyar.yml','utf8');
 assert(deploy.includes('cp -a frontend/guide deploy-payload/guide'));
 assert(deploy.includes('SetEnvIf Request_URI "^/guide/assistant[.]html$" SY_ASSISTANT_MODAL'));
