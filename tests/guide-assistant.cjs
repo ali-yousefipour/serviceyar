@@ -49,6 +49,8 @@ assert.doesNotMatch(ui, /innerHTML|fetch\(|XMLHttpRequest|localStorage|sessionSt
 assert(fs.readFileSync('frontend/assets/operations.js','utf8').includes("assistantLink.href='/guide/assistant.html'"));
 const widget = fs.readFileSync('frontend/guide/assistant-widget.js','utf8');
 assert(widget.includes("dialog.showModal()") && widget.includes("/guide/assistant.html?embed=1"));
+assert(widget.includes("new URLSearchParams(window.location.search).get('embed') === '1'"));
+assert.doesNotMatch(widget, /window\.self\s*!==\s*window\.top/);
 assert(fs.readFileSync('frontend/guide/assistant-widget.css','utf8').includes('.sy-assistant-launcher{position:fixed'));
 assert(ui.includes('typeAnswer(answer)') && ui.includes('نمایش کامل پاسخ'));
 assert(fs.readFileSync('frontend/index.html','utf8').includes('/guide/assistant-widget.js'));
