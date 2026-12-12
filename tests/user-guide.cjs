@@ -11,6 +11,10 @@ search.value='عبارت بدون نتیجه';handlers.input();assert(chapters.e
 clear.onclick();assert(chapters.every(c=>!c.hidden));assert(links.every(c=>!c.hidden));
 const source=fs.readFileSync('frontend/assets/operations.js','utf8');assert(source.includes("guideLink.href='/guide/'"));
 const html=fs.readFileSync('frontend/guide/index.html','utf8');assert(html.includes('serviceyar-guide.pdf'));assert(html.includes('id="guideSearch"'));
-assert(fs.readFileSync('.github/workflows/deploy-serviceyar.yml','utf8').includes('cp -a frontend/guide deploy-payload/guide'));
+const deploy=fs.readFileSync('.github/workflows/deploy-serviceyar.yml','utf8');
+assert(deploy.includes('cp -a frontend/guide deploy-payload/guide'));
+assert(deploy.includes('SetEnvIf Request_URI "^/guide/assistant[.]html$" SY_ASSISTANT_MODAL'));
+assert(deploy.includes("frame-ancestors 'none'; object-src 'none';\" env=!SY_ASSISTANT_MODAL"));
+assert(deploy.includes("frame-ancestors 'self'; object-src 'none';\" env=SY_ASSISTANT_MODAL"));
 assert(fs.readFileSync('tools/deploy_serviceyar.py','utf8').includes('("/guide/index.html", "guide/index.html")'));
 console.log('Guide: Persian search, multiple terms, empty result, reset, menu and PDF link PASS');
