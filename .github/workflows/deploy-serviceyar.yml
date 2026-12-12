@@ -119,7 +119,7 @@ jobs:
           node tests/cheque-editor.cjs
           node tests/accounting-report-ui.cjs
           python3 -m py_compile tools/deploy_serviceyar.py
-          python3 tests/deploy-ftps.py
+          python3 tests/deploy-ftp.py
           node tests/solar-date.cjs
           test -s frontend/assets/app.css
           test -s frontend/assets/operations.css
@@ -271,11 +271,9 @@ jobs:
 
       - name: Stage, publish and verify hosting payload
         env:
-          FTP_HOST: ${{ secrets.SERVICEYAR_FTP_HOST }}
+          FTP_HOST: 764087177.cloudylink.com
           FTP_USER: ${{ secrets.SERVICEYAR_FTP_USERNAME }}
           FTP_PASS: ${{ secrets.SERVICEYAR_FTP_PASSWORD }}
-          FTP_TLS_SERVER_NAME: ${{ vars.SERVICEYAR_FTPS_SERVER_NAME }}
-          FTP_TLS_CA_PEM: ${{ secrets.SERVICEYAR_FTPS_CA_PEM }}
           FTP_REMOTE_ROOT: /
           PUBLIC_BASE_URL: https://service-yar.ir
         run: python3 tools/deploy_serviceyar.py
