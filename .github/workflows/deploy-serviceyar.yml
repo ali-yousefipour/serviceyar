@@ -209,7 +209,11 @@ jobs:
           </IfModule>
           RewriteEngine On
           <IfModule mod_headers.c>
-          Header always set Content-Security-Policy "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.neshan.org; script-src 'self'; connect-src 'self' https://*.neshan.org; style-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none'; object-src 'none';"
+          <IfModule mod_setenvif.c>
+          SetEnvIf Request_URI "^/guide/assistant[.]html$" SY_ASSISTANT_MODAL
+          </IfModule>
+          Header always set Content-Security-Policy "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.neshan.org; script-src 'self'; connect-src 'self' https://*.neshan.org; style-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none'; object-src 'none';" env=!SY_ASSISTANT_MODAL
+          Header always set Content-Security-Policy "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.neshan.org; script-src 'self'; connect-src 'self' https://*.neshan.org; style-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'self'; frame-ancestors 'self'; object-src 'none';" env=SY_ASSISTANT_MODAL
           Header always set X-Content-Type-Options "nosniff"
           Header always set Referrer-Policy "strict-origin-when-cross-origin"
           # Safe to cache: the local SDK path is pinned to v1.0.8.
