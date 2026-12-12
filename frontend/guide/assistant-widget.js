@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.self !== window.top || !('HTMLDialogElement' in window)) return;
+  if (new URLSearchParams(window.location.search).get('embed') === '1' || !('HTMLDialogElement' in window)) return;
 
   const launcher = document.createElement('button');
   launcher.type = 'button';
