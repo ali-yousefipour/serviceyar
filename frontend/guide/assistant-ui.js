@@ -22,7 +22,11 @@
   function showChapter(parent, chapter) {
     parent.append(element('h3', chapter.title), element('p', chapter.summary), element('p', 'مسیر دسترسی: ' + chapter.path, 'assistant-route'));
     const steps = element('ol');
-    chapter.steps.forEach(step => steps.append(element('li', step)));
+    chapter.steps.forEach((step, index) => {
+      const item = element('li');
+      item.append(element('span', (index + 1) + '. ', 'assistant-step-number'), document.createTextNode(step));
+      steps.append(item);
+    });
     parent.append(steps);
     if (chapter.note) parent.append(element('p', chapter.note, 'assistant-note'));
     const source = element('a', 'مشاهده آموزش کامل در راهنما ↗', 'assistant-source');
@@ -45,13 +49,29 @@
   };
   let activeTyping = null;
   function typeAnswer(answer) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
     const walker = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
     const nodes = [];
+    const hidden = new Map();
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      if (node.data.trim()) { nodes.push({ node, text: node.data }); node.data = ''; }
+      if (!node.data.trim()) continue;
+      const reveal = [];
+      let ancestor = node.parentElement;
+      while (ancestor && ancestor !== answer) {
+        if (!hidden.has(ancestor)) {
+          hidden.set(ancestor, ancestor.style.display);
+          ancestor.style.display = 'none';
+        }
+        reveal.push(ancestor);
+        ancestor = ancestor.parentElement;
+      }
+      nodes.push({ node, text: node.data, reveal });
     }
-    if (!nodes.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    if (!nodes.length) return false;
+    const answerDisplay = answer.style.display;
+    answer.style.display = 'none';
+    nodes.forEach(item => { item.node.data = ''; });
     answer.classList.add('assistant-typing');
     const skip = element('button', 'نمایش کامل پاسخ', 'assistant-skip');
     skip.type = 'button';
@@ -62,6 +82,8 @@
       if (finished) return;
       finished = true; clearTimeout(timer);
       nodes.forEach(item => { item.node.data = item.text; });
+      hidden.forEach((display, node) => { node.style.display = display; });
+      answer.style.display = answerDisplay;
       answer.classList.remove('assistant-typing'); skip.remove();
       if (activeTyping && activeTyping.finish === finish) activeTyping = null;
     }
@@ -72,6 +94,10 @@
       while (nodeIndex < nodes.length && charIndex >= nodes[nodeIndex].text.length) { nodeIndex++; charIndex = 0; }
       if (nodeIndex >= nodes.length) { finish(); status.textContent = 'پاسخ کامل نمایش داده شد.'; return; }
       const item = nodes[nodeIndex];
+      if (charIndex === 0) {
+        answer.style.display = answerDisplay;
+        item.reveal.forEach(node => { node.style.display = hidden.get(node); });
+      }
       const count = /[،؛.!؟:\n]/.test(item.text[charIndex]) ? 1 : 2 + Math.floor(Math.random() * 2);
       item.node.data += item.text.slice(charIndex, charIndex + count);
       charIndex += count;
@@ -103,7 +129,7 @@
         button.addEventListener('click', () => {
           const section = element('section', '', 'assistant-answer');
           section.append(element('p', 'آموزش انتخاب‌شده', 'assistant-answer-label'));
-          showChapter(section, chapter); feed.append(section); trimFeed(); section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          showChapter(section, chapter); feed.append(section); trimFeed(); section.scrollIntoView({ behavior: 'smooth', block: 'start' }); typeAnswer(section);
         });
         links.append(button);
       });
