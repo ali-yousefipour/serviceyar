@@ -1,0 +1,13 @@
+.sy-assistant-launcher,.sy-assistant-dialog{font-family:Vazirmatn,Tahoma,sans-serif}
+.sy-assistant-launcher{position:fixed;z-index:10000;right:max(20px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));display:grid;place-items:center;width:54px;height:54px;border:0;border-radius:50%;background:#005b35;color:#fff;box-shadow:0 6px 22px #123c2a42;cursor:pointer;transition:transform .18s ease,background .18s ease}
+.sy-assistant-launcher:hover{background:#08734a;transform:translateY(-2px)}
+.sy-assistant-launcher:focus-visible,.sy-assistant-close:focus-visible{outline:3px solid #ffbd00;outline-offset:3px}
+.sy-assistant-launcher svg{width:26px;height:26px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sy-assistant-dialog{padding:0;position:fixed;inset:auto max(20px,env(safe-area-inset-right)) max(86px,calc(env(safe-area-inset-bottom) + 70px)) auto;width:min(410px,calc(100vw - 32px));height:min(600px,calc(100dvh - 112px));max-width:none;max-height:none;overflow:hidden;border:1px solid #d5e1db;border-radius:18px;background:#fff;color:#163d31;box-shadow:0 18px 60px #102e2450}
+.sy-assistant-dialog::backdrop{background:#10281e3b}
+.sy-assistant-dialog-header{height:52px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#005b35;color:white}
+.sy-assistant-dialog-header h2{margin:0;font:700 15px/1.5 Vazirmatn,Tahoma,sans-serif}
+.sy-assistant-close{width:34px;height:34px;border:0;border-radius:9px;background:#ffffff1a;color:white;font:28px/1 Vazirmatn,Tahoma,sans-serif;cursor:pointer}
+.sy-assistant-dialog iframe{display:block;width:100%;height:calc(100% - 52px);border:0;background:#f3f6f4}
+@media(max-width:520px){.sy-assistant-dialog{inset:auto 10px max(76px,calc(env(safe-area-inset-bottom) + 68px)) 10px;width:auto;height:min(660px,calc(100dvh - 100px));border-radius:16px}.sy-assistant-launcher{right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));width:50px;height:50px}}
+@media(prefers-reduced-motion:reduce){.sy-assistant-launcher{transition:none}}

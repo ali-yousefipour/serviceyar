@@ -1,5 +1,6 @@
 (function () {
   'use strict';
+  if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('assistant-embedded');
   const form = document.getElementById('assistantForm');
   if (!form) return;
   const input = document.getElementById('assistantQuestion');
@@ -42,11 +43,51 @@
     private: 'به پرونده‌ها و مانده حساب اشخاص دسترسی ندارم و نمی‌توانم مبلغ شخصی اعلام کنم. برای مشاهده مبلغ واقعی، گزارش مربوط را در حساب کاربری خود باز کنید.',
     unknown: 'برای این سؤال، آموزش مرتبطی در راهنمای سامانه پیدا نکردم. نام بخش یا کار موردنظر را مشخص‌تر بنویسید؛ مثلاً «تنظیم اقساط».',
   };
+  let activeTyping = null;
+  function typeAnswer(answer) {
+    const walker = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.data.trim()) { nodes.push({ node, text: node.data }); node.data = ''; }
+    }
+    if (!nodes.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    answer.classList.add('assistant-typing');
+    const skip = element('button', 'نمایش کامل پاسخ', 'assistant-skip');
+    skip.type = 'button';
+    answer.prepend(skip);
+    let nodeIndex = 0, charIndex = 0, timer;
+    let finished = false;
+    function finish() {
+      if (finished) return;
+      finished = true; clearTimeout(timer);
+      nodes.forEach(item => { item.node.data = item.text; });
+      answer.classList.remove('assistant-typing'); skip.remove();
+      if (activeTyping && activeTyping.finish === finish) activeTyping = null;
+    }
+    skip.addEventListener('click', () => { finish(); status.textContent = 'پاسخ کامل نمایش داده شد.'; });
+    activeTyping = { finish };
+    function typeNext() {
+      if (finished) return;
+      while (nodeIndex < nodes.length && charIndex >= nodes[nodeIndex].text.length) { nodeIndex++; charIndex = 0; }
+      if (nodeIndex >= nodes.length) { finish(); status.textContent = 'پاسخ کامل نمایش داده شد.'; return; }
+      const item = nodes[nodeIndex];
+      const count = /[،؛.!؟:\n]/.test(item.text[charIndex]) ? 1 : 2 + Math.floor(Math.random() * 2);
+      item.node.data += item.text.slice(charIndex, charIndex + count);
+      charIndex += count;
+      if (charIndex % 100 < count) answer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const pause = /[،؛.!؟]/.test(item.text[charIndex - 1]) ? 115 : 28 + Math.random() * 27;
+      timer = setTimeout(typeNext, pause);
+    }
+    typeNext();
+    return !finished;
+  }
   function ask(question) {
     const result = engine.answerQuestion(question, knowledge.chapters);
     if (result.kind === 'empty') {
       status.textContent = 'ابتدا سؤال خود را بنویسید.'; input.focus(); return;
     }
+    document.documentElement.classList.add('assistant-has-messages');
     const user = element('section', '', 'assistant-user');
     user.append(element('strong', 'پرسش شما'), element('p', question));
     const answer = element('section', '', 'assistant-answer');
@@ -68,10 +109,11 @@
       });
       answer.append(links);
     }
+    if (activeTyping) activeTyping.finish();
     feed.append(user, answer); trimFeed();
     input.value = '';
-    status.textContent = result.kind === 'answer' ? 'آموزش مرتبط نمایش داده شد.' : 'پاسخ دستیار نمایش داده شد.';
     answer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    status.textContent = typeAnswer(answer) ? 'پاسخ در حال نمایش است.' : 'پاسخ کامل نمایش داده شد.';
   }
   function trimFeed() {
     while (feed.children.length > 24) feed.firstElementChild.remove();
@@ -79,6 +121,7 @@
   form.addEventListener('submit', event => { event.preventDefault(); ask(input.value.trim()); });
   document.querySelectorAll('[data-assistant-question]').forEach(button => button.addEventListener('click', () => ask(button.dataset.assistantQuestion)));
   document.getElementById('assistantClear').addEventListener('click', () => {
-    feed.replaceChildren(); input.value = ''; status.textContent = 'گفتگو پاک شد. سؤال تازه‌ای بنویسید.'; input.focus();
+    if (activeTyping) activeTyping.finish();
+    feed.replaceChildren(); document.documentElement.classList.remove('assistant-has-messages'); input.value = ''; status.textContent = 'گفتگو پاک شد. سؤال تازه‌ای بنویسید.'; input.focus();
   });
 })();

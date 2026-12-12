@@ -1,14 +1,16 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "0c2edbdcf8dc8bc87229b45a9e536f5575e3c2d016138a55d41b77fbf7aea595",
-    "scripts/build-user-guide.cjs": "1c61ff66c3bfed8b72b5b77d5a1e862f814be020c849ca9860b4bda850fb4e70",
+    "docs/user-guide/guide.json": "b61e655328ddc91d0ead7d971d82810a364214c39efe826efc94769dc3402b11",
+    "scripts/build-user-guide.cjs": "b04a609fb016c8fd99d64c34de0b3265eedf46dba05335bee8adc613bc9913d9",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
     "frontend/guide/guide.css": "99b753fd0580d58239f00a08796a20f02f7d3ddfa79f374638da11d88a19e189",
-    "frontend/guide/assistant-engine.js": "5f66ae3cf33aa28deca0a1475bbb3ab6f163b2873752379f3ca80959984343fc",
-    "frontend/guide/assistant-ui.js": "dddafb36a82f858aa7c1e3c40cca659e64cbaaf1cee1a3566f5611116955762c",
-    "frontend/guide/assistant.css": "d7bb3675bd2c0fc9da7ab38ff17f014244ee3b35aa25d62241abadbd94773706",
-    "frontend/guide/images/assistant-answer.jpg": "8f37b2b26a3efce734ace7d8e2df909790aedd94d1e9e4763720ded32d5cfc4c",
+    "frontend/guide/assistant-engine.js": "7634bea977a009eefdb43d878d7802cfdbaeaa1006d3a44556fcd3ff9bf43874",
+    "frontend/guide/assistant-ui.js": "bf6edeaef8492d399bd2487b53a08222ea6daa40e9a70306089b0a4a54cb75f1",
+    "frontend/guide/assistant.css": "339f4ad5d7cbe15693ccaf656f82943290127ed58c6a205f17ba8596e1012300",
+    "frontend/guide/assistant-widget.js": "c4df3cd64699b5989585eb497025a9dfd953c6592799e4497db2e8aabfabbb39",
+    "frontend/guide/assistant-widget.css": "0837e5656801385edfe52bcaa4355d5b10178cf0ac2543e03d855e9893689c7e",
+    "frontend/guide/images/assistant-modal.jpg": "ebb3e590e18827f452b2b59f410cf87056fb477c56408fe44be931ef886490ea",
     "frontend/guide/images/dashboard.png": "0d605699894ae2b63b19916aa2a1781a3996efb91305caa5cb0c07fd43a0cb11",
     "frontend/guide/images/023-school-catalog.jpg": "6a76f404a7624e862d0c027dab71857d868c6f9afca424c4b233e06b79075a18",
     "frontend/guide/images/schools.png": "125b47d1b801110469efc26456bbdd6fb3e50109597e2afce3636406039e0625",
@@ -61,5 +63,5 @@
     "frontend/guide/images/02-report-explicit-company.jpg": "e5f61c8d5f115867dd32520455d0486a3424c47a819429b04fe42c3e8304134a",
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa"
   },
-  "pdf": "c0387c376a696b555eadafa8506ab13c84cbd214ecc864d119f8fe9cfcb4593d"
+  "pdf": "1ccfb4d8826f6e9238d70334cb28f6e43f2037feca744d1ecc9457914e2b27cb"
 }
