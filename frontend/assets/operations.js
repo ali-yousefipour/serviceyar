@@ -233,6 +233,7 @@ function renderNav(){
   }
  }
  if(!adminMode&&!session?.impersonation&&['reports.view','students.view','schools.view','drivers.view','services.view'].every(p=>session.permissions?.includes(p))){const link=document.createElement('a');link.className='nav';link.href='#organization';link.innerHTML=navIcon('reports')+'<span>گزارش سازمانی شرکت</span>';$('nav').append(link);}
+ const guideLink=document.createElement('a');guideLink.className='nav';guideLink.href='/guide/';guideLink.target='_blank';guideLink.rel='noopener';guideLink.title='راهنمای سامانه؛ متن، تصویر و PDF';guideLink.innerHTML=navIcon('reports')+'<span>راهنمای سامانه</span>';$('nav').append(guideLink);
  const navSearch=document.createElement('label');
  navSearch.className='sy-nav-search';navSearch.setAttribute('for','syNavSearch');
  navSearch.innerHTML='<span class="sy-nav-search-label">جست‌وجوی منو</span><span class="sy-nav-search-field"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg><input type="search" id="syNavSearch" placeholder="نام بخش را تایپ کنید…" autocomplete="off" aria-label="فیلتر زنده بخش‌های منو"><kbd>Ctrl K</kbd></span><small id="syNavSearchStatus" role="status" aria-live="polite"></small>';

@@ -7,3 +7,4 @@
 - Summarize repeated failures once. Reuse verified evidence keyed by commit and paths; recheck when dependencies change.
 - Report token use only from actual telemetry; do not estimate savings.
 - Setup and limitations: `docs/DEVELOPMENT-TOOLS.md`. No production DB credentials or MCP write permissions are required.
+- When changing application items, update `docs/user-guide/guide.json` and affected synthetic screenshots in `frontend/guide/images`; rebuild the searchable PDF and HTML using `docs/user-guide/README.md`. Do not mark untested or blocked workflows successful. `check-quality` verifies guide freshness and, with a base, requires the guide source to change alongside application items.

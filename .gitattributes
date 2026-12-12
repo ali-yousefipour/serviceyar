@@ -3,3 +3,4 @@
 *.cjs text eol=lf
 *.mjs text eol=lf
 scripts/* text eol=lf
+*.pdf binary

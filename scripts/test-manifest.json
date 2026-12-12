@@ -30,6 +30,7 @@
     "tests/payroll-period-audit.php"
   ],
   "contracts": [
+    "tests/user-guide.cjs",
     "tests/api-route-guard-contract.cjs",
     "tests/tenant-identifier-contract.cjs",
     "tests/portal-access-contract.cjs",

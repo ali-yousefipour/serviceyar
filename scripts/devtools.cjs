@@ -171,6 +171,7 @@ function main(command, args) {
     return;
   }
   if (command === "check-quality") {
+    run(process.execPath, ["scripts/build-user-guide.cjs", "--check", ...args]);
     run(process.execPath, ["scripts/validate-skills.cjs"]);
     run(process.execPath, ["scripts/devtools-selftest.cjs"]);
     run("git", ["diff", "--check"]);
