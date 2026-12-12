@@ -33,7 +33,7 @@ assert.match(workflow,/needs:\s*\[validate, finance-mysql, complete-financial-ci
 assert.match(workflow,/uses: \.\/\.github\/workflows\/ci\.yml/,'Publishing must exercise the same end-to-end financial CI on the actual release SHA');
 assert.ok(source.includes('with urlopen(request, timeout=35, context=ssl.create_default_context())'),'Deployment must verify TLS trust and hostname');
 assert.doesNotMatch(source,/_create_unverified_context|--insecure/,'No TLS bypass');
-assert.ok(source.indexOf('Trusted production TLS preflight passed')<source.indexOf('with FTP_TLS(timeout=120, context=ssl.create_default_context())'), 'TLS preflight precedes FTP mutation');
+assert.ok(source.indexOf('Trusted production TLS preflight passed')<source.indexOf('with FTP_TLS(timeout=120, context=ftps_context())'), 'TLS preflight precedes FTP mutation');
 assert.ok(source.includes('sha256(body).hexdigest()'),'Live asset hashes must still be checked');
 const legacyHost=['challi','.ir'].join('');
 const legacyDomainSearch=spawnSync('git',['grep','-n',legacyHost],{encoding:'utf8'});

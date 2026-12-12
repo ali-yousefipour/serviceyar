@@ -46,10 +46,35 @@ def production_base_url():
     return base
 
 
+def ftps_context():
+    """Extend system trust only with an operator-provided host CA/certificate."""
+    context = ssl.create_default_context()
+    certificate = os.environ.get("FTP_TLS_CA_PEM", "").strip()
+    if certificate:
+        context.load_verify_locations(cadata=certificate)
+    return context
+
+
 def connect_ftps(ftp):
     """Authenticate only after verified TLS; encrypt both control and data channels."""
     ftp.connect(os.environ["FTP_HOST"], 21)
-    ftp.auth()
+    # ftplib uses .host as SNI/verification name on control AND data channels.
+    # The TCP endpoint may be an IP/alias; the operator sets the certified name.
+    tls_name = os.environ.get("FTP_TLS_SERVER_NAME", "").strip() or os.environ["FTP_HOST"]
+    if any(c in tls_name for c in "/\\\r\n :"):
+        ftp.close()
+        raise ValueError("FTP_TLS_SERVER_NAME must be a hostname without a port or URL")
+    ftp.host = tls_name
+    try:
+        ftp.auth()
+    except ssl.SSLCertVerificationError as error:
+        ftp.close()
+        raise RuntimeError(
+            "FTPS certificate verification failed before login. Configure the certified "
+            "SERVICEYAR_FTPS_SERVER_NAME and, for a private/self-signed host certificate, "
+            "SERVICEYAR_FTPS_CA_PEM from a trusted hosting operator. "
+            "TLS verification remains required."
+        ) from error
     ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASS"])
     ftp.prot_p()
 
@@ -349,7 +374,7 @@ def main():
         if ready.get("ok") is not True or ready.get("data", {}).get("api") is not True or ready.get("data", {}).get("database") is not True:
             raise RuntimeError("Production API/database preflight failed")
     print('Trusted production TLS preflight passed', flush=True)
-    with FTP_TLS(timeout=120, context=ssl.create_default_context()) as ftp:
+    with FTP_TLS(timeout=120, context=ftps_context()) as ftp:
         connect_ftps(ftp)
         ftp_peer_ip = ftp.sock.getpeername()[0]
         os.environ["SERVICEYAR_FTP_PEER_IP"] = ftp_peer_ip
