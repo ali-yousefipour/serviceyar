@@ -49,7 +49,23 @@ for (const p of [
 }
 if (pdfProof.pdf !== hash("frontend/assets/serviceyar-guide.pdf"))
   throw new Error("PDF does not match its verified source build.");
-const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>راهنمای سامانه سرویس‌یار</title><link rel="stylesheet" href="guide.css"><script src="guide.js" defer></script></head><body><a class="skip" href="#chapters">رفتن به راهنما</a><main><header><h1>راهنمای سامانه سرویس‌یار</h1><p>آموزش تصویری امکانات سامانه · نسخه ${escape(data.date)}</p><a href="../assets/serviceyar-guide.pdf" target="_blank" rel="noopener">مشاهده PDF قابل جست‌وجو</a><a href="../assets/serviceyar-guide.pdf" download>دانلود راهنمای PDF</a><a href="../#dashboard">بازگشت به سامانه</a></header><section class="search" aria-label="جست‌وجوی راهنما"><label for="guideSearch">جست‌وجو در متن راهنما</label><div><input id="guideSearch" type="search" placeholder="مثلاً اقساط یا ثبت سند حقوق" autocomplete="off"><button id="guideClear" type="button">پاک کردن جست‌وجو</button></div><p id="guideStatus" role="status" aria-live="polite">همه بخش‌های راهنما نمایش داده می‌شوند.</p></section><nav aria-label="فهرست راهنما">${data.chapters.map((c) => `<a href="#${escape(c.id)}">${escape(c.title)}</a>`).join("")}</nav><div id="chapters">${data.chapters.map((c) => `<article id="${escape(c.id)}"><h2>${escape(c.title)}</h2><ol>${c.steps.map((s) => `<li>${escape(s)}</li>`).join("")}</ol>${c.image ? `<figure><a href="${escape(c.image)}" target="_blank" rel="noopener"><img loading="lazy" src="${escape(c.image)}" alt="${escape(c.title)}"></a><figcaption>برای دیدن جزئیات، تصویر را باز کنید.</figcaption></figure>` : ""}<p class="note">${escape(c.note)}</p></article>`).join("")}</div></main></body></html>\n`;
+const groups = [...new Set(data.chapters.map((c) => c.group))];
+const contents = groups
+  .map(
+    (group) =>
+      `<section class="contents-group"><h3>${escape(group)}</h3>${data.chapters
+        .filter((c) => c.group === group)
+        .map((c) => `<a href="#${escape(c.id)}">${escape(c.title)}</a>`)
+        .join("")}</section>`,
+  )
+  .join("");
+const articles = data.chapters
+  .map(
+    (c) =>
+      `<article id="${escape(c.id)}"><p class="eyebrow">${escape(c.group)}</p><h2>${escape(c.title)}</h2><p class="summary">${escape(c.summary)}</p><p class="route"><strong>مسیر دسترسی:</strong> <bdi>${escape(c.path)}</bdi></p><ol>${c.steps.map((s) => `<li>${escape(s)}</li>`).join("")}</ol>${c.note ? `<aside class="note"><strong>نکته کاربردی</strong><p>${escape(c.note)}</p></aside>` : ""}${c.image ? `<figure><a href="${escape(c.image)}" target="_blank" rel="noopener" aria-label="بزرگ‌نمایی: ${escape(c.title)}"><img loading="lazy" src="${escape(c.image)}" alt="${escape(c.imageCaption)}"></a><figcaption>${escape(c.imageCaption)} · برای بزرگ‌نمایی، تصویر را انتخاب کنید.</figcaption></figure>` : ""}</article>`,
+  )
+  .join("");
+const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>راهنمای کار با سامانه سرویس‌یار</title><link rel="stylesheet" href="guide.css"><script src="guide.js" defer></script></head><body><a class="skip" href="#chapters">رفتن به راهنما</a><main><header><p class="eyebrow">مرجع کاربری سرویس‌یار</p><h1>راهنمای کار با سامانه</h1><p>از تشکیل پرونده و تخصیص سرویس تا پیگیری امور مالی و حقوق رانندگان</p><p class="edition">نسخه ${escape(data.date)} · ${data.chapters.length.toLocaleString("fa-IR")} آموزش کاربردی</p><a href="../assets/serviceyar-guide.pdf" target="_blank" rel="noopener">مشاهده PDF قابل جست‌وجو</a><a href="../assets/serviceyar-guide.pdf" download>دانلود راهنمای PDF</a><a href="../#dashboard">بازگشت به سامانه</a></header><section class="search" aria-label="جست‌وجوی راهنما"><label for="guideSearch">چه کاری می‌خواهید انجام دهید؟</label><div><input id="guideSearch" aria-label="جست‌وجو در متن راهنما" type="search" placeholder="مثلاً ثبت دانش‌آموز، اقساط یا حقوق راننده" autocomplete="off"><button id="guideClear" type="button">پاک کردن جست‌وجو</button></div><p id="guideStatus" role="status" aria-live="polite">همه بخش‌های راهنما نمایش داده می‌شوند.</p></section><h2 class="contents-heading">فهرست آموزش‌ها</h2><nav aria-label="فهرست راهنما">${contents}</nav><div id="chapters">${articles}</div></main></body></html>\n`;
 const manifest = {
   inputs: Object.fromEntries(inputs.map((p) => [p, hash(p)])),
   pdf: hash("frontend/assets/serviceyar-guide.pdf"),
