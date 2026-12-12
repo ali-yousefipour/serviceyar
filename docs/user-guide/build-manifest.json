@@ -1,8 +1,8 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "af1a27a3d55882918930626dc4b038dbc5031e99eb0c99d128d1ee066a274012",
-    "scripts/build-user-guide.cjs": "ec3642b505be12570ea8008482dd0cc87d75384544b0569c5d16475c4a7d7686",
-    "docs/user-guide/build_pdf.py": "74f5090eb1846b3ccfffa5f60c86c584101deba88f304d657c2a0ab67f741133",
+    "docs/user-guide/guide.json": "ee2b607bbca6d44eea43562494ca9f74c9a1e76d1b776bc1baec1e504f09ca89",
+    "scripts/build-user-guide.cjs": "243f830645023f08dd4ba7436d45f4f42ea777921e06be81d95285d7d3300d47",
+    "docs/user-guide/build_pdf.py": "cb6da8b13a87ad8161f74dd9ab95747d5eeaa2acd015cb2d19ef00fbdc77268b",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
     "frontend/guide/guide.css": "a3d9d5ab9aaa0fade038b1a2d586554cf5e09b6fd1fc72099f194494db9fc4d6",
     "frontend/guide/images/dashboard.png": "0d605699894ae2b63b19916aa2a1781a3996efb91305caa5cb0c07fd43a0cb11",
@@ -151,5 +151,5 @@
     "frontend/guide/images/201-bulk-fee-percent-result.jpg": "77bf50fac8b61173c7428cbb83fe28332484df1c9f1a95c4bbcfbbd40ce93ee5",
     "frontend/guide/images/202-bulk-fee-restored.jpg": "8cb27bf3b7d4809c4ba39791719075055ad20350281eecafb75e1091f58790a0"
   },
-  "pdf": "b661806db8383ef4d57b88677367bce851cce9b03dbe050da29f13ca46afbd66"
+  "pdf": "8fe20110bf9a5be51b94b6f5449a8a8d5ed35b08c386b7c0da21986fe573f7a5"
 }

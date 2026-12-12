@@ -4,7 +4,15 @@ const crypto = require("node:crypto");
 const cp = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 const read = (p) => fs.readFileSync(path.join(root, p));
-const hash = (p) => crypto.createHash("sha256").update(read(p)).digest("hex");
+const hash = (p) =>
+  crypto
+    .createHash("sha256")
+    .update(
+      /\.(json|py|js|cjs|css)$/.test(p)
+        ? read(p).toString("utf8").replace(/\r\n/g, "\n")
+        : read(p),
+    )
+    .digest("hex");
 const escape = (s) =>
   String(s).replace(
     /[&<>"']/g,

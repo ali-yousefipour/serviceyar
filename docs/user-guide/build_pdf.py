@@ -69,7 +69,10 @@ assert len(doc)==len(DATA['chapters'])
 assert any(p.search_for('اقساط') for p in doc), 'Persian PDF search layer missing'
 sources=['docs/user-guide/guide.json','docs/user-guide/build_pdf.py','frontend/assets/Vazirmatn-Regular.woff2']
 sources+=sorted({'frontend/guide/'+c['image'] for c in DATA['chapters'] if c['image']})
-digest=lambda p:hashlib.sha256((ROOT/p).read_bytes()).hexdigest()
+def digest(p):
+    raw=(ROOT/p).read_bytes()
+    if Path(p).suffix in {'.json','.py','.js','.cjs','.css'}:raw=raw.replace(b'\r\n',b'\n')
+    return hashlib.sha256(raw).hexdigest()
 proof={'sources':{p:digest(p) for p in sources},'pdf':digest('frontend/assets/serviceyar-guide.pdf')}
 (ROOT/'docs/user-guide/pdf-manifest.json').write_text(json.dumps(proof,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 print('Built and checked searchable PDF:',len(doc),'pages')
