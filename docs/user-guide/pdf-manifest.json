@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "8c10f5b933cac8f2ab4a63c23b06cdfda83b2268fa8e230f10a1692a51a9b1d7",
+    "docs/user-guide/guide.json": "0c2edbdcf8dc8bc87229b45a9e536f5575e3c2d016138a55d41b77fbf7aea595",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -23,6 +23,7 @@
     "frontend/guide/images/accounting-documents.png": "b7a47e00d8cd4a4062b2b3654c1261c3164aea97cc9709afeafa29f3a9ff725b",
     "frontend/guide/images/accounts.png": "d7ca3d867a6660811b935e69bb4470c3e7b64058ac9075e7f0859eeaec9d0166",
     "frontend/guide/images/agreements.png": "f4cc14e6f3665db8373e7b8f4f5ed679881bc3247684f1b03e3fe9e2f461331f",
+    "frontend/guide/images/assistant-answer.jpg": "8f37b2b26a3efce734ace7d8e2df909790aedd94d1e9e4763720ded32d5cfc4c",
     "frontend/guide/images/dashboard.png": "0d605699894ae2b63b19916aa2a1781a3996efb91305caa5cb0c07fd43a0cb11",
     "frontend/guide/images/debtors.png": "ba58c535e853f1c82ee08bb52a86e7ee8cdce5c383a9be9c4dd0afd700d81044",
     "frontend/guide/images/driver-payments.png": "2037f4fb556a2f18a03c09c15b47c6ae096e6c5162c59579cca8a72293ed6974",
@@ -55,5 +56,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "01e8509a5218bd062cc5c2b1b3d514c02fef74e0134fb70fae60b2f2213d03ec"
+  "pdf": "c0387c376a696b555eadafa8506ab13c84cbd214ecc864d119f8fe9cfcb4593d"
 }

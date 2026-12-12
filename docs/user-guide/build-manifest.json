@@ -1,10 +1,14 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "8c10f5b933cac8f2ab4a63c23b06cdfda83b2268fa8e230f10a1692a51a9b1d7",
-    "scripts/build-user-guide.cjs": "7594325afef59daad5132332e7fedf8bf6a8e5a5ce00c3360ba0066e0a0fc100",
+    "docs/user-guide/guide.json": "0c2edbdcf8dc8bc87229b45a9e536f5575e3c2d016138a55d41b77fbf7aea595",
+    "scripts/build-user-guide.cjs": "1c61ff66c3bfed8b72b5b77d5a1e862f814be020c849ca9860b4bda850fb4e70",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
     "frontend/guide/guide.css": "99b753fd0580d58239f00a08796a20f02f7d3ddfa79f374638da11d88a19e189",
+    "frontend/guide/assistant-engine.js": "5f66ae3cf33aa28deca0a1475bbb3ab6f163b2873752379f3ca80959984343fc",
+    "frontend/guide/assistant-ui.js": "dddafb36a82f858aa7c1e3c40cca659e64cbaaf1cee1a3566f5611116955762c",
+    "frontend/guide/assistant.css": "d7bb3675bd2c0fc9da7ab38ff17f014244ee3b35aa25d62241abadbd94773706",
+    "frontend/guide/images/assistant-answer.jpg": "8f37b2b26a3efce734ace7d8e2df909790aedd94d1e9e4763720ded32d5cfc4c",
     "frontend/guide/images/dashboard.png": "0d605699894ae2b63b19916aa2a1781a3996efb91305caa5cb0c07fd43a0cb11",
     "frontend/guide/images/023-school-catalog.jpg": "6a76f404a7624e862d0c027dab71857d868c6f9afca424c4b233e06b79075a18",
     "frontend/guide/images/schools.png": "125b47d1b801110469efc26456bbdd6fb3e50109597e2afce3636406039e0625",
@@ -57,5 +61,5 @@
     "frontend/guide/images/02-report-explicit-company.jpg": "e5f61c8d5f115867dd32520455d0486a3424c47a819429b04fe42c3e8304134a",
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa"
   },
-  "pdf": "01e8509a5218bd062cc5c2b1b3d514c02fef74e0134fb70fae60b2f2213d03ec"
+  "pdf": "c0387c376a696b555eadafa8506ab13c84cbd214ecc864d119f8fe9cfcb4593d"
 }
