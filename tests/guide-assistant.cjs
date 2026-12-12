@@ -13,6 +13,12 @@ const cases = [
   ['چطور حقوق راننده را محاسبه کنم؟', 'chapter-40'],
   ['چطور راننده جدید ثبت کنم؟', 'chapter-74'],
   ['چطور شیفت مدرسه را تنظیم کنم؟', 'chapter-20'],
+  ['چگونه فایل اکسل دانش‌آموزان را وارد کنم؟', 'chapter-55'],
+  ['پیش پرداخت و برنامه قسط دانش آموز', 'chapter-54'],
+  ['افزودن اتومبیل جدید', 'chapter-67'],
+  ['ثبت نام راننده و اتصال ماشین', 'chapter-74'],
+  ['مشاهده بدهی دانش آموزان', 'chapter-51'],
+  ['پیدا کردن فاکتور دانش آموز', 'chapter-49'],
   ['فایل اکسل دانش آموزها', 'chapter-55'],
   ['ماشین اضافه کنم', 'chapter-67'],
   ['مدارک راننده', 'chapter-137'],
@@ -26,6 +32,7 @@ for (const [question, id] of cases) {
 }
 assert.equal(normalize('كيفيت دانش‌آموز'), normalize('کیفیت دانش آموز'));
 for (const q of ['آب و هوا امروز چگونه است؟', 'برنامه نویسی پایتون', '<script>alert(1)</script>']) assert.equal(answerQuestion(q, source.chapters).kind, 'unknown', q);
+for (const q of ['ثبت', 'راننده']) assert.equal(answerQuestion(q, source.chapters).kind, 'unknown', q);
 for (const q of ['بدهی دانش‌آموز چقدر است؟', 'حقوق راننده چنده؟']) assert.equal(answerQuestion(q, source.chapters).kind, 'private', q);
 for (const q of ['دانش آموز ثبت کن', 'حقوق راننده پرداخت کنید', 'فاکتور حذف کن']) assert.equal(answerQuestion(q, source.chapters).kind, 'action', q);
 assert.equal(answerQuestion('سلام', source.chapters).kind, 'greeting');
@@ -40,4 +47,9 @@ assert(html.includes('maxlength="600"') && html.includes('role="log"'));
 const ui = fs.readFileSync('frontend/guide/assistant-ui.js','utf8');
 assert.doesNotMatch(ui, /innerHTML|fetch\(|XMLHttpRequest|localStorage|sessionStorage|sendBeacon/);
 assert(fs.readFileSync('frontend/assets/operations.js','utf8').includes("assistantLink.href='/guide/assistant.html'"));
-console.log('Guide assistant: 13 retrieval scenarios, unsupported/private/action boundaries, Persian normalization and deployed corpus passed.');
+const widget = fs.readFileSync('frontend/guide/assistant-widget.js','utf8');
+assert(widget.includes("dialog.showModal()") && widget.includes("/guide/assistant.html?embed=1"));
+assert(fs.readFileSync('frontend/guide/assistant-widget.css','utf8').includes('.sy-assistant-launcher{position:fixed'));
+assert(ui.includes('typeAnswer(answer)') && ui.includes('نمایش کامل پاسخ'));
+assert(fs.readFileSync('frontend/index.html','utf8').includes('/guide/assistant-widget.js'));
+console.log('Guide assistant: retrieval, ambiguity, privacy/action boundaries, typing modal and guide corpus passed.');
