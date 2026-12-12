@@ -52,7 +52,12 @@ assert(widget.includes("dialog.showModal()") && widget.includes("/guide/assistan
 assert(widget.includes("new URLSearchParams(window.location.search).get('embed') === '1'"));
 assert.doesNotMatch(widget, /window\.self\s*!==\s*window\.top/);
 assert(fs.readFileSync('frontend/guide/assistant-widget.css','utf8').includes('.sy-assistant-launcher{position:fixed'));
+assert(widget.includes('function safeImageUrl(source)') && widget.includes('imageDialog.showModal()') && widget.includes('event.source !== frame.contentWindow'));
+assert(widget.includes('wheel') && widget.includes('dblclick') && widget.includes('pointermove') && widget.includes('serviceyar:image-viewer:open'));
+assert(fs.readFileSync('frontend/guide/assistant-widget.css','utf8').includes('.sy-image-viewer[open]'));
 assert(ui.includes('typeAnswer(answer)') && ui.includes('نمایش کامل پاسخ'));
+assert(ui.includes('function followText(node)') && ui.includes('feed.scrollTop = feed.scrollHeight') && ui.includes('followText(item.node)'));
+assert(ui.includes("link.dataset.syImageViewer = 'true'") && ui.includes("serviceyar:image-viewer:open") && ui.includes('window.ServiceYarImageViewer?.open'));
 assert(ui.includes("element('li', (index + 1) + '. ' + step)"));
 assert(ui.includes('stepPrefix + 1'));
 assert(ui.includes("answer.style.display = 'none'") && ui.includes('item.reveal.forEach'));

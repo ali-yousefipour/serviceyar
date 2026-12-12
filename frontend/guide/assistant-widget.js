@@ -2,6 +2,105 @@
   'use strict';
   if (new URLSearchParams(window.location.search).get('embed') === '1' || !('HTMLDialogElement' in window)) return;
 
+  const imageDialog = document.createElement('dialog');
+  imageDialog.className = 'sy-image-viewer';
+  imageDialog.setAttribute('aria-labelledby', 'sy-image-viewer-caption');
+  const imageToolbar = document.createElement('div');
+  imageToolbar.className = 'sy-image-viewer-toolbar';
+  const imageCaption = document.createElement('strong');
+  imageCaption.id = 'sy-image-viewer-caption';
+  imageCaption.className = 'sy-image-viewer-caption';
+  const zoomOut = document.createElement('button');
+  zoomOut.type = 'button'; zoomOut.className = 'sy-image-viewer-control';
+  zoomOut.setAttribute('aria-label', 'کوچک‌نمایی تصویر'); zoomOut.textContent = '−';
+  const zoomLevel = document.createElement('span');
+  zoomLevel.className = 'sy-image-viewer-zoom'; zoomLevel.setAttribute('aria-live', 'polite');
+  const zoomIn = document.createElement('button');
+  zoomIn.type = 'button'; zoomIn.className = 'sy-image-viewer-control';
+  zoomIn.setAttribute('aria-label', 'بزرگ‌نمایی تصویر'); zoomIn.textContent = '+';
+  const zoomReset = document.createElement('button');
+  zoomReset.type = 'button'; zoomReset.className = 'sy-image-viewer-reset';
+  zoomReset.textContent = 'بازنشانی زوم';
+  const imageClose = document.createElement('button');
+  imageClose.type = 'button'; imageClose.className = 'sy-image-viewer-close';
+  imageClose.setAttribute('aria-label', 'بستن تصویر'); imageClose.textContent = '×';
+  imageToolbar.append(imageCaption, zoomOut, zoomLevel, zoomIn, zoomReset, imageClose);
+  const imageStage = document.createElement('div');
+  imageStage.className = 'sy-image-viewer-stage';
+  const enlargedImage = document.createElement('img');
+  enlargedImage.className = 'sy-image-viewer-image';
+  enlargedImage.draggable = false;
+  imageStage.append(enlargedImage);
+  imageDialog.append(imageToolbar, imageStage);
+  document.body.append(imageDialog);
+
+  let zoom = 1, offsetX = 0, offsetY = 0, dragStart = null, returnFocus = null;
+  function applyZoom() {
+    enlargedImage.style.transform = `translate(${offsetX}px,${offsetY}px) scale(${zoom})`;
+    enlargedImage.style.cursor = zoom > 1 ? (dragStart ? 'grabbing' : 'grab') : 'zoom-in';
+    zoomLevel.textContent = Math.round(zoom * 100) + '٪';
+  }
+  function setZoom(value) {
+    zoom = Math.max(1, Math.min(4, value));
+    if (zoom === 1) offsetX = offsetY = 0;
+    applyZoom();
+  }
+  function safeImageUrl(source) {
+    try {
+      const url = new URL(source, window.location.href);
+      return url.origin === window.location.origin && /^\/guide\/images\/[a-zA-Z0-9._-]+\.(?:png|jpe?g|webp)$/i.test(url.pathname) ? url.href : null;
+    } catch { return null; }
+  }
+  function openImage(source, alt, trigger) {
+    const url = safeImageUrl(source);
+    if (!url) return false;
+    returnFocus = trigger || document.activeElement;
+    enlargedImage.src = url;
+    enlargedImage.alt = typeof alt === 'string' && alt.trim() ? alt : 'تصویر راهنمای سرویس‌یار';
+    imageCaption.textContent = enlargedImage.alt;
+    dragStart = null; setZoom(1);
+    if (!imageDialog.open) imageDialog.showModal();
+    imageClose.focus();
+    return true;
+  }
+  window.ServiceYarImageViewer = { open: openImage };
+
+  zoomIn.addEventListener('click', () => setZoom(zoom + .5));
+  zoomOut.addEventListener('click', () => setZoom(zoom - .5));
+  zoomReset.addEventListener('click', () => setZoom(1));
+  imageClose.addEventListener('click', () => imageDialog.close());
+  imageDialog.addEventListener('click', event => { if (event.target === imageDialog) imageDialog.close(); });
+  imageDialog.addEventListener('close', () => {
+    enlargedImage.removeAttribute('src');
+    if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+  });
+  imageStage.addEventListener('wheel', event => {
+    event.preventDefault(); setZoom(zoom + (event.deltaY < 0 ? .25 : -.25));
+  }, { passive: false });
+  enlargedImage.addEventListener('dblclick', () => setZoom(zoom === 1 ? 2 : 1));
+  enlargedImage.addEventListener('pointerdown', event => {
+    if (zoom <= 1) return;
+    dragStart = { x: event.clientX - offsetX, y: event.clientY - offsetY };
+    enlargedImage.setPointerCapture(event.pointerId); applyZoom();
+  });
+  enlargedImage.addEventListener('pointermove', event => {
+    if (!dragStart) return;
+    offsetX = event.clientX - dragStart.x; offsetY = event.clientY - dragStart.y; applyZoom();
+  });
+  enlargedImage.addEventListener('pointerup', () => { dragStart = null; applyZoom(); });
+  imageDialog.addEventListener('keydown', event => {
+    if (event.key === '+' || event.key === '=') { event.preventDefault(); setZoom(zoom + .5); }
+    else if (event.key === '-') { event.preventDefault(); setZoom(zoom - .5); }
+    else if (event.key === '0') { event.preventDefault(); setZoom(1); }
+  });
+
+  document.addEventListener('click', event => {
+    const link = event.target.closest('a[data-sy-image-viewer]');
+    if (!link) return;
+    event.preventDefault();
+    openImage(link.href, link.querySelector('img')?.alt || link.getAttribute('aria-label'), link);
+  });
+
   const launcher = document.createElement('button');
   launcher.type = 'button';
   launcher.className = 'sy-assistant-launcher';
@@ -52,5 +151,10 @@
     frame.removeAttribute('src');
     launcher.setAttribute('aria-expanded', 'false');
     launcher.focus();
+  });
+  window.addEventListener('message', event => {
+    if (event.origin !== window.location.origin || event.source !== frame.contentWindow || !dialog.open) return;
+    if (event.data?.type !== 'serviceyar:image-viewer:open') return;
+    openImage(event.data.src, event.data.alt, frame);
   });
 })();
