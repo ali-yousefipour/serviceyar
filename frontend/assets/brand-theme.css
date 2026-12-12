@@ -1696,6 +1696,14 @@ body{background:var(--canvas);color:var(--ink)}
 .sy-bale-admin-panel form,.sy-bale-message-panel form{display:grid;gap:12px}
 .sy-bale-admin-panel label,.sy-bale-message-panel label{display:grid;gap:5px;min-width:0}
 .sy-bale-admin-panel input,.sy-bale-message-panel select,.sy-bale-message-panel textarea{max-width:100%;min-height:40px}
+.sy-bale-notification-settings{margin-top:20px;padding-top:16px;border-top:1px solid #d6e5dc}
+.sy-bale-notification-settings form{display:grid;gap:12px}
+.sy-bale-notification-event{display:grid;gap:10px;padding:12px;border:1px solid #d6e5dc;border-radius:12px;background:#fff}
+.sy-bale-notification-event legend{padding:0 6px;font-weight:800;color:#13533e}
+.sy-bale-notification-event label:not(.sy-bale-checkbox){display:grid;gap:5px}
+.sy-bale-notification-event textarea{width:100%;min-height:78px;resize:vertical}
+.sy-bale-notification-settings [role=status]{min-height:1.5em;margin:0}
+.sy-bale-notification-settings [role=status].error{color:#a42932}
 .sy-bale-checkbox{display:flex!important;align-items:center;gap:8px}
 .sy-bale-checkbox input{min-height:initial}
 .sy-bale-login{border-top:1px solid #d8e6de;margin-top:14px;padding-top:12px}

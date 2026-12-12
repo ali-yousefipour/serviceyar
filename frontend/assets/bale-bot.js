@@ -43,13 +43,7 @@
    finally{button.disabled=false;}
   };
  }
- function attachCompaniesIntegration(){
-  if(typeof companiesPage!=='function'||companiesPage.__syBaleIntegrated)return;
-  const previousCompaniesPage=companiesPage;
-  const wrappedCompaniesPage=async function(){
-  await previousCompaniesPage();
-  if(!session?.roles?.includes('super_admin'))return;
-  const target=document.getElementById('syAdminIntegrations');
+ async function ensureAdminSettingsPanel(target){
   if(!target||target.querySelector('#syBaleAdminForm'))return;
   const block=el('section','sy-bale-admin-panel');
   block.innerHTML='<h3>ربات پیام‌رسان بله سرویس‌یار</h3><p>توکن به‌صورت رمزگذاری‌شده در سرور ذخیره می‌شود و در پاسخ API نمایش داده نمی‌شود. پس از ذخیره، وب‌هوک HTTPS به‌صورت خودکار ثبت می‌شود.</p>'+
@@ -85,6 +79,42 @@
    finally{button.disabled=false;}
   };
   try{await refresh();}catch(e){message(status,e.message,true);}
+  const notifications=el('section','sy-bale-notification-settings');
+  notifications.innerHTML='<h3>قالب پیام‌ها و اعلان‌های خودکار</h3><p>اعلان‌ها به‌صورت پیش‌فرض خاموش‌اند و فقط به مدیران همان شرکت که حساب بله را متصل کرده‌اند ارسال می‌شوند. متن هر اعلان را می‌توانید جداگانه تنظیم کنید. متغیرهای مجاز: <code>{agency}</code>، <code>{section}</code>، <code>{action}</code> و <code>{record_id}</code>.</p><form data-bale-notifications><div data-bale-notification-fields></div><button class="primary" type="submit">ذخیره قالب‌ها و وضعیت اعلان‌ها</button><p data-bale-notification-status role="status"></p></form>';
+  block.append(notifications);
+  const notificationForm=notifications.querySelector('form'),fields=notifications.querySelector('[data-bale-notification-fields]'),notificationStatus=notifications.querySelector('[data-bale-notification-status]');
+  let notificationDefinitions=[];
+  try{
+   const data=await api('/api/v1/admin/bale-bot/notifications');
+   if(!notificationForm.isConnected)return;
+   notificationDefinitions=Array.isArray(data.events)?data.events:[];
+   fields.innerHTML=notificationDefinitions.map(item=>'<fieldset class="sy-bale-notification-event"><legend>'+esc(item.title)+'</legend><label class="sy-bale-checkbox"><input type="checkbox" name="enabled" value="'+esc(item.key)+'" '+(item.enabled?'checked':'')+'>فعال‌بودن اعلان این بخش</label><label>قالب پیام<textarea name="template" data-event="'+esc(item.key)+'" rows="3" maxlength="1000" required>'+esc(item.template)+'</textarea></label></fieldset>').join('');
+  }catch(error){
+   notificationStatus.textContent='دریافت قالب‌های اعلان ناموفق بود: '+error.message;
+   notificationStatus.classList.add('error');
+   return;
+  }
+  notificationForm.onsubmit=async event=>{
+   event.preventDefault();const button=notificationForm.querySelector('[type=submit]');button.disabled=true;
+   try{
+    const enabled=new Set([...notificationForm.querySelectorAll('input[name="enabled"]:checked')].map(input=>input.value));
+    const config={};
+    notificationDefinitions.forEach(item=>{config[item.key]={enabled:enabled.has(item.key),template:notificationForm.querySelector('textarea[data-event="'+item.key+'"]').value};});
+    const result=await api('/api/v1/admin/bale-bot/notifications',{method:'PUT',headers:{'X-CSRF-Token':session.csrfToken},body:JSON.stringify({events:config})});
+    notificationDefinitions=result.events||notificationDefinitions;
+    notificationStatus.textContent='قالب‌ها ذخیره شدند. اعلان‌های روشن فقط برای رخدادهای بعدی ارسال می‌شوند.';notificationStatus.classList.remove('error');
+   }catch(error){notificationStatus.textContent=error.message;notificationStatus.classList.add('error');}
+   finally{button.disabled=false;}
+  };
+ }
+ window.serviceYarBaleBot=Object.assign(window.serviceYarBaleBot||{},{ensureAdminSettingsPanel});
+ function attachCompaniesIntegration(){
+  if(typeof companiesPage!=='function'||companiesPage.__syBaleIntegrated)return;
+  const previousCompaniesPage=companiesPage;
+  const wrappedCompaniesPage=async function(){
+   await previousCompaniesPage();
+   if(!session?.roles?.includes('super_admin'))return;
+   await ensureAdminSettingsPanel(document.getElementById('syAdminIntegrations'));
   };
   wrappedCompaniesPage.__syBaleIntegrated=true;
   companiesPage=wrappedCompaniesPage;

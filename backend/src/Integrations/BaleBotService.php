@@ -10,6 +10,15 @@ use PDO;
 /** Independent Bale messaging/auth bot; wallet payments remain separately configured. */
 final class BaleBotService {
  private static bool $schemaChecked=false;
+ private const NOTIFICATION_DEFINITIONS=[
+  'schools'=>['title'=>'مدارس','template'=>'ثبت جدید در بخش مدارس شرکت {agency} انجام شد.'],
+  'students'=>['title'=>'دانش‌آموزان','template'=>'ثبت جدید در بخش دانش‌آموزان شرکت {agency} انجام شد.'],
+  'drivers'=>['title'=>'رانندگان','template'=>'ثبت جدید در بخش رانندگان شرکت {agency} انجام شد.'],
+  'vehicles'=>['title'=>'خودروها','template'=>'ثبت جدید در بخش خودروهای شرکت {agency} انجام شد.'],
+  'services'=>['title'=>'سرویس‌ها','template'=>'ثبت جدید در بخش سرویس‌های شرکت {agency} انجام شد.'],
+  'invoices'=>['title'=>'فاکتورها','template'=>'فاکتور جدیدی در شرکت {agency} ثبت شد.'],
+  'payments'=>['title'=>'دریافت‌ها','template'=>'دریافت جدیدی در شرکت {agency} ثبت شد.'],
+ ];
  private static function ensureSchema(): void {
   if(self::$schemaChecked)return;
   $pdo=Connection::get();
@@ -113,7 +122,64 @@ final class BaleBotService {
   $configured=self::ready();
   return ['configured'=>$configured,'tokenStored'=>self::setting('bale_auth_token')!==''||config('BALE_BOT_TOKEN','')!=='','botUsername'=>self::setting('bale_auth_username'),'webhookRegistered'=>self::setting('bale_auth_webhook_registered')==='1',
    'walletEnabled'=>self::walletEnabled(),'walletTokenStored'=>self::setting('bale_wallet_provider_token')!==''||config('BALE_WALLET_PROVIDER_TOKEN','')!=='',
-   'walletConfigured'=>BaleClient::configured()];
+   'walletConfigured'=>BaleClient::configured(),'notifications'=>self::notificationEvents()];
+ }
+ private static function notificationEvents(): array {
+  $saved=json_decode(self::setting('bale_notification_events'),true);
+  $saved=is_array($saved)?$saved:[];$events=[];
+  foreach(self::NOTIFICATION_DEFINITIONS as $key=>$definition){
+   $value=is_array($saved[$key]??null)?$saved[$key]:[];
+   $template=is_string($value['template']??null)?$value['template']:$definition['template'];
+   $events[]=['key'=>$key,'title'=>$definition['title'],'enabled'=>($value['enabled']??false)===true,'template'=>$template];
+  }
+  return $events;
+ }
+ public static function notificationSettings(int $uid): array {
+  if(!Authorization::isSuperAdmin($uid))throw new AuthException(403,'فقط ادمین کل به تنظیمات اعلان‌های بله دسترسی دارد.','FORBIDDEN');
+  self::ensureSchema();return ['events'=>self::notificationEvents(),'placeholders'=>['{agency}','{section}','{action}','{record_id}']];
+ }
+ public static function saveNotificationSettings(int $uid,array $data): array {
+  if(!Authorization::isSuperAdmin($uid))throw new AuthException(403,'فقط ادمین کل مجاز است.','FORBIDDEN');
+  if(array_diff(array_keys($data),['events'])||!is_array($data['events']??null))throw new AuthException(422,'ساختار تنظیمات اعلان بله معتبر نیست.','VALIDATION_ERROR');
+  $submitted=$data['events'];
+  if(array_diff(array_keys($submitted),array_keys(self::NOTIFICATION_DEFINITIONS)))throw new AuthException(422,'بخش اعلان ناشناخته است.','VALIDATION_ERROR');
+  $current=[];foreach(self::notificationEvents() as $event)$current[$event['key']]=$event;
+  $allowed=['agency','section','action','record_id'];$events=[];
+  foreach(self::NOTIFICATION_DEFINITIONS as $key=>$definition){
+   $value=$submitted[$key]??['enabled'=>$current[$key]['enabled'],'template'=>$current[$key]['template']];
+   if(!is_array($value)||array_diff(array_keys($value),['enabled','template'])||!is_bool($value['enabled']??null)||!is_string($value['template']??null))
+    throw new AuthException(422,'قالب یا وضعیت اعلان بخش «'.$definition['title'].'» معتبر نیست.','VALIDATION_ERROR');
+   $template=trim($value['template']);
+   if($template===''||mb_strlen($template)>1000)throw new AuthException(422,'قالب پیام باید بین ۱ تا ۱۰۰۰ نویسه باشد.','VALIDATION_ERROR');
+   preg_match_all('/\{([^{}]+)\}/u',$template,$matches);
+   foreach($matches[1] as $placeholder)if(!in_array($placeholder,$allowed,true))throw new AuthException(422,'متغیر نامعتبر در قالب پیام بخش «'.$definition['title'].'».','VALIDATION_ERROR');
+   $events[$key]=['enabled'=>$value['enabled'],'template'=>$template];
+  }
+  self::ensureSchema();self::put('bale_notification_events',json_encode($events,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+  return ['events'=>self::notificationEvents(),'placeholders'=>['{agency}','{section}','{action}','{record_id}']];
+ }
+ /** Send low-detail record-creation notices to linked managers in the same tenant; delivery never blocks the saved operation. */
+ public static function notifyCreated(int $agencyId,string $resource,int $recordId): void {
+  $definitions=[
+   'schools'=>['key'=>'schools','title'=>'مدارس'],'students'=>['key'=>'students','title'=>'دانش‌آموزان'],
+   'drivers'=>['key'=>'drivers','title'=>'رانندگان'],'vehicles'=>['key'=>'vehicles','title'=>'خودروها'],
+   'services'=>['key'=>'services','title'=>'سرویس‌ها'],'invoices'=>['key'=>'invoices','title'=>'فاکتورها'],
+   'payments'=>['key'=>'payments','title'=>'دریافت‌ها'],
+  ];
+  if($agencyId<1||$recordId<1||!isset($definitions[$resource]))return;
+  try{
+   if(!self::ready())return;
+   $category=$definitions[$resource];$event=null;
+   foreach(self::notificationEvents() as $candidate)if($candidate['key']===$category['key']){$event=$candidate;break;}
+   if(!$event||!$event['enabled'])return;
+   $pdo=Connection::get();
+   $agency=$pdo->prepare('SELECT name FROM agencies WHERE id=? AND is_active=1 LIMIT 1');$agency->execute([$agencyId]);$agencyName=(string)($agency->fetchColumn()?:'');
+   if($agencyName==='')return;
+   $recipients=$pdo->prepare("SELECT DISTINCT l.chat_id FROM agency_users au JOIN users u ON u.id=au.user_id AND u.is_active=1 JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id AND r.name IN ('agency_admin','school_company_manager') JOIN bale_user_links l ON l.user_id=u.id WHERE au.agency_id=? ORDER BY l.chat_id LIMIT 5");
+   $recipients->execute([$agencyId]);
+   $text=strtr($event['template'],['{agency}'=>$agencyName,'{section}'=>$category['title'],'{action}'=>'ثبت شد','{record_id}'=>(string)$recordId]);
+   foreach($recipients->fetchAll(PDO::FETCH_COLUMN) as $chat)try{self::send((string)$chat,$text);}catch(\Throwable){error_log('[ServiceYar][Bale] Activity notification delivery failed.');}
+  }catch(\Throwable){error_log('[ServiceYar][Bale] Activity notification preparation failed.');}
  }
  private static function webhookUrl(): string {
   $base=rtrim((string)config('APP_URL','https://service-yar.ir'),'/');

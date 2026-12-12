@@ -4869,14 +4869,18 @@ companiesPage=async function(){
  await originalCompaniesPage();
  if(token!==pageToken||!session?.roles?.includes('super_admin'))return;
  try{
-  const [rows,platform]=await Promise.all([api('/api/v1/admin/users'),api('/api/v1/admin/platform-settings')]);
+  const [usersResult,platformResult]=await Promise.allSettled([api('/api/v1/admin/users'),api('/api/v1/admin/platform-settings')]);
   if(token!==pageToken)return;
+  const rows=usersResult.status==='fulfilled'?usersResult.value:[];
+  const platform=platformResult.status==='fulfilled'?platformResult.value:{};
   const section=[...$('content').querySelectorAll('section')].find(s=>s.querySelector('h2')?.textContent==='کاربران سامانه');
-  if(section)userManagementTable(section.querySelector('.table-wrap'),rows,true);
+  if(section&&usersResult.status==='fulfilled')userManagementTable(section.querySelector('.table-wrap'),rows,true);
+  else if(section){const status=document.createElement('p');status.className='error';status.setAttribute('role','status');status.textContent='فهرست کاربران در دسترس نیست؛ بخش‌های دیگر تنظیمات همچنان قابل استفاده‌اند.';section.append(status);}
   const adminPanel=document.createElement('section');adminPanel.className='panel sy-platform-settings';
   adminPanel.innerHTML='<header class="sy-settings-section-head"><div><h2>تنظیمات سامانه · سرویس‌دهنده‌ها</h2><p>این کلیدها در سطح سامانه تعریف می‌شوند و در تنظیمات شرکت‌ها نمایش داده نمی‌شوند.</p></div></header>'+
    '<div class="sy-platform-status"><span>کلید سرویس نشان: '+(platform.neshanServiceConfigured?'تنظیم شده':'تنظیم نشده')+'</span><span>کلید وب نشان: '+(platform.neshanWebConfigured?'تنظیم شده':'تنظیم نشده')+'</span><span>پیامک نگین: '+(platform.smsConfigured?'فعال':'نیازمند تنظیم سرور')+'</span><span>درگاه بله: '+(platform.baleConfigured?'فعال':'نیازمند تنظیم سرور')+'</span></div>'+
    '<form id="platformSettingsForm" class="form-grid sy-settings-grid"><label>کلید سرویس نشان<input name="neshan_service_key" type="password" autocomplete="off" placeholder="برای حفظ کلید فعلی خالی بگذارید"></label><label>کلید وب نشان<input name="neshan_web_key" type="password" autocomplete="off" placeholder="برای حفظ کلید فعلی خالی بگذارید"></label><div class="sy-platform-explanation">اطلاعات محرمانه پیامک نگین و درگاه بله در تنظیمات امن سرور نگهداری می‌شوند؛ وضعیت اتصال از این بخش قابل بررسی است.</div><button class="primary" type="submit">ذخیره کلیدهای نشان</button><p role="status" id="platformSaveStatus"></p></form>';
+  if(platformResult.status==='rejected'){const status=document.createElement('p');status.className='error';status.setAttribute('role','status');status.textContent='وضعیت کلیدهای سامانه در دسترس نیست؛ تنظیمات ربات بله مستقل از این وضعیت بارگذاری می‌شود.';adminPanel.append(status);}
   adminPanel.classList.add('sy-admin-service-card');
   adminPanel.querySelector('.sy-platform-status')?.setAttribute('role','list');
   adminPanel.querySelectorAll('.sy-platform-status span').forEach(item=>item.setAttribute('role','listitem'));
@@ -6823,7 +6827,11 @@ function renderAdminSection(key){
  const content=$('content');
  content.querySelector('.sy-admin-page-heading')?.remove();
  content.querySelector('.sy-admin-section-nav')?.remove();
- const bale=content.querySelector('#syAdminIntegrations .sy-bale-admin-panel');
+ if(key==='admin-bale'){
+  const integrations=content.querySelector('#syAdminIntegrations')||content;
+  void window.serviceYarBaleBot?.ensureAdminSettingsPanel(integrations);
+ }
+ const bale=content.querySelector('#syAdminIntegrations .sy-bale-admin-panel')||content.querySelector('.sy-bale-admin-panel');
  if(bale){bale.id='syAdminBale';content.append(bale);}
  const target=content.querySelector('#'+item[2]);
  if(!target)throw new Error('محتوای این بخش بارگذاری نشد؛ صفحه را تازه‌سازی کنید.');
@@ -6840,7 +6848,13 @@ function renderAdminSection(key){
 
 async function adminSectionPage(key,token){
  $('content').innerHTML='<div class="loading">در حال بارگذاری تنظیمات و اطلاعات مدیریتی…</div>';
- await companiesPage();if(token!==pageToken)return;
+ if(key==='admin-bale'){
+  $('content').replaceChildren();
+  const integrationHost=document.createElement('section');integrationHost.id='syAdminIntegrations';integrationHost.className='sy-admin-bale-host';
+  $('content').append(integrationHost);
+  await window.serviceYarBaleBot?.ensureAdminSettingsPanel(integrationHost);
+ }else await companiesPage();
+ if(token!==pageToken)return;
  renderAdminSection(key);
 }
 
