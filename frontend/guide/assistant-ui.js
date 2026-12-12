@@ -19,6 +19,19 @@
     if (className) node.className = className;
     return node;
   }
+  let userDisplayName = '';
+  function address(text) {
+    return userDisplayName ? userDisplayName + ' عزیز، ' + text : text;
+  }
+  if (new URLSearchParams(location.search).get('embed') === '1') {
+    window.addEventListener('message', event => {
+      if (event.origin !== location.origin || event.source !== window.parent || event.data?.type !== 'serviceyar:assistant:user-name') return;
+      const name = typeof event.data.name === 'string'
+        ? event.data.name.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80)
+        : '';
+      userDisplayName = name === 'کاربر سامانه' ? '' : name;
+    });
+  }
   let followFrame = 0;
   function followText(node) {
     if (followFrame) return;
@@ -131,14 +144,14 @@
   function ask(question) {
     const result = engine.answerQuestion(question, knowledge.chapters);
     if (result.kind === 'empty') {
-      status.textContent = 'ابتدا سؤال خود را بنویسید.'; input.focus(); return;
+      status.textContent = address('ابتدا سؤال خود را بنویسید.'); input.focus(); return;
     }
     document.documentElement.classList.add('assistant-has-messages');
     const user = element('section', '', 'assistant-user');
     user.append(element('strong', 'پرسش شما'), element('p', question));
     const answer = element('section', '', 'assistant-answer');
-    answer.append(element('p', 'دستیار راهنما · پاسخ بر اساس آموزش‌های سامانه', 'assistant-answer-label'));
-    if (messages[result.kind]) answer.append(element('p', messages[result.kind]));
+    answer.append(element('p', address('پاسخ راهنمای شما'), 'assistant-answer-label'));
+    if (messages[result.kind]) answer.append(element('p', address(messages[result.kind])));
     if (result.kind === 'answer') showChapter(answer, result.matches[0].chapter);
     const related = result.kind === 'answer' ? result.matches.slice(1) : result.matches;
     if (related.length) {
@@ -148,7 +161,7 @@
         const button = element('button', chapter.title); button.type = 'button';
         button.addEventListener('click', () => {
           const section = element('section', '', 'assistant-answer');
-          section.append(element('p', 'آموزش انتخاب‌شده', 'assistant-answer-label'));
+          section.append(element('p', address('آموزش انتخاب‌شده'), 'assistant-answer-label'));
           showChapter(section, chapter); feed.append(section); trimFeed(); section.scrollIntoView({ behavior: 'smooth', block: 'start' }); typeAnswer(section);
         });
         links.append(button);
@@ -168,6 +181,6 @@
   document.querySelectorAll('[data-assistant-question]').forEach(button => button.addEventListener('click', () => ask(button.dataset.assistantQuestion)));
   document.getElementById('assistantClear').addEventListener('click', () => {
     if (activeTyping) activeTyping.finish();
-    feed.replaceChildren(); document.documentElement.classList.remove('assistant-has-messages'); input.value = ''; status.textContent = 'گفتگو پاک شد. سؤال تازه‌ای بنویسید.'; input.focus();
+    feed.replaceChildren(); document.documentElement.classList.remove('assistant-has-messages'); input.value = ''; status.textContent = address('گفتگو پاک شد. سؤال تازه‌ای بنویسید.'); input.focus();
   });
 })();
