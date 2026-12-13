@@ -947,9 +947,34 @@ try {
   });
   Response::json(['ok'=>true,'data'=>['updated'=>true,'actualServiceEnd'=>$date]]);
  }
+ if($method==='GET'&&preg_match('#^/api/v1/students/([0-9]+)/actual-start/evidence/([0-9]+)$#D',$path,$actualStartEvidenceMatch)){
+  $evidence=\ServiceYar\Domain\ActualServiceStartCorrection::evidence((int)$s['id'],$aid,(int)$actualStartEvidenceMatch[1],(int)$actualStartEvidenceMatch[2]);
+  header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
+  header('Content-Type: application/octet-stream');
+  header("Content-Disposition: attachment; filename=\"service-start-evidence\"; filename*=UTF-8''".rawurlencode($evidence['name']));
+  header('Content-Length: '.(string)$evidence['sizeBytes']);
+  echo $evidence['content'];exit;
+ }
+ if($method==='GET'&&preg_match('#^/api/v1/students/([0-9]+)/actual-start$#D',$path,$actualStartContextMatch)){
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ActualServiceStartCorrection::context(
+   (int)$s['id'],$aid,(int)$actualStartContextMatch[1])]);
+ }
  if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/students/([0-9]+)/actual-start$#D',$path,$actualStartMatch)){
   $auth->requireCsrf($s);
   $payload=Request::json();
+  if(($payload['mode']??null)==='preview'){
+   header('Cache-Control: private, no-store');
+   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ActualServiceStartCorrection::preview(
+    (int)$s['id'],$aid,(int)$actualStartMatch[1],(int)$actualStartMatch[2],$payload)]);
+  }
+  if(($payload['mode']??null)==='apply'){
+   header('Cache-Control: private, no-store');
+   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ActualServiceStartCorrection::apply(
+    (int)$s['id'],$aid,(int)$actualStartMatch[1],(int)$actualStartMatch[2],$payload)]);
+  }
+  if(array_key_exists('mode',$payload))
+   throw new AuthException(422,'روش اصلاح تاریخ شروع نامعتبر است.','INVALID_ACTUAL_START_MODE');
   $date=$payload['actualServiceStart']??null;
   $reason=$payload['startReason']??null;
   if(!is_string($date)||!is_string($reason))

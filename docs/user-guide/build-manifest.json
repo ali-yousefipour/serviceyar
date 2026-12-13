@@ -1,11 +1,11 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "224a03f60aabf181b1d06c2dbd55c8682a50d734ccbc7cdb4fd4a860f9708fe2",
+    "docs/user-guide/guide.json": "efb2ac0525940603526349d2f598e6ac84250ac754a12ea72e6fdce837f3062d",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
     "frontend/guide/guide.css": "99b753fd0580d58239f00a08796a20f02f7d3ddfa79f374638da11d88a19e189",
-    "frontend/guide/assistant-engine.js": "7634bea977a009eefdb43d878d7802cfdbaeaa1006d3a44556fcd3ff9bf43874",
+    "frontend/guide/assistant-engine.js": "6dd96eebcecf3bfd471a73cda38da1371da7eab1ae582bc7488b12707e606804",
     "frontend/guide/assistant-ui.js": "5adb66ff838dcf895c3a3f35272997e990f01ebf4bbd481512f2651e20a1e7ee",
     "frontend/guide/assistant.css": "b81e42c496403fb53464a62de8ca0744ba5e5cb4cf5a06cfe5e8c58752b76e4d",
     "frontend/guide/assistant-widget.js": "c860786cd65598117a2a196f9a662ce918995d2497f2b16526a385f04d067431",
@@ -62,7 +62,8 @@
     "frontend/guide/images/monitoring.png": "5bed076e6749983e2b4a004bed0cddde5979ff1926d48a32533678fcffd596e6",
     "frontend/guide/images/02-report-explicit-company.jpg": "e5f61c8d5f115867dd32520455d0486a3424c47a819429b04fe42c3e8304134a",
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa",
-    "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2"
+    "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2",
+    "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6"
   },
-  "pdf": "cd79dffccc3b3ee5dd57f2dbe939c74c592b64a35992fa843c88d8ccd14f1e92"
+  "pdf": "3104dcea12552b38ca6cf1eb7164dcfb6c0a795bb916d592e32b3cd26db95036"
 }

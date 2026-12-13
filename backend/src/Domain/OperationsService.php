@@ -325,16 +325,16 @@ final class OperationsService
      * Other unresolved conflicts for the same driver prevent a reliable total.
      */
     public static function previewAssignmentStart(int $uid,int $aid,string $from,string $to,
-        int $serviceId,int $studentId,int $driverId,string $start): array
+        int $serviceId,int $studentId,int $driverId,string $start,bool $allowEmpty=false,?int $closedPeriodId=null): array
     {
         return self::previewAssignmentStarts($uid,$aid,$from,$to,$driverId,[
             ['serviceId'=>$serviceId,'studentId'=>$studentId,'start'=>$start]
-        ]);
+        ],$allowEmpty,$closedPeriodId);
     }
 
     /** Internal-only simultaneous simulation; never sum independent driver totals. */
     public static function previewAssignmentStarts(int $uid,int $aid,string $from,string $to,
-        int $driverId,array $proposals): array
+        int $driverId,array $proposals,bool $allowEmpty=false,?int $closedPeriodId=null): array
     {
         if(!array_is_list($proposals)||count($proposals)<1||count($proposals)>50)
             throw new AuthException(422,'تعداد اصلاحات پیشنهادی معتبر نیست.','INVALID_REMEDIATION_BATCH');
@@ -347,9 +347,11 @@ final class OperationsService
                 throw new AuthException(422,'تاریخ یا تخصیص پیشنهادی معتبر نیست.','INVALID_SERVICE_START_DATE');
             $starts[$key]=$start;
         }
+        if($closedPeriodId!==null&&($closedPeriodId<1||count($starts)!==1))
+            throw new AuthException(422,'دوره خاتمه‌یافته نامعتبر است.','INVALID_SERVICE_PERIOD');
         $estimate=self::calculatePayroll($uid,$aid,[
             'from'=>$from,'to'=>$to,'calculationMode'=>'assignment_estimate'
-        ],['driverId'=>$driverId,'starts'=>$starts]);
+        ],['driverId'=>$driverId,'starts'=>$starts,'closedPeriodId'=>$closedPeriodId]);
         $blocking=[];
         foreach($estimate['conflicts'] as $conflict){
             if(PayrollDataHealth::affectsDriver($conflict,$driverId) ||
@@ -360,12 +362,29 @@ final class OperationsService
         if($blocking)return ['verified'=>false,'blockingReasonCodes'=>array_values(array_unique($blocking))];
         foreach($estimate['items'] as $row){
             if((int)$row['id']!==$driverId)continue;
-            if(!$row['estimate_requires_confirmation'])break;
+            if(!$row['estimate_requires_confirmation']&&!($allowEmpty&&self::emptyActualStartEstimate($row)))break;
             return ['verified'=>true,'grossRials'=>$row['gross_earned'],
                 'deductionsRials'=>$row['total_deductions'],'netRials'=>$row['net_earned'],
+                'supervisionRials'=>$row['supervision_deduction'],'coordinationRials'=>$row['coordination_deduction'],
+                'overheadRials'=>$row['overhead_deduction'],'insuranceRials'=>$row['insurance_deduction'],
+                'policyVersion'=>$row['deduction_origin'],
                 'paidRials'=>$row['paid'],'balanceRials'=>$row['balance'],'blockingReasonCodes'=>[]];
         }
         return ['verified'=>false,'blockingReasonCodes'=>['PAYROLL_ESTIMATE_UNAVAILABLE']];
+    }
+
+    /** Internal-only draft reconstruction simulation; never accepts a public
+     * payroll filter override. The normal engine supplies the full snapshot. */
+    public static function previewPayrollForActualStart(int $uid,int $aid,array $filter,
+        int $service,int $student,int $driver,string $start,?int $closedPeriodId=null):array
+    {
+        if(!self::validDate($start)||min($service,$student,$driver)<1)
+            throw new AuthException(422,'پیشنهاد اصلاح تاریخ معتبر نیست.','INVALID_SERVICE_START_DATE');
+        $key=$service.':'.$student;
+        $result=self::calculatePayroll($uid,$aid,$filter,['driverId'=>$driver,'starts'=>[$key=>$start],'closedPeriodId'=>$closedPeriodId],true);
+        if($result['conflicts']||!isset($result['previewMatched'][$key]))
+            throw new AuthException(409,'پیش‌نویس با تاریخ پیشنهادی قابل بازسازی نیست.','START_CORRECTION_DRAFT_REVIEW_REQUIRED');
+        return ['items'=>$result['items']];
     }
 
     public static function previewHistoricalRateCorrection(int $uid,int $aid,string $from,string $to,
@@ -440,7 +459,7 @@ final class OperationsService
      * state. Never reveal a partial total for a blocked driver; unrelated
      * conflicts do not hide an independently complete driver estimate.
      */
-    public static function previewDriverTotals(int $uid,int $aid,string $from,string $to,array $driverIds):array
+    public static function previewDriverTotals(int $uid,int $aid,string $from,string $to,array $driverIds,bool $allowEmpty=false):array
     {
         $ids=array_values(array_unique(array_filter(array_map('intval',$driverIds),static fn($id)=>$id>0)));
         sort($ids,SORT_NUMERIC);
@@ -452,14 +471,26 @@ final class OperationsService
             $row=$rows[$id]??null;$blocking=[];
             foreach($estimate['conflicts'] as $c)
                 if(PayrollDataHealth::affectsDriver($c,$id))$blocking[]=$c['reasonCode'];
-            if(!$row||empty($row['estimate_requires_confirmation']))$blocking[]='PAYROLL_ESTIMATE_UNAVAILABLE';
+            if(!$row||(empty($row['estimate_requires_confirmation'])&&!($allowEmpty&&self::emptyActualStartEstimate($row))))$blocking[]='PAYROLL_ESTIMATE_UNAVAILABLE';
             $result=['driverId'=>$id,'driverName'=>$row?trim((string)$row['first_name'].' '.(string)$row['last_name']):'',
                 'verified'=>!$blocking,'blockingReasonCodes'=>array_values(array_unique($blocking))];
             if(!$blocking)$result+=['grossRials'=>$row['gross_earned'],'deductionsRials'=>$row['total_deductions'],
+                'supervisionRials'=>$row['supervision_deduction'],'coordinationRials'=>$row['coordination_deduction'],
+                'overheadRials'=>$row['overhead_deduction'],'insuranceRials'=>$row['insurance_deduction'],
+                'policyVersion'=>$row['deduction_origin'],
                 'netRials'=>$row['net_earned'],'paidRials'=>$row['paid'],'balanceRials'=>$row['balance']];
             $out[]=$result;
         }
         return $out;
+    }
+
+    /** A zero-service side of an actual-start simulation is valid only when
+     * the driver has no work records and the engine reports zero gross. Cash
+     * may still exist and is checked separately by the correction workflow. */
+    private static function emptyActualStartEstimate(array $row):bool
+    {
+        return empty($row['service_details'])&&!empty($row['missing_work_records'])&&
+            empty($row['recorded_basis_review_required'])&&(float)$row['gross_earned']===0.0;
     }
 
     public static function authorizedBasisReviewRows(int $uid,int $aid,string $from,string $to):array
@@ -638,11 +669,23 @@ final class OperationsService
         $actualDateJoin=$hasActualServiceDates?' LEFT JOIN service_assignment_effective_dates sad ON sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id AND sad.effective_to IS NULL':'';
         // Historical membership remains reportable after current assignment is
         // removed. UNION prevents duplicates when the member is still active.
+        $closedPreviewId=(int)($startPreview['closedPeriodId']??0);
+        $closedPreview=null;$closedPreviewUnion='';
+        if($closedPreviewId>0&&$hasActualServiceDates&&$estimateRequested){
+            $q=$p->prepare('SELECT service_id,student_id,effective_from,effective_to FROM service_assignment_effective_dates
+                WHERE agency_id=? AND id=? AND effective_to IS NOT NULL');
+            $q->execute([$aid,$closedPreviewId]);$closedPreview=$q->fetch(PDO::FETCH_ASSOC);
+            if($closedPreview){
+                // Scoped, server-resolved identifiers; include the selected
+                // detached row even if its old start falls after this month.
+                $closedPreviewUnion=' UNION SELECT '.(int)$closedPreview['service_id'].','.(int)$closedPreview['student_id'];
+            }
+        }
         $memberJoin=$hasActualServiceDates?' JOIN (
             SELECT service_id,student_id FROM service_students
             UNION
             SELECT service_id,student_id FROM service_assignment_effective_dates
-              WHERE agency_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)
+              WHERE agency_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)'.$closedPreviewUnion.'
           ) ss ON ss.service_id=sv.id'
           :' JOIN service_students ss ON ss.service_id=sv.id';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,sv.is_active AS service_current_active,
@@ -674,7 +717,7 @@ final class OperationsService
             // Never suppress unresolved transfers or closed historical periods.
             $actualStart=$member['actual_service_start']??null;
             $previewKey=$serviceId.':'.$studentId;
-            if($startPreview!==null && isset($startPreview['starts'][$previewKey]) &&
+            if($startPreview!==null && !$closedPreviewId && isset($startPreview['starts'][$previewKey]) &&
                 (int)$member['driver_id']===$startPreview['driverId']){
                 $actualStart=$startPreview['starts'][$previewKey];$previewMatched[$previewKey]=true;
             }
@@ -689,6 +732,14 @@ final class OperationsService
             if($estimateRequested && !$changes && ($actualStart===null||$actualStart==='') && $closedCount===1){
                 $actualStart=(string)$member['closed_service_start'];
                 $actualEnd=(string)$lastServiceEnd;
+            }
+            if($closedPreview&&$actualEnd!==null&&$closedCount===1&&!$changes&&
+                (int)$closedPreview['service_id']===$serviceId&&(int)$closedPreview['student_id']===$studentId&&
+                $closedPreview['effective_from']===$actualStart&&$closedPreview['effective_to']===$actualEnd&&
+                (int)$member['driver_id']===$startPreview['driverId']&&isset($startPreview['starts'][$previewKey])){
+                $proposed=$startPreview['starts'][$previewKey];
+                if($proposed>$actualEnd)throw new AuthException(422,'شروع بعد از پایان خدمت مجاز نیست.','SERVICE_END_BEFORE_START');
+                $actualStart=$proposed;$previewMatched[$previewKey]=true;
             }
             if($estimateRequested && !$changes && $lastServiceEnd!==null &&
                 ($closedCount>1 || ($member['actual_service_start']??null)!==null && $lastServiceEnd>=$from && $actualStart<=$to)){

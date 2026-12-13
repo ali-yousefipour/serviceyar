@@ -689,7 +689,18 @@ final class PayrollDocuments
 
     /** Recalculate an estimate in place. Keep document identity, prior
      * evidence and payment history; no delete/recreate or approval side effect. */
-    private static function rebuildDraft(PDO $p,int $uid,int $aid,int $id,array $body):array
+    /** Read-only internal simulation using the same rebuild workflow and
+     * the reviewed proposed start, without mutating assignment or document. */
+    public static function previewActualStartDraft(int $uid,int $aid,int $id,int $service,int $student,int $driver,string $start,?int $closedPeriodId=null):array
+    {
+        Authorization::requirePermission($uid,'finance.manage');Authorization::requireAgencyAccess($uid,$aid);
+        return OperationsService::transaction(static function(PDO $p)use($uid,$aid,$id,$service,$student,$driver,$start,$closedPeriodId){
+            $p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
+            return self::rebuildDraft($p,$uid,$aid,$id,['rebuild'=>'preview'],[$service,$student,$driver,$start,$closedPeriodId]);
+        });
+    }
+
+    private static function rebuildDraft(PDO $p,int $uid,int $aid,int $id,array $body,?array $actualStart=null):array
     {
         $mode=$body['rebuild']??null;
         if(!in_array($mode,['preview','apply'],true))
@@ -725,8 +736,11 @@ final class PayrollDocuments
         }
         foreach($reports as $report)if($report['source_mode']!=='assignment_estimate')
             throw new AuthException(409,'بازسازی سند مختلط به بررسی دستی نیاز دارد.','PAYROLL_CORRECTION_REVIEW_REQUIRED');
-        $current=OperationsService::payroll($uid,$aid,['from'=>$doc['date_from'],'to'=>$doc['date_to'],
-            'calculationMode'=>'assignment_estimate','serviceDays'=>$days],true);
+        $filter=['from'=>$doc['date_from'],'to'=>$doc['date_to'],
+            'calculationMode'=>'assignment_estimate','serviceDays'=>$days];
+        if($actualStart!==null&&$mode!=='preview')throw new \LogicException('Draft override is preview-only');
+        $current=$actualStart===null?OperationsService::payroll($uid,$aid,$filter,true):
+            OperationsService::previewPayrollForActualStart($uid,$aid,$filter,...$actualStart);
         $rows=array_column($current['items'],null,'id');
         // Keep the selected drivers and include newly entitled drivers only
         // by explicit request; zero-entitlement absent rows are not invented.

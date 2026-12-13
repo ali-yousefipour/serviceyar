@@ -32,6 +32,17 @@ final class ContractBilling {
         }
         throw new \LogicException('Invalid Jalali conversion');
     }
+ /** Authoritative Persian calendar accounting month, using the existing converter. */
+ public static function accountingMonth(string $date): array {
+  if(!OperationsService::validDate($date))throw new AuthException(422,'تاریخ ماه مالی معتبر نیست.','INVALID_ACCOUNTING_MONTH');
+  $gy=(int)substr($date,0,4);
+  for($y=$gy-622;$y<=$gy-621;$y++)for($m=1;$m<=12;$m++){
+   $from=self::jalaliToGregorian($y,$m,1);
+   $next=self::jalaliToGregorian($m===12?$y+1:$y,$m===12?1:$m+1,1);
+   if($from<=$date&&$date<$next)return ['from'=>$from,'to'=>(new \DateTimeImmutable($next))->modify('-1 day')->format('Y-m-d')];
+  }
+  throw new \LogicException('Persian accounting month not found');
+ }
  public static function defaults(string $year,bool $primary): array {
   $y=(int)substr(self::year($year),0,4);
   return ['startDate'=>self::jalaliToGregorian($y,7,1),'endDate'=>self::jalaliToGregorian($y+1,3,$primary?15:31)];

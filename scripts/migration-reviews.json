@@ -70,5 +70,11 @@
     "review": "Additive supervision audit tables and reviewed transactional row triggers. No backfill or mutation of existing business records. Protected append-only row evidence; sensitive field values omitted. Requires controlled manual import with CREATE TRIGGER privileges. Global events remain global; old missing evidence is not fabricated.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/48389890828/job/148610477702",
     "validation": "Disposable MariaDB applied 0205 and skipped it on rerun; 638 transport checks, 321 API checks, atomic rollback, protected evidence, exact decimal, secret exclusion, correlated failure, parent response and real browser history/XLSX passed. Final head CI required before merge."
+  },
+  "database/migrations/0206_actual_start_evidence.sql": {
+    "sha256": "b2a15b0c266315dc60c79a8ffda9fc59a0954c0d43aac31f1c3c74313f172e42",
+    "review": "Additive private optional evidence table with restrictive audit FK, bounded content, media and size checks, scoped digest verification and atomic write; no existing financial records changed.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/49080193213/job/150973226415",
+    "validation": "Disposable MariaDB applied 0206 then skipped on rerun; 705 transport checks and real browser closed historical start apply, preserved period end and authenticated evidence download passed. Final head CI required."
   }
 }

@@ -29,6 +29,7 @@ jobs:
           php tests/excel-localization.php
           php tests/directory-sorting.php
           php tests/student-distance-confirmation.php
+          php tests/actual-service-start-review.php
           php tests/installments.php
           php tests/monthly-statement-period.php
           php tests/monthly-statement-driver-allocation.php
@@ -209,7 +210,7 @@ jobs:
           npm install --prefix /tmp/serviceyar-browser --ignore-scripts --no-audit --no-fund playwright@1.58.2
           /tmp/serviceyar-browser/node_modules/.bin/playwright install --with-deps chromium
           php tests/historical-distance-http-fixture.php seed > "$SERVICEYAR_HISTORICAL_FIXTURE"
-          SERVICEYAR_FINANCIAL_RECONSTRUCTION=1 php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-browser-http.log 2>&1 &
+          SERVICEYAR_ACTUAL_START_WRITE=1 SERVICEYAR_FINANCIAL_RECONSTRUCTION=1 php -S 127.0.0.1:8080 backend/bin/dev-router.php > /tmp/serviceyar-browser-http.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" || true' EXIT
           for attempt in $(seq 1 20); do
