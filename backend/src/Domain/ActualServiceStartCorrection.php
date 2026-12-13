@@ -454,6 +454,7 @@ final class ActualServiceStartCorrection
     public static function context(int $user,int $agency,int $student):array
     {
         $pdo=self::access($user,$agency);$ctx=ActualServiceStartReview::context($user,$agency,$student);
+        $ctx['writeEnabled']=self::enabled();
         try{
             $rows=self::rows($pdo,"SELECT a.id,a.actor_id,a.reason,a.changes_snapshot,a.created_at
                 FROM financial_dependency_change_audit a

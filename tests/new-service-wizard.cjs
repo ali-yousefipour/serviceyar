@@ -33,7 +33,8 @@ const runMember=async(service,rows=[],adding=false)=>{
  const node=id=>{if(!nodes.has(id))nodes.set(id,{isConnected:true,disabled:false,querySelectorAll:()=>[],focus(){},replaceChildren(){},append(){},closest(){return this;},style:{},elements:{studentId:{value:'',replaceChildren(){}},actualServiceStart:{value:''}}});return nodes.get(id);};
  const context={pageToken:1,lookupCache:{},$:id=>id==='modal'?{querySelector:()=>null,querySelectorAll:()=>[]}:id==='assignForm'&&!markup.includes('id="assignForm"')?null:id==='syServiceAddStudent'&&!markup.includes('id="syServiceAddStudent"')?null:node(id),
  api:async url=>url.endsWith('/students')?rows:service,scoped:x=>x,can:()=>true,number:String,percent:String,esc:String,person:()=>'',km:String,serviceAcademicMonths:()=>9,simpleTable:()=>'',notify:()=>{},confirm:()=>false,write:async()=>{writes++;},dialog:(t,m)=>{title=t;markup=m;dialogs++;},setTimeout:()=>0,clearTimeout:()=>{},Intl,Date,URLSearchParams,Option:function(){},console};
- vm.runInNewContext(memberSource+'\nthis.serviceMembers=serviceMembers;',context);
+ const actualStartPermissions=source.slice(source.indexOf('function canReviewActualServiceStart('),source.indexOf('// Dedicated entry point:'));
+ vm.runInNewContext(actualStartPermissions+'\n'+memberSource+'\nthis.serviceMembers=serviceMembers;',context);
  await context.serviceMembers(1,null,undefined,adding);
  return {markup,title,nodes,context,get writes(){return writes;},get dialogs(){return dialogs;},get currentMarkup(){return markup;}};
 };
@@ -51,6 +52,7 @@ async function checkMemberModal(){
  assert.equal(inactive.writes,0,'Activation must not proceed without consent');
  const full=await runMember({...service,capacity:1},[{id:1,monthly_fee:0}]);
  assert(/id="syServiceAddStudent"\s+disabled/.test(full.markup),'Full service must disable add action');
+ assert(full.markup.includes('data-member-actual-start="1"'),'Existing member must expose service start correction');
 }
 checkMemberModal().catch(err=>{console.error(err);process.exitCode=1;});
 assert(source.includes("Number(service.capacity)-rows.length"),'Available seats must derive from current service capacity');
