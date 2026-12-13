@@ -4,6 +4,8 @@ const vm = require('node:vm');
 const {answerQuestion, normalize} = require('../frontend/guide/assistant-engine.js');
 const source = JSON.parse(fs.readFileSync('docs/user-guide/guide.json', 'utf8'));
 const cases = [
+  ['اصلاح تاریخ شروع خدمت دانش‌آموز', 'actual-service-start-review'],
+  ['تاریخ ورود دانش‌آموز به سرویس را از کجا تغییر بدهم؟', 'actual-service-start-review'],
   ['چطور دانش‌آموز جدید ثبت کنم؟', 'chapter-28'],
   ['چجوری دانش اموز اضافه کنم', 'chapter-28'],
   ['چطور پیش‌پرداخت و اقساط تنظیم کنم؟', 'chapter-54'],
