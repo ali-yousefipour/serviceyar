@@ -351,7 +351,7 @@ final class ActualServiceStartCorrection
         $closed=$p['effective_to']!==null;$historical=$closed||$months!==[$currentMonth];$historicalEvidence=null;
         $block=[];
         if($review['conflicts'])$block[]='OVERLAPPING_SERVICE_ASSIGNMENT_DATES';
-        if(count($ctx['periods'])!==1||(!$closed&&!(int)$p['membership'])||
+        if(!$review['isolatedAffectedMonths']||(!$closed&&!(int)$p['membership'])||
             !(int)$p['service_active']||$p['service_status']!=='active'||!(int)$st['is_active']||$driver<1)
             $block[]='HISTORICAL_ASSIGNMENT_RECONSTRUCTION_REQUIRED';
         if($old===null)$block[]='UNDOCUMENTED_PREVIOUS_START';
