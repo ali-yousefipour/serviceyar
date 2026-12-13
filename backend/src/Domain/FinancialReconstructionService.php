@@ -515,7 +515,7 @@ final class FinancialReconstructionService
             (empty($review['contractAdjustment'])&&empty($review['finalizedPayroll'])))
             throw new \LogicException('Verified actual-start correction transaction required');
         FinancialProductionReadiness::requireReady($pdo);
-        $c=$review['contractAdjustment'];$finalized=$review['finalizedPayroll'];$basis=$review['basis'];$period=$review['months'][0];
+        $c=$review['contractAdjustment'];$finalized=$review['finalizedPayrolls']??($review['finalizedPayroll']===null?[]:[$review['finalizedPayroll']]);$basis=$review['basis'];
         $old=$review['period']['effective_from'];$new=$review['proposedStart'];
         $from=min($old,$new);$to=max($old,$new);
         if($from>=$to)throw new \LogicException('Actual-start change interval required');
@@ -524,7 +524,8 @@ final class FinancialReconstructionService
             'effectiveFrom'=>$from,'effectiveToExclusive'=>$to,
             'residualDeltaIrr'=>$c['deltaRials']??0,'oldParentMonthlyIrr'=>(int)$basis['parentMonthlyRials'],
             'newParentMonthlyIrr'=>(int)$basis['parentMonthlyRials'],'originalDocumentsPreserved'=>true,
-            'grossDeltaIrr'=>(int)$period['after']['grossRials']-(int)$period['before']['grossRials']];
+            'grossDeltaIrr'=>array_sum(array_map(static fn($period)=>(int)$period['after']['grossRials']-(int)$period['before']['grossRials'],$review['months'])),
+            'months'=>$review['months']];
         $pdo->prepare("INSERT INTO financial_reconstruction_runs(agency_id,source_type,source_id,version,request_key,status,evidence_hash,
             options_json,preview_json,created_by,approved_by,applied_by,approved_at,applied_at)
             VALUES(?,'actual_start',?,1,?,'applied',?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))")
@@ -546,11 +547,11 @@ final class FinancialReconstructionService
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$run,$agency,$service,$student,$driver,$from,$to,
                 $basis['vehicleClass']?:null,$basis['distanceKm'],'documented_agreed_start',(int)$basis['parentMonthlyRials'],
                 (int)$basis['driverMonthlyRials'],$amend['residualDeltaIrr'],$amend['grossDeltaIrr'],self::json($amend)]);
-        if($finalized!==null){
-            FinalizedPayrollDistanceAdjustment::post($pdo,$agency,$run,$user,$finalized['deltas']);
-            $actual=FinalizedPayrollDistanceAdjustment::forDocument($pdo,$agency,$finalized['documentId']);
+        foreach($finalized as $final){
+            FinalizedPayrollDistanceAdjustment::post($pdo,$agency,$run,$user,$final['deltas']);
+            $actual=FinalizedPayrollDistanceAdjustment::forDocument($pdo,$agency,$final['documentId']);
             $actual=array_values(array_filter($actual,static fn($r)=>(int)$r['run_id']===$run));
-            $expected=array_values(array_filter($finalized['deltas'],static fn($r)=>$r['grossDeltaIrr']!==0));
+            $expected=array_values(array_filter($final['deltas'],static fn($r)=>$r['grossDeltaIrr']!==0));
             if(count($actual)!==count($expected))
                 throw new AuthException(409,'تعدیل قطعی حقوق ثبت نشده است.','START_FINALIZED_RECONCILIATION_FAILED');
             foreach($expected as $i=>$delta)
