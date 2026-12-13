@@ -2214,6 +2214,29 @@ try{
    $histReverseResult=$startCorrection::apply($uid,$histAgency,$histServiceId,$histStudentId,$histReverse+[
      'confirmed'=>true,'previewVersion'=>$histReversePlan['previewVersion']]);
    check($histReverseResult['updated'],'Reverse multi-month correction commits');
+   // An actually ended, detached assignment must stay closed; no new
+   // membership, no change to end date, and no inferred service after end.
+   O::transaction(static function(PDO $pdo)use($uid,$histAgency,$histServiceId,$histStudentId,$histOld){
+     \ServiceYar\Domain\PayrollAssignmentDates::endAt($pdo,$uid,$histAgency,$histServiceId,$histStudentId,$histOld,'خاتمه واقعی آزمون');
+     $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')->execute([$histServiceId,$histStudentId]);
+   });
+   $closedCtx=$reviewClass::context($uid,$histAgency,$histStudentId);
+   check(count($closedCtx['periods'])===1&&$closedCtx['periods'][0]['effective_to']===$histOld&&
+     (int)$closedCtx['periods'][0]['membership']===0,'Closed detached fixture retains original period');
+   $closedInput=array_replace($histInput,['startReason'=>'اصلاح شروع دوره خاتمه یافته بدون بازگشایی']);
+   $closedPlan=$startCorrection::preview($uid,$histAgency,$histServiceId,$histStudentId,$closedInput);
+   check($closedPlan['canApply']&&$closedPlan['months'][1]['afterDays']===1&&$closedPlan['months'][0]['beforeDays']===0,
+     'Closed period preview caps entitlement at unchanged end: '.json_encode($closedPlan['blockingReasonCodes']));
+   $closedResult=$startCorrection::apply($uid,$histAgency,$histServiceId,$histStudentId,$closedInput+[
+     'confirmed'=>true,'previewVersion'=>$closedPlan['previewVersion']]);
+   $afterClosed=$reviewClass::context($uid,$histAgency,$histStudentId)['periods'][0];
+   check($closedResult['updated']&&(int)$afterClosed['id']===(int)$closedCtx['periods'][0]['id']&&
+     $afterClosed['effective_from']===$histNew&&$afterClosed['effective_to']===$histOld&&(int)$afterClosed['membership']===0,
+     'Closed period correction preserves end, ID and detached membership');
+   $closedHistory=$startCorrection::context($uid,$histAgency,$histStudentId)['correctionHistory'];
+   check($closedHistory[0]['preservedEnd']===$histOld&&$closedHistory[0]['months'][1]['afterDays']===1,
+     'Closed assignment audit preserves end and per-month day count');
+
  }finally{
    if($histFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$histFlag;
  }
