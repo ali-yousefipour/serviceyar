@@ -508,19 +508,22 @@ final class FinancialReconstructionService
      * the existing reconstruction ledger, never to the original documents.
      * The assignment itself remains the payroll date authority; these
      * evidence lines must not be interpreted as replacement rate overlays. */
-    public static function postActualStartContract(PDO $pdo,int $user,int $agency,int $assignmentAudit,
+    public static function postActualStart(PDO $pdo,int $user,int $agency,int $assignmentAudit,
         int $service,int $student,int $driver,array $review,string $fingerprint,string $receiptHash):int
     {
-        if(!$pdo->inTransaction()||empty($review['canApply'])||empty($review['contractAdjustment']))
+        if(!$pdo->inTransaction()||empty($review['canApply'])||
+            (empty($review['contractAdjustment'])&&empty($review['finalizedPayroll'])))
             throw new \LogicException('Verified actual-start correction transaction required');
         FinancialProductionReadiness::requireReady($pdo);
-        $c=$review['contractAdjustment'];$basis=$review['basis'];$period=$review['months'][0];
-        $from=min($c['oldStart'],$c['newStart']);$to=max($c['oldStart'],$c['newStart']);
+        $c=$review['contractAdjustment'];$finalized=$review['finalizedPayroll'];$basis=$review['basis'];$period=$review['months'][0];
+        $old=$review['period']['effective_from'];$new=$review['proposedStart'];
+        $from=min($old,$new);$to=max($old,$new);
         if($from>=$to)throw new \LogicException('Actual-start change interval required');
-        $amend=$c+['source'=>'actual_start','assignmentAuditId'=>$assignmentAudit,'serviceId'=>$service,
-            'studentId'=>$student,'driverId'=>$driver,'effectiveFrom'=>$from,'effectiveToExclusive'=>$to,
-            'residualDeltaIrr'=>$c['deltaRials'],'oldParentMonthlyIrr'=>$c['signedMonthlyRials'],
-            'newParentMonthlyIrr'=>$c['signedMonthlyRials'],'originalDocumentsPreserved'=>true,
+        $amend=($c??[])+['source'=>'actual_start','assignmentAuditId'=>$assignmentAudit,'serviceId'=>$service,
+            'studentId'=>$student,'driverId'=>$driver,'oldStart'=>$old,'newStart'=>$new,
+            'effectiveFrom'=>$from,'effectiveToExclusive'=>$to,
+            'residualDeltaIrr'=>$c['deltaRials']??0,'oldParentMonthlyIrr'=>(int)$basis['parentMonthlyRials'],
+            'newParentMonthlyIrr'=>(int)$basis['parentMonthlyRials'],'originalDocumentsPreserved'=>true,
             'grossDeltaIrr'=>(int)$period['after']['grossRials']-(int)$period['before']['grossRials']];
         $pdo->prepare("INSERT INTO financial_reconstruction_runs(agency_id,source_type,source_id,version,request_key,status,evidence_hash,
             options_json,preview_json,created_by,approved_by,applied_by,approved_at,applied_at)
@@ -528,29 +531,45 @@ final class FinancialReconstructionService
             ->execute([$agency,$assignmentAudit,hash('sha256','actual_start|'.$agency.'|'.$receiptHash),$fingerprint,
                 self::json(['source'=>'actual_start','assignmentAuditId'=>$assignmentAudit,'basis'=>$basis]),self::json($review),$user,$user,$user]);
         $run=(int)$pdo->lastInsertId();
-        $pdo->prepare('INSERT INTO financial_reconstruction_contract_amendments(run_id,agency_id,contract_id,student_id,effective_from,change_snapshot)
-            VALUES(?,?,?,?,?,?)')->execute([$run,$agency,$c['contractId'],$student,$from,self::json($amend)]);
-        if($c['deltaRials']!==0){
-            $pdo->prepare('INSERT INTO financial_reconstruction_student_debt_adjustments(run_id,agency_id,student_id,academic_year,effective_from,amount_irr,evidence_json)
-                VALUES(?,?,?,?,?,?,?)')->execute([$run,$agency,$student,$c['academicYear'],$from,$c['deltaRials'],self::json($amend)]);
-            $pdo->prepare('INSERT INTO financial_reconstruction_invoice_adjustments(run_id,agency_id,invoice_id,student_id,effective_from,amount_irr)
-                VALUES(?,?,?,?,?,?)')->execute([$run,$agency,$c['invoiceId'],$student,$from,$c['deltaRials']]);
+        if($c!==null){
+            $pdo->prepare('INSERT INTO financial_reconstruction_contract_amendments(run_id,agency_id,contract_id,student_id,effective_from,change_snapshot)
+                VALUES(?,?,?,?,?,?)')->execute([$run,$agency,$c['contractId'],$student,$from,self::json($amend)]);
+            if($c['deltaRials']!==0){
+                $pdo->prepare('INSERT INTO financial_reconstruction_student_debt_adjustments(run_id,agency_id,student_id,academic_year,effective_from,amount_irr,evidence_json)
+                    VALUES(?,?,?,?,?,?,?)')->execute([$run,$agency,$student,$c['academicYear'],$from,$c['deltaRials'],self::json($amend)]);
+                $pdo->prepare('INSERT INTO financial_reconstruction_invoice_adjustments(run_id,agency_id,invoice_id,student_id,effective_from,amount_irr)
+                    VALUES(?,?,?,?,?,?)')->execute([$run,$agency,$c['invoiceId'],$student,$from,$c['deltaRials']]);
+            }
         }
         $pdo->prepare('INSERT INTO financial_reconstruction_lines(run_id,agency_id,service_id,student_id,driver_id,effective_from,effective_to,
             vehicle_class,distance_km,rate_source,parent_monthly_irr,driver_monthly_irr,parent_delta_irr,payroll_gross_irr,evidence_json)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$run,$agency,$service,$student,$driver,$from,$to,
-                $basis['vehicleClass']?:null,$basis['distanceKm'],'documented_agreed_start',$c['signedMonthlyRials'],
-                (int)$basis['driverMonthlyRials'],$c['deltaRials'],$amend['grossDeltaIrr'],self::json($amend)]);
+                $basis['vehicleClass']?:null,$basis['distanceKm'],'documented_agreed_start',(int)$basis['parentMonthlyRials'],
+                (int)$basis['driverMonthlyRials'],$amend['residualDeltaIrr'],$amend['grossDeltaIrr'],self::json($amend)]);
+        if($finalized!==null){
+            FinalizedPayrollDistanceAdjustment::post($pdo,$agency,$run,$user,$finalized['deltas']);
+            $actual=FinalizedPayrollDistanceAdjustment::forDocument($pdo,$agency,$finalized['documentId']);
+            $actual=array_values(array_filter($actual,static fn($r)=>(int)$r['run_id']===$run));
+            $expected=array_values(array_filter($finalized['deltas'],static fn($r)=>$r['grossDeltaIrr']!==0));
+            if(count($actual)!==count($expected))
+                throw new AuthException(409,'تعدیل قطعی حقوق ثبت نشده است.','START_FINALIZED_RECONCILIATION_FAILED');
+            foreach($expected as $i=>$delta)
+                foreach(['gross_delta_irr'=>'grossDeltaIrr','deductions_delta_irr'=>'deductionsDeltaIrr','net_delta_irr'=>'netDeltaIrr'] as $column=>$field)
+                    if((int)$actual[$i][$column]!==$delta[$field])
+                        throw new AuthException(409,'تعدیل ثبت‌شده حقوق با پیش‌نمایش یکسان نیست.','START_FINALIZED_RECONCILIATION_FAILED');
+        }
         $pdo->prepare('INSERT INTO financial_reconstruction_audit(run_id,agency_id,source_type,source_id,action,user_id,evidence_hash,detail_json)
-            VALUES(?,?,?,?,?,?,?,?)')->execute([$run,$agency,'actual_start',$assignmentAudit,'apply',$user,$fingerprint,self::json($amend)]);
-        // Verify both canonical account and invoice projections after posting.
-        $q=$pdo->prepare('SELECT '.StudentBalance::invoicesSql().' AS charged,'.StudentBalance::receiptsSql().
-            ' AS received FROM students WHERE agency_id=? AND id=?');
-        $q->execute([$agency,$student]);$account=$q->fetch(PDO::FETCH_ASSOC);
-        $delta=StudentInvoiceAdjustments::reconstructionForInvoices($pdo,$agency,[$c['invoiceId']])[$c['invoiceId']]??0;
-        if(!$account||(float)$account['charged']!==(float)$c['afterAmountRials']||
-            (float)$account['received']!==(float)$c['paidRials']||$delta!==$c['deltaRials'])
-            throw new AuthException(409,'حساب دانش‌آموز و اصلاحیه فاکتور پس از ثبت تطبیق ندارند؛ عملیات بازگشت داده شد.','START_CONTRACT_RECONCILIATION_FAILED');
+            VALUES(?,?,?,?,?,?,?,?)')->execute([$run,$agency,'actual_start',$assignmentAudit,'apply',$user,$fingerprint,self::json($amend+['finalizedPayroll'=>$finalized])]);
+        if($c!==null){
+            // Verify both canonical account and invoice projections after posting.
+            $q=$pdo->prepare('SELECT '.StudentBalance::invoicesSql().' AS charged,'.StudentBalance::receiptsSql().
+                ' AS received FROM students WHERE agency_id=? AND id=?');
+            $q->execute([$agency,$student]);$account=$q->fetch(PDO::FETCH_ASSOC);
+            $delta=StudentInvoiceAdjustments::reconstructionForInvoices($pdo,$agency,[$c['invoiceId']])[$c['invoiceId']]??0;
+            if(!$account||(float)$account['charged']!==(float)$c['afterAmountRials']||
+                (float)$account['received']!==(float)$c['paidRials']||$delta!==$c['deltaRials'])
+                throw new AuthException(409,'حساب دانش‌آموز و اصلاحیه فاکتور پس از ثبت تطبیق ندارند؛ عملیات بازگشت داده شد.','START_CONTRACT_RECONCILIATION_FAILED');
+        }
         return $run;
     }
 
