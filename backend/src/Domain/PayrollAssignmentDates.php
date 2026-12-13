@@ -20,6 +20,33 @@ final class PayrollAssignmentDates
         }
     }
 
+    /** Read-only entry point shared by the student and service views. */
+    public static function history(PDO $pdo,int $user,int $agency,int $student): array
+    {
+        Authorization::requireAgencyAccess($user,$agency);
+        Authorization::requirePermission($user,'services.manage');
+        Authorization::requirePermission($user,'finance.manage');
+        if(!self::schemaReady($pdo))
+            throw new AuthException(503,'ساختار تاریخ خدمت نصب نشده است.','SERVICE_ASSIGNMENT_DATES_SCHEMA_REQUIRED');
+        $q=$pdo->prepare('SELECT id,first_name,last_name,school_id FROM students WHERE agency_id=? AND id=?');
+        $q->execute([$agency,$student]);
+        $pupil=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$pupil)throw new AuthException(404,'دانش‌آموز یافت نشد.','NOT_FOUND');
+        $q=$pdo->prepare('SELECT ad.id,ad.service_id,ad.effective_from,ad.effective_to,sv.title,
+            sv.driver_id AS current_driver_id,dr.first_name AS driver_first_name,dr.last_name AS driver_last_name
+            FROM service_assignment_effective_dates ad
+            JOIN services sv ON sv.id=ad.service_id AND sv.agency_id=ad.agency_id
+            LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
+            WHERE ad.agency_id=? AND ad.student_id=? ORDER BY ad.effective_from DESC,ad.id DESC');
+        $q->execute([$agency,$student]);
+        $periods=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q=$pdo->prepare('SELECT sv.id AS service_id,sv.title,sv.driver_id AS current_driver_id
+            FROM service_students ss JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=?
+            WHERE ss.student_id=? ORDER BY sv.id');
+        $q->execute([$agency,$student]);
+        return ['student'=>$pupil,'periods'=>$periods,'currentServices'=>$q->fetchAll(PDO::FETCH_ASSOC)];
+    }
+
     public static function record(PDO $pdo,int $user,int $agency,int $service,int $student,
         string $date,string $reason): void
     {
