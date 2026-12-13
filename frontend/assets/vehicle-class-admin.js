@@ -56,9 +56,9 @@ async function vehicleClassAdminPanel(anchor){
   const stats='<div class="sy-sepand-stats">'+[['خودروهای بدون کلاس',data.checked],['قابل تکمیل',data.recoverable],['نیازمند بررسی',data.needReview]]
    .map(([label,n])=>'<div><span>'+esc(label)+'</span><b>'+number(n||0)+'</b></div>').join('')+'</div>';
   const ready=data.classified?.length?'<details><summary>خودروهای قابل تکمیل (نمونه)</summary>'+simpleTable(['شرکت','پلاک','خودرو','خانواده','کلاس'],
-   data.classified.map(v=>[number(v.agencyId),v.plate,v.trim||v.system||v.model,(v.familyNames||[]).join('، '),number(v.vehicleClass)]))+'</details>':'';
+   data.classified.map(v=>[number(v.agencyId),window.serviceYarIranPlateText?.(v.plate)||v.plate,v.trim||v.system||v.model,(v.familyNames||[]).join('، '),number(v.vehicleClass)]))+'</details>':'';
   const pending=data.unresolved?.length?'<details><summary>نامشخص یا متعارض (تا ۱۲۰ رکورد)</summary>'+simpleTable(['شرکت','پلاک','سازنده','مدل / تیپ','علت'],
-   data.unresolved.map(v=>[number(v.agencyId),v.plate,v.system,v.trim||v.model,v.reason]))+'</details>':'';
+   data.unresolved.map(v=>[number(v.agencyId),window.serviceYarIranPlateText?.(v.plate)||v.plate,v.system,v.trim||v.model,v.reason]))+'</details>':'';
   report.innerHTML=stats+ready+pending;
  };
  preview.onclick=async()=>{

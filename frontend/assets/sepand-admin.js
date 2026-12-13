@@ -14,9 +14,9 @@ async function sepandAdminPanel(anchor){
    ['قابل بازیابی',data.recoverable],['نیازمند بررسی دستی',data.needManualReview]
   ].map(([label,count])=>'<div><span>'+esc(label)+'</span><b>'+number(count||0)+'</b></div>').join('')+'</div>';
   const recoverable=(data.candidates||[]).length?
-   '<details><summary>نمونه خودروهای قابل بازیابی</summary>'+simpleTable(['شناسه شرکت','پلاک','VIN','راننده','کلاس قابل بازیابی'],data.candidates.map(v=>[number(v.agencyId),v.plate||'—',v.vin||'—',v.driverNames||'—',number(v.vehicleClass)]))+'</details>':'';
+   '<details><summary>نمونه خودروهای قابل بازیابی</summary>'+simpleTable(['شناسه شرکت','پلاک','VIN','راننده','کلاس قابل بازیابی'],data.candidates.map(v=>[number(v.agencyId),window.serviceYarIranPlateText?.(v.plate)||v.plate||'—',v.vin||'—',v.driverNames||'—',number(v.vehicleClass)]))+'</details>':'';
   const unresolved=(data.unresolved||[]).length?
-   '<details><summary>موارد نیازمند بررسی دستی (تا ۱۵۰ مورد)</summary>'+simpleTable(['شناسه شرکت','پلاک','VIN','راننده','علت'],data.unresolved.map(v=>[number(v.agencyId),v.plate||'—',v.vin||'—',v.driverNames||'—',v.reason]))+'</details>':'';
+   '<details><summary>موارد نیازمند بررسی دستی (تا ۱۵۰ مورد)</summary>'+simpleTable(['شناسه شرکت','پلاک','VIN','راننده','علت'],data.unresolved.map(v=>[number(v.agencyId),window.serviceYarIranPlateText?.(v.plate)||v.plate||'—',v.vin||'—',v.driverNames||'—',v.reason]))+'</details>':'';
   return summary+recoverable+unresolved;
  };
  classPreview.onclick=async()=>{

@@ -1,4 +1,5 @@
 const $=id=>document.getElementById(id);
+const persianDisplay=value=>String(value??'—').replace(/[٠-٩]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number('٠١٢٣٤٥٦٧٨٩'.indexOf(d))]).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 let session=null, agencies=[], currentAgency=null;
 function isPlatformAdminSession(){return Boolean(session?.roles?.includes('super_admin')&&!session?.impersonation)}
 function syncSessionAgencyContext(){
@@ -161,7 +162,7 @@ async function loadResource(key){
  try{
   const d=await api('/api/v1/'+key+'?agencyId='+currentAgency.id+'&search='+encodeURIComponent($('search')?.value||''));
   const [,fields]=resources[key],drivers=key==='drivers';
-  $('table').innerHTML=d.items.length?`<div class="table-wrap"><table><thead><tr>${drivers?'<th><input type="checkbox" id="driverSelectAll" aria-label="انتخاب همه رانندگان این صفحه"></th>':''}<th>#</th>${fields.map(f=>`<th>${esc(f)}</th>`).join('')}${drivers?'<th>وضعیت</th>':''}<th>عملیات</th></tr></thead><tbody>${d.items.map(row=>`<tr>${drivers?`<td><input type="checkbox" class="driver-select" data-id="${Number(row.id)}" aria-label="انتخاب راننده ${esc(val(row,'firstName'))} ${esc(val(row,'lastName'))}" ${driverSelections.has(Number(row.id))?'checked':''}></td>`:''}<td>${row.id}</td>${fields.map(f=>`<td>${esc(val(row,f))}</td>`).join('')}${drivers?`<td>${Number(val(row,'isActive'))===1?'فعال':'غیرفعال'}</td>`:''}<td><button class="link" data-edit="${row.id}">ویرایش</button><button class="link danger" data-del="${row.id}">غیرفعال</button></td></tr>`).join('')}</tbody></table></div><div class="pager">صفحه ${d.pagination.page} از ${d.pagination.pages} — ${d.pagination.total} رکورد</div>`:'<div class="empty">رکوردی یافت نشد.</div>';
+  $('table').innerHTML=d.items.length?`<div class="table-wrap"><table><thead><tr>${drivers?'<th><input type="checkbox" id="driverSelectAll" aria-label="انتخاب همه رانندگان این صفحه"></th>':''}<th>#</th>${fields.map(f=>`<th>${esc(f)}</th>`).join('')}${drivers?'<th>وضعیت</th>':''}<th>عملیات</th></tr></thead><tbody>${d.items.map(row=>`<tr>${drivers?`<td><input type="checkbox" class="driver-select" data-id="${Number(row.id)}" aria-label="انتخاب راننده ${esc(val(row,'firstName'))} ${esc(val(row,'lastName'))}" ${driverSelections.has(Number(row.id))?'checked':''}></td>`:''}<td>${persianDisplay(row.id)}</td>${fields.map(f=>`<td>${esc(persianDisplay(val(row,f)))}</td>`).join('')}${drivers?`<td>${Number(val(row,'isActive'))===1?'فعال':'غیرفعال'}</td>`:''}<td><button class="link" data-edit="${row.id}">ویرایش</button><button class="link danger" data-del="${row.id}">غیرفعال</button></td></tr>`).join('')}</tbody></table></div><div class="pager">صفحه ${persianDisplay(d.pagination.page)} از ${persianDisplay(d.pagination.pages)} — ${persianDisplay(d.pagination.total)} رکورد</div>`:'<div class="empty">رکوردی یافت نشد.</div>';
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>formResource(key,Number(b.dataset.edit)));
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('این رکورد غیرفعال شود؟'))return;try{await api('/api/v1/'+key+'/'+b.dataset.del+'?agencyId='+currentAgency.id,{method:'DELETE',headers:{'X-CSRF-Token':session.csrfToken}});driverSelections.delete(Number(b.dataset.del));await loadResource(key)}catch(e){alert(e.message)}});
   if(drivers){
@@ -698,7 +699,7 @@ async function reportsPage(){
    lookup(resource).then(rows=>{
     if(!live()||version!==revision||!input.isConnected)return;
     const select=document.createElement('select');select.name=key;select.required=input.required;select.disabled=input.disabled;
-    select.innerHTML='<option value="">'+(input.required?'انتخاب کنید':'همه')+'</option>'+rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name||r.title||(key==='vehicleId'?[r.plate,r.model].filter(Boolean).join(' · '):[r.first_name,r.last_name].filter(Boolean).join(' ')))+'</option>').join('');
+    select.innerHTML='<option value="">'+(input.required?'انتخاب کنید':'همه')+'</option>'+rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name||r.title||(key==='vehicleId'?[window.serviceYarIranPlateText?.(r.plate)||r.plate,r.model].filter(Boolean).join(' · '):[r.first_name,r.last_name].filter(Boolean).join(' ')))+'</option>').join('');
     select.value=input.value;if(input.value&&!select.value)return;
     input.replaceWith(select);
    }).catch(()=>{});
@@ -753,7 +754,8 @@ async function reportsPage(){
    }
    if(['student-dossier','driver-dossier','vehicle-dossier'].includes(selected().key)){
     const header=document.createElement('section');header.className='panel';
-    const name=data.items.find(row=>row.student_name)?.student_name||data.items.find(row=>row.driver_name)?.driver_name||data.items.find(row=>row.plate)?.plate;
+    const plateRow=data.items.find(row=>row.plate);
+    const name=data.items.find(row=>row.student_name)?.student_name||data.items.find(row=>row.driver_name)?.driver_name||(plateRow?window.serviceYarIranPlateText?.(plateRow.plate)||plateRow.plate:undefined);
     header.innerHTML='<h3>'+esc(name?'پرونده '+name:'پرونده منتخب')+'</h3><p>بخش مورد نیاز را انتخاب کنید. چاپ و خروجی، تمام ردیف‌های فیلتر انتخابی را شامل می‌شود.</p>';
     const controls=document.createElement('div');controls.className='member-actions';
     const section=form.querySelector('[name="section"]');

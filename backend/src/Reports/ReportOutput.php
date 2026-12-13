@@ -36,6 +36,17 @@ final class ReportOutput
     {
         return strtr((string)($value??''), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹','٠'=>'۰','١'=>'۱','٢'=>'۲','٣'=>'۳','٤'=>'۴','٥'=>'۵','٦'=>'۶','٧'=>'۷','٨'=>'۸','٩'=>'۹']);
     }
+    private static function iranPlateText(mixed $value):string
+    {
+        $text=(string)($value??'');
+        $ascii=strtr($text,['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']);
+        $compact=preg_replace('/(?:ایران|IRAN|[\s\x{200c}\x{200f}\/_ـ-]+)/iu','',$ascii)??'';
+        if(!preg_match('/^(\d{2})([آ-یA-Za-z])(\d{3})(\d{2})$/u',$compact,$m)
+            &&!preg_match('/^(\d{2})(\d{3})([آ-یA-Za-z])(\d{2})$/u',$compact,$old))
+            return self::faDigits($text);
+        if(isset($old[0]))$m=[$old[0],$old[1],$old[3],$old[2],$old[4]];
+        return self::faDigits($m[1].' '.$m[2].' '.$m[3].' ـ ایران '.$m[4]);
+    }
     private static function label(int $n):string
     {
         $s='';while($n){$n--; $s=chr(65+$n%26).$s;$n=intdiv($n,26);}
@@ -118,7 +129,7 @@ final class ReportOutput
                     $number=in_array($field,$money,true);
                     if($format==='xlsx')$cells[]=self::cell(self::label(++$i).($count+1),$value,$number);
                     elseif($format==='csv')$cells[]=$number?$value:self::safeCsv($value);
-                    else $cells[]='<td>'.self::esc(self::faDigits($value)).'</td>';
+                    else $cells[]='<td>'.self::esc(in_array($field,['plate','current_plate','requested_plate','old_plate','new_plate','vehicle_plate'],true)?self::iranPlateText($value):self::faDigits($value)).'</td>';
                 }
                 if($format==='xlsx')self::write($stream,'<row r="'.($count+1).'">'.implode('',$cells).'</row>');
                 elseif($format==='csv')self::csv($stream,$cells);

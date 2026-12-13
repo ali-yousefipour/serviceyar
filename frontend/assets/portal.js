@@ -2,6 +2,7 @@
 (() => {
  const el=id=>document.getElementById(id);
  const fa=n=>Number(n||0).toLocaleString('fa-IR',{maximumFractionDigits:0});
+ const plateText=value=>window.serviceYarIranPlateText?.(value)||String(value||'—');
  const money=n=>fa(Math.round(Number(n)||0))+' ریال';
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const normal=v=>String(v||'').trim().replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));
@@ -74,7 +75,7 @@
      '<section class="portal-panel"><h2>'+esc(person(student))+'</h2><div class="portal-details">'+
        [['مدرسه',student.schoolName],['پایه',student.grade],['نشانی منزل',student.address],['نشانی برگشت',student.return_address],['نشانی مدرسه',student.schoolAddress],['مبلغ ماهانه سرویس',money(student.monthly_fee)]].map(([k,v])=>'<div><span>'+esc(k)+'</span><b>'+esc(v||'—')+'</b></div>').join('')+'</div></section>'+
      (data.services||[]).map(s=>'<section class="portal-panel"><h2>'+esc(s.title||s.code||'سرویس')+'</h2><div class="portal-details">'+
-       [['راننده',[s.driverFirstName,s.driverLastName].filter(Boolean).join(' ')],['تلفن راننده',s.driverMobile],['خودرو',s.model],['پلاک',s.plate],['ظرفیت',fa(s.capacity)],['نشانی سوارشدن',s.pickup_address]].map(([k,v])=>'<div><span>'+esc(k)+'</span><b>'+esc(v||'—')+'</b></div>').join('')+'</div></section>').join('')||'<p class="portal-panel">سرویس فعالی به دانش‌آموز تخصیص داده نشده است.</p>';
+       [['راننده',[s.driverFirstName,s.driverLastName].filter(Boolean).join(' ')],['تلفن راننده',s.driverMobile],['خودرو',s.model],['پلاک',s.plate],['ظرفیت',fa(s.capacity)],['نشانی سوارشدن',s.pickup_address]].map(([k,v])=>'<div><span>'+esc(k)+'</span><b>'+esc(k==='پلاک'?plateText(v):v||'—')+'</b></div>').join('')+'</div></section>').join('')||'<p class="portal-panel">سرویس فعالی به دانش‌آموز تخصیص داده نشده است.</p>';
    }
    const grouped={};
    for(const s of data.students||[]){
@@ -212,7 +213,7 @@
        [['نام راننده',[person.first_name,person.last_name].filter(Boolean).join(' ')],['کد ملی',person.national_code],
        ['نشانی',person.address],['بانک',person.bank_name],['شماره حساب',person.bank_account],['شبا',person.iban],['خودرو',person.model],['پلاک',person.plate]];
      return '<section class="portal-panel"><h2>مشخصات ثبت‌شده · مشاهده نیابتی</h2><p class="muted">این اطلاعات فقط قابل مشاهده هستند. هیچ ویرایش یا تغییر رمز در این نشست انجام نمی‌شود.</p><div class="portal-details">'+
-       [['شرکت',data.agency?.name],['شماره همراه',data.profile?.mobile],...fields].map(([k,v])=>'<div><span>'+esc(k)+'</span><b>'+esc(v||'—')+'</b></div>').join('')+'</div></section>';
+       [['شرکت',data.agency?.name],['شماره همراه',data.profile?.mobile],...fields].map(([k,v])=>'<div><span>'+esc(k)+'</span><b>'+esc(k==='پلاک'?plateText(v):v||'—')+'</b></div>').join('')+'</div></section>';
    }
    const parent=current.portalType==='parent',p=parent?(data.guardian||{}):(data.driver||{});
    const address=parent?data.student?.address:p.address;
@@ -233,7 +234,7 @@
       (parent?inputField('returnAddress','نشانی برگشت',data.student?.return_address):'')+
       (adminEdit?'':inputField('email','پست الکترونیکی',data.profile?.email,'type="email"'))+
       '<button type="submit" class="primary">ثبت اطلاعات</button></form></section>'+
-      (parent?'':'<section class="portal-panel"><h2>مشخصات خودرو '+(adminEdit?'و ویرایش مدیریتی':'و درخواست اصلاح')+'</h2><p class="muted">'+(adminEdit?'ویرایش پلاک و مدل توسط مدیر کل ثبت می‌شود؛ تغییر کلاس تعرفه باید در مدیریت خودرو بررسی شود.':'تغییر پلاک و مدل توسط راننده پس از تأیید شرکت اعمال می‌شود.')+'</p><div class="portal-details"><div><span>مدل فعلی</span><b>'+esc(p.model||'—')+'</b></div><div><span>پلاک فعلی</span><b>'+esc(p.plate||'—')+'</b></div><div><span>ظرفیت</span><b>'+fa(p.capacity||0)+'</b></div></div><form id="portalVehicleForm" class="portal-profile-form">'+inputField('model',adminEdit?'مدل جدید':'درخواست مدل جدید','')+inputField('plate',adminEdit?'پلاک جدید':'درخواست پلاک جدید','')+(adminEdit?'':inputField('note','توضیح درخواست',''))+'<button type="submit" class="primary">'+(adminEdit?'ذخیره تغییرات خودرو':'ارسال درخواست اصلاح برای شرکت')+'</button></form></section>');
+      (parent?'':'<section class="portal-panel"><h2>مشخصات خودرو '+(adminEdit?'و ویرایش مدیریتی':'و درخواست اصلاح')+'</h2><p class="muted">'+(adminEdit?'ویرایش پلاک و مدل توسط مدیر کل ثبت می‌شود؛ تغییر کلاس تعرفه باید در مدیریت خودرو بررسی شود.':'تغییر پلاک و مدل توسط راننده پس از تأیید شرکت اعمال می‌شود.')+'</p><div class="portal-details"><div><span>مدل فعلی</span><b>'+esc(p.model||'—')+'</b></div><div><span>پلاک فعلی</span><b>'+esc(plateText(p.plate))+'</b></div><div><span>ظرفیت</span><b>'+fa(p.capacity||0)+'</b></div></div><form id="portalVehicleForm" class="portal-profile-form">'+inputField('model',adminEdit?'مدل جدید':'درخواست مدل جدید','')+inputField('plate',adminEdit?'پلاک جدید':'درخواست پلاک جدید','')+(adminEdit?'':inputField('note','توضیح درخواست',''))+'<button type="submit" class="primary">'+(adminEdit?'ذخیره تغییرات خودرو':'ارسال درخواست اصلاح برای شرکت')+'</button></form></section>');
  }
  function renderPassword(){
    return '<div class="portal-section-title"><h1>تنظیم رمز ورود</h1><p>نام کاربری شما شماره همراه تأییدشده '+esc(data.profile?.username||'')+' است.</p></div>'+

@@ -257,7 +257,7 @@ window.ServiceYarPayrollRemediationWizard=(function(){
           '<div class="sy-remediation-facts">'+[
             ['سرویس',d?.service?.title||g.serviceName],
             ['راننده',g.driverName],
-            ['خودرو',[(d?.service?.vehicle_model||''),(d?.service?.vehicle_plate||'')].join(' ')||'ثبت نشده'],
+            ['خودرو',[(d?.service?.vehicle_model||''),d?.service?.vehicle_plate?(window.serviceYarIranPlateText?.(d.service.vehicle_plate)||d.service.vehicle_plate):''].filter(Boolean).join(' ')||'ثبت نشده'],
             ['کلاس خودرو',d?.service?.vehicle_class??'نامشخص'],
             ['تعداد دانش‌آموزان',options().length]
           ].map(([title,value])=>'<div><small>'+safe(title)+'</small><strong>'+safe(value||'—')+'</strong></div>').join('')+'</div>'+
