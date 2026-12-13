@@ -2047,6 +2047,41 @@ try{
    $finalizedBlocked=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,$laterInput);
    check(!$finalizedBlocked['canApply']&&in_array('PAYROLL_DOCUMENT_EXISTS',$finalizedBlocked['blockingReasonCodes'],true),
      'Finalized payroll remains immutable pending a dedicated adjustment');
+   $p->prepare("UPDATE payroll_documents SET status='draft' WHERE id=? AND agency_id=?")->execute([$draft['id'],$startAgency]);
+   PayrollDocuments::approve($uid,$startAgency,(int)$draft['id'],['confirmEstimate'=>true]);
+   $q=$p->prepare('SELECT * FROM payroll_document_lines WHERE document_id=? AND driver_id=?');
+   $q->execute([$draft['id'],$startDriver['id']]);$approvedLine=$q->fetch(PDO::FETCH_ASSOC);
+   $driverReceipt=insertFixture('driver_payments',['agency_id'=>$startAgency,'driver_id'=>$startDriver['id'],
+     'payment_date'=>$startToday,'amount'=>(int)$approvedLine['salary']]);
+   $oldReconForFinal=$_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??null;
+   $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='true';
+   try{
+    $finalInput=$laterInput+['finalizedConfirmed'=>true,'creditConfirmed'=>true];
+    $withoutCredit=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,
+      array_replace($finalInput,['creditConfirmed'=>false]));
+    check(!$withoutCredit['canApply']&&in_array('START_DRIVER_CREDIT_CONFIRMATION_REQUIRED',$withoutCredit['blockingReasonCodes'],true),
+      'Paid approved document requires explicit overpayment confirmation: '.json_encode($withoutCredit['blockingReasonCodes']));
+    $finalPlan=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,$finalInput);
+    check($finalPlan['canApply']&&$finalPlan['finalizedPayroll']['deltas'][0]['netDeltaIrr']<0,
+      'Approved payroll snapshot yields independent signed delta: '.json_encode($finalPlan['blockingReasonCodes']));
+    $finalConfirm=$finalInput+['confirmed'=>true,'previewVersion'=>$finalPlan['previewVersion']];
+    $finalResult=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$finalConfirm);
+    check($finalResult['reconstructionRunId']>0,'Approved payroll correction creates reconstruction run');
+    $q->execute([$draft['id'],$startDriver['id']]);
+    check($q->fetch(PDO::FETCH_ASSOC)===$approvedLine,'Approved payroll line remains byte-for-byte unchanged');
+    $paymentQuery=$p->prepare('SELECT amount FROM driver_payments WHERE agency_id=? AND id=?');
+    $paymentQuery->execute([$startAgency,$driverReceipt]);
+    check((int)$paymentQuery->fetchColumn()===(int)$approvedLine['salary'],'Previous driver payment is retained');
+    $posted=\ServiceYar\Domain\FinalizedPayrollDistanceAdjustment::forDocument($p,$startAgency,(int)$draft['id']);
+    check(count($posted)===1&&(int)$posted[0]['net_delta_irr']===$finalPlan['finalizedPayroll']['deltas'][0]['netDeltaIrr'],
+      'Approved salary delta is posted once through the existing finalized-payroll ledger');
+    $finalReplay=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$finalConfirm);
+    check($finalReplay['alreadyApplied']&&$finalReplay['reconstructionRunId']===$finalResult['reconstructionRunId'],
+      'Approved payroll retry preserves the same independent run');
+   }finally{
+    if($oldReconForFinal===null)unset($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']);else $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']=$oldReconForFinal;
+   }
+
 
    // A separately signed parent contract is amended without overwriting the
    // original contract/invoice or any previous receipt.
@@ -2054,7 +2089,7 @@ try{
    $contractDriver=D::save($uid,$startAgency,'drivers',['firstName'=>'راننده','lastName'=>'قرارداد آزمون',
      'vehicleId'=>$contractCar['id'],'status'=>'active']);
    $contractStudent=D::save($uid,$startAgency,'students',['schoolId'=>$startSchool['id'],
-     'firstName'=>'دانش‌آموز','lastName'=>'قرارداد آزمون','mobile'=>'09120000992','monthlyFee'=>'1200000']);
+     'firstName'=>'دانش‌آموز','lastName'=>'قرارداد آزمون','mobile'=>'09120000992','monthlyFee'=>'1200000','academicYear'=>\ServiceYar\Domain\AgencySchoolTariffs::YEAR]);
    $contractStudentId=(int)$contractStudent['id'];
    $p->prepare("UPDATE students SET driver_base_monthly=1000000,monthly_fee=1200000,fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$contractStudentId,$startAgency]);
    $contractService=D::save($uid,$startAgency,'services',['title'=>'سرویس آزمون الحاقیه تاریخ',
