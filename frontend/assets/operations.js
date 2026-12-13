@@ -3475,6 +3475,18 @@ function actualStartBlockingLabel(code){
  };
  return labels[code]||('نیازمند بررسی تخصصی: '+code);
 }
+function actualStartAdjacentPriorPeriod(period,conflicts,date){
+ if(!period?.effective_from||!date)return null;
+ const nextDay=value=>{
+  const parsed=Date.parse(value+'T00:00:00Z');
+  return Number.isFinite(parsed)?new Date(parsed+86400000).toISOString().slice(0,10):null;
+ };
+ return (conflicts||[]).find(conflict=>{
+  const prior=conflict.period||{};
+  return Number(prior.service_id)===Number(period.service_id)&&prior.effective_from&&prior.effective_to&&
+   prior.effective_from<=date&&date<=prior.effective_to&&nextDay(prior.effective_to)===period.effective_from;
+ })||null;
+}
 async function actualServiceStartReview(studentId,preferredService=null,back=null){
  const agency=String(currentAgency?.id||''),token=pageToken,previous=$('modal')?.querySelector('.modal');
  try{
@@ -3573,7 +3585,9 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
     const plan=await write(path,{mode:'preview',...payload});
     if(mine!==request||!form.isConnected||agency!==String(currentAgency?.id||''))return;
     const conflicts=plan.conflicts||[];
-    result.innerHTML=(conflicts.length?'<h4>تداخل بازه‌های خدمت</h4>'+simpleTable(['سرویس','راننده فعلی سرویس','از','تا','روز مشترک'],conflicts.map(c=>[c.period.title,name(c.period),dt(c.intersection.from),c.intersection.to?dt(c.intersection.to):'باز / نامشخص',c.intersection.days==null?'نامشخص':number(c.intersection.days)])):'')+
+    const selectedPeriod=periods[Number(form.elements.period.value)],adjacentPrior=actualStartAdjacentPriorPeriod(selectedPeriod,conflicts,date);
+    const adjacentNote=adjacentPrior?'<p class="sy-payroll-legacy-warning" role="note">این تاریخ در سابقه همین سرویس ثبت است: '+esc(dt(adjacentPrior.period.effective_from))+' تا '+esc(dt(adjacentPrior.period.effective_to))+'. دوره انتخاب‌شده از '+esc(dt(selectedPeriod.effective_from))+' آغاز می‌شود و روز بعد از پایان دوره قبلی است. اگر این سوابق با مستندات شما مطابقت دارند، شروع خدمت از این تاریخ از قبل ثبت شده و نیازی به عقب‌بردن شروع دوره فعلی نیست؛ این کار دوره‌ها را هم‌پوشان می‌کند.</p>':'';
+    result.innerHTML=adjacentNote+(conflicts.length?'<h4>تداخل بازه‌های خدمت</h4>'+simpleTable(['سرویس','راننده فعلی سرویس','از','تا','روز مشترک'],conflicts.map(c=>[c.period.title,name(c.period),dt(c.intersection.from),c.intersection.to?dt(c.intersection.to):'باز / نامشخص',c.intersection.days==null?'نامشخص':number(c.intersection.days)])):'')+
      '<h4>مقایسه روزهای تقویمی خدمت</h4>'+simpleTable(['ماه از','تا','قبل','بعد','اختلاف'],(plan.months||[]).map(m=>[dt(m.from),dt(m.to),m.beforeDays==null?'نامشخص':number(m.beforeDays),number(m.afterDays),m.beforeDays==null?'نامشخص':number(m.afterDays-m.beforeDays)]))+
      '<h4>برآورد حقوق کل راننده — ریال</h4>'+simpleTable(['ماه','قلم','قبل','بعد','اختلاف'],(plan.months||[]).flatMap(m=>[['ناخالص','grossRials'],['نظارت','supervisionRials'],['هماهنگی','coordinationRials'],['سربار','overheadRials'],['بیمه','insuranceRials'],['جمع کسورات','deductionsRials'],['خالص','netRials'],['پرداخت','paidRials'],['مانده','balanceRials']].map(([label,key])=>[dt(m.from),label,money(m.before,key),money(m.after,key),m.before?.verified&&m.after?.verified&&m.before[key]!=null&&m.after[key]!=null?number(m.after[key]-m.before[key]):'تأیید نشده'])))+
      (plan.basis?'<h4>مبنای مالی ثبت‌شده</h4>'+simpleTable(['قلم','مقدار'],[['شهریه توافقی ماهانه',number(plan.basis.parentMonthlyRials)],['مبنای ماهانه حقوق',number(plan.basis.driverMonthlyRials)],['نرخ نظارت',percent(plan.basis.deductionRates?.supervision)+'٪'],['نرخ هماهنگی',percent(plan.basis.deductionRates?.coordination)+'٪'],['نرخ سربار',percent(plan.basis.deductionRates?.overhead)+'٪'],['نرخ بیمه',percent(plan.basis.deductionRates?.insurance)+'٪']]):'')+
