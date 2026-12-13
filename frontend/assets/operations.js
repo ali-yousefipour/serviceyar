@@ -3541,6 +3541,12 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
      '<p class="sy-payroll-legacy-warning">'+esc(plan.note)+'</p>'+
      (!plan.canApply?'<p role="status" class="muted">'+esc((plan.blockingReasonCodes||[]).map(actualStartBlockingLabel).join('؛ '))+'</p>':'')+
      (plan.months||[]).filter(m=>m.blockingReasonCodes?.length||m.before?.blockingReasonCodes?.length||m.after?.blockingReasonCodes?.length).map(m=>'<p class="muted">'+esc(dt(m.from)+' · '+[...new Set([...(m.blockingReasonCodes||[]),...(m.before?.blockingReasonCodes||[]),...(m.after?.blockingReasonCodes||[])])].join('، '))+'</p>').join('');
+    if(plan.nonOverlappingCandidate){
+     const guidance=document.createElement('p');guidance.textContent='اولین تاریخ بدون هم‌پوشانی: '+dt(plan.nonOverlappingCandidate)+'؛ فقط اگر با مستند واقعی شما منطبق است انتخاب کنید. این پیشنهاد تاریخ دوره قبلی را تغییر نمی‌دهد.';
+     const choose=document.createElement('button');choose.type='button';choose.textContent='انتخاب تاریخ پیشنهادی و محاسبه مجدد';
+     choose.onclick=()=>{if(mine!==request||!form.isConnected)return;form.elements.actualServiceStart.value=plan.nonOverlappingCandidate;form.elements.actualServiceStart.dispatchEvent(new Event('change',{bubbles:true}));};
+     result.append(guidance,choose);
+    }
     if(plan.canApply&&typeof plan.previewVersion==='string'){
      const confirmation=document.createElement('label');
      const checkbox=document.createElement('input');checkbox.type='checkbox';
