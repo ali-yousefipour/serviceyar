@@ -2154,6 +2154,70 @@ try{
   }
  }else echo "Current-month actual-start apply fixture skipped on first accounting day.\n";
 
+ // Historical date correction across two Persian months, with an independent
+ // documented unchanged rate/policy and an isolated driver's payroll.
+ $histAgency=insertFixture('agencies',['uuid'=>Uuid::v4(),'name'=>'شرکت آزمون اصلاح چندماهه']);
+ $histSchool=D::save($uid,$histAgency,'schools',['name'=>'مدرسه آزمون چندماهه','schoolType'=>'متوسطه']);
+ $histCar=D::save($uid,$histAgency,'vehicles',['plate'=>'QA-START-H-'.$tag,'capacity'=>3,'tariffVehicleClass'=>1]);
+ $histDriver=D::save($uid,$histAgency,'drivers',['firstName'=>'راننده','lastName'=>'آزمون چندماهه','vehicleId'=>$histCar['id'],'status'=>'active']);
+ $histStudent=D::save($uid,$histAgency,'students',['schoolId'=>$histSchool['id'],
+   'firstName'=>'دانش‌آموز','lastName'=>'آزمون چندماهه','mobile'=>'09120000993','monthlyFee'=>'1200000']);
+ $histStudentId=(int)$histStudent['id'];
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,monthly_fee=1200000,fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$histStudentId,$histAgency]);
+ $histService=D::save($uid,$histAgency,'services',['title'=>'سرویس آزمون چندماهه',
+   'schoolId'=>$histSchool['id'],'driverId'=>$histDriver['id'],'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+ $histServiceId=(int)$histService['id'];
+ $histOld=$startMonth['from'];
+ $histPrior=\ServiceYar\Domain\ContractBilling::accountingMonth((new DateTimeImmutable($histOld))->modify('-1 day')->format('Y-m-d'));
+ $histNew=(new DateTimeImmutable($histPrior['from']))->modify('+5 days')->format('Y-m-d');
+ O::assign($uid,$histAgency,$histServiceId,$histStudentId,null,null,$histOld,'شروع اولیه چندماهه آزمایشی');
+ $histCtx=$reviewClass::context($uid,$histAgency,$histStudentId);
+ $histBasis=['confirmed'=>true,'reference'=>'صورتجلسه مستقل آزمایشی توافق و نرخ کسورات هر دو ماه',
+   'from'=>$histPrior['from'],'to'=>$startMonth['to'],'parentMonthlyRials'=>(int)$histCtx['student']['monthly_fee'],
+   'driverMonthlyRials'=>(int)$histCtx['student']['driver_base_monthly'],'driverId'=>(int)$histDriver['id'],
+   'vehicleId'=>(int)$histCar['id'],'deductionRates'=>\ServiceYar\Domain\DriverDeductionPolicy::rates($histAgency,$p)];
+ $histInput=['periodId'=>(int)$histCtx['periods'][0]['id'],'actualServiceStart'=>$histNew,'startReason'=>'اصلاح چندماهه مستند آزمایشی',
+   'months'=>[$histPrior,$startMonth],'basisConfirmed'=>true,'basisReference'=>'صورتجلسه مستقل نرخ توافقی'];
+ $histFlag=$_ENV['SERVICEYAR_ACTUAL_START_WRITE']??null;
+ $_ENV['SERVICEYAR_ACTUAL_START_WRITE']='true';
+ try{
+   $histBlocked=$startCorrection::preview($uid,$histAgency,$histServiceId,$histStudentId,$histInput);
+   check(!$histBlocked['canApply']&&in_array('START_HISTORICAL_BASIS_REQUIRED',$histBlocked['blockingReasonCodes'],true),
+     'Past accounting month requires independently entered historical evidence');
+   $histInput['historicalBasis']=$histBasis;
+   $wrongRate=$histInput;$wrongRate['historicalBasis']['driverMonthlyRials']++;
+   $histBlocked=$startCorrection::preview($uid,$histAgency,$histServiceId,$histStudentId,$wrongRate);
+   check(!$histBlocked['canApply']&&in_array('START_HISTORICAL_RATE_MISMATCH',$histBlocked['blockingReasonCodes'],true),
+     'Historical rate disagreement cannot be replaced with current rate');
+   $wrongCoverage=$histInput;$wrongCoverage['historicalBasis']['from']=$histOld;
+   $histBlocked=$startCorrection::preview($uid,$histAgency,$histServiceId,$histStudentId,$wrongCoverage);
+   check(!$histBlocked['canApply']&&in_array('START_HISTORICAL_BASIS_COVERAGE_REQUIRED',$histBlocked['blockingReasonCodes'],true),
+     'Historical evidence must cover every affected accounting month');
+   $histPlan=$startCorrection::preview($uid,$histAgency,$histServiceId,$histStudentId,$histInput);
+   check($histPlan['canApply']&&count($histPlan['months'])===2,'Documented multi-month correction is eligible: '.json_encode($histPlan['blockingReasonCodes']));
+   check($histPlan['months'][0]['beforeDays']===0&&$histPlan['months'][0]['before']['verified']&&
+     (float)$histPlan['months'][0]['before']['grossRials']===0.0&&$histPlan['months'][0]['after']['grossRials']>0,
+     'Earlier month has a verified zero-to-positive entitlement');
+   $histApply=$histInput+['confirmed'=>true,'previewVersion'=>$histPlan['previewVersion']];
+   $histResult=$startCorrection::apply($uid,$histAgency,$histServiceId,$histStudentId,$histApply);
+   check($histResult['updated']&&$reviewClass::context($uid,$histAgency,$histStudentId)['periods'][0]['effective_from']===$histNew,
+     'Multiple accounting months reconcile and commit as one assignment correction');
+   $histHistory=$startCorrection::context($uid,$histAgency,$histStudentId)['correctionHistory'];
+   check(count($histHistory[0]['months'])===2&&$histHistory[0]['basis']['historicalEvidence']['reference']===$histBasis['reference'],
+     'Historical basis and every reconciled month are retained in audit history');
+   check($startCorrection::apply($uid,$histAgency,$histServiceId,$histStudentId,$histApply)['alreadyApplied'],
+     'Multi-month retry returns existing receipt');
+   $histReverse=array_replace($histInput,['actualServiceStart'=>$histOld,'startReason'=>'اصلاح بازگشت چندماهه با مستند']);
+   $histReversePlan=$startCorrection::preview($uid,$histAgency,$histServiceId,$histStudentId,$histReverse);
+   check($histReversePlan['canApply']&&(float)$histReversePlan['months'][0]['after']['grossRials']===0.0,
+     'Later date removes entire historical month without inventing earnings: '.json_encode($histReversePlan['blockingReasonCodes']));
+   $histReverseResult=$startCorrection::apply($uid,$histAgency,$histServiceId,$histStudentId,$histReverse+[
+     'confirmed'=>true,'previewVersion'=>$histReversePlan['previewVersion']]);
+   check($histReverseResult['updated'],'Reverse multi-month correction commits');
+ }finally{
+   if($histFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$histFlag;
+ }
+
  require __DIR__.'/fixtures/student-distance-db-scenarios.inc';
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
