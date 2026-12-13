@@ -1942,7 +1942,7 @@ try{
  $reviewOld=$reviewPeriods[(int)$partialSource['id']];
  $reviewNew=$reviewPeriods[(int)$partialTarget['id']];
  $reviewInput=['periodId'=>(int)$reviewNew['id'],'actualServiceStart'=>'2026-11-10',
-   'startReason'=>'آزمون تداخل انتقال','months'=>[['from'=>'2026-11-01','to'=>'2026-11-30']]];
+   'startReason'=>'آزمون تداخل انتقال','months'=>[\ServiceYar\Domain\ContractBilling::accountingMonth('2026-11-10')]];
  $review=$reviewClass::preview($uid,$a,(int)$partialTarget['id'],$reviewStudent,$reviewInput);
  check(count($review['conflicts'])===1&&$review['conflicts'][0]['intersection']['days']===1,
    'Actual-start review identifies inclusive overlap with detached source');
@@ -1957,6 +1957,78 @@ try{
  rejected(fn()=>$reviewClass::context($uid,$a,(int)$foreign['id']),'NOT_FOUND');
  rejected(fn()=>$reviewClass::context($viewer,$b,$reviewStudent),'SCOPE_FORBIDDEN');
  rejected(fn()=>$reviewClass::context($viewer,$a,$reviewStudent),'FORBIDDEN');
+
+ // Current-month, unposted agreed-rate correction: isolated tenant and rollback-only fixture.
+ $startCorrection=\ServiceYar\Domain\ActualServiceStartCorrection::class;
+ $startToday=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+ $startMonth=\ServiceYar\Domain\ContractBilling::accountingMonth($startToday);
+ if($startToday!==$startMonth['from']){
+  $startAgency=insertFixture('agencies',['uuid'=>Uuid::v4(),'name'=>'شرکت آزمایشی اصلاح تاریخ']);
+  $startSchool=D::save($uid,$startAgency,'schools',['name'=>'مدرسه آزمون تاریخ','schoolType'=>'متوسطه']);
+  $startCar=D::save($uid,$startAgency,'vehicles',['plate'=>'QA-START-'.$tag,'capacity'=>3,'tariffVehicleClass'=>1]);
+  $startDriver=D::save($uid,$startAgency,'drivers',['firstName'=>'راننده','lastName'=>'آزمون اصلاح','vehicleId'=>$startCar['id'],'status'=>'active']);
+  $startStudent=D::save($uid,$startAgency,'students',['schoolId'=>$startSchool['id'],
+    'firstName'=>'دانش‌آموز','lastName'=>'آزمون تاریخ','mobile'=>'09120000991','monthlyFee'=>'1200000']);
+  $startId=(int)$startStudent['id'];
+  $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$startId,$startAgency]);
+  $startService=D::save($uid,$startAgency,'services',['title'=>'سرویس آزمون اصلاح تاریخ',
+    'schoolId'=>$startSchool['id'],'driverId'=>$startDriver['id'],'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+  $startServiceId=(int)$startService['id'];
+  O::assign($uid,$startAgency,$startServiceId,$startId,null,null,$startToday,'شروع اولیه آزمایشی');
+  $startContext=$reviewClass::context($uid,$startAgency,$startId);
+  $startPeriod=(int)$startContext['periods'][0]['id'];
+  $startInput=['periodId'=>$startPeriod,'actualServiceStart'=>$startMonth['from'],'startReason'=>'اصلاح مستند تاریخ توافق',
+    'months'=>[$startMonth],'basisConfirmed'=>true,'basisReference'=>'صورتجلسه توافق آزمایشی نرخ ماه جاری','notes'=>'داده ساختگی'];
+  $oldFlag=getenv('SERVICEYAR_ACTUAL_START_WRITE');
+  $oldEnvFlag=$_ENV['SERVICEYAR_ACTUAL_START_WRITE']??null;
+  try{
+   $_ENV['SERVICEYAR_ACTUAL_START_WRITE']='false';
+   $disabled=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,$startInput);
+   check(!$disabled['canApply']&&$disabled['previewVersion']===null,'Actual start write feature is disabled by configuration');
+   $_ENV['SERVICEYAR_ACTUAL_START_WRITE']='true';
+   $unconfirmed=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,array_replace($startInput,['basisConfirmed'=>false]));
+   check(!$unconfirmed['canApply']&&in_array('CURRENT_MONTH_BASIS_CONFIRMATION_REQUIRED',$unconfirmed['blockingReasonCodes'],true),
+     'Undocumented current agreement cannot issue an apply receipt');
+   $startPlan=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,$startInput);
+   check($startPlan['canApply']&&$startPlan['financialImpactVerified']&&is_string($startPlan['previewVersion']),
+     'Current-month unposted documented agreement issues versioned preview: '.json_encode($startPlan['blockingReasonCodes']));
+   check($startPlan['months'][0]['after']['grossRials']>$startPlan['months'][0]['before']['grossRials'],
+     'Earlier service date raises unposted payroll estimate');
+   $startConfirm=$startInput+['confirmed'=>true,'previewVersion'=>$startPlan['previewVersion']];
+   rejected(fn()=>$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,array_replace($startConfirm,['startReason'=>'علت متفاوت'])),
+     'STALE_START_CORRECTION');
+   check($reviewClass::context($uid,$startAgency,$startId)===$startContext,'Stale request leaves assignment unchanged');
+   $p->exec('SAVEPOINT qa_actual_start_apply');
+   $startResult=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$startConfirm);
+   check($startResult['updated']&&!$startResult['alreadyApplied']&&$startResult['trackingId']>0,'Current-month correction commits with tracking reference');
+   $afterContext=$reviewClass::context($uid,$startAgency,$startId);
+   check((int)$afterContext['periods'][0]['id']===$startPeriod&&$afterContext['periods'][0]['effective_from']===$startMonth['from']&&
+     $afterContext['periods'][0]['effective_to']===null&&(int)$afterContext['periods'][0]['membership']===1,
+     'Correction preserves period identity and membership without detachment');
+   $replayed=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$startConfirm);
+   check($replayed['alreadyApplied']&&$replayed['trackingId']===$startResult['trackingId'],'Retry returns original tracking receipt');
+   rejected(fn()=>$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,array_replace($startConfirm,['notes'=>'متن دیگر'])),
+     'EXPIRED_START_CORRECTION');
+   $p->exec('ROLLBACK TO SAVEPOINT qa_actual_start_apply');
+   $p->exec('RELEASE SAVEPOINT qa_actual_start_apply');
+   check($reviewClass::context($uid,$startAgency,$startId)===$startContext,'Outer rollback restores assignment and financial audit');
+   $q=$p->prepare('SELECT consumed_at FROM payroll_remediation_previews WHERE token_hash=?');
+   $q->execute([hash('sha256',$startPlan['previewVersion'])]);
+   check($q->fetchColumn()===null,'Rollback also restores preview receipt consumption');
+   $startResult=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$startConfirm);
+   check($startResult['updated']&&!$startResult['alreadyApplied'],'Receipt can apply after rolled-back attempt');
+   $laterInput=array_replace($startInput,['actualServiceStart'=>$startToday,'startReason'=>'اصلاح مجدد به تاریخ دیرتر']);
+   $laterPlan=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,$laterInput);
+   check($laterPlan['canApply']&&$laterPlan['months'][0]['after']['grossRials']<$laterPlan['months'][0]['before']['grossRials'],
+     'Later date uses the same authoritative payroll engine');
+   $laterResult=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$laterInput+[
+     'confirmed'=>true,'previewVersion'=>$laterPlan['previewVersion']]);
+   check($laterResult['updated'],'Later actual start is applied without replacing assignment');
+  }finally{
+   if($oldEnvFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$oldEnvFlag;
+   if($oldFlag===false)putenv('SERVICEYAR_ACTUAL_START_WRITE');else putenv('SERVICEYAR_ACTUAL_START_WRITE='.$oldFlag);
+  }
+ }else echo "Current-month actual-start apply fixture skipped on first accounting day.\n";
 
  require __DIR__.'/fixtures/student-distance-db-scenarios.inc';
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
