@@ -3391,7 +3391,15 @@ function actualStartBlockingLabel(code){
   DEPENDENT_DOCUMENT_RECONSTRUCTION_REQUIRED:'قرارداد یا فاکتور وابسته نیازمند اصلاحیه است',
   PAYROLL_ESTIMATE_UNVERIFIED:'برآورد حقوق قابل تأیید نیست',
   DRIVER_SETTLEMENT_REVIEW_REQUIRED:'دریافت یا تسویه راننده نیازمند بررسی است',
-  PAYROLL_DOCUMENT_EXISTS:'سند حقوق وابسته موجود است',
+  PAYROLL_DOCUMENT_EXISTS:'سند حقوق قطعی یا ناسازگار موجود است',
+  START_CORRECTION_DRAFT_REVIEW_REQUIRED:'پیش‌نویس حقوق با مبنای موجود تطبیق ندارد',
+  START_CORRECTION_UNRELATED_DRAFT_CHANGE:'بازسازی پیش‌نویس باعث تغییر راننده دیگری می‌شود',
+  START_CONTRACT_LINK_REVIEW_REQUIRED:'قرارداد و فاکتور یکتای مرتبط لازم است',
+  START_CONTRACT_BASELINE_REQUIRED:'تاریخ شروع و تعهد ثبت‌شده قرارداد با مبنای اصلاح تطبیق ندارد',
+  START_CONTRACT_SIGNED_RATE_REQUIRED:'نرخ ماهانه مستند در اصل قرارداد لازم است',
+  START_CONTRACT_RECEIPT_REVIEW_REQUIRED:'دریافت‌ها یا تعهد قبلی نیازمند تطبیق است',
+  START_CONTRACT_AMENDMENT_CONFIRMATION_REQUIRED:'مستند اصلاح تعهد قرارداد را صریحاً تأیید کنید',
+  FINANCIAL_RECONSTRUCTION_NOT_READY:'زیرساخت بازسازی مالی آماده یا فعال نیست',
   DRIVER_WORK_EXISTS:'کارکرد ثبت‌شده راننده موجود است',
   DRIVER_PAYMENT_EXISTS:'پرداخت ثبت‌شده راننده موجود است',
   DRIVER_LEDGER_EXISTS:'سند حسابداری راننده موجود است',
@@ -3421,7 +3429,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
   const choices=periods.map((p,i)=>'<option value="'+i+'">'+esc(p.title+' · '+dt(p.effective_from)+' تا '+(p.effective_to?dt(p.effective_to):'ادامه دارد'))+'</option>').join('');
   dialog('اصلاح تاریخ شروع خدمت',
    '<section dir="rtl"><h3>'+esc(person(student))+'</h3><p>مدرسه: '+esc(student.school_name||'نامشخص')+'</p>'+
-   '<p class="sy-payroll-legacy-warning" role="status">پیش از تأیید، آثار مالی را بررسی کنید. ثبت نهایی تنها برای موارد دارای مبنای مستند و بدون اسناد وابسته در ماه جاری مجاز است؛ سایر پرونده‌ها نیازمند بازسازی تاریخی هستند.</p>'+
+   '<p class="sy-payroll-legacy-warning" role="status">پیش از تأیید، آثار مالی را بررسی کنید. در ماه جاری، توافق مستند، قرارداد و فاکتور یکتای قابل تطبیق و پیش‌نویس حقوق سازگار بررسی می‌شوند؛ سایر پرونده‌ها نیازمند بازسازی تخصصی‌اند.</p>'+
    (back?'<button type="button" id="actualStartBack">بازگشت</button>':'')+
    '<h4>سوابق تخصیص ثبت‌شده</h4>'+simpleTable(['سرویس','شروع','پایان','راننده فعلی سرویس','خودروی فعلی سرویس'],periods.map(p=>[p.title,dt(p.effective_from),p.effective_to?dt(p.effective_to):'—',name(p),car(p)]))+
    '<h4>قراردادهای موجود — بدون محاسبه اصلاحیه</h4>'+simpleTable(['شناسه','شماره قرارداد','وضعیت','مبلغ (ریال)','شروع','پایان'],(ctx.contracts||[]).map(c=>[c.id,c.contract_no||'—',c.status,number(c.amount),dt(c.start_date),dt(c.end_date)]))+
@@ -3433,6 +3441,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
     '<label>توضیحات تکمیلی (اختیاری)<textarea name="notes" maxlength="500" rows="2"></textarea></label>'+
     '<fieldset><legend>مبنای مالی ماه جاری</legend><label><input type="checkbox" name="basisConfirmed"> تأیید می‌کنم مبلغ توافقی، هویت راننده و نرخ کسورات برای همه روزهای تحت تأثیر مستند و بدون تغییر بوده است.</label>'+
     '<label>شماره یا شرح مستند توافق<input name="basisReference" maxlength="500" placeholder="شماره قرارداد داخلی یا صورتجلسه"></label></fieldset>'+
+    ((ctx.contracts||[]).length?'<fieldset><legend>اصلاح تعهد قرارداد</legend><label><input type="checkbox" name="billingConfirmed"> مستند تغییر مدت خدمت و تعهد مالی قرارداد را بررسی و تأیید می‌کنم؛ اصل قرارداد و فاکتور تغییر نمی‌کنند.</label><label>شماره یا شرح مستند اصلاح تعهد<input name="billingReference" maxlength="500"></label></fieldset>':'')+
     '<button type="submit" class="primary">محاسبه آثار تغییر</button><p class="error" id="actualStartReviewError" role="alert" hidden></p></form><section id="actualStartReviewResult" aria-live="polite"></section>':
     '<p>هیچ تخصیص فعلی یا تاریخی ثبت‌شده برای این دانش‌آموز پیدا نشد.</p>')+'</section>');
   if(back)$('actualStartBack').onclick=back;
@@ -3464,6 +3473,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
     const path='/api/v1/services/'+Number(p.service_id)+'/students/'+studentId+'/actual-start';
     const payload={periodId:Number(p.id||0),actualServiceStart:date,startReason:form.elements.startReason.value,
      notes:form.elements.notes.value,basisConfirmed:form.elements.basisConfirmed.checked,basisReference:form.elements.basisReference.value,
+     billingConfirmed:form.elements.billingConfirmed?.checked===true,billingReference:form.elements.billingReference?.value||'',
      months:actualStartReviewMonths(p.effective_from,date)};
     const plan=await write(path,{mode:'preview',...payload});
     if(mine!==request||!form.isConnected||agency!==String(currentAgency?.id||''))return;
@@ -3472,6 +3482,12 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
      '<h4>مقایسه روزهای تقویمی خدمت</h4>'+simpleTable(['ماه از','تا','قبل','بعد','اختلاف'],(plan.months||[]).map(m=>[dt(m.from),dt(m.to),m.beforeDays==null?'نامشخص':number(m.beforeDays),number(m.afterDays),m.beforeDays==null?'نامشخص':number(m.afterDays-m.beforeDays)]))+
      '<h4>برآورد حقوق کل راننده — ریال</h4>'+simpleTable(['ماه','قلم','قبل','بعد','اختلاف'],(plan.months||[]).flatMap(m=>[['ناخالص','grossRials'],['نظارت','supervisionRials'],['هماهنگی','coordinationRials'],['سربار','overheadRials'],['بیمه','insuranceRials'],['جمع کسورات','deductionsRials'],['خالص','netRials'],['پرداخت','paidRials'],['مانده','balanceRials']].map(([label,key])=>[dt(m.from),label,money(m.before,key),money(m.after,key),m.before?.verified&&m.after?.verified&&m.before[key]!=null&&m.after[key]!=null?number(m.after[key]-m.before[key]):'تأیید نشده'])))+
      (plan.basis?'<h4>مبنای مالی ثبت‌شده</h4>'+simpleTable(['قلم','مقدار'],[['شهریه توافقی ماهانه',number(plan.basis.parentMonthlyRials)],['مبنای ماهانه حقوق',number(plan.basis.driverMonthlyRials)],['نرخ نظارت',percent(plan.basis.deductionRates?.supervision)+'٪'],['نرخ هماهنگی',percent(plan.basis.deductionRates?.coordination)+'٪'],['نرخ سربار',percent(plan.basis.deductionRates?.overhead)+'٪'],['نرخ بیمه',percent(plan.basis.deductionRates?.insurance)+'٪']]):'')+
+     (plan.contractAdjustment?'<h4>اصلاحیه قرارداد و فاکتور — ریال</h4>'+simpleTable(['قلم','قبل','بعد','اختلاف'],[
+      ['روزهای صورتحساب',number(plan.contractAdjustment.beforeDays),number(plan.contractAdjustment.afterDays),number(plan.contractAdjustment.afterDays-plan.contractAdjustment.beforeDays)],
+      ['تعهد قرارداد / فاکتور',number(plan.contractAdjustment.beforeAmountRials),number(plan.contractAdjustment.afterAmountRials),number(plan.contractAdjustment.deltaRials)],
+      ['دریافت محفوظ',number(plan.contractAdjustment.paidRials),number(plan.contractAdjustment.paidRials),'۰'],
+      ['مانده دانش‌آموز (منفی = بستانکاری)',number(plan.contractAdjustment.beforeBalanceRials),number(plan.contractAdjustment.afterBalanceRials),number(plan.contractAdjustment.deltaRials)]])+ '<p>قرارداد '+esc(plan.contractAdjustment.contractNo||'')+' · فاکتور '+esc(number(plan.contractAdjustment.invoiceId))+'؛ تاریخ و مبلغ سند اصلی محفوظ است.</p>':'')+
+     (plan.draftPayroll?'<h4>بازسازی پیش‌نویس حقوق — ریال</h4><p>سند '+esc(plan.draftPayroll.documentNo)+'؛ شناسه '+esc(number(plan.draftPayroll.documentId))+' حفظ می‌شود.</p>'+simpleTable(['جمع قبل','جمع بعد','اختلاف'],[[number(plan.draftPayroll.beforeTotal),number(plan.draftPayroll.afterTotal),number(plan.draftPayroll.afterTotal-plan.draftPayroll.beforeTotal)] ]):'')+
      '<p class="sy-payroll-legacy-warning">'+esc(plan.note)+'</p>'+
      (!plan.canApply?'<p role="status" class="muted">'+esc((plan.blockingReasonCodes||[]).map(actualStartBlockingLabel).join('؛ '))+'</p>':'')+
      (plan.months||[]).filter(m=>m.blockingReasonCodes?.length||m.before?.blockingReasonCodes?.length||m.after?.blockingReasonCodes?.length).map(m=>'<p class="muted">'+esc(dt(m.from)+' · '+[...new Set([...(m.blockingReasonCodes||[]),...(m.before?.blockingReasonCodes||[]),...(m.after?.blockingReasonCodes||[])])].join('، '))+'</p>').join('');
@@ -3489,7 +3505,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
       try{
        const saved=await write(path,{mode:'apply',...payload,confirmed:true,previewVersion:plan.previewVersion});
        if(mine!==request||!form.isConnected||agency!==String(currentAgency?.id||''))return;
-       lookupCache={};notify('اصلاح ثبت شد. شماره پیگیری: '+number(saved.trackingId));
+       lookupCache={};notify('اصلاح ثبت شد. شماره پیگیری: '+number(saved.trackingId)+(saved.reconstructionRunId?'؛ اصلاحیه '+number(saved.reconstructionRunId):''));
        if(back)await back();else{closeDialog();await loadResource('students');}
       }catch(e){
        if(mine===request&&form.isConnected){
