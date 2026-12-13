@@ -363,6 +363,9 @@ final class OperationsService
             if(!$row['estimate_requires_confirmation'])break;
             return ['verified'=>true,'grossRials'=>$row['gross_earned'],
                 'deductionsRials'=>$row['total_deductions'],'netRials'=>$row['net_earned'],
+                'supervisionRials'=>$row['supervision_deduction'],'coordinationRials'=>$row['coordination_deduction'],
+                'overheadRials'=>$row['overhead_deduction'],'insuranceRials'=>$row['insurance_deduction'],
+                'policyVersion'=>$row['deduction_origin'],
                 'paidRials'=>$row['paid'],'balanceRials'=>$row['balance'],'blockingReasonCodes'=>[]];
         }
         return ['verified'=>false,'blockingReasonCodes'=>['PAYROLL_ESTIMATE_UNAVAILABLE']];
@@ -456,6 +459,9 @@ final class OperationsService
             $result=['driverId'=>$id,'driverName'=>$row?trim((string)$row['first_name'].' '.(string)$row['last_name']):'',
                 'verified'=>!$blocking,'blockingReasonCodes'=>array_values(array_unique($blocking))];
             if(!$blocking)$result+=['grossRials'=>$row['gross_earned'],'deductionsRials'=>$row['total_deductions'],
+                'supervisionRials'=>$row['supervision_deduction'],'coordinationRials'=>$row['coordination_deduction'],
+                'overheadRials'=>$row['overhead_deduction'],'insuranceRials'=>$row['insurance_deduction'],
+                'policyVersion'=>$row['deduction_origin'],
                 'netRials'=>$row['net_earned'],'paidRials'=>$row['paid'],'balanceRials'=>$row['balance']];
             $out[]=$result;
         }
