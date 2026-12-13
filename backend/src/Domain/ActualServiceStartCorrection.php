@@ -1,0 +1,236 @@
+<?php
+declare(strict_types=1);
+namespace ServiceYar\Domain;
+
+use PDO;
+use ServiceYar\Auth\AuthException;
+use ServiceYar\Auth\Authorization;
+use ServiceYar\Database\Connection;
+
+/**
+ * Independent correction of an unposted, single, open agreed-rate assignment
+ * within the current accounting month. All other cases remain review-only.
+ * Existing assignment writer, payroll engine, preview receipt and audit
+ * ledger are reused. Never reinterpret an issued document or a past tariff.
+ */
+final class ActualServiceStartCorrection
+{
+    private const VERSION='actual-start-current-month-v1';
+    public static function enabled():bool
+    {
+        return filter_var($_ENV['SERVICEYAR_ACTUAL_START_WRITE']??getenv('SERVICEYAR_ACTUAL_START_WRITE'),FILTER_VALIDATE_BOOLEAN);
+    }
+
+    private static function access(int $user,int $agency):PDO
+    {
+        Authorization::requireAgencyAccess($user,$agency);
+        foreach(['services.manage','students.view','finance.view','finance.manage'] as $permission)
+            Authorization::requirePermission($user,$permission);
+        return Connection::get();
+    }
+
+    private static function rows(PDO $pdo,string $sql,array $args):array
+    {
+        $q=$pdo->prepare($sql);$q->execute($args);return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private static function hash(array $value):string
+    {
+        return hash('sha256',json_encode($value,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION));
+    }
+
+    private static function input(array $body):array
+    {
+        $id=filter_var($body['periodId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        if($id===false)throw new AuthException(422,'دوره خدمت را انتخاب کنید.','INVALID_SERVICE_PERIOD');
+        foreach(['startReason','basisReference','notes'] as $field){
+            $value=$body[$field]??'';
+            if(!is_string($value)||mb_strlen(trim($value))>500)
+                throw new AuthException(422,'متن علت یا مستند معتبر نیست.','INVALID_START_CORRECTION_EVIDENCE');
+        }
+        return ['periodId'=>$id,'actualServiceStart'=>$body['actualServiceStart']??null,
+            'startReason'=>trim($body['startReason']??''),'months'=>$body['months']??null,
+            'basisConfirmed'=>($body['basisConfirmed']??false)===true,
+            'basisReference'=>trim($body['basisReference']??''),'notes'=>trim($body['notes']??'')];
+    }
+
+    private static function lock(PDO $pdo,int $agency,int $service,int $student):void
+    {
+        foreach(['agencies'=>[$agency],'services'=>[$agency,$service],'students'=>[$agency,$student]] as $table=>$args){
+            $where=$table==='agencies'?'id=?':'agency_id=? AND id=?';
+            if(!self::rows($pdo,"SELECT id FROM $table WHERE $where FOR UPDATE",$args))
+                throw new AuthException(404,'رکورد اصلاح در شرکت یافت نشد.','NOT_FOUND');
+        }
+        self::rows($pdo,'SELECT id FROM service_assignment_effective_dates WHERE agency_id=? AND student_id=? ORDER BY id FOR UPDATE',[$agency,$student]);
+        self::rows($pdo,'SELECT student_id FROM service_students WHERE student_id=? ORDER BY service_id FOR UPDATE',[$student]);
+    }
+
+    /** Conservative financial dependency guard: the current-month writer is
+     * only available before posting financial documents or historical events.
+     * Even cancelled documents are retained and require separate review. */
+    private static function dependencies(PDO $pdo,int $agency,int $service,int $student,int $driver,array $month):array
+    {
+        $from=$month['from'];$to=$month['to'];$blocked=[];
+        $queries=[
+            'STUDENT_CONTRACT_EXISTS'=>["SELECT id FROM contracts WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
+            'STUDENT_INVOICE_EXISTS'=>["SELECT id FROM invoices WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
+            'STUDENT_LEDGER_EXISTS'=>["SELECT id FROM ledger_entries WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
+            'STUDENT_INSTALLMENT_EXISTS'=>['SELECT id FROM installment_plans WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'STUDENT_DISCOUNT_EXISTS'=>['SELECT id FROM student_discounts WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'STUDENT_DEBT_ADJUSTMENT_EXISTS'=>['SELECT id FROM vehicle_class_debt_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'STUDENT_DISCOUNT_EFFECT_EXISTS'=>['SELECT id FROM student_discount_financial_effects WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'SERVICE_CHARGE_EXISTS'=>['SELECT id FROM service_charges WHERE agency_id=? AND service_id=?',[$agency,$service]],
+            'HISTORICAL_CHANGE_EXISTS'=>['SELECT id FROM school_service_change_events WHERE agency_id=? AND (student_id=? OR (service_id=? AND student_id IS NULL))',[$agency,$student,$service]],
+            'HISTORICAL_IDENTITY_EXISTS'=>['SELECT id FROM school_service_identity_periods WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'SERVICE_ADJUSTMENT_EXISTS'=>['SELECT id FROM school_service_change_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'DRIVER_CHANGE_EXISTS'=>['SELECT id FROM driver_changes WHERE agency_id=? AND service_id=?',[$agency,$service]],
+            'TEMPORARY_DRIVER_EXISTS'=>['SELECT id FROM service_student_temporary_drivers WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'HISTORICAL_RATE_EXISTS'=>['SELECT id FROM vehicle_class_rate_periods WHERE agency_id=? AND subject_id=? AND service_id=?',[$agency,$student,$service]],
+            'HISTORICAL_TARIFF_EXISTS'=>['SELECT id FROM historical_assignment_tariff_archives WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'RECONSTRUCTION_EXISTS'=>['SELECT id FROM financial_reconstruction_lines WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'RECONSTRUCTION_DEBT_EXISTS'=>['SELECT id FROM financial_reconstruction_student_debt_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'HISTORICAL_PAYROLL_EVIDENCE_EXISTS'=>['SELECT id FROM payroll_historical_assignment_evidence WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'AUTHORIZED_PAYROLL_EXISTS'=>['SELECT id FROM payroll_authorized_gross WHERE agency_id=? AND driver_id=? AND period_from<=? AND period_to>=?',[$agency,$driver,$to,$from]],
+            'PAYROLL_DOCUMENT_EXISTS'=>['SELECT d.id FROM payroll_documents d JOIN payroll_document_lines l ON l.document_id=d.id WHERE d.agency_id=? AND l.driver_id=? AND d.date_from<=? AND d.date_to>=?',[$agency,$driver,$to,$from]],
+            'DRIVER_WORK_EXISTS'=>['SELECT id FROM driver_work WHERE agency_id=? AND driver_id=? AND work_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
+            'DRIVER_PAYMENT_EXISTS'=>['SELECT id FROM driver_payments WHERE agency_id=? AND driver_id=? AND payment_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
+            'DRIVER_LEDGER_EXISTS'=>["SELECT id FROM ledger_entries WHERE agency_id=? AND party_type='driver' AND party_id=? AND entry_date BETWEEN ? AND ?",[$agency,$driver,$from,$to]],
+        ];
+        try{
+            foreach($queries as $code=>[$sql,$args]){
+                if(self::rows($pdo,$sql.' LIMIT 1 FOR UPDATE',$args))$blocked[]=$code;
+            }
+        }catch(\PDOException $e){
+            if(in_array((int)($e->errorInfo[1]??0),[1054,1146],true))
+                throw new AuthException(503,'ساختار اسناد وابسته کامل نیست؛ ثبت اصلاح مجاز نیست.','START_CORRECTION_SCHEMA_REQUIRED');
+            throw $e;
+        }
+        return $blocked;
+    }
+
+    private static function plan(PDO $pdo,int $user,int $agency,int $service,int $student,array $input):array
+    {
+        $review=ActualServiceStartReview::preview($user,$agency,$service,$student,$input);
+        $ctx=ActualServiceStartReview::context($user,$agency,$student);
+        $p=$review['period'];$st=$ctx['student'];$driver=(int)$p['driver_id'];
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+        $month=ContractBilling::accountingMonth($today);$old=$p['effective_from'];$date=$review['proposedStart'];
+        $block=[];
+        if($review['conflicts'])$block[]='OVERLAPPING_SERVICE_ASSIGNMENT_DATES';
+        if(count($ctx['periods'])!==1||$p['effective_to']!==null||!(int)$p['membership']||
+            !(int)$p['service_active']||$p['service_status']!=='active'||!(int)$st['is_active']||$driver<1)
+            $block[]='HISTORICAL_ASSIGNMENT_RECONSTRUCTION_REQUIRED';
+        if($old===null)$block[]='UNDOCUMENTED_PREVIOUS_START';
+        if($old===$date)$block[]='START_DATE_UNCHANGED';
+        if($old===null||ContractBilling::accountingMonth($old)!==$month||
+            ContractBilling::accountingMonth($date)!==$month||$input['months']!==[$month])
+            $block[]='HISTORICAL_MONTH_RECONSTRUCTION_REQUIRED';
+        if($p['service_fee_source']!=='agreed'||$st['fee_source']!=='agreed'||
+            !is_numeric($st['monthly_fee'])||!is_numeric($st['driver_base_monthly'])||
+            (float)$st['monthly_fee']<0||(float)$st['driver_base_monthly']<0||
+            floor((float)$st['monthly_fee'])!==(float)$st['monthly_fee']||
+            floor((float)$st['driver_base_monthly'])!==(float)$st['driver_base_monthly'])
+            $block[]='DOCUMENTED_AGREED_RATE_REQUIRED';
+        if(!$input['basisConfirmed']||mb_strlen($input['basisReference'])<10)
+            $block[]='CURRENT_MONTH_BASIS_CONFIRMATION_REQUIRED';
+        if($ctx['contracts']||$ctx['invoices'])$block[]='DEPENDENT_DOCUMENT_RECONSTRUCTION_REQUIRED';
+        if(!$block){
+            // Lock current driver and policy before binding the reviewed basis.
+            self::rows($pdo,'SELECT id FROM drivers WHERE agency_id=? AND id=? FOR UPDATE',[$agency,$driver]);
+            self::rows($pdo,'SELECT setting_value FROM agency_settings WHERE agency_id=? AND setting_key=? FOR UPDATE',[$agency,DriverDeductionPolicy::KEY]);
+            $block=array_merge($block,self::dependencies($pdo,$agency,$service,$student,$driver,$month));
+        }
+        $estimate=$review['months'][0]??[];
+        if(empty($estimate['before']['verified'])||empty($estimate['after']['verified']))
+            $block[]='PAYROLL_ESTIMATE_UNVERIFIED';
+        elseif((float)$estimate['before']['paidRials']!==0.0||(float)$estimate['after']['paidRials']!==0.0
+            ||(float)$estimate['after']['balanceRials']<0)
+            $block[]='DRIVER_SETTLEMENT_REVIEW_REQUIRED';
+        if(!self::enabled())$block[]='START_CORRECTION_WRITE_DISABLED';
+        $block=array_values(array_unique($block));
+        $basis=['feeSource'=>$st['fee_source'],'parentMonthlyRials'=>$st['monthly_fee'],
+            'driverMonthlyRials'=>$st['driver_base_monthly'],'deductionRates'=>DriverDeductionPolicy::rates($agency,$pdo),
+            'vehicleId'=>$p['vehicle_id'],'vehicleClass'=>$st['tariff_vehicle_class'],'distanceKm'=>$st['tariff_distance_km'],
+            'reference'=>$input['basisReference'],'accountingMonth'=>$month];
+        $review['basis']=$basis;
+        $review['blockingReasonCodes']=$block;
+        $review['financialImpactVerified']=!$block;
+        $review['canApply']=!$block;
+        $review['note']=$block?
+            'ثبت نهایی این پرونده هنوز مجاز نیست. بررسی تخصصی مبانی یا اسناد وابسته لازم است. مبالغ برآوردی در موارد مسدود قطعی نیستند.':
+            'اصلاح در ماه مالی جاری، پیش از صدور اسناد و بر پایه توافق مستند بررسی شد. مبلغ ماهانه توافق، قراردادها و دریافت‌های قبلی تغییر نمی‌کنند؛ برآورد حقوق از تاریخ صحیح محاسبه می‌شود.';
+        // Financial amounts are estimates of unposted entitlement, not newly
+        // issued debt or payroll. Explicitly label the absence of documents.
+        $review['postedDocumentsChanged']=false;
+        $review['postedStudentDebtDeltaRials']=!$block?0:null;
+        return ['review'=>$review,'fingerprint'=>self::hash([self::VERSION,$agency,$user,$service,$student,$input,$ctx,$review])];
+    }
+
+    public static function preview(int $user,int $agency,int $service,int $student,array $body):array
+    {
+        self::access($user,$agency);$input=self::input($body);
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$service,$student,$input):array{
+            self::lock($pdo,$agency,$service,$student);
+            $plan=self::plan($pdo,$user,$agency,$service,$student,$input);$review=$plan['review'];
+            $review['previewVersion']=null;
+            if($review['canApply']){
+                $token=bin2hex(random_bytes(32));
+                $pdo->prepare('INSERT INTO payroll_remediation_previews(token_hash,agency_id,user_id,evidence_hash,expires_at) VALUES(?,?,?,?,UTC_TIMESTAMP()+INTERVAL 10 MINUTE)')
+                    ->execute([hash('sha256',$token),$agency,$user,$plan['fingerprint']]);
+                $review['previewVersion']=$token;$review['previewTtlSeconds']=600;
+            }
+            return $review;
+        });
+    }
+
+    public static function apply(int $user,int $agency,int $service,int $student,array $body):array
+    {
+        self::access($user,$agency);
+        if(!self::enabled())throw new AuthException(503,'ثبت نهایی اصلاح تاریخ فعال نشده است.','START_CORRECTION_WRITE_DISABLED');
+        $input=self::input($body);$token=$body['previewVersion']??null;
+        if(($body['confirmed']??false)!==true||!is_string($token)||!preg_match('/^[a-f0-9]{64}$/D',$token))
+            throw new AuthException(422,'تأیید پیش‌نمایش معتبر الزامی است.','INVALID_START_CORRECTION_CONFIRMATION');
+        $tokenHash=hash('sha256',$token);$requestHash=self::hash([self::VERSION,$user,$agency,$service,$student,$input]);
+        return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$service,$student,$input,$tokenHash,$requestHash):array{
+            self::lock($pdo,$agency,$service,$student);
+            $receipts=self::rows($pdo,'SELECT evidence_hash,consumed_at,expires_at>UTC_TIMESTAMP() AS live FROM payroll_remediation_previews WHERE token_hash=? AND agency_id=? AND user_id=? FOR UPDATE',[$tokenHash,$agency,$user]);
+            $receipt=$receipts[0]??null;
+            if(!$receipt)throw new AuthException(409,'پیش‌نمایش نامعتبر است.','EXPIRED_START_CORRECTION');
+            if($receipt['consumed_at']!==null){
+                $rows=self::rows($pdo,"SELECT id,changes_snapshot FROM financial_dependency_change_audit
+                    WHERE agency_id=? AND actor_id=? AND entity_type='students' AND entity_id=?
+                    AND JSON_UNQUOTE(JSON_EXTRACT(changes_snapshot,'$.receiptHash'))=? ORDER BY id DESC LIMIT 1",[$agency,$user,$student,$tokenHash]);
+                $audit=$rows[0]??null;$snapshot=$audit?json_decode($audit['changes_snapshot'],true,512,JSON_THROW_ON_ERROR):[];
+                if(!$audit||($snapshot['operation']??null)!==self::VERSION||
+                    !hash_equals((string)($snapshot['requestHash']??''),$requestHash))
+                    throw new AuthException(409,'این پیش‌نمایش قبلاً مصرف شده یا متعلق به اصلاح دیگری است.','EXPIRED_START_CORRECTION');
+                return ['updated'=>true,'alreadyApplied'=>true,'trackingId'=>(int)$audit['id'],'actualServiceStart'=>$snapshot['newStart']];
+            }
+            if(!(int)$receipt['live'])throw new AuthException(409,'پیش‌نمایش منقضی شده است.','EXPIRED_START_CORRECTION');
+            $plan=self::plan($pdo,$user,$agency,$service,$student,$input);
+            $review=$plan['review'];
+            if(!$review['canApply']||!hash_equals($receipt['evidence_hash'],$plan['fingerprint']))
+                throw new AuthException(409,'اطلاعات یا مبانی مالی تغییر کرده است؛ پیش‌نمایش جدید لازم است.','STALE_START_CORRECTION',['blockingReasonCodes'=>$review['blockingReasonCodes']]);
+            $p=$review['period'];$month=$review['basis']['accountingMonth'];$driver=(int)$p['driver_id'];
+            PayrollAssignmentDates::record($pdo,$user,$agency,$service,$student,$review['proposedStart'],$input['startReason']);
+            // Recompute from persisted assignment, never just trust simulated output.
+            $after=OperationsService::previewDriverTotals($user,$agency,$month['from'],$month['to'],[$driver])[0]??[];
+            $expected=$review['months'][0]['after'];
+            $keys=['grossRials','deductionsRials','netRials','paidRials','balanceRials','supervisionRials','coordinationRials','overheadRials','insuranceRials','policyVersion'];
+            foreach($keys as $key){
+                if(empty($after['verified'])||!array_key_exists($key,$after)||!array_key_exists($key,$expected)||$after[$key]!==$expected[$key])
+                    throw new AuthException(409,'محاسبه پس از ثبت با پیش‌نمایش تطبیق ندارد؛ اصلاح بازگشت داده شد.','START_CORRECTION_RECONCILIATION_FAILED');
+            }
+            $snapshot=['operation'=>self::VERSION,'receiptHash'=>$tokenHash,'requestHash'=>$requestHash,
+                'evidenceHash'=>$plan['fingerprint'],'serviceId'=>$service,'studentId'=>$student,'driverId'=>$driver,
+                'periodId'=>(int)$p['id'],'oldStart'=>$p['effective_from'],'newStart'=>$review['proposedStart'],
+                'basis'=>$review['basis'],'before'=>$review['months'][0]['before'],'after'=>$after,
+                'notes'=>$input['notes'],'result'=>'applied','postedDocumentsChanged'=>false];
+            $pdo->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
+                ->execute([$agency,'students',$student,$user,$input['startReason'],json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),1]);
+            $tracking=(int)$pdo->lastInsertId();
+            $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=? AND consumed_at IS NULL')->execute([$tokenHash]);
+            return ['updated'=>true,'alreadyApplied'=>false,'trackingId'=>$tracking,'actualServiceStart'=>$review['proposedStart']];
+        });
+    }
+}
