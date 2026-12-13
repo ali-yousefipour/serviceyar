@@ -947,9 +947,21 @@ try {
   });
   Response::json(['ok'=>true,'data'=>['updated'=>true,'actualServiceEnd'=>$date]]);
  }
+ if($method==='GET'&&preg_match('#^/api/v1/students/([0-9]+)/actual-start$#D',$path,$actualStartContextMatch)){
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ActualServiceStartReview::context(
+   (int)$s['id'],$aid,(int)$actualStartContextMatch[1])]);
+ }
  if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/students/([0-9]+)/actual-start$#D',$path,$actualStartMatch)){
   $auth->requireCsrf($s);
   $payload=Request::json();
+  if(($payload['mode']??null)==='preview'){
+   header('Cache-Control: private, no-store');
+   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ActualServiceStartReview::preview(
+    (int)$s['id'],$aid,(int)$actualStartMatch[1],(int)$actualStartMatch[2],$payload)]);
+  }
+  if(array_key_exists('mode',$payload))
+   throw new AuthException(422,'روش اصلاح تاریخ شروع نامعتبر یا هنوز قابل ثبت نیست.','INVALID_ACTUAL_START_MODE');
   $date=$payload['actualServiceStart']??null;
   $reason=$payload['startReason']??null;
   if(!is_string($date)||!is_string($reason))
