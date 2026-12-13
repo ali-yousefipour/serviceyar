@@ -2257,6 +2257,65 @@ try{
    if($histFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$histFlag;
  }
 
+ // Two historical approved months: a later start removes the first
+ // month's entitlement and changes the second without rewriting either doc.
+ $multiAgency=insertFixture('agencies',['uuid'=>Uuid::v4(),'name'=>'شرکت آزمون دو سند قطعی تاریخ']);
+ $multiSchool=D::save($uid,$multiAgency,'schools',['name'=>'مدرسه آزمون دو سند','schoolType'=>'متوسطه']);
+ $multiCar=D::save($uid,$multiAgency,'vehicles',['plate'=>'QA-START-M-'.$tag,'capacity'=>3,'tariffVehicleClass'=>1]);
+ $multiDriver=D::save($uid,$multiAgency,'drivers',['firstName'=>'راننده','lastName'=>'دو سند قطعی','vehicleId'=>$multiCar['id'],'status'=>'active']);
+ $multiStudent=D::save($uid,$multiAgency,'students',['schoolId'=>$multiSchool['id'],
+   'firstName'=>'دانش‌آموز','lastName'=>'دو سند قطعی','mobile'=>'09120000994','monthlyFee'=>'1200000']);
+ $multiStudentId=(int)$multiStudent['id'];
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,monthly_fee=1200000,fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$multiStudentId,$multiAgency]);
+ $multiService=D::save($uid,$multiAgency,'services',['title'=>'سرویس دو سند قطعی',
+   'schoolId'=>$multiSchool['id'],'driverId'=>$multiDriver['id'],'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+ $multiServiceId=(int)$multiService['id'];$multiDriverId=(int)$multiDriver['id'];
+ $multiFirst=\ServiceYar\Domain\ContractBilling::accountingMonth((new DateTimeImmutable($histPrior['from']))->modify('-1 day')->format('Y-m-d'));
+ $multiSecond=$histPrior;
+ $multiOld=(new DateTimeImmutable($multiFirst['from']))->modify('+1 day')->format('Y-m-d');
+ $multiNew=(new DateTimeImmutable($multiSecond['from']))->modify('+4 days')->format('Y-m-d');
+ O::assign($uid,$multiAgency,$multiServiceId,$multiStudentId,null,null,$multiOld,'شروع اولیه دو سند قطعی');
+ $multiCtx=$reviewClass::context($uid,$multiAgency,$multiStudentId);
+ $multiDocs=[];$multiBefore=[];
+ foreach([$multiFirst,$multiSecond] as $window){
+   $before=O::previewDriverTotals($uid,$multiAgency,$window['from'],$window['to'],[$multiDriverId])[0];
+   check($before['verified'],'Initial monthly payroll is verified');
+   $doc=PayrollDocuments::create($uid,$multiAgency,$window+['calculationMode'=>'assignment_estimate','confirmEstimate'=>true,
+     'lines'=>[['driverId'=>$multiDriverId,'amount'=>(int)$before['netRials']]]]);
+   PayrollDocuments::approve($uid,$multiAgency,(int)$doc['id'],['confirmEstimate'=>true]);
+   $multiDocs[]=(int)$doc['id'];
+   $q=$p->prepare('SELECT * FROM payroll_document_lines WHERE document_id=? AND driver_id=?');$q->execute([$doc['id'],$multiDriverId]);
+   $multiBefore[]=$q->fetch(PDO::FETCH_ASSOC);
+ }
+ $multiFlag=$_ENV['SERVICEYAR_ACTUAL_START_WRITE']??null;$multiReconFlag=$_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??null;
+ $_ENV['SERVICEYAR_ACTUAL_START_WRITE']='true';$_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='true';
+ try{
+   $multiInput=['periodId'=>(int)$multiCtx['periods'][0]['id'],'actualServiceStart'=>$multiNew,'startReason'=>'اصلاح مستند دو ماه قطعی',
+     'months'=>[$multiFirst,$multiSecond],'basisConfirmed'=>true,'basisReference'=>'صورتجلسه مستقل توافق دو ماه',
+     'finalizedConfirmed'=>true,'historicalBasis'=>['confirmed'=>true,'reference'=>'مستند آزمایشی توافق و سیاست هر دو ماه قطعی',
+       'from'=>$multiFirst['from'],'to'=>$multiSecond['to'],'parentMonthlyRials'=>(int)$multiCtx['student']['monthly_fee'],
+       'driverMonthlyRials'=>(int)$multiCtx['student']['driver_base_monthly'],'driverId'=>$multiDriverId,'vehicleId'=>(int)$multiCar['id'],
+       'deductionRates'=>\ServiceYar\Domain\DriverDeductionPolicy::rates($multiAgency,$p)]];
+   $multiPlan=$startCorrection::preview($uid,$multiAgency,$multiServiceId,$multiStudentId,$multiInput);
+   check($multiPlan['canApply']&&count($multiPlan['finalizedPayrolls'])===2,'Two historical approved documents independently reconcile: '.json_encode($multiPlan['blockingReasonCodes']));
+   check((float)$multiPlan['months'][0]['after']['grossRials']===0.0&&$multiPlan['finalizedPayrolls'][0]['deltas'][0]['netDeltaIrr']<0,
+     'First approved month fully removed as signed negative entitlement');
+   $multiResult=$startCorrection::apply($uid,$multiAgency,$multiServiceId,$multiStudentId,$multiInput+[
+     'confirmed'=>true,'previewVersion'=>$multiPlan['previewVersion']]);
+   check($multiResult['reconstructionRunId']>0,'Both approved months share one atomic reconstruction run');
+   foreach($multiDocs as $i=>$doc){
+     $q=$p->prepare('SELECT * FROM payroll_document_lines WHERE document_id=? AND driver_id=?');$q->execute([$doc,$multiDriverId]);
+     check($q->fetch(PDO::FETCH_ASSOC)===$multiBefore[$i],'Original approved monthly line remains immutable');
+     $posted=\ServiceYar\Domain\FinalizedPayrollDistanceAdjustment::forDocument($p,$multiAgency,$doc);
+     check(count($posted)===1&&(int)$posted[0]['run_id']===$multiResult['reconstructionRunId']&&
+       (int)$posted[0]['net_delta_irr']===$multiPlan['finalizedPayrolls'][$i]['deltas'][0]['netDeltaIrr'],
+       'One exact signed delta per approved monthly document');
+   }
+ }finally{
+   if($multiFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$multiFlag;
+   if($multiReconFlag===null)unset($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']);else $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']=$multiReconFlag;
+ }
+
  require __DIR__.'/fixtures/student-distance-db-scenarios.inc';
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
