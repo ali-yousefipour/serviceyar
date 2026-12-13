@@ -3390,6 +3390,7 @@ function actualStartBlockingLabel(code){
   START_HISTORICAL_IDENTITY_MISMATCH:'هویت راننده یا خودرو در مستند تاریخی تطبیق ندارد',
   START_HISTORICAL_POLICY_MISMATCH:'نرخ کسورات تاریخی با مبنای فعلی تطبیق ندارد',
   START_HISTORICAL_DRIVER_AGGREGATE_REQUIRED:'مجموع حقوق تاریخی راننده نیازمند بازسازی مستقل اعضای سرویس است',
+  START_CLOSED_CONTRACT_END_REVIEW_REQUIRED:'پایان قرارداد با پایان واقعی دوره خاتمه‌یافته یکسان نیست؛ تطبیق مالی لازم است',
   START_PAYROLL_DRIVER_NOT_IN_DOCUMENT:'راننده در سند حقوق ماه مربوط وجود ندارد؛ بازسازی مستقل سند لازم است',
   HISTORICAL_ASSIGNMENT_RECONSTRUCTION_REQUIRED:'تخصیص تاریخی یا خاتمه‌یافته نیازمند بازسازی است',
   UNDOCUMENTED_PREVIOUS_START:'شروع قبلی مستند نیست',
@@ -3468,7 +3469,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
   const historicalCoverage=()=>{
    const p=periods[Number(form.elements.period.value)],date=form.elements.actualServiceStart.value;
    let months=[],past=false;
-   try{if(date){months=actualStartReviewMonths(p.effective_from,date);const current=actualStartReviewMonths(todayISO(),todayISO());past=JSON.stringify(months)!==JSON.stringify(current);}}catch{}
+   try{if(date){months=actualStartReviewMonths(p.effective_from,date);const current=actualStartReviewMonths(todayISO(),todayISO());past=!!p.effective_to||JSON.stringify(months)!==JSON.stringify(current);}}catch{}
    $('actualStartHistoricalBasis').hidden=!past;
    const key=p.id+'|'+JSON.stringify(months);
    if(coverageKey!==key){form.elements.historicalConfirmed.checked=false;coverageKey=key;}
