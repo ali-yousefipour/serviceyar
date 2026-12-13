@@ -3378,6 +3378,37 @@ function actualStartReviewMonths(oldStart,newStart){
  }
  throw new Error('بازه اصلاح بیش از ظرفیت بررسی ماهانه است.');
 }
+function actualStartBlockingLabel(code){
+ const labels={
+  START_CORRECTION_WRITE_DISABLED:'ثبت نهایی هنوز فعال نشده است',
+  CURRENT_MONTH_BASIS_CONFIRMATION_REQUIRED:'مبنای مالی ماه جاری و شرح مستند را تأیید کنید',
+  DOCUMENTED_AGREED_RATE_REQUIRED:'مبنای توافقی معتبر لازم است',
+  HISTORICAL_MONTH_RECONSTRUCTION_REQUIRED:'اصلاح خارج از ماه جاری نیازمند بازسازی تاریخی است',
+  HISTORICAL_ASSIGNMENT_RECONSTRUCTION_REQUIRED:'تخصیص تاریخی یا خاتمه‌یافته نیازمند بازسازی است',
+  UNDOCUMENTED_PREVIOUS_START:'شروع قبلی مستند نیست',
+  START_DATE_UNCHANGED:'تاریخ پیشنهادی با تاریخ فعلی یکسان است',
+  OVERLAPPING_SERVICE_ASSIGNMENT_DATES:'تداخل دوره‌های خدمت',
+  DEPENDENT_DOCUMENT_RECONSTRUCTION_REQUIRED:'قرارداد یا فاکتور وابسته نیازمند اصلاحیه است',
+  PAYROLL_ESTIMATE_UNVERIFIED:'برآورد حقوق قابل تأیید نیست',
+  DRIVER_SETTLEMENT_REVIEW_REQUIRED:'دریافت یا تسویه راننده نیازمند بررسی است',
+  PAYROLL_DOCUMENT_EXISTS:'سند حقوق وابسته موجود است',
+  DRIVER_WORK_EXISTS:'کارکرد ثبت‌شده راننده موجود است',
+  DRIVER_PAYMENT_EXISTS:'پرداخت ثبت‌شده راننده موجود است',
+  DRIVER_LEDGER_EXISTS:'سند حسابداری راننده موجود است',
+  STUDENT_CONTRACT_EXISTS:'قرارداد دانش‌آموز موجود است',
+  STUDENT_INVOICE_EXISTS:'فاکتور دانش‌آموز موجود است',
+  STUDENT_LEDGER_EXISTS:'سند حسابداری دانش‌آموز موجود است',
+  STUDENT_INSTALLMENT_EXISTS:'برنامه اقساط موجود است',
+  STUDENT_DISCOUNT_EXISTS:'تخفیف مستند موجود است',
+  HISTORICAL_RATE_EXISTS:'نرخ تاریخی ثبت شده است',
+  HISTORICAL_CHANGE_EXISTS:'رویداد تاریخی خدمت ثبت شده است',
+  HISTORICAL_IDENTITY_EXISTS:'هویت تاریخ‌دار خدمت ثبت شده است',
+  TEMPORARY_DRIVER_EXISTS:'راننده موقت ثبت شده است',
+  DRIVER_CHANGE_EXISTS:'تغییر راننده ثبت شده است',
+  RECONSTRUCTION_EXISTS:'بازسازی مالی قبلی وجود دارد'
+ };
+ return labels[code]||('نیازمند بررسی تخصصی: '+code);
+}
 async function actualServiceStartReview(studentId,preferredService=null,back=null){
  const agency=String(currentAgency?.id||''),token=pageToken,previous=$('modal')?.querySelector('.modal');
  try{
@@ -3388,9 +3419,9 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
   const car=p=>[p.vehicle_model,p.vehicle_plate].filter(Boolean).join(' ')||'نامشخص';
   const dt=value=>value?dateText(value):'ثبت نشده';
   const choices=periods.map((p,i)=>'<option value="'+i+'">'+esc(p.title+' · '+dt(p.effective_from)+' تا '+(p.effective_to?dt(p.effective_to):'ادامه دارد'))+'</option>').join('');
-  dialog('اصلاح تاریخ شروع خدمت — بررسی اولیه',
+  dialog('اصلاح تاریخ شروع خدمت',
    '<section dir="rtl"><h3>'+esc(person(student))+'</h3><p>مدرسه: '+esc(student.school_name||'نامشخص')+'</p>'+
-   '<p class="sy-payroll-legacy-warning" role="status">این مسیر در نسخه بررسی فقط پیش‌نمایش است. هیچ تخصیص، سند یا پرداختی از این پنجره تغییر نمی‌کند.</p>'+
+   '<p class="sy-payroll-legacy-warning" role="status">پیش از تأیید، آثار مالی را بررسی کنید. ثبت نهایی تنها برای موارد دارای مبنای مستند و بدون اسناد وابسته در ماه جاری مجاز است؛ سایر پرونده‌ها نیازمند بازسازی تاریخی هستند.</p>'+
    (back?'<button type="button" id="actualStartBack">بازگشت</button>':'')+
    '<h4>سوابق تخصیص ثبت‌شده</h4>'+simpleTable(['سرویس','شروع','پایان','راننده فعلی سرویس','خودروی فعلی سرویس'],periods.map(p=>[p.title,dt(p.effective_from),p.effective_to?dt(p.effective_to):'—',name(p),car(p)]))+
    '<h4>قراردادهای موجود — بدون محاسبه اصلاحیه</h4>'+simpleTable(['شناسه','شماره قرارداد','وضعیت','مبلغ (ریال)','شروع','پایان'],(ctx.contracts||[]).map(c=>[c.id,c.contract_no||'—',c.status,number(c.amount),dt(c.start_date),dt(c.end_date)]))+
@@ -3398,6 +3429,9 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
    (periods.length?'<form id="actualStartReviewForm" class="form-grid"><label>دوره خدمت<select name="period" required>'+choices+'</select></label>'+
     '<p id="actualStartPeriodInfo" role="status"></p><label>تاریخ صحیح شروع خدمت<input type="date" name="actualServiceStart" max="'+esc(todayISO())+'" required></label>'+
     '<label>علت اصلاح<textarea name="startReason" required maxlength="500" rows="3"></textarea></label>'+
+    '<label>توضیحات تکمیلی (اختیاری)<textarea name="notes" maxlength="500" rows="2"></textarea></label>'+
+    '<fieldset><legend>مبنای مالی ماه جاری</legend><label><input type="checkbox" name="basisConfirmed"> تأیید می‌کنم مبلغ توافقی، هویت راننده و نرخ کسورات برای همه روزهای تحت تأثیر مستند و بدون تغییر بوده است.</label>'+
+    '<label>شماره یا شرح مستند توافق<input name="basisReference" maxlength="500" placeholder="شماره قرارداد داخلی یا صورتجلسه"></label></fieldset>'+
     '<button type="submit" class="primary">محاسبه آثار تغییر</button><p class="error" id="actualStartReviewError" role="alert" hidden></p></form><section id="actualStartReviewResult" aria-live="polite"></section>':
     '<p>هیچ تخصیص فعلی یا تاریخی ثبت‌شده برای این دانش‌آموز پیدا نشد.</p>')+'</section>');
   if(back)$('actualStartBack').onclick=back;
@@ -3426,17 +3460,45 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
    submit.disabled=true;error.hidden=true;result.textContent='در حال محاسبه با موتور حقوق…';
    try{
     const date=form.elements.actualServiceStart.value;
-    const plan=await write('/api/v1/services/'+Number(p.service_id)+'/students/'+studentId+'/actual-start',{
-     mode:'preview',periodId:Number(p.id||0),actualServiceStart:date,startReason:form.elements.startReason.value,
-     months:actualStartReviewMonths(p.effective_from,date)
-    });
+    const path='/api/v1/services/'+Number(p.service_id)+'/students/'+studentId+'/actual-start';
+    const payload={periodId:Number(p.id||0),actualServiceStart:date,startReason:form.elements.startReason.value,
+     notes:form.elements.notes.value,basisConfirmed:form.elements.basisConfirmed.checked,basisReference:form.elements.basisReference.value,
+     months:actualStartReviewMonths(p.effective_from,date)};
+    const plan=await write(path,{mode:'preview',...payload});
     if(mine!==request||!form.isConnected||agency!==String(currentAgency?.id||''))return;
     const conflicts=plan.conflicts||[];
     result.innerHTML=(conflicts.length?'<h4>تداخل بازه‌های خدمت</h4>'+simpleTable(['سرویس','راننده فعلی سرویس','از','تا','روز مشترک'],conflicts.map(c=>[c.period.title,name(c.period),dt(c.intersection.from),c.intersection.to?dt(c.intersection.to):'باز / نامشخص',c.intersection.days==null?'نامشخص':number(c.intersection.days)])):'')+
      '<h4>مقایسه روزهای تقویمی خدمت</h4>'+simpleTable(['ماه از','تا','قبل','بعد','اختلاف'],(plan.months||[]).map(m=>[dt(m.from),dt(m.to),m.beforeDays==null?'نامشخص':number(m.beforeDays),number(m.afterDays),m.beforeDays==null?'نامشخص':number(m.afterDays-m.beforeDays)]))+
-     '<h4>برآورد آزمایشی حقوق کل راننده — ریال (مبنای تاریخی تأیید نشده)</h4>'+simpleTable(['ماه','قلم','قبل','بعد','اختلاف'],(plan.months||[]).flatMap(m=>[['ناخالص','grossRials'],['کسورات','deductionsRials'],['خالص','netRials'],['پرداخت','paidRials'],['مانده','balanceRials']].map(([label,key])=>[dt(m.from),label,money(m.before,key),money(m.after,key),m.before?.verified&&m.after?.verified&&m.before[key]!=null&&m.after[key]!=null?number(m.after[key]-m.before[key]):'تأیید نشده'])))+
+     '<h4>برآورد حقوق کل راننده — ریال</h4>'+simpleTable(['ماه','قلم','قبل','بعد','اختلاف'],(plan.months||[]).flatMap(m=>[['ناخالص','grossRials'],['نظارت','supervisionRials'],['هماهنگی','coordinationRials'],['سربار','overheadRials'],['بیمه','insuranceRials'],['جمع کسورات','deductionsRials'],['خالص','netRials'],['پرداخت','paidRials'],['مانده','balanceRials']].map(([label,key])=>[dt(m.from),label,money(m.before,key),money(m.after,key),m.before?.verified&&m.after?.verified&&m.before[key]!=null&&m.after[key]!=null?number(m.after[key]-m.before[key]):'تأیید نشده'])))+
+     (plan.basis?'<h4>مبنای مالی ثبت‌شده</h4>'+simpleTable(['قلم','مقدار'],[['شهریه توافقی ماهانه',number(plan.basis.parentMonthlyRials)],['مبنای ماهانه حقوق',number(plan.basis.driverMonthlyRials)],['نرخ نظارت',percent(plan.basis.deductionRates?.supervision)+'٪'],['نرخ هماهنگی',percent(plan.basis.deductionRates?.coordination)+'٪'],['نرخ سربار',percent(plan.basis.deductionRates?.overhead)+'٪'],['نرخ بیمه',percent(plan.basis.deductionRates?.insurance)+'٪']]):'')+
      '<p class="sy-payroll-legacy-warning">'+esc(plan.note)+'</p>'+
+     (!plan.canApply?'<p role="status" class="muted">'+esc((plan.blockingReasonCodes||[]).map(actualStartBlockingLabel).join('؛ '))+'</p>':'')+
      (plan.months||[]).filter(m=>m.blockingReasonCodes?.length||m.before?.blockingReasonCodes?.length||m.after?.blockingReasonCodes?.length).map(m=>'<p class="muted">'+esc(dt(m.from)+' · '+[...new Set([...(m.blockingReasonCodes||[]),...(m.before?.blockingReasonCodes||[]),...(m.after?.blockingReasonCodes||[])])].join('، '))+'</p>').join('');
+    if(plan.canApply&&typeof plan.previewVersion==='string'){
+     const confirmation=document.createElement('label');
+     const checkbox=document.createElement('input');checkbox.type='checkbox';
+     confirmation.append(checkbox,document.createTextNode(' مقادیر قبل و بعد، مبنای مالی و آثار اصلاح را بررسی و تأیید می‌کنم.'));
+     const applyButton=document.createElement('button');applyButton.type='button';applyButton.className='primary';applyButton.textContent='ثبت نهایی اصلاح تاریخ';applyButton.disabled=true;
+     checkbox.onchange=()=>{applyButton.disabled=!checkbox.checked;};
+     result.append(confirmation,applyButton);
+     applyButton.onclick=async()=>{
+      if(mine!==request||!form.isConnected||!checkbox.checked)return;
+      applyButton.disabled=true;submit.disabled=true;
+      const fields=Array.from(form.elements);fields.forEach(field=>field.disabled=true);checkbox.disabled=true;
+      try{
+       const saved=await write(path,{mode:'apply',...payload,confirmed:true,previewVersion:plan.previewVersion});
+       if(mine!==request||!form.isConnected||agency!==String(currentAgency?.id||''))return;
+       lookupCache={};notify('اصلاح ثبت شد. شماره پیگیری: '+number(saved.trackingId));
+       if(back)await back();else{closeDialog();await loadResource('students');}
+      }catch(e){
+       if(mine===request&&form.isConnected){
+        error.textContent=e.message;error.hidden=false;
+        fields.forEach(field=>field.disabled=false);checkbox.disabled=false;
+        submit.disabled=false;applyButton.disabled=!checkbox.checked;
+       }
+      }
+     };
+    }
    }catch(e){if(mine===request&&form.isConnected){result.replaceChildren();error.textContent=e.message;error.hidden=false;}}
    finally{if(mine===request&&form.isConnected)submit.disabled=false;}
   };
