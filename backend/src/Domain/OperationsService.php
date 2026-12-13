@@ -371,6 +371,20 @@ final class OperationsService
         return ['verified'=>false,'blockingReasonCodes'=>['PAYROLL_ESTIMATE_UNAVAILABLE']];
     }
 
+    /** Internal-only draft reconstruction simulation; never accepts a public
+     * payroll filter override. The normal engine supplies the full snapshot. */
+    public static function previewPayrollForActualStart(int $uid,int $aid,array $filter,
+        int $service,int $student,int $driver,string $start):array
+    {
+        if(!self::validDate($start)||min($service,$student,$driver)<1)
+            throw new AuthException(422,'پیشنهاد اصلاح تاریخ معتبر نیست.','INVALID_SERVICE_START_DATE');
+        $key=$service.':'.$student;
+        $result=self::calculatePayroll($uid,$aid,$filter,['driverId'=>$driver,'starts'=>[$key=>$start]],true);
+        if($result['conflicts']||!isset($result['previewMatched'][$key]))
+            throw new AuthException(409,'پیش‌نویس با تاریخ پیشنهادی قابل بازسازی نیست.','START_CORRECTION_DRAFT_REVIEW_REQUIRED');
+        return ['items'=>$result['items']];
+    }
+
     public static function previewHistoricalRateCorrection(int $uid,int $aid,string $from,string $to,
         int $serviceId,int $studentId,int $driverId,array $rates):array
     {
