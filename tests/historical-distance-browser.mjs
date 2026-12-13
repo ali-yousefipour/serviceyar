@@ -209,6 +209,8 @@ try{
  const directoryResponse=page.waitForResponse(r=>r.url().includes('/api/v1/students?')&&new URL(r.url()).searchParams.get('search')===synthetic);
  await page.locator('#actualStartSearchForm button[type=submit]').click();
  assert.equal((await directoryResponse).status(),200);
+ await page.locator('[data-actual-start-open="'+fixture.student+'"]').waitFor({state:'visible'});
+ await page.locator('#content').screenshot({path:join(out,'actual-service-start-directory.png')});
  await page.locator('[data-actual-start-open="'+fixture.student+'"]').click();
  await page.locator('#actualStartReviewForm').waitFor({state:'visible'});
  assert.ok(await page.locator('#actualStartReviewForm [name=period] option').count()>1);
