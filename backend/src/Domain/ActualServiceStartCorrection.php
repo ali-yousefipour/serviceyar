@@ -53,6 +53,7 @@ final class ActualServiceStartCorrection
             'basisConfirmed'=>($body['basisConfirmed']??false)===true,
             'basisReference'=>trim($body['basisReference']??''),
             'billingConfirmed'=>($body['billingConfirmed']??false)===true,'billingReference'=>trim($body['billingReference']??''),
+            'finalizedConfirmed'=>($body['finalizedConfirmed']??false)===true,'creditConfirmed'=>($body['creditConfirmed']??false)===true,
             'notes'=>trim($body['notes']??'')];
     }
 
@@ -92,8 +93,6 @@ final class ActualServiceStartCorrection
             'HISTORICAL_PAYROLL_EVIDENCE_EXISTS'=>['SELECT 1 FROM payroll_historical_assignment_evidence WHERE agency_id=? AND student_id=?',[$agency,$student]],
             'AUTHORIZED_PAYROLL_EXISTS'=>['SELECT 1 FROM payroll_authorized_gross WHERE agency_id=? AND driver_id=? AND period_from<=? AND period_to>=?',[$agency,$driver,$to,$from]],
             'DRIVER_WORK_EXISTS'=>['SELECT 1 FROM driver_work WHERE agency_id=? AND driver_id=? AND work_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
-            'DRIVER_PAYMENT_EXISTS'=>['SELECT 1 FROM driver_payments WHERE agency_id=? AND driver_id=? AND payment_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
-            'DRIVER_LEDGER_EXISTS'=>["SELECT 1 FROM ledger_entries WHERE agency_id=? AND party_type='driver' AND party_id=? AND entry_date BETWEEN ? AND ?",[$agency,$driver,$from,$to]],
         ];
         try{
             foreach($queries as $code=>[$sql,$args]){
@@ -218,6 +217,59 @@ final class ActualServiceStartCorrection
             'afterTotal'=>$after['newTotal'],'version'=>$after['version'],'changes'=>$after['changes']],'block'=>[]];
     }
 
+    /** Finalized payroll is corrected by a signed independent delta based on
+     * the approved line's immutable student snapshot and deduction policy. */
+    private static function finalizedPlan(PDO $pdo,int $agency,int $service,int $student,int $driver,
+        array $month,string $old,string $date,int $rate,array $estimate,array $input):array
+    {
+        $from=$month['from'];$to=$month['to'];
+        $docs=self::rows($pdo,"SELECT d.id,d.document_no,d.date_from,d.date_to,d.status,l.earned,l.salary,l.net_earned,
+            l.total_deductions,l.policy_version,l.supervision_deduction,l.coordination_deduction,l.overhead_deduction,l.insurance_deduction
+            FROM payroll_documents d JOIN payroll_document_lines l ON l.document_id=d.id
+            WHERE d.agency_id=? AND l.driver_id=? AND d.date_from<=? AND d.date_to>=?
+            ORDER BY d.id FOR UPDATE",[$agency,$driver,$to,$from]);
+        $approved=array_values(array_filter($docs,static fn($d)=>$d['status']==='approved'));
+        if(!$approved)return ['finalized'=>null,'block'=>[]];
+        $reject=static fn(array $codes):array=>['finalized'=>null,'block'=>$codes];
+        if(count($docs)!==1||count($approved)!==1||$approved[0]['date_from']!==$from||$approved[0]['date_to']!==$to)
+            return $reject(['PAYROLL_DOCUMENT_EXISTS']);
+        $doc=$approved[0];$id=(int)$doc['id'];
+        if((float)$doc['salary']!==(float)$doc['net_earned']||
+            self::rows($pdo,'SELECT id FROM financial_reconstruction_finalized_payroll_deltas WHERE agency_id=? AND document_id=? AND driver_id=? LIMIT 1 FOR UPDATE',[$agency,$id,$driver]))
+            return $reject(['PAYROLL_DOCUMENT_EXISTS','START_FINALIZED_BASELINE_REQUIRED']);
+        foreach(['earned'=>'grossRials','net_earned'=>'netRials','total_deductions'=>'deductionsRials',
+            'supervision_deduction'=>'supervisionRials','coordination_deduction'=>'coordinationRials',
+            'overhead_deduction'=>'overheadRials','insurance_deduction'=>'insuranceRials'] as $field=>$key){
+            if($doc[$field]===null||(float)$doc[$field]!==(float)$estimate['before'][$key])
+                return $reject(['PAYROLL_DOCUMENT_EXISTS','START_FINALIZED_BASELINE_REQUIRED']);
+        }
+        if($doc['policy_version']!==$estimate['before']['policyVersion'])
+            return $reject(['PAYROLL_DOCUMENT_EXISTS','START_FINALIZED_BASELINE_REQUIRED']);
+        try{
+            $deltas=FinalizedPayrollDistanceAdjustment::planActualStart($pdo,$agency,$student,$service,$driver,$old,$date,$month,$rate,'agreed');
+        }catch(AuthException $e){
+            if(!in_array($e->status,[409,422],true))throw $e;
+            return $reject(['PAYROLL_DOCUMENT_EXISTS',$e->codeName]);
+        }
+        if(count($deltas)!==1||(int)$deltas[0]['documentId']!==$id)
+            return $reject(['PAYROLL_DOCUMENT_EXISTS','START_FINALIZED_BASELINE_REQUIRED']);
+        $delta=$deltas[0];
+        foreach(['grossDeltaIrr'=>'grossRials','deductionsDeltaIrr'=>'deductionsRials','netDeltaIrr'=>'netRials'] as $field=>$key){
+            if((float)$delta[$field]!==((float)$estimate['after'][$key]-(float)$estimate['before'][$key]))
+                return $reject(['PAYROLL_DOCUMENT_EXISTS','START_FINALIZED_BASELINE_REQUIRED']);
+        }
+        $payments=self::rows($pdo,'SELECT id,amount,payment_date FROM driver_payments WHERE agency_id=? AND driver_id=? AND payment_date BETWEEN ? AND ? ORDER BY id FOR UPDATE',[$agency,$driver,$from,$to]);
+        $ledger=self::rows($pdo,"SELECT id,amount,direction,entry_date,is_active FROM ledger_entries WHERE agency_id=? AND party_type='driver' AND party_id=? AND entry_date BETWEEN ? AND ? ORDER BY id FOR UPDATE",[$agency,$driver,$from,$to]);
+        $block=[];
+        if(!$input['finalizedConfirmed'])$block[]='START_FINALIZED_CONFIRMATION_REQUIRED';
+        if((float)$estimate['after']['balanceRials']<0&&!$input['creditConfirmed'])$block[]='START_DRIVER_CREDIT_CONFIRMATION_REQUIRED';
+        if(!FinancialProductionReadiness::inspect($pdo)['ready'])$block[]='FINANCIAL_RECONSTRUCTION_NOT_READY';
+        return ['finalized'=>['documentId'=>$id,'documentNo'=>$doc['document_no'],'beforeNetRials'=>$estimate['before']['netRials'],
+            'afterNetRials'=>$estimate['after']['netRials'],'paidRials'=>$estimate['before']['paidRials'],
+            'beforeBalanceRials'=>$estimate['before']['balanceRials'],'afterBalanceRials'=>$estimate['after']['balanceRials'],
+            'deltas'=>$deltas,'paymentEvidence'=>$payments,'ledgerEvidence'=>$ledger],'block'=>$block];
+    }
+
     private static function plan(PDO $pdo,int $user,int $agency,int $service,int $student,array $input):array
     {
         $review=ActualServiceStartReview::preview($user,$agency,$service,$student,$input);
@@ -252,15 +304,20 @@ final class ActualServiceStartCorrection
         $estimate=$review['months'][0]??[];
         if(empty($estimate['before']['verified'])||empty($estimate['after']['verified']))
             $block[]='PAYROLL_ESTIMATE_UNVERIFIED';
-        elseif((float)$estimate['before']['paidRials']!==0.0||(float)$estimate['after']['paidRials']!==0.0
-            ||(float)$estimate['after']['balanceRials']<0)
+        elseif((float)$estimate['before']['paidRials']!==(float)$estimate['after']['paidRials'])
             $block[]='DRIVER_SETTLEMENT_REVIEW_REQUIRED';
-        $contract=null;$draft=null;
+        $contract=null;$draft=null;$finalized=null;
         if(!$block){
             $contractReview=self::contractPlan($pdo,$agency,$student,$ctx,$old,$date,$input);
             $contract=$contractReview['contract'];$block=array_merge($block,$contractReview['block']);
         }
         if(!$block){
+            $finalReview=self::finalizedPlan($pdo,$agency,$service,$student,$driver,$month,$old,$date,(int)$st['driver_base_monthly'],$estimate,$input);
+            $finalized=$finalReview['finalized'];$block=array_merge($block,$finalReview['block']);
+        }
+        if(!$block&&$finalized===null){
+            if((float)$estimate['before']['paidRials']!==0.0||(float)$estimate['after']['balanceRials']<0)
+                $block[]='DRIVER_SETTLEMENT_REVIEW_REQUIRED';
             $draftReview=self::draftPlan($pdo,$user,$agency,$service,$student,$driver,$month,$date,$estimate);
             $draft=$draftReview['draft'];$block=array_merge($block,$draftReview['block']);
         }
@@ -273,6 +330,7 @@ final class ActualServiceStartCorrection
         $review['basis']=$basis;
         $review['draftPayroll']=$draft;
         $review['contractAdjustment']=$contract;
+        $review['finalizedPayroll']=$finalized;
         $review['blockingReasonCodes']=$block;
         $review['financialImpactVerified']=!$block;
         $review['canApply']=!$block;
@@ -310,7 +368,8 @@ final class ActualServiceStartCorrection
                 'driverId'=>$snapshot['driverId'],'oldStart'=>$snapshot['oldStart'],'newStart'=>$snapshot['newStart'],
                 'basis'=>$snapshot['basis'],'before'=>$snapshot['before'],'after'=>$snapshot['after'],
                 'notes'=>$snapshot['notes'],'result'=>$snapshot['result'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null,
-                'contractAdjustment'=>$snapshot['contractAdjustment']??null,'reconstructionRunId'=>$snapshot['reconstructionRunId']??null];
+                'contractAdjustment'=>$snapshot['contractAdjustment']??null,'reconstructionRunId'=>$snapshot['reconstructionRunId']??null,
+                'finalizedPayroll'=>$snapshot['finalizedPayroll']??null];
         }
         return $ctx+['correctionHistory'=>$history,'auditSchemaReady'=>true];
     }
@@ -380,12 +439,12 @@ final class ActualServiceStartCorrection
                     'rebuild'=>'apply','confirmed'=>true,'version'=>$draft['version']]);
             }
             $runId=null;
-            if($review['contractAdjustment']!==null){
+            if($review['contractAdjustment']!==null||$review['finalizedPayroll']!==null){
                 $auditSource=self::rows($pdo,'SELECT id FROM service_assignment_date_audit
                     WHERE agency_id=? AND service_id=? AND student_id=? AND changed_by=? AND new_effective_from=?
                     ORDER BY id DESC LIMIT 1 FOR UPDATE',[$agency,$service,$student,$user,$review['proposedStart']])[0]??null;
                 if(!$auditSource)throw new \LogicException('Assignment audit source is missing');
-                $runId=FinancialReconstructionService::postActualStartContract($pdo,$user,$agency,(int)$auditSource['id'],
+                $runId=FinancialReconstructionService::postActualStart($pdo,$user,$agency,(int)$auditSource['id'],
                     $service,$student,$driver,$review,$plan['fingerprint'],$tokenHash);
             }
             $snapshot=['operation'=>self::VERSION,'receiptHash'=>$tokenHash,'requestHash'=>$requestHash,
@@ -393,7 +452,7 @@ final class ActualServiceStartCorrection
                 'periodId'=>(int)$p['id'],'oldStart'=>$p['effective_from'],'newStart'=>$review['proposedStart'],
                 'basis'=>$review['basis'],'before'=>$review['months'][0]['before'],'after'=>$after,
                 'notes'=>$input['notes'],'result'=>'applied','draftPayroll'=>$draftResult,'contractAdjustment'=>$review['contractAdjustment'],
-                'reconstructionRunId'=>$runId,'postedDocumentsChanged'=>false];
+                'reconstructionRunId'=>$runId,'finalizedPayroll'=>$review['finalizedPayroll'],'postedDocumentsChanged'=>false];
             $pdo->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
                 ->execute([$agency,'students',$student,$user,$input['startReason'],json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),1]);
             $tracking=(int)$pdo->lastInsertId();
