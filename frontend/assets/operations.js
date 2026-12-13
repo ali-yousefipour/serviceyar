@@ -3390,6 +3390,7 @@ function actualStartBlockingLabel(code){
   START_HISTORICAL_IDENTITY_MISMATCH:'هویت راننده یا خودرو در مستند تاریخی تطبیق ندارد',
   START_HISTORICAL_POLICY_MISMATCH:'نرخ کسورات تاریخی با مبنای فعلی تطبیق ندارد',
   START_HISTORICAL_DRIVER_AGGREGATE_REQUIRED:'مجموع حقوق تاریخی راننده نیازمند بازسازی مستقل اعضای سرویس است',
+  START_CORRECTION_ATTACHMENT_SCHEMA_REQUIRED:'ساختار ذخیره مستند نصب نشده است؛ میگریشن ۰۲۰۶ لازم است',
   START_CLOSED_CONTRACT_END_REVIEW_REQUIRED:'پایان قرارداد با پایان واقعی دوره خاتمه‌یافته یکسان نیست؛ تطبیق مالی لازم است',
   START_PAYROLL_DRIVER_NOT_IN_DOCUMENT:'راننده در سند حقوق ماه مربوط وجود ندارد؛ بازسازی مستقل سند لازم است',
   HISTORICAL_ASSIGNMENT_RECONSTRUCTION_REQUIRED:'تخصیص تاریخی یا خاتمه‌یافته نیازمند بازسازی است',
@@ -3446,10 +3447,12 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
    '<h4>قراردادهای موجود — بدون محاسبه اصلاحیه</h4>'+simpleTable(['شناسه','شماره قرارداد','وضعیت','مبلغ (ریال)','شروع','پایان'],(ctx.contracts||[]).map(c=>[c.id,c.contract_no||'—',c.status,number(c.amount),dt(c.start_date),dt(c.end_date)]))+
    '<h4>فاکتورهای موجود — بدون محاسبه اصلاحیه</h4>'+simpleTable(['شناسه','وضعیت','مبلغ (ریال)'],(ctx.invoices||[]).map(c=>[c.id,c.status,number(c.amount)]))+
    '<h4>سوابق اصلاح تاریخ شروع خدمت</h4>'+simpleTable(['پیگیری','تاریخ ثبت','دوره','راننده','شروع قبل','شروع بعد','خالص قبل','خالص بعد','علت','کاربر'],(ctx.correctionHistory||[]).map(h=>[number(h.trackingId),h.createdAt,number(h.periodId),number(h.driverId),dt(h.oldStart),dt(h.newStart),number(h.before?.netRials),number(h.after?.netRials),h.reason,number(h.actorId)]))+
+   '<div id="actualStartEvidenceHistory">'+(ctx.correctionHistory||[]).filter(h=>h.attachment).map(h=>'<button type="button" data-actual-start-evidence="'+Number(h.trackingId)+'">دریافت مستند '+esc(number(h.trackingId)+' · '+h.attachment.name)+'</button>').join('')+'</div>'+
    (periods.length?'<form id="actualStartReviewForm" class="form-grid"><label>دوره خدمت<select name="period" required>'+choices+'</select></label>'+
     '<p id="actualStartPeriodInfo" role="status"></p><label>تاریخ صحیح شروع خدمت<input type="date" name="actualServiceStart" max="'+esc(todayISO())+'" required></label>'+
     '<label>علت اصلاح<textarea name="startReason" required maxlength="500" rows="3"></textarea></label>'+
     '<label>توضیحات تکمیلی (اختیاری)<textarea name="notes" maxlength="500" rows="2"></textarea></label>'+
+    '<label>پیوست مستند (اختیاری، PDF یا JPG یا PNG حداکثر ۲ مگابایت)<input type="file" name="attachment" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"></label>'+
     '<fieldset><legend>مبنای مالی توافق</legend><label><input type="checkbox" name="basisConfirmed"> تأیید می‌کنم مبلغ توافقی، هویت راننده و نرخ کسورات برای همه روزهای تحت تأثیر مستند و بدون تغییر بوده است.</label>'+
     '<label>شماره یا شرح مستند توافق<input name="basisReference" maxlength="500" placeholder="شماره قرارداد داخلی یا صورتجلسه"></label></fieldset>'+
     '<fieldset id="actualStartHistoricalBasis" hidden><legend>مستند مالی تاریخی</legend><p id="actualStartHistoricalCoverage"></p><p>مبالغ و درصدهای واقعی را از مستند تاریخی وارد کنید؛ از نرخ فعلی به‌عنوان مستند استفاده نکنید. این مسیر فقط برای هویت و نرخ توافقی بدون تغییر در کل بازه است.</p><label>شهریه ماهانه تاریخی (ریال)<input name="historicalParent" inputmode="numeric" maxlength="12"></label><label>حقوق ناخالص ماهانه تاریخی (ریال)<input name="historicalDriver" inputmode="numeric" maxlength="12"></label>'+['supervision','coordination','overhead','insurance'].map((key,i)=>'<label>'+['نظارت','هماهنگی','سربار','بیمه'][i]+' (درصد تاریخی)<input name="historical_'+key+'" inputmode="decimal" maxlength="7"></label>').join('')+'<label>شماره یا شرح مستند مستقل<input name="historicalReference" maxlength="500"></label><label><input type="checkbox" name="historicalConfirmed"> هویت راننده و خودرو و نرخ‌های فوق در تمام ماه‌های نشان‌داده‌شده طبق مستند بدون تغییر بوده‌اند.</label></fieldset>'+
@@ -3458,6 +3461,10 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
     '<button type="submit" class="primary">محاسبه آثار تغییر</button><p class="error" id="actualStartReviewError" role="alert" hidden></p></form><section id="actualStartReviewResult" aria-live="polite"></section>':
     '<p>هیچ تخصیص فعلی یا تاریخی ثبت‌شده برای این دانش‌آموز پیدا نشد.</p>')+'</section>');
   if(back)$('actualStartBack').onclick=back;
+  $('actualStartEvidenceHistory').querySelectorAll('[data-actual-start-evidence]').forEach(button=>button.onclick=()=>{
+   const id=Number(button.dataset.actualStartEvidence),history=(ctx.correctionHistory||[]).find(h=>Number(h.trackingId)===id);
+   if(history?.attachment&&agency===String(currentAgency?.id||''))downloadFile('/api/v1/students/'+studentId+'/actual-start/evidence/'+id,history.attachment.name);
+  });
   if(!periods.length)return;
   const form=$('actualStartReviewForm'),result=$('actualStartReviewResult'),error=$('actualStartReviewError');
   const preferred=periods.findIndex(p=>Number(p.service_id)===Number(preferredService)&&!p.effective_to);
@@ -3509,6 +3516,13 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
       driverId:Number(p.driver_id),vehicleId:Number(p.vehicle_id),
       deductionRates:Object.fromEntries(['supervision','coordination','overhead','insurance'].map(k=>[k,digits(form.elements['historical_'+k].value)]))};
     }
+    const file=form.elements.attachment.files?.[0];
+    if(file){
+     if(file.size<1||file.size>2097152||!/\.(pdf|jpe?g|png)$/i.test(file.name))throw new Error('مستند باید PDF، JPG یا PNG حداکثر دو مگابایت باشد.');
+     const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('خواندن مستند ناموفق بود.'));reader.readAsDataURL(file);});
+     if(mine!==request||!form.isConnected||agency!==String(currentAgency?.id||''))return;
+     payload.attachment={name:file.name,base64:data.slice(data.indexOf(',')+1)};
+    }
     const plan=await write(path,{mode:'preview',...payload});
     if(mine!==request||!form.isConnected||agency!==String(currentAgency?.id||''))return;
     const conflicts=plan.conflicts||[];
@@ -3523,6 +3537,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
       ['مانده دانش‌آموز (منفی = بستانکاری)',number(plan.contractAdjustment.beforeBalanceRials),number(plan.contractAdjustment.afterBalanceRials),number(plan.contractAdjustment.deltaRials)]])+ '<p>قرارداد '+esc(plan.contractAdjustment.contractNo||'')+' · فاکتور '+esc(number(plan.contractAdjustment.invoiceId))+'؛ تاریخ و مبلغ سند اصلی محفوظ است.</p>':'')+
      ((plan.draftPayrolls||[]).length?'<h4>بازسازی پیش‌نویس‌های حقوق — ریال</h4>'+simpleTable(['سند','شناسه محفوظ','جمع قبل','جمع بعد','اختلاف'],plan.draftPayrolls.map(d=>[d.documentNo,number(d.documentId),number(d.beforeTotal),number(d.afterTotal),number(d.afterTotal-d.beforeTotal)])):'')+
      ((plan.finalizedPayrolls||[]).length?'<h4>تعدیل مستقل اسناد قطعی حقوق — ریال</h4>'+simpleTable(['سند محفوظ','خالص قبل','خالص بعد','پرداخت محفوظ','مانده قبل','مانده بعد','خالص تعدیل'],plan.finalizedPayrolls.map(d=>[d.documentNo,number(d.beforeNetRials),number(d.afterNetRials),number(d.paidRials),number(d.beforeBalanceRials),number(d.afterBalanceRials),number(d.deltas.reduce((sum,row)=>sum+row.netDeltaIrr,0))])):'')+
+     (plan.attachment?'<p>مستند پیش‌نمایش: '+esc(plan.attachment.name)+' ('+esc(number(plan.attachment.sizeBytes))+' بایت)</p>':'')+
      '<p class="sy-payroll-legacy-warning">'+esc(plan.note)+'</p>'+
      (!plan.canApply?'<p role="status" class="muted">'+esc((plan.blockingReasonCodes||[]).map(actualStartBlockingLabel).join('؛ '))+'</p>':'')+
      (plan.months||[]).filter(m=>m.blockingReasonCodes?.length||m.before?.blockingReasonCodes?.length||m.after?.blockingReasonCodes?.length).map(m=>'<p class="muted">'+esc(dt(m.from)+' · '+[...new Set([...(m.blockingReasonCodes||[]),...(m.before?.blockingReasonCodes||[]),...(m.after?.blockingReasonCodes||[])])].join('، '))+'</p>').join('');
