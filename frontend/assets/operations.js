@@ -3426,6 +3426,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
    '<h4>سوابق تخصیص ثبت‌شده</h4>'+simpleTable(['سرویس','شروع','پایان','راننده فعلی سرویس','خودروی فعلی سرویس'],periods.map(p=>[p.title,dt(p.effective_from),p.effective_to?dt(p.effective_to):'—',name(p),car(p)]))+
    '<h4>قراردادهای موجود — بدون محاسبه اصلاحیه</h4>'+simpleTable(['شناسه','شماره قرارداد','وضعیت','مبلغ (ریال)','شروع','پایان'],(ctx.contracts||[]).map(c=>[c.id,c.contract_no||'—',c.status,number(c.amount),dt(c.start_date),dt(c.end_date)]))+
    '<h4>فاکتورهای موجود — بدون محاسبه اصلاحیه</h4>'+simpleTable(['شناسه','وضعیت','مبلغ (ریال)'],(ctx.invoices||[]).map(c=>[c.id,c.status,number(c.amount)]))+
+   '<h4>سوابق اصلاح تاریخ شروع خدمت</h4>'+simpleTable(['پیگیری','تاریخ ثبت','دوره','راننده','شروع قبل','شروع بعد','خالص قبل','خالص بعد','علت','کاربر'],(ctx.correctionHistory||[]).map(h=>[number(h.trackingId),h.createdAt,number(h.periodId),number(h.driverId),dt(h.oldStart),dt(h.newStart),number(h.before?.netRials),number(h.after?.netRials),h.reason,number(h.actorId)]))+
    (periods.length?'<form id="actualStartReviewForm" class="form-grid"><label>دوره خدمت<select name="period" required>'+choices+'</select></label>'+
     '<p id="actualStartPeriodInfo" role="status"></p><label>تاریخ صحیح شروع خدمت<input type="date" name="actualServiceStart" max="'+esc(todayISO())+'" required></label>'+
     '<label>علت اصلاح<textarea name="startReason" required maxlength="500" rows="3"></textarea></label>'+
