@@ -91,7 +91,6 @@ final class ActualServiceStartCorrection
             'RECONSTRUCTION_DEBT_EXISTS'=>['SELECT 1 FROM financial_reconstruction_student_debt_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
             'HISTORICAL_PAYROLL_EVIDENCE_EXISTS'=>['SELECT 1 FROM payroll_historical_assignment_evidence WHERE agency_id=? AND student_id=?',[$agency,$student]],
             'AUTHORIZED_PAYROLL_EXISTS'=>['SELECT 1 FROM payroll_authorized_gross WHERE agency_id=? AND driver_id=? AND period_from<=? AND period_to>=?',[$agency,$driver,$to,$from]],
-            'PAYROLL_DOCUMENT_EXISTS'=>['SELECT 1 FROM payroll_documents d JOIN payroll_document_lines l ON l.document_id=d.id WHERE d.agency_id=? AND l.driver_id=? AND d.date_from<=? AND d.date_to>=?',[$agency,$driver,$to,$from]],
             'DRIVER_WORK_EXISTS'=>['SELECT 1 FROM driver_work WHERE agency_id=? AND driver_id=? AND work_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
             'DRIVER_PAYMENT_EXISTS'=>['SELECT 1 FROM driver_payments WHERE agency_id=? AND driver_id=? AND payment_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
             'DRIVER_LEDGER_EXISTS'=>["SELECT 1 FROM ledger_entries WHERE agency_id=? AND party_type='driver' AND party_id=? AND entry_date BETWEEN ? AND ?",[$agency,$driver,$from,$to]],
@@ -106,6 +105,52 @@ final class ActualServiceStartCorrection
             throw $e;
         }
         return $blocked;
+    }
+
+    /** No finalized document is rewritten. An estimate draft may be rebuilt
+     * only if its current snapshot already reconciles, all other driver rows
+     * stay unchanged, and the proposed engine snapshot matches the estimate. */
+    private static function draftPlan(PDO $pdo,int $user,int $agency,int $service,int $student,int $driver,
+        array $month,string $start,array $estimate):array
+    {
+        $docs=self::rows($pdo,"SELECT d.id,d.document_no,d.date_from,d.date_to,d.status
+            FROM payroll_documents d JOIN payroll_document_lines l ON l.document_id=d.id
+            WHERE d.agency_id=? AND l.driver_id=? AND d.date_from<=? AND d.date_to>=?
+            ORDER BY d.id FOR UPDATE",[$agency,$driver,$month['to'],$month['from']]);
+        if(!$docs)return ['draft'=>null,'block'=>[]];
+        if(count($docs)!==1||$docs[0]['status']!=='draft'||
+            $docs[0]['date_from']!==$month['from']||$docs[0]['date_to']!==$month['to'])
+            return ['draft'=>null,'block'=>['PAYROLL_DOCUMENT_EXISTS']];
+        $doc=$docs[0];$id=(int)$doc['id'];
+        try{
+            $current=PayrollDocuments::update($user,$agency,$id,['rebuild'=>'preview']);
+            $after=PayrollDocuments::previewActualStartDraft($user,$agency,$id,$service,$student,$driver,$start);
+        }catch(AuthException $e){
+            if(!in_array($e->status,[409,422],true))throw $e;
+            return ['draft'=>null,'block'=>['START_CORRECTION_DRAFT_REVIEW_REQUIRED',$e->codeName]];
+        }
+        if($current['newDrivers']||$after['newDrivers']||$current['oldTotal']!==$current['newTotal'])
+            return ['draft'=>null,'block'=>['START_CORRECTION_DRAFT_REVIEW_REQUIRED']];
+        $same=static fn(array $r):bool=>$r['beforeGross']===$r['afterGross']&&
+            $r['beforeDeductions']===$r['afterDeductions']&&$r['beforeSalary']===$r['afterSalary'];
+        foreach($current['changes'] as $r)if(!$same($r))
+            return ['draft'=>null,'block'=>['START_CORRECTION_DRAFT_REVIEW_REQUIRED']];
+        $matched=false;
+        foreach($after['changes'] as $r){
+            if((int)$r['driverId']!==$driver){
+                if(!$same($r))return ['draft'=>null,'block'=>['START_CORRECTION_UNRELATED_DRAFT_CHANGE']];
+                continue;
+            }
+            $matched=true;
+            foreach(['Gross'=>'grossRials','Deductions'=>'deductionsRials','Salary'=>'netRials'] as $label=>$key){
+                if((float)$r['before'.$label]!== (float)$estimate['before'][$key]||
+                   (float)$r['after'.$label]!== (float)$estimate['after'][$key])
+                    return ['draft'=>null,'block'=>['START_CORRECTION_DRAFT_REVIEW_REQUIRED']];
+            }
+        }
+        if(!$matched)return ['draft'=>null,'block'=>['START_CORRECTION_DRAFT_REVIEW_REQUIRED']];
+        return ['draft'=>['documentId'=>$id,'documentNo'=>$doc['document_no'],'beforeTotal'=>$after['oldTotal'],
+            'afterTotal'=>$after['newTotal'],'version'=>$after['version'],'changes'=>$after['changes']],'block'=>[]];
     }
 
     private static function plan(PDO $pdo,int $user,int $agency,int $service,int $student,array $input):array
@@ -146,6 +191,11 @@ final class ActualServiceStartCorrection
         elseif((float)$estimate['before']['paidRials']!==0.0||(float)$estimate['after']['paidRials']!==0.0
             ||(float)$estimate['after']['balanceRials']<0)
             $block[]='DRIVER_SETTLEMENT_REVIEW_REQUIRED';
+        $draft=null;
+        if(!$block){
+            $draftReview=self::draftPlan($pdo,$user,$agency,$service,$student,$driver,$month,$date,$estimate);
+            $draft=$draftReview['draft'];$block=array_merge($block,$draftReview['block']);
+        }
         if(!self::enabled())$block[]='START_CORRECTION_WRITE_DISABLED';
         $block=array_values(array_unique($block));
         $basis=['feeSource'=>$st['fee_source'],'parentMonthlyRials'=>$st['monthly_fee'],
@@ -153,12 +203,13 @@ final class ActualServiceStartCorrection
             'vehicleId'=>$p['vehicle_id'],'vehicleClass'=>$st['tariff_vehicle_class'],'distanceKm'=>$st['tariff_distance_km'],
             'reference'=>$input['basisReference'],'accountingMonth'=>$month];
         $review['basis']=$basis;
+        $review['draftPayroll']=$draft;
         $review['blockingReasonCodes']=$block;
         $review['financialImpactVerified']=!$block;
         $review['canApply']=!$block;
         $review['note']=$block?
             'ثبت نهایی این پرونده هنوز مجاز نیست. بررسی تخصصی مبانی یا اسناد وابسته لازم است. مبالغ برآوردی در موارد مسدود قطعی نیستند.':
-            'اصلاح در ماه مالی جاری، پیش از صدور اسناد و بر پایه توافق مستند بررسی شد. مبلغ ماهانه توافق، قراردادها و دریافت‌های قبلی تغییر نمی‌کنند؛ برآورد حقوق از تاریخ صحیح محاسبه می‌شود.';
+            'اصلاح در ماه مالی جاری و بر پایه توافق مستند بررسی شد. مبلغ ماهانه توافق و دریافت‌های قبلی تغییر نمی‌کنند؛ پیش‌نویس حقوق قابل بازسازی در صورت وجود همراه اصلاح به‌روزرسانی می‌شود.';
         // Financial amounts are estimates of unposted entitlement, not newly
         // issued debt or payroll. Explicitly label the absence of documents.
         $review['postedDocumentsChanged']=false;
@@ -189,7 +240,7 @@ final class ActualServiceStartCorrection
                 'createdAt'=>$row['created_at'],'serviceId'=>$snapshot['serviceId'],'periodId'=>$snapshot['periodId'],
                 'driverId'=>$snapshot['driverId'],'oldStart'=>$snapshot['oldStart'],'newStart'=>$snapshot['newStart'],
                 'basis'=>$snapshot['basis'],'before'=>$snapshot['before'],'after'=>$snapshot['after'],
-                'notes'=>$snapshot['notes'],'result'=>$snapshot['result']];
+                'notes'=>$snapshot['notes'],'result'=>$snapshot['result'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null];
         }
         return $ctx+['correctionHistory'=>$history,'auditSchemaReady'=>true];
     }
@@ -232,7 +283,7 @@ final class ActualServiceStartCorrection
                 if(!$audit||($snapshot['operation']??null)!==self::VERSION||
                     !hash_equals((string)($snapshot['requestHash']??''),$requestHash))
                     throw new AuthException(409,'این پیش‌نمایش قبلاً مصرف شده یا متعلق به اصلاح دیگری است.','EXPIRED_START_CORRECTION');
-                return ['updated'=>true,'alreadyApplied'=>true,'trackingId'=>(int)$audit['id'],'actualServiceStart'=>$snapshot['newStart']];
+                return ['updated'=>true,'alreadyApplied'=>true,'trackingId'=>(int)$audit['id'],'actualServiceStart'=>$snapshot['newStart'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null];
             }
             if(!(int)$receipt['live'])throw new AuthException(409,'پیش‌نمایش منقضی شده است.','EXPIRED_START_CORRECTION');
             $plan=self::plan($pdo,$user,$agency,$service,$student,$input);
@@ -249,16 +300,25 @@ final class ActualServiceStartCorrection
                 if(empty($after['verified'])||!array_key_exists($key,$after)||!array_key_exists($key,$expected)||$after[$key]!==$expected[$key])
                     throw new AuthException(409,'محاسبه پس از ثبت با پیش‌نمایش تطبیق ندارد؛ اصلاح بازگشت داده شد.','START_CORRECTION_RECONCILIATION_FAILED');
             }
+            $draftResult=null;
+            if($review['draftPayroll']!==null){
+                $draft=$review['draftPayroll'];
+                $live=PayrollDocuments::update($user,$agency,$draft['documentId'],['rebuild'=>'preview']);
+                if(!hash_equals($draft['version'],$live['version']))
+                    throw new AuthException(409,'پیش‌نویس پس از ثبت تاریخ با پیش‌نمایش تطبیق ندارد.','START_CORRECTION_DRAFT_STALE');
+                $draftResult=PayrollDocuments::update($user,$agency,$draft['documentId'],[
+                    'rebuild'=>'apply','confirmed'=>true,'version'=>$draft['version']]);
+            }
             $snapshot=['operation'=>self::VERSION,'receiptHash'=>$tokenHash,'requestHash'=>$requestHash,
                 'evidenceHash'=>$plan['fingerprint'],'serviceId'=>$service,'studentId'=>$student,'driverId'=>$driver,
                 'periodId'=>(int)$p['id'],'oldStart'=>$p['effective_from'],'newStart'=>$review['proposedStart'],
                 'basis'=>$review['basis'],'before'=>$review['months'][0]['before'],'after'=>$after,
-                'notes'=>$input['notes'],'result'=>'applied','postedDocumentsChanged'=>false];
+                'notes'=>$input['notes'],'result'=>'applied','draftPayroll'=>$draftResult,'postedDocumentsChanged'=>false];
             $pdo->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
                 ->execute([$agency,'students',$student,$user,$input['startReason'],json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),1]);
             $tracking=(int)$pdo->lastInsertId();
             $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=? AND consumed_at IS NULL')->execute([$tokenHash]);
-            return ['updated'=>true,'alreadyApplied'=>false,'trackingId'=>$tracking,'actualServiceStart'=>$review['proposedStart']];
+            return ['updated'=>true,'alreadyApplied'=>false,'trackingId'=>$tracking,'actualServiceStart'=>$review['proposedStart'],'rebuiltDraftId'=>$draftResult['documentId']??null];
         });
     }
 }
