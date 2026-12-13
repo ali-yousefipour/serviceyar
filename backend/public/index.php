@@ -957,11 +957,16 @@ try {
   $payload=Request::json();
   if(($payload['mode']??null)==='preview'){
    header('Cache-Control: private, no-store');
-   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ActualServiceStartReview::preview(
+   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ActualServiceStartCorrection::preview(
+    (int)$s['id'],$aid,(int)$actualStartMatch[1],(int)$actualStartMatch[2],$payload)]);
+  }
+  if(($payload['mode']??null)==='apply'){
+   header('Cache-Control: private, no-store');
+   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ActualServiceStartCorrection::apply(
     (int)$s['id'],$aid,(int)$actualStartMatch[1],(int)$actualStartMatch[2],$payload)]);
   }
   if(array_key_exists('mode',$payload))
-   throw new AuthException(422,'روش اصلاح تاریخ شروع نامعتبر یا هنوز قابل ثبت نیست.','INVALID_ACTUAL_START_MODE');
+   throw new AuthException(422,'روش اصلاح تاریخ شروع نامعتبر است.','INVALID_ACTUAL_START_MODE');
   $date=$payload['actualServiceStart']??null;
   $reason=$payload['startReason']??null;
   if(!is_string($date)||!is_string($reason))
