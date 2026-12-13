@@ -64,16 +64,17 @@ final class FinalizedPayrollDistanceAdjustment
 
     /** Exact change of served days with one independently documented rate.
      * Reuse the canonical period-rate and final rounding policy. */
-    public static function startAmounts(string $periodFrom,string $periodTo,string $oldStart,string $newStart,int $monthly):array
+    public static function startAmounts(string $periodFrom,string $periodTo,string $oldStart,string $newStart,int $monthly,?string $assignmentEnd=null):array
     {
         $den=EffectiveDatedFinancialTimeline::days($periodFrom,EffectiveDatedFinancialTimeline::next($periodTo));
         if($den<28||$den>31||$monthly<0)throw new \InvalidArgumentException('Invalid actual-start period');
-        $amount=static function(string $start)use($periodFrom,$periodTo,$monthly,$den):Fraction{
+        $servedTo=$assignmentEnd===null?$periodTo:min($periodTo,$assignmentEnd);
+        $amount=static function(string $start)use($periodFrom,$servedTo,$monthly,$den):Fraction{
             $lo=max($periodFrom,$start);
-            return $lo>$periodTo?new Fraction(0):VehicleClassEffectiveDates::exactPeriodRate($lo,$periodTo,$monthly,[],$den);
+            return $lo>$servedTo?new Fraction(0):VehicleClassEffectiveDates::exactPeriodRate($lo,$servedTo,$monthly,[],$den);
         };
         $before=$amount($oldStart);$after=$amount($newStart);
-        $days=$oldStart>$periodTo?0:EffectiveDatedFinancialTimeline::days(max($periodFrom,$oldStart),EffectiveDatedFinancialTimeline::next($periodTo));
+        $days=max($periodFrom,$oldStart)>$servedTo?0:EffectiveDatedFinancialTimeline::days(max($periodFrom,$oldStart),EffectiveDatedFinancialTimeline::next($servedTo));
         return ['before'=>MoneyRoundingPolicy::roundFinal($before),'after'=>MoneyRoundingPolicy::roundFinal($after),
             'days'=>$days,'beforeExact'=>(string)$before,'afterExact'=>(string)$after];
     }
@@ -81,14 +82,14 @@ final class FinalizedPayrollDistanceAdjustment
     /** Actual-start changes use the same immutable approved-member and
      * historical deduction-policy verification as distance adjustments. */
     public static function planActualStart(PDO $pdo,int $agency,int $student,int $service,int $driver,
-        string $oldStart,string $newStart,array $month,int $monthly,string $feeSource):array
+        string $oldStart,string $newStart,array $month,int $monthly,string $feeSource,?string $assignmentEnd=null):array
     {
         if($oldStart===$newStart)return [];
         $from=max($month['from'],min($oldStart,$newStart));
         $last=min($month['to'],(new \DateTimeImmutable(max($oldStart,$newStart)))->modify('-1 day')->format('Y-m-d'));
         if($from>$last)return [];
         return self::plan($pdo,$agency,$student,$service,$driver,
-            ['effective_from'=>$oldStart,'effective_to'=>$month['to']],$from,$last,
+            ['effective_from'=>$oldStart,'effective_to'=>$assignmentEnd??$month['to']],$from,$last,
             ['oldDriver'=>$monthly,'newDriver'=>$monthly,'feeSource'=>$feeSource],[],[],[],$newStart);
     }
 
@@ -135,7 +136,7 @@ final class FinalizedPayrollDistanceAdjustment
             $m=$members[0];
             $prior=array_values(array_filter($periods,static fn($p)=>$p['subject_type']==='driver_pay'));
             try{$amount=$newStart===null?self::memberAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$assignment['effective_to'],
-                $date,$e['oldDriver'],$e['newDriver'],$prior,$corrections,$end):self::startAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$newStart,$e['oldDriver']);}
+                $date,$e['oldDriver'],$e['newDriver'],$prior,$corrections,$end):self::startAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$newStart,$e['oldDriver'],$assignment['effective_to']);}
             catch(\InvalidArgumentException $x){self::blocked($id,'INVALID_ACCOUNTING_PERIOD');}
             if(($m['feeSource']??null)!==$e['feeSource']||!empty($m['grossBasisType'])||(int)($m['serviceDays']??0)!==30
                 ||!isset($m['activeDays'],$m['periodDiscount'],$m['periodGross'],$m['earnedGross'],$m['deductibleGross'])
