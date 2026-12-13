@@ -43,7 +43,7 @@ final class ActualServiceStartCorrection
     {
         $id=filter_var($body['periodId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
         if($id===false)throw new AuthException(422,'دوره خدمت را انتخاب کنید.','INVALID_SERVICE_PERIOD');
-        foreach(['startReason','basisReference','notes'] as $field){
+        foreach(['startReason','basisReference','billingReference','notes'] as $field){
             $value=$body[$field]??'';
             if(!is_string($value)||mb_strlen(trim($value))>500)
                 throw new AuthException(422,'متن علت یا مستند معتبر نیست.','INVALID_START_CORRECTION_EVIDENCE');
@@ -51,7 +51,9 @@ final class ActualServiceStartCorrection
         return ['periodId'=>$id,'actualServiceStart'=>$body['actualServiceStart']??null,
             'startReason'=>trim($body['startReason']??''),'months'=>$body['months']??null,
             'basisConfirmed'=>($body['basisConfirmed']??false)===true,
-            'basisReference'=>trim($body['basisReference']??''),'notes'=>trim($body['notes']??'')];
+            'basisReference'=>trim($body['basisReference']??''),
+            'billingConfirmed'=>($body['billingConfirmed']??false)===true,'billingReference'=>trim($body['billingReference']??''),
+            'notes'=>trim($body['notes']??'')];
     }
 
     private static function lock(PDO $pdo,int $agency,int $service,int $student):void
@@ -72,8 +74,6 @@ final class ActualServiceStartCorrection
     {
         $from=$month['from'];$to=$month['to'];$blocked=[];
         $queries=[
-            'STUDENT_CONTRACT_EXISTS'=>["SELECT 1 FROM contracts WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
-            'STUDENT_INVOICE_EXISTS'=>["SELECT 1 FROM invoices WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
             'STUDENT_LEDGER_EXISTS'=>["SELECT 1 FROM ledger_entries WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
             'STUDENT_INSTALLMENT_EXISTS'=>['SELECT 1 FROM installment_plans WHERE agency_id=? AND student_id=?',[$agency,$student]],
             'STUDENT_DISCOUNT_EXISTS'=>['SELECT 1 FROM student_discounts WHERE agency_id=? AND student_id=?',[$agency,$student]],
@@ -105,6 +105,71 @@ final class ActualServiceStartCorrection
             throw $e;
         }
         return $blocked;
+    }
+
+    /** Existing signed parent contract is the billing authority. A start
+     * correction is not a change to the original contract's date or amount.
+     * Only a one-to-one, unadjusted, signed contract/invoice is eligible. */
+    private static function contractPlan(PDO $pdo,int $agency,int $student,array $ctx,string $old,string $date,array $input):array
+    {
+        if(!$ctx['contracts']&&!$ctx['invoices'])return ['contract'=>null,'block'=>[]];
+        $reject=static fn(string $code):array=>['contract'=>null,'block'=>[$code]];
+        if(count($ctx['contracts'])!==1||count($ctx['invoices'])!==1)
+            return $reject('START_CONTRACT_LINK_REVIEW_REQUIRED');
+        $rows=self::rows($pdo,"SELECT c.id,c.contract_no,c.status,c.start_date,c.end_date,c.amount,c.snapshot_json,
+            c.issued_at,m.academic_year,i.id AS invoice_id,i.status AS invoice_status,i.amount AS invoice_amount
+            FROM contracts c JOIN student_contract_invoices m ON m.agency_id=c.agency_id AND m.contract_id=c.id AND m.student_id=c.party_id
+            JOIN invoices i ON i.id=m.invoice_id AND i.agency_id=m.agency_id AND i.party_type='student' AND i.party_id=m.student_id
+            WHERE c.agency_id=? AND c.party_type='student' AND c.party_id=? ORDER BY c.id FOR UPDATE",[$agency,$student]);
+        if(count($rows)!==1)return $reject('START_CONTRACT_LINK_REVIEW_REQUIRED');
+        $c=$rows[0];
+        if((int)$c['id']!==(int)$ctx['contracts'][0]['id']||(int)$c['invoice_id']!==(int)$ctx['invoices'][0]['id']||
+            $c['status']!=='active'||$c['invoice_status']==='cancelled'||empty($c['issued_at'])||
+            $c['start_date']!==$old||$date>$c['end_date'])
+            return $reject('START_CONTRACT_BASELINE_REQUIRED');
+        $snapshot=json_decode((string)$c['snapshot_json'],true);
+        $raw=$snapshot['values']['monthlyFee']??null;
+        $amount=static function(mixed $v):?int{
+            if(!is_int($v)&&!is_string($v))return null;
+            return preg_match('/^(0|[1-9][0-9]{0,11})(?:\.0{1,2})?$/D',(string)$v,$m)?(int)$m[1]:null;
+        };
+        $rate=$amount($raw);$original=$amount($c['amount']);$invoice=$amount($c['invoice_amount']);
+        if(($snapshot['kind']??null)!=='parent'||$rate===null||$rate===0||$original===null||$invoice===null||
+            $rate!==$amount($ctx['student']['monthly_fee']))
+            return $reject('START_CONTRACT_SIGNED_RATE_REQUIRED');
+        try{
+            $year=ContractBilling::year((string)$c['academic_year']);
+            if(ContractBilling::year((string)($snapshot['values']['academicYear']??''))!==$year)
+                return $reject('START_CONTRACT_SIGNED_RATE_REQUIRED');
+            $before=ContractBilling::quote($year,$old,$c['end_date'],$rate);
+            $after=ContractBilling::quote($year,$date,$c['end_date'],$rate);
+        }catch(AuthException $e){return $reject('START_CONTRACT_BASELINE_REQUIRED');}
+        if($original!==$before['amount']||$invoice!==$before['amount'])
+            return $reject('START_CONTRACT_BASELINE_REQUIRED');
+        $paidRows=self::rows($pdo,'SELECT id,amount,payment_date FROM payments WHERE agency_id=? AND invoice_id=? ORDER BY id FOR UPDATE',[$agency,$c['invoice_id']]);
+        $paid=0;
+        foreach($paidRows as $r){
+            $value=$amount($r['amount']);
+            if($value===null||$paid>PHP_INT_MAX-$value)return $reject('START_CONTRACT_RECEIPT_REVIEW_REQUIRED');
+            $paid+=$value;
+        }
+        $account=self::rows($pdo,'SELECT '.StudentBalance::invoicesSql().' AS charged,'.StudentBalance::receiptsSql().
+            ' AS received FROM students WHERE agency_id=? AND id=?',[$agency,$student])[0]??null;
+        if(!$account||(float)$account['charged']!==(float)$original||(float)$account['received']!==(float)$paid)
+            return $reject('START_CONTRACT_RECEIPT_REVIEW_REQUIRED');
+        $contract=['contractId'=>(int)$c['id'],'contractNo'=>$c['contract_no'],'invoiceId'=>(int)$c['invoice_id'],
+            'academicYear'=>$year,'oldStart'=>$old,'newStart'=>$date,'contractEnd'=>$c['end_date'],'signedMonthlyRials'=>$rate,
+            'beforeDays'=>$before['days'],'afterDays'=>$after['days'],'beforeAmountRials'=>$before['amount'],
+            'afterAmountRials'=>$after['amount'],'deltaRials'=>$after['amount']-$before['amount'],
+            'paidRials'=>$paid,'beforeBalanceRials'=>$before['amount']-$paid,'afterBalanceRials'=>$after['amount']-$paid,
+            'reference'=>$input['billingReference'],'receiptEvidence'=>$paidRows,
+            'originalSnapshotHash'=>hash('sha256',(string)$c['snapshot_json'])];
+        $block=[];
+        if(!$input['billingConfirmed']||mb_strlen($input['billingReference'])<10)
+            $block[]='START_CONTRACT_AMENDMENT_CONFIRMATION_REQUIRED';
+        $ready=FinancialProductionReadiness::inspect($pdo);
+        if(!$ready['ready'])$block[]='FINANCIAL_RECONSTRUCTION_NOT_READY';
+        return ['contract'=>$contract,'block'=>$block];
     }
 
     /** No finalized document is rewritten. An estimate draft may be rebuilt
@@ -178,7 +243,6 @@ final class ActualServiceStartCorrection
             $block[]='DOCUMENTED_AGREED_RATE_REQUIRED';
         if(!$input['basisConfirmed']||mb_strlen($input['basisReference'])<10)
             $block[]='CURRENT_MONTH_BASIS_CONFIRMATION_REQUIRED';
-        if($ctx['contracts']||$ctx['invoices'])$block[]='DEPENDENT_DOCUMENT_RECONSTRUCTION_REQUIRED';
         if(!$block){
             // Lock current driver and policy before binding the reviewed basis.
             self::rows($pdo,'SELECT id FROM drivers WHERE agency_id=? AND id=? FOR UPDATE',[$agency,$driver]);
@@ -191,7 +255,11 @@ final class ActualServiceStartCorrection
         elseif((float)$estimate['before']['paidRials']!==0.0||(float)$estimate['after']['paidRials']!==0.0
             ||(float)$estimate['after']['balanceRials']<0)
             $block[]='DRIVER_SETTLEMENT_REVIEW_REQUIRED';
-        $draft=null;
+        $contract=null;$draft=null;
+        if(!$block){
+            $contractReview=self::contractPlan($pdo,$agency,$student,$ctx,$old,$date,$input);
+            $contract=$contractReview['contract'];$block=array_merge($block,$contractReview['block']);
+        }
         if(!$block){
             $draftReview=self::draftPlan($pdo,$user,$agency,$service,$student,$driver,$month,$date,$estimate);
             $draft=$draftReview['draft'];$block=array_merge($block,$draftReview['block']);
@@ -204,16 +272,17 @@ final class ActualServiceStartCorrection
             'reference'=>$input['basisReference'],'accountingMonth'=>$month];
         $review['basis']=$basis;
         $review['draftPayroll']=$draft;
+        $review['contractAdjustment']=$contract;
         $review['blockingReasonCodes']=$block;
         $review['financialImpactVerified']=!$block;
         $review['canApply']=!$block;
         $review['note']=$block?
             'ثبت نهایی این پرونده هنوز مجاز نیست. بررسی تخصصی مبانی یا اسناد وابسته لازم است. مبالغ برآوردی در موارد مسدود قطعی نیستند.':
-            'اصلاح در ماه مالی جاری و بر پایه توافق مستند بررسی شد. مبلغ ماهانه توافق و دریافت‌های قبلی تغییر نمی‌کنند؛ پیش‌نویس حقوق قابل بازسازی در صورت وجود همراه اصلاح به‌روزرسانی می‌شود.';
+            'اصلاح در ماه مالی جاری و بر پایه توافق مستند بررسی شد. اصل قرارداد و فاکتور و دریافت‌های قبلی محفوظ می‌مانند؛ اصلاحیه تعهد و پیش‌نویس حقوق قابل بازسازی، در صورت وجود، همراه اصلاح ثبت می‌شوند.';
         // Financial amounts are estimates of unposted entitlement, not newly
         // issued debt or payroll. Explicitly label the absence of documents.
         $review['postedDocumentsChanged']=false;
-        $review['postedStudentDebtDeltaRials']=!$block?0:null;
+        $review['postedStudentDebtDeltaRials']=!$block?($contract['deltaRials']??0):null;
         return ['review'=>$review,'fingerprint'=>self::hash([self::VERSION,$agency,$user,$service,$student,$input,$ctx,$review])];
     }
 
@@ -240,7 +309,8 @@ final class ActualServiceStartCorrection
                 'createdAt'=>$row['created_at'],'serviceId'=>$snapshot['serviceId'],'periodId'=>$snapshot['periodId'],
                 'driverId'=>$snapshot['driverId'],'oldStart'=>$snapshot['oldStart'],'newStart'=>$snapshot['newStart'],
                 'basis'=>$snapshot['basis'],'before'=>$snapshot['before'],'after'=>$snapshot['after'],
-                'notes'=>$snapshot['notes'],'result'=>$snapshot['result'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null];
+                'notes'=>$snapshot['notes'],'result'=>$snapshot['result'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null,
+                'contractAdjustment'=>$snapshot['contractAdjustment']??null,'reconstructionRunId'=>$snapshot['reconstructionRunId']??null];
         }
         return $ctx+['correctionHistory'=>$history,'auditSchemaReady'=>true];
     }
@@ -283,7 +353,7 @@ final class ActualServiceStartCorrection
                 if(!$audit||($snapshot['operation']??null)!==self::VERSION||
                     !hash_equals((string)($snapshot['requestHash']??''),$requestHash))
                     throw new AuthException(409,'این پیش‌نمایش قبلاً مصرف شده یا متعلق به اصلاح دیگری است.','EXPIRED_START_CORRECTION');
-                return ['updated'=>true,'alreadyApplied'=>true,'trackingId'=>(int)$audit['id'],'actualServiceStart'=>$snapshot['newStart'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null];
+                return ['updated'=>true,'alreadyApplied'=>true,'trackingId'=>(int)$audit['id'],'actualServiceStart'=>$snapshot['newStart'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null,'reconstructionRunId'=>$snapshot['reconstructionRunId']??null];
             }
             if(!(int)$receipt['live'])throw new AuthException(409,'پیش‌نمایش منقضی شده است.','EXPIRED_START_CORRECTION');
             $plan=self::plan($pdo,$user,$agency,$service,$student,$input);
@@ -309,16 +379,26 @@ final class ActualServiceStartCorrection
                 $draftResult=PayrollDocuments::update($user,$agency,$draft['documentId'],[
                     'rebuild'=>'apply','confirmed'=>true,'version'=>$draft['version']]);
             }
+            $runId=null;
+            if($review['contractAdjustment']!==null){
+                $auditSource=self::rows($pdo,'SELECT id FROM service_assignment_date_audit
+                    WHERE agency_id=? AND service_id=? AND student_id=? AND changed_by=? AND new_effective_from=?
+                    ORDER BY id DESC LIMIT 1 FOR UPDATE',[$agency,$service,$student,$user,$review['proposedStart']])[0]??null;
+                if(!$auditSource)throw new \LogicException('Assignment audit source is missing');
+                $runId=FinancialReconstructionService::postActualStartContract($pdo,$user,$agency,(int)$auditSource['id'],
+                    $service,$student,$driver,$review,$plan['fingerprint'],$tokenHash);
+            }
             $snapshot=['operation'=>self::VERSION,'receiptHash'=>$tokenHash,'requestHash'=>$requestHash,
                 'evidenceHash'=>$plan['fingerprint'],'serviceId'=>$service,'studentId'=>$student,'driverId'=>$driver,
                 'periodId'=>(int)$p['id'],'oldStart'=>$p['effective_from'],'newStart'=>$review['proposedStart'],
                 'basis'=>$review['basis'],'before'=>$review['months'][0]['before'],'after'=>$after,
-                'notes'=>$input['notes'],'result'=>'applied','draftPayroll'=>$draftResult,'postedDocumentsChanged'=>false];
+                'notes'=>$input['notes'],'result'=>'applied','draftPayroll'=>$draftResult,'contractAdjustment'=>$review['contractAdjustment'],
+                'reconstructionRunId'=>$runId,'postedDocumentsChanged'=>false];
             $pdo->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
                 ->execute([$agency,'students',$student,$user,$input['startReason'],json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),1]);
             $tracking=(int)$pdo->lastInsertId();
             $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=? AND consumed_at IS NULL')->execute([$tokenHash]);
-            return ['updated'=>true,'alreadyApplied'=>false,'trackingId'=>$tracking,'actualServiceStart'=>$review['proposedStart'],'rebuiltDraftId'=>$draftResult['documentId']??null];
+            return ['updated'=>true,'alreadyApplied'=>false,'trackingId'=>$tracking,'actualServiceStart'=>$review['proposedStart'],'rebuiltDraftId'=>$draftResult['documentId']??null,'reconstructionRunId'=>$runId];
         });
     }
 }
