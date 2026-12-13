@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "224a03f60aabf181b1d06c2dbd55c8682a50d734ccbc7cdb4fd4a860f9708fe2",
+    "docs/user-guide/guide.json": "1d759cf43b8c7a11da4188fd97bd3035a05be2f4a6b89da50cc0768907a78714",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -57,5 +57,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "cd79dffccc3b3ee5dd57f2dbe939c74c592b64a35992fa843c88d8ccd14f1e92"
+  "pdf": "65ec758fc088144959c4382a1747a373b15d4eca1e81982f6168f8b8191c0e38"
 }

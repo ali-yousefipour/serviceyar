@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "224a03f60aabf181b1d06c2dbd55c8682a50d734ccbc7cdb4fd4a860f9708fe2",
+    "docs/user-guide/guide.json": "1d759cf43b8c7a11da4188fd97bd3035a05be2f4a6b89da50cc0768907a78714",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -64,5 +64,5 @@
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa",
     "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2"
   },
-  "pdf": "cd79dffccc3b3ee5dd57f2dbe939c74c592b64a35992fa843c88d8ccd14f1e92"
+  "pdf": "65ec758fc088144959c4382a1747a373b15d4eca1e81982f6168f8b8191c0e38"
 }
