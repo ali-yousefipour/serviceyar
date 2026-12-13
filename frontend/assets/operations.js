@@ -1726,6 +1726,13 @@ async function loadResource(key){
  $('prevPage').onclick=()=>{state.page--;loadResource(key);};$('nextPage').onclick=()=>{state.page++;loadResource(key);};$('pageSize').onchange=e=>{state.limit=Number(e.target.value);state.page=1;loadResource(key);};
  $('table').querySelectorAll('[data-driver-service]').forEach(button=>button.onclick=()=>driverServiceDialog(d.items.find(row=>String(row.id)===button.dataset.driverService)));
  $('table').querySelectorAll('[data-post-financial]').forEach(b=>b.onclick=()=>financialPostingDialog(key,Number(b.dataset.postFinancial)).catch(e=>notify(e.message,true)));$('table').querySelectorAll('[data-school-shifts]').forEach(b=>b.onclick=()=>schoolShiftsDialog(Number(b.dataset.schoolShifts)).catch(e=>notify(e.message,true)));$('table').querySelectorAll('[data-service-schools]').forEach(b=>b.onclick=()=>serviceSchoolsDialog(Number(b.dataset.serviceSchools)));$('table').querySelectorAll('[data-service-map]').forEach(b=>b.onclick=()=>serviceMap(Number(b.dataset.serviceMap)));$('table').querySelectorAll('[data-documents]').forEach(b=>b.onclick=()=>driverDocuments(Number(b.dataset.documents)));$('table').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>formResource(key,Number(b.dataset.edit)));$('table').querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>viewRecord(key,Number(b.dataset.view)));$('table').querySelectorAll('[data-members]').forEach(b=>b.onclick=()=>serviceMembers(Number(b.dataset.members)));
+ if(key==='students'&&can('services','manage')&&can('finance','manage')){
+  $('table').querySelectorAll('tbody tr').forEach((tr,i)=>{
+   const row=d.items[i],cell=tr.querySelector('.row-actions');if(!row||!cell)return;
+   const button=document.createElement('button');button.type='button';button.textContent='اصلاح تاریخ شروع خدمت';
+   button.onclick=()=>actualStartDialog(Number(row.id),null,()=>{closeDialog();loadResource('students');});cell.append(button);
+  });
+ }
  $('table').querySelectorAll('[data-student-distance]').forEach(b=>b.onclick=()=>studentDistanceWizard(Number(b.dataset.studentDistance),null));
  $('table').querySelectorAll('[data-student-service]').forEach(b=>b.onclick=()=>formResource('services',Number(b.dataset.studentService),()=>loadResource('students')));
  $('table').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{const row=state.rows.find(r=>String(r.id)===b.dataset.del);if(!row)return;const ledger=key==='ledger',restore=Number(row.is_active)===0;const message=ledger?(restore?'سند '+(row.direction==='receipt'?'دریافت':'پرداخت')+' به مبلغ '+number(row.amount)+' ریال دوباره فعال شود؟':'سند '+(row.direction==='receipt'?'دریافت':'پرداخت')+' به مبلغ '+number(row.amount)+' ریال حذف شود؟ این عملیات سند را غیرفعال می‌کند و از گزارش‌های فعال کنار می‌گذارد. اگر سند حسابداری به آن متصل باشد، حذف مجاز نیست.'):'وضعیت این رکورد تغییر کند؟';if(!confirm(message))return;try{if(restore)await write('/api/v1/'+key+'/'+row.id,{isActive:1},'PUT');else await api(scoped('/api/v1/'+key+'/'+row.id),{method:'DELETE',headers:{'X-CSRF-Token':session.csrfToken}});lookupCache={};await loadResource(key);if(ledger)notify(restore?'سند مالی بازگردانی شد.':'سند مالی از سوابق فعال حذف شد.');}catch(e){notify(e.message,true);}});
@@ -2396,6 +2403,11 @@ async function viewRecord(key,id){
   const groups=detailGroups[key],used=new Set(groups?.flatMap(([,fields])=>fields)||[]);
   const content=groups?groups.map(([title,fields])=>{const included=fields.filter(f=>detailFields.includes(f));return included.length?'<section class="sy-detail-section"><h4>'+esc(title)+'</h4>'+detailRows(included)+'</section>':'';}).join('')+(detailFields.some(f=>!used.has(f))?'<section class="sy-detail-section"><h4>سایر مشخصات</h4>'+detailRows(detailFields.filter(f=>!used.has(f)))+'</section>':''):detailRows(detailFields);
   dialog('جزئیات '+resourceName(key),'<div class="sy-record-details sy-detailed-profile">'+content+'</div>'+(showFinance?'<section id="syStudentAccount"></section><section id="studentServiceFinance"></section>':'')+(key==='drivers'?'<section id="syDriverAccount"></section>':''));
+  if(showFinance&&can('services','manage')&&can('finance','manage')){
+   const button=document.createElement('button');button.type='button';button.textContent='اصلاح تاریخ شروع خدمت';
+   button.onclick=()=>actualStartDialog(Number(id),null,()=>viewRecord('students',id));
+   $('syStudentAccount').before(button);
+  }
   if(showFinance){studentAccountPanel($('syStudentAccount'),id);if(can('school-statement'))serviceFinancePanel($('studentServiceFinance'),{studentId:id,academicYear:r.academic_year||year(),months:r.annual_months??9});}
   if(key==='drivers')driverAccountPanel($('syDriverAccount'),id);
  }catch(e){notify(e.message,true);}
@@ -3355,6 +3367,47 @@ function bulkFeeDialog(){
  };
 }
 function bulkMessageDialog(){if(!gridState?.selected.size){notify('گیرندگان را انتخاب کنید.',true);return;}dialog('پیامک به انتخاب‌شده‌ها',`<form id="messageForm"><p>پیام برای ${number(gridState.selected.size)} گیرنده در صف قرار می‌گیرد؛ تحویل نیازمند اتصال سرویس پیامک است.</p><label>متن پیام<textarea name="body" required maxlength="2000"></textarea></label><button class="primary">ثبت در صف پیامک</button></form>`);$('messageForm').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;try{await write('/api/v1/operations/messages',{ids:[...gridState.selected],recipientType:gridState.key==='students'?'student':'driver',body:e.target.body.value});closeDialog();notify('پیام‌ها در صف ثبت شدند.');}catch(err){$('formError').textContent=err.message;$('formError').hidden=false;button.disabled=false;}};}
+async function actualStartDialog(studentId,serviceId=null,onBack=()=>closeDialog()){
+ const agency=String(currentAgency?.id||'');
+ try{
+  const data=await api(scoped('/api/v1/students/'+Number(studentId)+'/actual-start-history'));
+  if(agency!==String(currentAgency?.id||''))return;
+  const periods=data.periods||[],services=data.currentServices||[];
+  const options=periods.map(p=>({serviceId:Number(p.service_id),id:Number(p.id),from:p.effective_from,to:p.effective_to,title:p.title}));
+  for(const s of services)if(!periods.some(p=>Number(p.service_id)===Number(s.service_id)&&!p.effective_to))
+   options.push({serviceId:Number(s.service_id),id:0,from:null,to:null,title:s.title});
+  dialog('اصلاح تاریخ شروع خدمت','<section dir="rtl"><p>دانش‌آموز: '+esc(person(data.student))+'</p>'+
+   '<p>تاریخ واقعی خدمت مستقل از تاریخ ثبت اطلاعات و قرارداد است.</p>'+
+   simpleTable(['سرویس','شروع','پایان','راننده فعلی سرویس'],periods.map(p=>[p.title,dateText(p.effective_from),p.effective_to?dateText(p.effective_to):'ادامه دارد',[p.driver_first_name,p.driver_last_name].filter(Boolean).join(' ')]))+
+   '<form id="actualStartIndependentForm" class="form-grid"><label>دوره خدمت<select name="period" required><option value="">انتخاب دوره</option>'+
+   options.map((p,i)=>'<option value="'+i+'">'+esc(p.title+' — '+(p.from?dateText(p.from):'شروع ثبت نشده')+' — '+(p.to?dateText(p.to):'باز'))+'</option>').join('')+
+   '</select></label><label>تاریخ صحیح شروع خدمت<input type="date" name="actualServiceStart" max="'+esc(todayISO())+'" required></label>'+
+   '<label>علت و مستند اصلاح<textarea name="startReason" maxlength="500" required></textarea></label>'+
+   '<div id="actualStartIndependentResult" aria-live="polite"></div><button type="submit" class="primary">بررسی آثار تغییر</button><button type="button" id="actualStartIndependentBack">بازگشت</button></form></section>');
+  const form=$('actualStartIndependentForm'),result=$('actualStartIndependentResult');
+  $('actualStartIndependentBack').onclick=onBack;
+  const sync=()=>{const p=options[Number(form.elements.period.value)];form.elements.actualServiceStart.value=form.elements.period.value!==''?(p?.from||''):'';result.textContent='';};
+  form.elements.period.onchange=sync;
+  const preferred=options.findIndex(p=>p.serviceId===Number(serviceId)&&!p.to);
+  if(preferred>=0){form.elements.period.value=String(preferred);sync();}
+  form.oninput=()=>{result.textContent='';};
+  form.onsubmit=async e=>{
+   e.preventDefault();if(!form.reportValidity()||agency!==String(currentAgency?.id||''))return;
+   const p=options[Number(form.elements.period.value)];if(!p)return;
+   const body={periodId:p.id,actualServiceStart:form.elements.actualServiceStart.value,startReason:form.elements.startReason.value.trim()};
+   const submit=form.querySelector('[type=submit]');submit.disabled=true;
+   const revision=JSON.stringify(body);
+   try{
+    const preview=await write('/api/v1/services/'+p.serviceId+'/students/'+Number(studentId)+'/actual-start/preview',body);
+    if(!form.isConnected||agency!==String(currentAgency?.id||'')||revision!==JSON.stringify({periodId:options[Number(form.elements.period.value)]?.id,actualServiceStart:form.elements.actualServiceStart.value,startReason:form.elements.startReason.value.trim()}))return;
+    result.innerHTML='<p>شروع قبلی: '+esc(preview.oldStart?dateText(preview.oldStart):'ثبت نشده')+' · شروع پیشنهادی: '+esc(dateText(preview.newStart))+'</p>'+
+      '<p role="status">'+esc(preview.message)+'</p>'+
+      (preview.conflicts?.length?simpleTable(['سرویس','شروع تداخل','پایان تداخل'],preview.conflicts.map(x=>[x.title,dateText(x.overlapFrom),x.overlapTo?dateText(x.overlapTo):'باز'])):'');
+   }catch(error){if(form.isConnected)result.textContent=error.message;}finally{submit.disabled=false;}
+  };
+ }catch(error){notify(error.message,true);}
+}
+
 async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌های راننده',adding=false){
  const token=pageToken;
  const previousDialog=$('modal')?.querySelector('.modal');
@@ -3381,7 +3434,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    ${canEndWholeService?'<div class="member-actions"><button type="button" class="danger" id="endWholeService">ثبت پایان واقعی خدمت کل سرویس</button></div>':''}
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
    ${simpleTable(['نام','شروع واقعی خدمت','پایان دوره فعلی','وضعیت خدمت','تاریخ ثبت دانش‌آموز','تاریخ ثبت سرویس','مسافت تعرفه','ماهیانه · ریال','مدت قرارداد','سالیانه · ریال','ترتیب توقف','نشانی'],rows.map(r=>[person(r),r.actual_service_start?dateText(r.actual_service_start):'ثبت نشده',r.actual_service_end?dateText(r.actual_service_end):'—',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending_replacement:'در انتظار جایگزین'})[r.actual_service_status]||'ثبت نشده',r.student_created_at?dateText(r.student_created_at.slice(0,10)):'—',r.service_created_at?dateText(r.service_created_at.slice(0,10)):'—',km(r.tariff_distance_km),number(r.monthly_fee),annualMonths(r)===null?'مقطع نامشخص':percent(annualMonths(r))+' ماه',annualMonths(r)===null?'—':number(Math.round(Number(r.monthly_fee||0)*annualMonths(r))),r.pickup_order,r.pickup_address]))}
-   ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}${r.actual_service_start?`<button type="button" data-end-member="${r.id}">ثبت پایان واقعی خدمت</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
+   ${canManageMembers?`<div class="member-actions sy-member-actions" aria-label="مدیریت دانش‌آموزان سرویس">${rows.map(r=>`<div class="sy-member-action-row"><span>${esc(person(r))}</span>${can('students','manage')?`<button type="button" data-edit-member="${r.id}">ویرایش دانش‌آموز</button>`:''}${can('finance','manage')?`<button type="button" data-start-member="${r.id}">اصلاح تاریخ شروع خدمت</button>`:''}${r.actual_service_start?`<button type="button" data-end-member="${r.id}">ثبت پایان واقعی خدمت</button>`:''}<button type="button" class="danger" data-remove-member="${r.id}">حذف از سرویس</button></div>`).join('')}</div>`:''}
    `}${adding?`
    <div class="sy-service-member-header"><div><strong>${esc(service.title)}</strong><span>جای خالی: ${number(free)} نفر</span></div><button type="button" id="backToServiceMembers">بازگشت به فهرست</button></div>
    <form id="assignForm">
@@ -3439,6 +3492,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   }
   if(back&&$('backToDriverServices'))$('backToDriverServices').onclick=back;
   $('modal').querySelectorAll('[data-edit-member]').forEach(button=>button.onclick=()=>formResource('students',Number(button.dataset.editMember),()=>serviceMembers(id,back,backLabel)));
+  $('modal').querySelectorAll('[data-start-member]').forEach(button=>button.onclick=()=>actualStartDialog(Number(button.dataset.startMember),Number(id),()=>serviceMembers(id,back,backLabel)));
   $('modal').querySelectorAll('[data-end-member]').forEach(button=>button.onclick=()=>{
    const student=rows.find(r=>Number(r.id)===Number(button.dataset.endMember));
    if(!student||!student.actual_service_start)return;
