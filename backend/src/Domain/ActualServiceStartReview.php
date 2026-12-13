@@ -55,7 +55,14 @@ final class ActualServiceStartReview
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id
             ORDER BY p.effective_from,p.id,p.service_id');
         $q->execute([$student,$agency,$student,$agency,$student,$agency]);
-        return ['student'=>$record,'periods'=>$q->fetchAll(PDO::FETCH_ASSOC)];
+        $periods=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q=$pdo->prepare("SELECT id,contract_no,status,amount,start_date,end_date FROM contracts
+            WHERE agency_id=? AND party_type='student' AND party_id=? ORDER BY id");
+        $q->execute([$agency,$student]);$contracts=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q=$pdo->prepare("SELECT id,amount,status FROM invoices
+            WHERE agency_id=? AND party_type='student' AND party_id=? ORDER BY id");
+        $q->execute([$agency,$student]);$invoices=$q->fetchAll(PDO::FETCH_ASSOC);
+        return ['student'=>$record,'periods'=>$periods,'contracts'=>$contracts,'invoices'=>$invoices];
     }
 
     private static function date(mixed $value):bool
@@ -153,6 +160,7 @@ final class ActualServiceStartReview
             'driverEstimateAvailable'=>$canEstimate,
             'financialImpactVerified'=>false,'canApply'=>false,
             'blockingReasonCodes'=>['DEPENDENT_DOCUMENT_RECONSTRUCTION_REQUIRED'],
-            'note'=>'این پیش‌نمایش فقط بازه و برآورد حقوق را بررسی می‌کند. تا بازسازی و تأیید آثار قرارداد، فاکتور و اسناد وابسته، ثبت نهایی در این مسیر مجاز نیست.'];
+            'contracts'=>$ctx['contracts'],'invoices'=>$ctx['invoices'],
+            'note'=>'برآورد حقوق در این مرحله صرفاً آزمایشی است و ممکن است از مبانی جاری موتور استفاده کند؛ مبانی تاریخی هنوز تأیید نشده‌اند. تا بازسازی آثار قرارداد، فاکتور و اسناد وابسته، ثبت نهایی در این مسیر مجاز نیست.'];
     }
 }
