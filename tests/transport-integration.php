@@ -2048,6 +2048,71 @@ try{
    check(!$finalizedBlocked['canApply']&&in_array('PAYROLL_DOCUMENT_EXISTS',$finalizedBlocked['blockingReasonCodes'],true),
      'Finalized payroll remains immutable pending a dedicated adjustment');
 
+   // A separately signed parent contract is amended without overwriting the
+   // original contract/invoice or any previous receipt.
+   $contractCar=D::save($uid,$startAgency,'vehicles',['plate'=>'QA-START-C-'.$tag,'capacity'=>3,'tariffVehicleClass'=>1]);
+   $contractDriver=D::save($uid,$startAgency,'drivers',['firstName'=>'راننده','lastName'=>'قرارداد آزمون',
+     'vehicleId'=>$contractCar['id'],'status'=>'active']);
+   $contractStudent=D::save($uid,$startAgency,'students',['schoolId'=>$startSchool['id'],
+     'firstName'=>'دانش‌آموز','lastName'=>'قرارداد آزمون','mobile'=>'09120000992','monthlyFee'=>'1200000']);
+   $contractStudentId=(int)$contractStudent['id'];
+   $p->prepare("UPDATE students SET driver_base_monthly=1000000,monthly_fee=1200000,fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$contractStudentId,$startAgency]);
+   $contractService=D::save($uid,$startAgency,'services',['title'=>'سرویس آزمون الحاقیه تاریخ',
+     'schoolId'=>$startSchool['id'],'driverId'=>$contractDriver['id'],'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+   $contractServiceId=(int)$contractService['id'];
+   O::assign($uid,$startAgency,$contractServiceId,$contractStudentId,null,null,$startToday,'شروع اولیه قرارداد آزمایشی');
+   $contractCtx=$reviewClass::context($uid,$startAgency,$contractStudentId);
+   $contractYear=\ServiceYar\Domain\ContractBilling::year((string)$contractCtx['student']['academic_year']);
+   $signedRate=(int)$contractCtx['student']['monthly_fee'];
+   $originalQuote=\ServiceYar\Domain\ContractBilling::quote($contractYear,$startToday,$startMonth['to'],$signedRate);
+   $newQuote=\ServiceYar\Domain\ContractBilling::quote($contractYear,$startMonth['from'],$startMonth['to'],$signedRate);
+   $contractNo='QA-START-'.$tag;
+   $contractId=insertFixture('contracts',['agency_id'=>$startAgency,'title'=>'قرارداد ساختگی آزمون تاریخ',
+     'contract_no'=>$contractNo,'party_type'=>'student','party_id'=>$contractStudentId,'start_date'=>$startToday,
+     'end_date'=>$startMonth['to'],'amount'=>$originalQuote['amount'],'status'=>'active',
+     'snapshot_json'=>json_encode(['kind'=>'parent','values'=>['monthlyFee'=>$signedRate,'academicYear'=>$contractYear]],JSON_THROW_ON_ERROR),
+     'issued_at'=>$startToday.' 00:00:00']);
+   $invoiceId=\ServiceYar\Domain\ContractBilling::invoice($p,$startAgency,$contractStudentId,$contractYear,$contractId,$contractNo,$originalQuote['amount'],$startMonth['to']);
+   $cash=min(10000,$originalQuote['amount']);
+   $paymentId=insertFixture('payments',['agency_id'=>$startAgency,'invoice_id'=>$invoiceId,'amount'=>$cash,'payment_date'=>$startToday]);
+   $contractInput=array_replace($startInput,['periodId'=>(int)$contractCtx['periods'][0]['id'],
+     'billingConfirmed'=>true,'billingReference'=>'صورتجلسه اصلاح تعهد قرارداد آزمایشی']);
+   $oldRecon=$_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']??null;
+   $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']='true';
+   try{
+    $notConfirmed=$startCorrection::preview($uid,$startAgency,$contractServiceId,$contractStudentId,
+      array_replace($contractInput,['billingConfirmed'=>false]));
+    check(!$notConfirmed['canApply']&&in_array('START_CONTRACT_AMENDMENT_CONFIRMATION_REQUIRED',$notConfirmed['blockingReasonCodes'],true),
+      'Contract entitlement change requires independent documentary confirmation');
+    $contractPlan=$startCorrection::preview($uid,$startAgency,$contractServiceId,$contractStudentId,$contractInput);
+    check($contractPlan['canApply']&&$contractPlan['contractAdjustment']['deltaRials']===$newQuote['amount']-$originalQuote['amount']&&
+      $contractPlan['contractAdjustment']['paidRials']===$cash,
+      'Signed contract preview uses exact billing and retained receipt: '.json_encode($contractPlan['blockingReasonCodes']));
+    $contractConfirm=$contractInput+['confirmed'=>true,'previewVersion'=>$contractPlan['previewVersion']];
+    $contractApplied=$startCorrection::apply($uid,$startAgency,$contractServiceId,$contractStudentId,$contractConfirm);
+    check($contractApplied['reconstructionRunId']>0,'Start correction creates an independent financial reconstruction run');
+    $q=$p->prepare('SELECT start_date,amount FROM contracts WHERE id=? AND agency_id=?');
+    $q->execute([$contractId,$startAgency]);$originalContract=$q->fetch(PDO::FETCH_ASSOC);
+    check($originalContract['start_date']===$startToday&&(int)$originalContract['amount']===$originalQuote['amount'],
+      'Original contract dates and amount are immutable');
+    $q=$p->prepare('SELECT amount FROM invoices WHERE id=? AND agency_id=?');$q->execute([$invoiceId,$startAgency]);
+    check((int)$q->fetchColumn()===$originalQuote['amount'],'Original invoice amount is unchanged');
+    $q=$p->prepare('SELECT amount FROM payments WHERE id=? AND agency_id=?');$q->execute([$paymentId,$startAgency]);
+    check((int)$q->fetchColumn()===$cash,'Original parent receipt remains intact');
+    $q=$p->prepare('SELECT '.\ServiceYar\Domain\StudentBalance::invoicesSql().' AS charged,'.\ServiceYar\Domain\StudentBalance::receiptsSql().' AS received FROM students WHERE agency_id=? AND id=?');
+    $q->execute([$startAgency,$contractStudentId]);$account=$q->fetch(PDO::FETCH_ASSOC);
+    check((int)$account['charged']===$newQuote['amount']&&(int)$account['received']===$cash,
+      'Canonical student account consumes exactly one debt adjustment');
+    $contractReplay=$startCorrection::apply($uid,$startAgency,$contractServiceId,$contractStudentId,$contractConfirm);
+    check($contractReplay['alreadyApplied']&&$contractReplay['reconstructionRunId']===$contractApplied['reconstructionRunId'],
+      'Contract amendment retry returns the original run without duplicate posting');
+    check(\ServiceYar\Domain\FinancialReconstructionService::payrollSegments($p,$startAgency,$contractServiceId,$contractStudentId,
+      $startMonth['from'],$startMonth['to'])===null,'Actual start evidence is not a replacement payroll-rate overlay');
+   }finally{
+    if($oldRecon===null)unset($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']);else $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']=$oldRecon;
+   }
+
+
   }finally{
    if($oldEnvFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$oldEnvFlag;
    if($oldFlag===false)putenv('SERVICEYAR_ACTUAL_START_WRITE');else putenv('SERVICEYAR_ACTUAL_START_WRITE='.$oldFlag);
