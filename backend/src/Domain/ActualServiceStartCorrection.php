@@ -72,29 +72,29 @@ final class ActualServiceStartCorrection
     {
         $from=$month['from'];$to=$month['to'];$blocked=[];
         $queries=[
-            'STUDENT_CONTRACT_EXISTS'=>["SELECT id FROM contracts WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
-            'STUDENT_INVOICE_EXISTS'=>["SELECT id FROM invoices WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
-            'STUDENT_LEDGER_EXISTS'=>["SELECT id FROM ledger_entries WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
-            'STUDENT_INSTALLMENT_EXISTS'=>['SELECT id FROM installment_plans WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'STUDENT_DISCOUNT_EXISTS'=>['SELECT id FROM student_discounts WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'STUDENT_DEBT_ADJUSTMENT_EXISTS'=>['SELECT id FROM vehicle_class_debt_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'STUDENT_DISCOUNT_EFFECT_EXISTS'=>['SELECT id FROM student_discount_financial_effects WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'SERVICE_CHARGE_EXISTS'=>['SELECT id FROM service_charges WHERE agency_id=? AND service_id=?',[$agency,$service]],
-            'HISTORICAL_CHANGE_EXISTS'=>['SELECT id FROM school_service_change_events WHERE agency_id=? AND (student_id=? OR (service_id=? AND student_id IS NULL))',[$agency,$student,$service]],
-            'HISTORICAL_IDENTITY_EXISTS'=>['SELECT id FROM school_service_identity_periods WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'SERVICE_ADJUSTMENT_EXISTS'=>['SELECT id FROM school_service_change_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'DRIVER_CHANGE_EXISTS'=>['SELECT id FROM driver_changes WHERE agency_id=? AND service_id=?',[$agency,$service]],
-            'TEMPORARY_DRIVER_EXISTS'=>['SELECT id FROM service_student_temporary_drivers WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'HISTORICAL_RATE_EXISTS'=>['SELECT id FROM vehicle_class_rate_periods WHERE agency_id=? AND subject_id=? AND service_id=?',[$agency,$student,$service]],
-            'HISTORICAL_TARIFF_EXISTS'=>['SELECT id FROM historical_assignment_tariff_archives WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'RECONSTRUCTION_EXISTS'=>['SELECT id FROM financial_reconstruction_lines WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'RECONSTRUCTION_DEBT_EXISTS'=>['SELECT id FROM financial_reconstruction_student_debt_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'HISTORICAL_PAYROLL_EVIDENCE_EXISTS'=>['SELECT id FROM payroll_historical_assignment_evidence WHERE agency_id=? AND student_id=?',[$agency,$student]],
-            'AUTHORIZED_PAYROLL_EXISTS'=>['SELECT id FROM payroll_authorized_gross WHERE agency_id=? AND driver_id=? AND period_from<=? AND period_to>=?',[$agency,$driver,$to,$from]],
-            'PAYROLL_DOCUMENT_EXISTS'=>['SELECT d.id FROM payroll_documents d JOIN payroll_document_lines l ON l.document_id=d.id WHERE d.agency_id=? AND l.driver_id=? AND d.date_from<=? AND d.date_to>=?',[$agency,$driver,$to,$from]],
-            'DRIVER_WORK_EXISTS'=>['SELECT id FROM driver_work WHERE agency_id=? AND driver_id=? AND work_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
-            'DRIVER_PAYMENT_EXISTS'=>['SELECT id FROM driver_payments WHERE agency_id=? AND driver_id=? AND payment_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
-            'DRIVER_LEDGER_EXISTS'=>["SELECT id FROM ledger_entries WHERE agency_id=? AND party_type='driver' AND party_id=? AND entry_date BETWEEN ? AND ?",[$agency,$driver,$from,$to]],
+            'STUDENT_CONTRACT_EXISTS'=>["SELECT 1 FROM contracts WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
+            'STUDENT_INVOICE_EXISTS'=>["SELECT 1 FROM invoices WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
+            'STUDENT_LEDGER_EXISTS'=>["SELECT 1 FROM ledger_entries WHERE agency_id=? AND party_type='student' AND party_id=?",[$agency,$student]],
+            'STUDENT_INSTALLMENT_EXISTS'=>['SELECT 1 FROM installment_plans WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'STUDENT_DISCOUNT_EXISTS'=>['SELECT 1 FROM student_discounts WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'STUDENT_DEBT_ADJUSTMENT_EXISTS'=>['SELECT 1 FROM vehicle_class_debt_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'STUDENT_DISCOUNT_EFFECT_EXISTS'=>['SELECT 1 FROM student_discount_financial_effects WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'SERVICE_CHARGE_EXISTS'=>['SELECT 1 FROM service_charges WHERE agency_id=? AND service_id=?',[$agency,$service]],
+            'HISTORICAL_CHANGE_EXISTS'=>['SELECT 1 FROM school_service_change_events WHERE agency_id=? AND (student_id=? OR (service_id=? AND student_id IS NULL))',[$agency,$student,$service]],
+            'HISTORICAL_IDENTITY_EXISTS'=>['SELECT 1 FROM school_service_identity_periods WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'SERVICE_ADJUSTMENT_EXISTS'=>['SELECT 1 FROM school_service_change_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'DRIVER_CHANGE_EXISTS'=>['SELECT 1 FROM driver_changes WHERE agency_id=? AND service_id=?',[$agency,$service]],
+            'TEMPORARY_DRIVER_EXISTS'=>['SELECT 1 FROM service_student_temporary_drivers WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'HISTORICAL_RATE_EXISTS'=>['SELECT 1 FROM vehicle_class_rate_periods WHERE agency_id=? AND subject_id=? AND service_id=?',[$agency,$student,$service]],
+            'HISTORICAL_TARIFF_EXISTS'=>['SELECT 1 FROM historical_assignment_tariff_archives WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'RECONSTRUCTION_EXISTS'=>['SELECT 1 FROM financial_reconstruction_lines WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'RECONSTRUCTION_DEBT_EXISTS'=>['SELECT 1 FROM financial_reconstruction_student_debt_adjustments WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'HISTORICAL_PAYROLL_EVIDENCE_EXISTS'=>['SELECT 1 FROM payroll_historical_assignment_evidence WHERE agency_id=? AND student_id=?',[$agency,$student]],
+            'AUTHORIZED_PAYROLL_EXISTS'=>['SELECT 1 FROM payroll_authorized_gross WHERE agency_id=? AND driver_id=? AND period_from<=? AND period_to>=?',[$agency,$driver,$to,$from]],
+            'PAYROLL_DOCUMENT_EXISTS'=>['SELECT 1 FROM payroll_documents d JOIN payroll_document_lines l ON l.document_id=d.id WHERE d.agency_id=? AND l.driver_id=? AND d.date_from<=? AND d.date_to>=?',[$agency,$driver,$to,$from]],
+            'DRIVER_WORK_EXISTS'=>['SELECT 1 FROM driver_work WHERE agency_id=? AND driver_id=? AND work_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
+            'DRIVER_PAYMENT_EXISTS'=>['SELECT 1 FROM driver_payments WHERE agency_id=? AND driver_id=? AND payment_date BETWEEN ? AND ?',[$agency,$driver,$from,$to]],
+            'DRIVER_LEDGER_EXISTS'=>["SELECT 1 FROM ledger_entries WHERE agency_id=? AND party_type='driver' AND party_id=? AND entry_date BETWEEN ? AND ?",[$agency,$driver,$from,$to]],
         ];
         try{
             foreach($queries as $code=>[$sql,$args]){
@@ -102,7 +102,7 @@ final class ActualServiceStartCorrection
             }
         }catch(\PDOException $e){
             if(in_array((int)($e->errorInfo[1]??0),[1054,1146],true))
-                throw new AuthException(503,'ساختار اسناد وابسته کامل نیست؛ ثبت اصلاح مجاز نیست.','START_CORRECTION_SCHEMA_REQUIRED');
+                throw new AuthException(503,'ساختار اسناد وابسته کامل نیست؛ ثبت اصلاح مجاز نیست.','START_CORRECTION_SCHEMA_REQUIRED',['dependency'=>$code??null]);
             throw $e;
         }
         return $blocked;
