@@ -198,6 +198,24 @@ try{
  const dossierExport=await context.request.get(base+'/api/v1/reports/download?resource=student-dossier&studentId='+fixture.student+'&agencyId='+fixture.agency+'&format=xlsx&summaryVersion='+encodeURIComponent(dossier.summaryVersion)+'&columns='+encodeURIComponent(Object.keys(dossier.columns).join(','))+'&sortBy=id&sortDir=desc');
  assert.equal(dossierExport.status(),200);
  console.log('Student dossier direct navigation, restricted identity defaults and full XLSX: OK');
+ // Verify the independent menu with the existing synthetic student.
+ await page.locator('#syNavSearch').fill('ویرایش تاریخ شروع خدمت');
+ const actualStartLink=page.locator('#nav a[href="#actual-service-start"]');
+ await actualStartLink.waitFor({state:'visible'});
+ await actualStartLink.click();
+ await page.locator('#actualStartSearchForm').waitFor();
+ const synthetic=await page.evaluate(async id=>{const r=await api(scoped('/api/v1/students/'+id));return person(r);},fixture.student);
+ await page.locator('#actualStartSearchForm [name=search]').fill(synthetic);
+ const directoryResponse=page.waitForResponse(r=>r.url().includes('/api/v1/students?')&&new URL(r.url()).searchParams.get('search')===synthetic);
+ await page.locator('#actualStartSearchForm button[type=submit]').click();
+ assert.equal((await directoryResponse).status(),200);
+ await page.locator('[data-actual-start-open="'+fixture.student+'"]').click();
+ await page.locator('#actualStartReviewForm').waitFor({state:'visible'});
+ assert.ok(await page.locator('#actualStartReviewForm [name=period] option').count()>1);
+ await page.locator('#actualStartBack').click();
+ await page.locator('[data-actual-start-open="'+fixture.student+'"]').waitFor({state:'visible'});
+ console.log('Dedicated actual-start menu search and historical period selection: OK');
+ await page.locator('#syNavSearch').fill('');
  await page.evaluate(()=>location.hash='students');
  await page.locator('[data-review-actual-start="'+fixture.student+'"]').click();
  const startForm=page.locator('#actualStartReviewForm');
