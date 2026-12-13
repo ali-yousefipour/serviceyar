@@ -3400,6 +3400,9 @@ function actualStartBlockingLabel(code){
   START_CONTRACT_RECEIPT_REVIEW_REQUIRED:'دریافت‌ها یا تعهد قبلی نیازمند تطبیق است',
   START_CONTRACT_AMENDMENT_CONFIRMATION_REQUIRED:'مستند اصلاح تعهد قرارداد را صریحاً تأیید کنید',
   FINANCIAL_RECONSTRUCTION_NOT_READY:'زیرساخت بازسازی مالی آماده یا فعال نیست',
+  START_FINALIZED_BASELINE_REQUIRED:'مبنای سند قطعی با برآورد اولیه تطبیق ندارد',
+  START_FINALIZED_CONFIRMATION_REQUIRED:'ثبت تعدیل مستقل سند قطعی را صریحاً تأیید کنید',
+  START_DRIVER_CREDIT_CONFIRMATION_REQUIRED:'مانده پس از تعدیل منفی است؛ تأیید صریح وضعیت بستانکاری یا اضافه‌پرداخت لازم است',
   DRIVER_WORK_EXISTS:'کارکرد ثبت‌شده راننده موجود است',
   DRIVER_PAYMENT_EXISTS:'پرداخت ثبت‌شده راننده موجود است',
   DRIVER_LEDGER_EXISTS:'سند حسابداری راننده موجود است',
@@ -3429,7 +3432,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
   const choices=periods.map((p,i)=>'<option value="'+i+'">'+esc(p.title+' · '+dt(p.effective_from)+' تا '+(p.effective_to?dt(p.effective_to):'ادامه دارد'))+'</option>').join('');
   dialog('اصلاح تاریخ شروع خدمت',
    '<section dir="rtl"><h3>'+esc(person(student))+'</h3><p>مدرسه: '+esc(student.school_name||'نامشخص')+'</p>'+
-   '<p class="sy-payroll-legacy-warning" role="status">پیش از تأیید، آثار مالی را بررسی کنید. در ماه جاری، توافق مستند، قرارداد و فاکتور یکتای قابل تطبیق و پیش‌نویس حقوق سازگار بررسی می‌شوند؛ سایر پرونده‌ها نیازمند بازسازی تخصصی‌اند.</p>'+
+   '<p class="sy-payroll-legacy-warning" role="status">پیش از تأیید، آثار مالی را بررسی کنید. در ماه جاری، توافق مستند، قرارداد و فاکتور یکتای قابل تطبیق، پیش‌نویس حقوق و سند قطعی دارای مبنای مستند بررسی می‌شوند؛ سایر پرونده‌ها نیازمند بازسازی تخصصی‌اند.</p>'+
    (back?'<button type="button" id="actualStartBack">بازگشت</button>':'')+
    '<h4>سوابق تخصیص ثبت‌شده</h4>'+simpleTable(['سرویس','شروع','پایان','راننده فعلی سرویس','خودروی فعلی سرویس'],periods.map(p=>[p.title,dt(p.effective_from),p.effective_to?dt(p.effective_to):'—',name(p),car(p)]))+
    '<h4>قراردادهای موجود — بدون محاسبه اصلاحیه</h4>'+simpleTable(['شناسه','شماره قرارداد','وضعیت','مبلغ (ریال)','شروع','پایان'],(ctx.contracts||[]).map(c=>[c.id,c.contract_no||'—',c.status,number(c.amount),dt(c.start_date),dt(c.end_date)]))+
@@ -3442,6 +3445,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
     '<fieldset><legend>مبنای مالی ماه جاری</legend><label><input type="checkbox" name="basisConfirmed"> تأیید می‌کنم مبلغ توافقی، هویت راننده و نرخ کسورات برای همه روزهای تحت تأثیر مستند و بدون تغییر بوده است.</label>'+
     '<label>شماره یا شرح مستند توافق<input name="basisReference" maxlength="500" placeholder="شماره قرارداد داخلی یا صورتجلسه"></label></fieldset>'+
     ((ctx.contracts||[]).length?'<fieldset><legend>اصلاح تعهد قرارداد</legend><label><input type="checkbox" name="billingConfirmed"> مستند تغییر مدت خدمت و تعهد مالی قرارداد را بررسی و تأیید می‌کنم؛ اصل قرارداد و فاکتور تغییر نمی‌کنند.</label><label>شماره یا شرح مستند اصلاح تعهد<input name="billingReference" maxlength="500"></label></fieldset>':'')+
+    '<fieldset><legend>حقوق قطعی (در صورت وجود)</legend><label><input type="checkbox" name="finalizedConfirmed"> ثبت تعدیل مستقل حقوق قطعی بدون تغییر اصل سند و پرداخت‌ها را تأیید می‌کنم.</label><label><input type="checkbox" name="creditConfirmed"> در صورت منفی شدن مانده راننده، وضعیت اضافه‌پرداخت را بررسی و صریحاً تأیید می‌کنم.</label></fieldset>'+
     '<button type="submit" class="primary">محاسبه آثار تغییر</button><p class="error" id="actualStartReviewError" role="alert" hidden></p></form><section id="actualStartReviewResult" aria-live="polite"></section>':
     '<p>هیچ تخصیص فعلی یا تاریخی ثبت‌شده برای این دانش‌آموز پیدا نشد.</p>')+'</section>');
   if(back)$('actualStartBack').onclick=back;
@@ -3474,6 +3478,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
     const payload={periodId:Number(p.id||0),actualServiceStart:date,startReason:form.elements.startReason.value,
      notes:form.elements.notes.value,basisConfirmed:form.elements.basisConfirmed.checked,basisReference:form.elements.basisReference.value,
      billingConfirmed:form.elements.billingConfirmed?.checked===true,billingReference:form.elements.billingReference?.value||'',
+     finalizedConfirmed:form.elements.finalizedConfirmed.checked,creditConfirmed:form.elements.creditConfirmed.checked,
      months:actualStartReviewMonths(p.effective_from,date)};
     const plan=await write(path,{mode:'preview',...payload});
     if(mine!==request||!form.isConnected||agency!==String(currentAgency?.id||''))return;
@@ -3488,6 +3493,10 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
       ['دریافت محفوظ',number(plan.contractAdjustment.paidRials),number(plan.contractAdjustment.paidRials),'۰'],
       ['مانده دانش‌آموز (منفی = بستانکاری)',number(plan.contractAdjustment.beforeBalanceRials),number(plan.contractAdjustment.afterBalanceRials),number(plan.contractAdjustment.deltaRials)]])+ '<p>قرارداد '+esc(plan.contractAdjustment.contractNo||'')+' · فاکتور '+esc(number(plan.contractAdjustment.invoiceId))+'؛ تاریخ و مبلغ سند اصلی محفوظ است.</p>':'')+
      (plan.draftPayroll?'<h4>بازسازی پیش‌نویس حقوق — ریال</h4><p>سند '+esc(plan.draftPayroll.documentNo)+'؛ شناسه '+esc(number(plan.draftPayroll.documentId))+' حفظ می‌شود.</p>'+simpleTable(['جمع قبل','جمع بعد','اختلاف'],[[number(plan.draftPayroll.beforeTotal),number(plan.draftPayroll.afterTotal),number(plan.draftPayroll.afterTotal-plan.draftPayroll.beforeTotal)] ]):'')+
+     (plan.finalizedPayroll?'<h4>تعدیل مستقل حقوق قطعی — ریال</h4><p>سند '+esc(plan.finalizedPayroll.documentNo)+' بدون بازنویسی حفظ می‌شود.</p>'+simpleTable(['قلم','قبل','بعد','اختلاف'],[
+      ['خالص حقوق',number(plan.finalizedPayroll.beforeNetRials),number(plan.finalizedPayroll.afterNetRials),number(plan.finalizedPayroll.afterNetRials-plan.finalizedPayroll.beforeNetRials)],
+      ['پرداخت‌های محفوظ',number(plan.finalizedPayroll.paidRials),number(plan.finalizedPayroll.paidRials),'۰'],
+      ['مانده راننده',number(plan.finalizedPayroll.beforeBalanceRials),number(plan.finalizedPayroll.afterBalanceRials),number(plan.finalizedPayroll.afterBalanceRials-plan.finalizedPayroll.beforeBalanceRials)]])+simpleTable(['ناخالص تعدیل','کسورات تعدیل','خالص تعدیل'],plan.finalizedPayroll.deltas.map(d=>[number(d.grossDeltaIrr),number(d.deductionsDeltaIrr),number(d.netDeltaIrr)])):'')+
      '<p class="sy-payroll-legacy-warning">'+esc(plan.note)+'</p>'+
      (!plan.canApply?'<p role="status" class="muted">'+esc((plan.blockingReasonCodes||[]).map(actualStartBlockingLabel).join('؛ '))+'</p>':'')+
      (plan.months||[]).filter(m=>m.blockingReasonCodes?.length||m.before?.blockingReasonCodes?.length||m.after?.blockingReasonCodes?.length).map(m=>'<p class="muted">'+esc(dt(m.from)+' · '+[...new Set([...(m.blockingReasonCodes||[]),...(m.before?.blockingReasonCodes||[]),...(m.after?.blockingReasonCodes||[])])].join('، '))+'</p>').join('');
