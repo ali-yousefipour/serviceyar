@@ -1933,6 +1933,31 @@ try{
  $q->execute([$a,$request['id'],$partialStudents[0]]);
  check((int)$q->fetchColumn()>0,'Individual student transfer has an auditable central change event');
 
+ // Independent actual-start review must not mutate current or historical assignments.
+ $reviewClass=\ServiceYar\Domain\ActualServiceStartReview::class;
+ $reviewStudent=$partialStudents[0];
+ $reviewContext=$reviewClass::context($uid,$a,$reviewStudent);
+ check(count($reviewContext['periods'])===2,'Actual-start review includes detached historical and current assignments');
+ $reviewPeriods=array_column($reviewContext['periods'],null,'service_id');
+ $reviewOld=$reviewPeriods[(int)$partialSource['id']];
+ $reviewNew=$reviewPeriods[(int)$partialTarget['id']];
+ $reviewInput=['periodId'=>(int)$reviewNew['id'],'actualServiceStart'=>'2026-11-10',
+   'startReason'=>'آزمون تداخل انتقال','months'=>[['from'=>'2026-11-01','to'=>'2026-11-30']]];
+ $review=$reviewClass::preview($uid,$a,(int)$partialTarget['id'],$reviewStudent,$reviewInput);
+ check(count($review['conflicts'])===1&&$review['conflicts'][0]['intersection']['days']===1,
+   'Actual-start review identifies inclusive overlap with detached source');
+ check($review['canApply']===false&&$review['financialImpactVerified']===false,
+   'Unverified historical review cannot authorize a financial write');
+ $reviewInput['periodId']=(int)$reviewOld['id'];$reviewInput['actualServiceStart']='2026-11-02';
+ $review=$reviewClass::preview($uid,$a,(int)$partialSource['id'],$reviewStudent,$reviewInput);
+ check($review['months'][0]['beforeDays']===10&&$review['months'][0]['afterDays']===9
+   &&$review['period']['effective_to']==='2026-11-10','Closed period preview preserves end date');
+ check($reviewClass::context($uid,$a,$reviewStudent)===$reviewContext,
+   'Repeated actual-start review leaves assignment and document context unchanged');
+ rejected(fn()=>$reviewClass::context($uid,$a,(int)$foreign['id']),'NOT_FOUND');
+ rejected(fn()=>$reviewClass::context($viewer,$b,$reviewStudent),'SCOPE_FORBIDDEN');
+ rejected(fn()=>$reviewClass::context($viewer,$a,$reviewStudent),'FORBIDDEN');
+
  require __DIR__.'/fixtures/student-distance-db-scenarios.inc';
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
