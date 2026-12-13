@@ -27,4 +27,9 @@ $earlier=$finalized::startAmounts('2026-10-23','2026-11-21','2026-11-01','2026-1
 checkReview($earlier['before']===700000&&$earlier['after']===1000000&&$earlier['days']===21,'Approved member earlier date exact gross');
 $later=$finalized::startAmounts('2026-10-23','2026-11-21','2026-10-23','2026-11-01',1000000);
 checkReview($later['before']===1000000&&$later['after']===700000&&$later['days']===30,'Approved member later date exact gross');
-echo "Actual service start intervals, Persian month boundaries and exact finalized member amounts passed (16 assertions).\n";
+checkReview(Review::nonOverlappingCandidate('2026-10-22',null,[['effective_from'=>'2026-09-23','effective_to'=>'2026-10-22']],'2026-12-13')==='2026-10-23','Explicit adjacent date suggestion');
+checkReview(Review::nonOverlappingCandidate('2026-10-22',null,[['effective_from'=>'2026-09-23','effective_to'=>null]],'2026-12-13')===null,'Open overlap cannot be resolved by guessed date');
+checkReview(Review::nonOverlappingCandidate('2026-10-22','2026-10-24',[['effective_from'=>'2026-09-23','effective_to'=>'2026-10-24']],'2026-12-13')===null,'Never suggest start after immutable end');
+$bounded=$finalized::startAmounts('2026-10-23','2026-11-21','2026-10-25','2026-10-24',3000000,'2026-11-06');
+checkReview($bounded['before']===1300000&&$bounded['after']===1400000&&$bounded['days']===13,'Closed end is retained in exact entitlement');
+echo "Actual service start intervals, Persian month boundaries, overlap guidance and exact finalized member amounts passed (20 assertions).\n";
