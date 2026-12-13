@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "ed21f5650ec91d77abcf65d7176e4fef96d9cfda8c7340f19280ea0be2ef3666",
+    "docs/user-guide/guide.json": "bc77c263a47d54e54073f3040f69aba90765f506fd08a622ac8496365dc2403a",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -65,5 +65,5 @@
     "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2",
     "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6"
   },
-  "pdf": "0317624ca30a009b925423e055029927779501cb0e57e80f715ed209461fbe1e"
+  "pdf": "6f8e0f6f703ed8f18f0a27b23614807c17b0f2e82ba117f0f030fc2fbc9e118f"
 }

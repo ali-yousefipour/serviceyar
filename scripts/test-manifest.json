@@ -39,6 +39,7 @@
     "tests/service-member-driver-net-contract.cjs",
     "tests/student-invoice-finance-consistency.cjs",
     "tests/payroll-snapshot-display-contract.cjs",
-    "tests/vehicle-class-workflow-contract.cjs"
+    "tests/vehicle-class-workflow-contract.cjs",
+    "tests/report-output-localization.php"
   ]
 }

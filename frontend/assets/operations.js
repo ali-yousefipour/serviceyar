@@ -107,6 +107,15 @@ function iranPlate(value){
  const [,first,letter,middle,region]=match,yellow=letter==='ت';
  return '<span class="iran-plate'+(yellow?' iran-plate-yellow':'')+'" role="img" aria-label="'+esc('پلاک '+persianDigits(first)+' '+letter+' '+persianDigits(middle)+' ایران '+persianDigits(region))+'"><span class="iran-plate-blue"><span class="iran-flag"><i></i><i></i><i></i></span><small>I.R.<br>IRAN</small></span><span class="iran-plate-main"><b>'+persianDigits(first)+'</b><b>'+esc(letter)+'</b><b>'+persianDigits(middle)+'</b></span><span class="iran-plate-region"><small>ایران</small><b>'+persianDigits(region)+'</b></span></span>';
 }
+function iranPlateText(value){
+ const raw=normalizePlate(value).replace(/ایران/gu,'').replace(/[-\/ـ_]/g,'');
+ let match=raw.match(/^(\d{2})([آ-یA-Za-z])(\d{3})(\d{2})$/u);
+ if(!match){const old=raw.match(/^(\d{2})(\d{3})([آ-یA-Za-z])(\d{2})$/u);if(old)match=[old[0],old[1],old[3],old[2],old[4]];}
+ if(!match)return String(value??'—').replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+ const [,first,letter,middle,region]=match;
+ return persianDigits(first)+' '+letter+' '+persianDigits(middle)+' ـ ایران '+persianDigits(region);
+}
+window.serviceYarIranPlateText=iranPlateText;
 
 
 function iranPlateInput(kind='filter'){
@@ -125,7 +134,7 @@ function iranPlateInput(kind='filter'){
 const year=()=>{const p=new Intl.DateTimeFormat('en-US-u-ca-persian',{year:'numeric',month:'numeric',timeZone:'Asia/Tehran'}).formatToParts(new Date()),y=Number(p.find(x=>x.type==='year').value),m=Number(p.find(x=>x.type==='month').value);return (m<7?y-1:y)+'/'+(m<7?y:y+1)};
 const todayISO=()=>{const p=new Intl.DateTimeFormat('en-US',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Tehran'}).formatToParts(new Date());return ['year','month','day'].map(k=>p.find(x=>x.type===k).value).join('-');};
 const dateText=v=>{if(!v)return '—';const raw=String(v).slice(0,10);if(/^1[34]\d{2}[-/]\d{1,2}[-/]\d{1,2}$/.test(raw))return persianDigits(raw.replace(/-/g,'/'));const d=/^\d{4}-\d{2}-\d{2}$/.test(raw)?new Date(raw+'T12:00:00Z'):new Date(v);return Number.isNaN(d.getTime())?'—':new Intl.DateTimeFormat('fa-IR',{dateStyle:'medium',timeZone:'Asia/Tehran'}).format(d);};
-const person=r=>[r.first_name||r.firstName,r.last_name||r.lastName].filter(Boolean).join(' ')||r.name||r.title||r.plate||r.code||('#'+r.id);
+const person=r=>[r.first_name||r.firstName,r.last_name||r.lastName].filter(Boolean).join(' ')||r.name||r.title||(r.plate?iranPlateText(r.plate):null)||r.code||('#'+r.id);
 function notify(message,error=false){let box=$('notice');if(!box){box=document.createElement('div');box.id='notice';box.setAttribute('role','status');document.body.append(box);}box.textContent=message;box.className=error?'notice error':'notice';clearTimeout(notify.timer);notify.timer=setTimeout(()=>box.remove(),6500);}
 let sySidebarPhotoRequest=0;
 async function syRefreshSidebarAvatar(){
@@ -660,7 +669,7 @@ async function portalVehicleRequestsPage(token=pageToken){
  const pending=items.filter(row=>row.status==='pending');
  const history=items.filter(row=>row.status!=='pending');
  const driver=row=>[row.first_name,row.last_name].filter(Boolean).join(' ')||'راننده';
- const change=(label,before,after)=>'<div><dt>'+label+'</dt><dd><span>فعلی: '+esc(before||'—')+'</span><strong>درخواستی: '+esc(after||before||'—')+'</strong></dd></div>';
+ const change=(label,before,after)=>'<div><dt>'+label+'</dt><dd><span>فعلی: '+esc(label==='پلاک'?iranPlateText(before):before||'—')+'</span><strong>درخواستی: '+esc(label==='پلاک'?iranPlateText(after||before):after||before||'—')+'</strong></dd></div>';
  $('content').innerHTML='<section class="panel sy-vehicle-requests"><header class="page-intro"><div><h2>درخواست‌های اصلاح خودرو</h2><p>مدل و پلاک درخواستی را با اطلاعات فعلی مقایسه کنید.</p></div><b>'+number(pending.length)+' درخواست در انتظار</b></header>'+
  '<section><h3>در انتظار بررسی</h3><div class="sy-vehicle-request-list">'+
  (pending.map(row=>'<article class="sy-vehicle-request"><h4>'+esc(driver(row))+'</h4><dl>'+change('مدل خودرو',row.current_model,row.requested_model)+change('پلاک',row.current_plate,row.requested_plate)+'</dl>'+
@@ -669,7 +678,7 @@ async function portalVehicleRequestsPage(token=pageToken){
  '<p class="empty">درخواست در انتظار بررسی وجود ندارد.</p>')+'</div></section>'+
  '<section class="sy-operational-history"><h3>سوابق بررسی</h3>'+
  (history.length?simpleTable(['راننده','مدل درخواستی','پلاک درخواستی','توضیحات','نتیجه'],
-  history.map(row=>[driver(row),row.requested_model||'—',row.requested_plate||'—',row.note||'—',row.status==='approved'?'تأییدشده':'ردشده'])):
+  history.map(row=>[driver(row),row.requested_model||'—',iranPlateText(row.requested_plate),row.note||'—',row.status==='approved'?'تأییدشده':'ردشده'])):
   '<p class="empty">سابقه‌ای ثبت نشده است.</p>')+'</section></section>';
  $('content').querySelectorAll('[data-portal-review]').forEach(button=>button.onclick=async()=>{
    const action=button.dataset.action,id=Number(button.dataset.portalReview);
@@ -1657,7 +1666,7 @@ async function loadResource(key){
    <div class="sy-services-results-head"><div><h3>فهرست سرویس‌ها</h3><p>اطلاعات هر سرویس بدون پیمایش افقی نمایش داده می‌شود.</p></div><label class="sy-services-select-all"><input type="checkbox" id="selectPage"> انتخاب همه در این صفحه</label></div>
    <div class="sy-services-card-grid">${d.items.map((r,i)=>`<article class="sy-service-card">
     <header class="sy-service-card-head"><label class="sy-service-check"><input type="checkbox" data-select="${r.id}" aria-label="انتخاب سرویس ${esc(titleOf(r))}" ${state.selected.has(Number(r.id))?'checked':''}></label><div class="sy-service-identity"><span class="sy-service-index">سرویس ${number((state.page-1)*state.limit+i+1)}</span><h4>${esc(titleOf(r))}</h4><small>کد سرویس: ${esc(persianDigits(r.code||'ثبت نشده'))}</small></div><span class="sy-service-status" data-status="${esc(r.status||'unknown')}">${esc(statuses[r.status]||'نامشخص')}</span></header>
-    <dl class="sy-service-facts sy-service-facts-primary">${detailFields.filter(f=>['driverId','schoolId','capacity','shift'].includes(f)).map(f=>`<div><dt>${esc(labels[f]||f)}</dt><dd>${esc(persianDigits(display(r,f)))}</dd></div>`).join('')}<div><dt>خودروی راننده فعلی</dt><dd>${esc(r.vehicle_model||'ثبت نشده')}</dd></div><div><dt>پلاک خودرو</dt><dd>${esc(persianDigits(r.vehicle_plate||'—'))}</dd></div><div><dt>کلاس تعرفه خودرو</dt><dd>${r.current_vehicle_class?number(r.current_vehicle_class):'—'}</dd></div><div><dt>جمع شهریه ماهانه اولیا</dt><dd>${number(r.students_monthly_total)} ریال</dd></div><div><dt>مبنای ناخالص ماهانه راننده</dt><dd>${number(r.driver_gross_monthly)} ریال</dd></div><div class="sy-service-net"><dt>خالص ماهانه قابل پرداخت به راننده</dt><dd>${number(r.driver_net_monthly)} ریال</dd></div></dl><details class="sy-service-more"><summary>ریز کسورات و اطلاعات مالی</summary><dl class="sy-service-facts sy-service-facts-secondary"><div><dt>نظارت ${percent(r.supervision_rate)}٪</dt><dd>${number(r.supervision_deduction)} ریال</dd></div><div><dt>هماهنگی ${percent(r.coordination_rate)}٪</dt><dd>${number(r.coordination_deduction)} ریال</dd></div><div><dt>بالاسری ${percent(r.overhead_rate)}٪</dt><dd>${number(r.overhead_deduction)} ریال</dd></div><div><dt>بیمه ${percent(r.insurance_rate)}٪</dt><dd>${number(r.insurance_deduction)} ریال</dd></div><div><dt>جمع کسورات ${percent(r.driver_deduction_rate)}٪</dt><dd>${number(r.driver_deduction_total)} ریال</dd></div><div class="sy-service-annual"><dt>مبلغ سالانه سرویس</dt><dd>${number(r.students_annual_total)} ریال</dd></div></dl></details>
+    <dl class="sy-service-facts sy-service-facts-primary">${detailFields.filter(f=>['driverId','schoolId','capacity','shift'].includes(f)).map(f=>`<div><dt>${esc(labels[f]||f)}</dt><dd>${esc(persianDigits(display(r,f)))}</dd></div>`).join('')}<div><dt>خودروی راننده فعلی</dt><dd>${esc(r.vehicle_model||'ثبت نشده')}</dd></div><div><dt>پلاک خودرو</dt><dd>${iranPlate(r.vehicle_plate)}</dd></div><div><dt>کلاس تعرفه خودرو</dt><dd>${r.current_vehicle_class?number(r.current_vehicle_class):'—'}</dd></div><div><dt>جمع شهریه ماهانه اولیا</dt><dd>${number(r.students_monthly_total)} ریال</dd></div><div><dt>مبنای ناخالص ماهانه راننده</dt><dd>${number(r.driver_gross_monthly)} ریال</dd></div><div class="sy-service-net"><dt>خالص ماهانه قابل پرداخت به راننده</dt><dd>${number(r.driver_net_monthly)} ریال</dd></div></dl><details class="sy-service-more"><summary>ریز کسورات و اطلاعات مالی</summary><dl class="sy-service-facts sy-service-facts-secondary"><div><dt>نظارت ${percent(r.supervision_rate)}٪</dt><dd>${number(r.supervision_deduction)} ریال</dd></div><div><dt>هماهنگی ${percent(r.coordination_rate)}٪</dt><dd>${number(r.coordination_deduction)} ریال</dd></div><div><dt>بالاسری ${percent(r.overhead_rate)}٪</dt><dd>${number(r.overhead_deduction)} ریال</dd></div><div><dt>بیمه ${percent(r.insurance_rate)}٪</dt><dd>${number(r.insurance_deduction)} ریال</dd></div><div><dt>جمع کسورات ${percent(r.driver_deduction_rate)}٪</dt><dd>${number(r.driver_deduction_total)} ریال</dd></div><div class="sy-service-annual"><dt>مبلغ سالانه سرویس</dt><dd>${number(r.students_annual_total)} ریال</dd></div></dl></details>
     <footer class="sy-service-actions">${action(r.id,'data-view','جزئیات','sy-service-action-primary')}${can(key,'manage')?action(r.id,'data-edit','ویرایش'):''}${action(r.id,'data-service-schools','مدارس')}${action(r.id,'data-members','دانش‌آموزان')}${action(r.id,'data-service-map','نقشه')}${can(key,'manage')?action(r.id,'data-del',Number(r.is_active)===0?'بازیابی':'غیرفعال','sy-service-action-danger'):''}</footer>
    </article>`).join('')||'<div class="sy-services-empty"><strong>سرویسی پیدا نشد</strong><p>عبارت جست‌وجو یا فیلترها را تغییر دهید.</p><button type="button" data-clear-grid-filters>نمایش همه سرویس‌ها</button></div>'}</div>
    <div class="pager sy-services-pager"><button id="prevPage" ${state.page<=1?'disabled':''}>صفحه قبل</button><span>صفحه ${number(state.page)} از ${number(Math.max(1,d.pagination.pages))} · ${number(d.pagination.total)} سرویس</span><button id="nextPage" ${state.page>=d.pagination.pages?'disabled':''}>صفحه بعد</button><label>تعداد در صفحه <select id="pageSize" aria-label="تعداد سرویس در صفحه">${[10,25,50,100].map(n=>`<option value="${n}" ${state.limit===n?'selected':''}>${number(n)}</option>`).join('')}</select></label></div>
@@ -2188,7 +2197,7 @@ async function vehicleClassHistoryDialog(){
   if(!rows.length){grid.innerHTML='<p class="empty">هیچ تغییر کلاسی با این فیلترها ثبت نشده است.</p>';return;}
   grid.innerHTML='<table><thead><tr><th>ردیف</th><th>تاریخ ثبت</th><th>راننده و پلاک</th><th>کلاس خودرو</th><th>قراردادهای اصلاح‌شده</th><th>دانش‌آموزان</th><th>تاریخ تغییر بدهی</th><th>تاریخ حقوق</th><th>جمع تعدیل (ریال)</th><th>جزئیات</th></tr></thead><tbody>'+
   rows.map((r,i)=>'<tr><td>'+fmt(i+1)+'</td><td>'+esc(solar(r.created_at)+' · '+String(r.created_at||'').slice(11,16))+'</td>'+
-   '<td>'+esc(r.driver_name||'—')+'<small class="sy-class-report-plate">'+esc((r.old_plate||'—')+' ← '+(r.new_plate||r.current_plate||'—'))+'</small></td>'+
+   '<td>'+esc(r.driver_name||'—')+'<small class="sy-class-report-plate">'+esc(iranPlateText(r.old_plate))+' ← '+esc(iranPlateText(r.new_plate||r.current_plate))+'</small></td>'+
    '<td>'+esc(persianDigits(String(r.old_vehicle_class||'—')+' ← '+String(r.new_vehicle_class||'—')))+'</td>'+
    '<td>'+fmt(r.amended_contract_count)+'</td><td>'+fmt(r.adjusted_student_count)+'</td>'+
    '<td>'+esc(Number(r.update_student_debt)?solar(r.student_debt_effective_date):'بدون تغییر')+'</td>'+
@@ -2434,7 +2443,7 @@ async function attachDriverVehiclePicker(form,row){
  const current=label.querySelector('.sy-driver-plate-current');
  const plateCache=new Map();
  const setVehicle=(vehicle)=>{
-  if(vehicle?.id){plateCache.set(String(vehicle.id),vehicle);select.replaceChildren(new Option(vehicle.plate||'خودرو',String(vehicle.id),true,true));}
+  if(vehicle?.id){plateCache.set(String(vehicle.id),vehicle);select.replaceChildren(new Option(iranPlateText(vehicle.plate||'خودرو'),String(vehicle.id),true,true));}
   else if(!select.value)select.replaceChildren(new Option('فاقد خودرو','',true,true));
   current.innerHTML=vehicle?.plate?iranPlate(vehicle.plate):'<span class="sy-no-driver-vehicle">خودرویی انتخاب نشده است</span>';
   select.dispatchEvent(new Event('change',{bubbles:true}));
@@ -3482,7 +3491,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
   if(token!==pageToken||agency!==String(currentAgency?.id||'')||(previous&&!previous.isConnected))return;
   const periods=ctx.periods||[],student=ctx.student;
   const name=p=>[p.driver_first_name,p.driver_last_name].filter(Boolean).join(' ')||'نامشخص';
-  const car=p=>[p.vehicle_model,p.vehicle_plate].filter(Boolean).join(' ')||'نامشخص';
+  const car=p=>[p.vehicle_model,p.vehicle_plate?iranPlateText(p.vehicle_plate):''].filter(Boolean).join(' ')||'نامشخص';
   const dt=value=>value?dateText(value):'ثبت نشده';
   const choices=periods.map((p,i)=>'<option value="'+i+'">'+esc(p.title+' · '+dt(p.effective_from)+' تا '+(p.effective_to?dt(p.effective_to):'ادامه دارد'))+'</option>').join('');
   dialog('اصلاح تاریخ شروع خدمت',
