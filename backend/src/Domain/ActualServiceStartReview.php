@@ -139,7 +139,7 @@ final class ActualServiceStartReview
             if($overlap!==null)$conflicts[]=['period'=>$other,'intersection'=>$overlap];
         }
         $driver=(int)$target['driver_id'];$months=[];
-        $canEstimate=!$conflicts&&$end===null&&(int)$target['membership']===1&&!$others&&$driver>0;
+        $canEstimate=!$conflicts&&!$others&&$driver>0&&($end===null?(int)$target['membership']===1:((int)$target['service_active']===1&&$target['service_status']==='active'));
         foreach($windows as $window){
             $from=$window['from'];$to=$window['to'];
             $row=$window+['beforeDays'=>self::serviceDays($old,$end,$from,$to),
@@ -148,7 +148,7 @@ final class ActualServiceStartReview
             if($canEstimate){
                 try{
                     $row['before']=OperationsService::previewDriverTotals($user,$agency,$from,$to,[$driver],$row['beforeDays']===0)[0]??null;
-                    $row['after']=OperationsService::previewAssignmentStart($user,$agency,$from,$to,$service,$student,$driver,$date,$row['afterDays']===0);
+                    $row['after']=OperationsService::previewAssignmentStart($user,$agency,$from,$to,$service,$student,$driver,$date,$row['afterDays']===0,$end===null?null:(int)$target['id']);
                 }catch(AuthException $e){
                     if(!in_array($e->status,[409,422],true))throw $e;
                     $row['blockingReasonCodes'][]=$e->codeName;
