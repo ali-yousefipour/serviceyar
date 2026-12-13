@@ -176,7 +176,7 @@ final class ActualServiceStartCorrection
      * only if its current snapshot already reconciles, all other driver rows
      * stay unchanged, and the proposed engine snapshot matches the estimate. */
     private static function draftPlan(PDO $pdo,int $user,int $agency,int $service,int $student,int $driver,
-        array $month,string $start,array $estimate):array
+        array $month,string $start,array $estimate,?int $closedPeriodId=null):array
     {
         $docs=self::rows($pdo,"SELECT d.id,d.document_no,d.date_from,d.date_to,d.status
             FROM payroll_documents d JOIN payroll_document_lines l ON l.document_id=d.id
@@ -189,7 +189,7 @@ final class ActualServiceStartCorrection
         $doc=$docs[0];$id=(int)$doc['id'];
         try{
             $current=PayrollDocuments::update($user,$agency,$id,['rebuild'=>'preview']);
-            $after=PayrollDocuments::previewActualStartDraft($user,$agency,$id,$service,$student,$driver,$start);
+            $after=PayrollDocuments::previewActualStartDraft($user,$agency,$id,$service,$student,$driver,$start,$closedPeriodId);
         }catch(AuthException $e){
             if(!in_array($e->status,[409,422],true))throw $e;
             return ['draft'=>null,'block'=>['START_CORRECTION_DRAFT_REVIEW_REQUIRED',$e->codeName]];
@@ -221,7 +221,7 @@ final class ActualServiceStartCorrection
     /** Finalized payroll is corrected by a signed independent delta based on
      * the approved line's immutable student snapshot and deduction policy. */
     private static function finalizedPlan(PDO $pdo,int $agency,int $service,int $student,int $driver,
-        array $month,string $old,string $date,int $rate,array $estimate,array $input):array
+        array $month,string $old,string $date,int $rate,array $estimate,array $input,?string $assignmentEnd=null):array
     {
         $from=$month['from'];$to=$month['to'];
         $docs=self::rows($pdo,"SELECT d.id,d.document_no,d.date_from,d.date_to,d.status,l.earned,l.salary,l.net_earned,
@@ -247,7 +247,7 @@ final class ActualServiceStartCorrection
         if($doc['policy_version']!==$estimate['before']['policyVersion'])
             return $reject(['PAYROLL_DOCUMENT_EXISTS','START_FINALIZED_BASELINE_REQUIRED']);
         try{
-            $deltas=FinalizedPayrollDistanceAdjustment::planActualStart($pdo,$agency,$student,$service,$driver,$old,$date,$month,$rate,'agreed');
+            $deltas=FinalizedPayrollDistanceAdjustment::planActualStart($pdo,$agency,$student,$service,$driver,$old,$date,$month,$rate,'agreed',$assignmentEnd);
         }catch(AuthException $e){
             if(!in_array($e->status,[409,422],true))throw $e;
             return $reject(['PAYROLL_DOCUMENT_EXISTS',$e->codeName]);
@@ -340,10 +340,10 @@ final class ActualServiceStartCorrection
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
         $currentMonth=ContractBilling::accountingMonth($today);$old=$p['effective_from'];$date=$review['proposedStart'];
         $months=array_map(static fn($r)=>['from'=>$r['from'],'to'=>$r['to']],$review['months']);$month=$months[0];
-        $historical=$months!==[$currentMonth];$historicalEvidence=null;
+        $closed=$p['effective_to']!==null;$historical=$closed||$months!==[$currentMonth];$historicalEvidence=null;
         $block=[];
         if($review['conflicts'])$block[]='OVERLAPPING_SERVICE_ASSIGNMENT_DATES';
-        if(count($ctx['periods'])!==1||$p['effective_to']!==null||!(int)$p['membership']||
+        if(count($ctx['periods'])!==1||(!$closed&&!(int)$p['membership'])||
             !(int)$p['service_active']||$p['service_status']!=='active'||!(int)$st['is_active']||$driver<1)
             $block[]='HISTORICAL_ASSIGNMENT_RECONSTRUCTION_REQUIRED';
         if($old===null)$block[]='UNDOCUMENTED_PREVIOUS_START';
@@ -377,7 +377,7 @@ final class ActualServiceStartCorrection
             if((float)$estimate['before']['paidRials']!==(float)$estimate['after']['paidRials'])
                 $block[]='DRIVER_SETTLEMENT_REVIEW_REQUIRED';
             if($historical&&$historicalEvidence!==null){
-                $exact=FinalizedPayrollDistanceAdjustment::startAmounts($estimate['from'],$estimate['to'],$old,$date,(int)$st['driver_base_monthly']);
+                $exact=FinalizedPayrollDistanceAdjustment::startAmounts($estimate['from'],$estimate['to'],$old,$date,(int)$st['driver_base_monthly'],$p['effective_to']);
                 foreach(['before','after'] as $side){
                     $settled=DriverDeductionPolicy::settlement((float)$exact[$side],(float)$exact[$side],$historicalEvidence['deductionRates']);
                     if((float)$estimate[$side]['grossRials']!==(float)$exact[$side]||
@@ -389,6 +389,7 @@ final class ActualServiceStartCorrection
         if(!$block){
             $contractReview=self::contractPlan($pdo,$agency,$student,$ctx,$old,$date,$input);
             $contract=$contractReview['contract'];$block=array_merge($block,$contractReview['block']);
+            if($closed&&$contract!==null&&$contract['contractEnd']!==$p['effective_to'])$block[]='START_CLOSED_CONTRACT_END_REVIEW_REQUIRED';
         }
         if(!$block)foreach($review['months'] as $estimate){
             $window=['from'=>$estimate['from'],'to'=>$estimate['to']];
@@ -399,14 +400,14 @@ final class ActualServiceStartCorrection
                 AND l.driver_id IS NULL LIMIT 1 FOR UPDATE",[$driver,$agency,$window['to'],$window['from']])){
                 $block[]='START_PAYROLL_DRIVER_NOT_IN_DOCUMENT';continue;
             }
-            $finalReview=self::finalizedPlan($pdo,$agency,$service,$student,$driver,$window,$old,$date,(int)$st['driver_base_monthly'],$estimate,$input);
+            $finalReview=self::finalizedPlan($pdo,$agency,$service,$student,$driver,$window,$old,$date,(int)$st['driver_base_monthly'],$estimate,$input,$p['effective_to']);
             $block=array_merge($block,$finalReview['block']);
             if($finalReview['finalized']!==null){$finalizedRows[]=$finalReview['finalized'];continue;}
             if($finalReview['block'])continue;
             if((float)$estimate['before']['paidRials']!==0.0||(float)$estimate['after']['balanceRials']<0){
                 $block[]='DRIVER_SETTLEMENT_REVIEW_REQUIRED';continue;
             }
-            $draftReview=self::draftPlan($pdo,$user,$agency,$service,$student,$driver,$window,$date,$estimate);
+            $draftReview=self::draftPlan($pdo,$user,$agency,$service,$student,$driver,$window,$date,$estimate,$closed?(int)$p['id']:null);
             $block=array_merge($block,$draftReview['block']);
             if($draftReview['draft']!==null)$drafts[]=$draftReview['draft'];
         }
@@ -459,7 +460,7 @@ final class ActualServiceStartCorrection
             $snapshot=json_decode($row['changes_snapshot'],true,512,JSON_THROW_ON_ERROR);
             $history[]=['trackingId'=>(int)$row['id'],'actorId'=>(int)$row['actor_id'],'reason'=>$row['reason'],
                 'createdAt'=>$row['created_at'],'serviceId'=>$snapshot['serviceId'],'periodId'=>$snapshot['periodId'],
-                'driverId'=>$snapshot['driverId'],'oldStart'=>$snapshot['oldStart'],'newStart'=>$snapshot['newStart'],
+                'driverId'=>$snapshot['driverId'],'oldStart'=>$snapshot['oldStart'],'newStart'=>$snapshot['newStart'],'preservedEnd'=>$snapshot['preservedEnd']??null,
                 'basis'=>$snapshot['basis'],'before'=>$snapshot['before'],'after'=>$snapshot['after'],
                 'notes'=>$snapshot['notes'],'result'=>$snapshot['result'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null,
                 'contractAdjustment'=>$snapshot['contractAdjustment']??null,'reconstructionRunId'=>$snapshot['reconstructionRunId']??null,
@@ -515,7 +516,11 @@ final class ActualServiceStartCorrection
             if(!$review['canApply']||!hash_equals($receipt['evidence_hash'],$plan['fingerprint']))
                 throw new AuthException(409,'اطلاعات یا مبانی مالی تغییر کرده است؛ پیش‌نمایش جدید لازم است.','STALE_START_CORRECTION',['blockingReasonCodes'=>$review['blockingReasonCodes']]);
             $p=$review['period'];$month=$review['basis']['accountingMonth'];$driver=(int)$p['driver_id'];
-            PayrollAssignmentDates::record($pdo,$user,$agency,$service,$student,$review['proposedStart'],$input['startReason']);
+            if($p['effective_to']===null)
+                PayrollAssignmentDates::record($pdo,$user,$agency,$service,$student,$review['proposedStart'],$input['startReason']);
+            else
+                PayrollAssignmentDates::correctClosedStart($pdo,$user,$agency,$service,$student,(int)$p['id'],
+                    $p['effective_from'],$p['effective_to'],$review['proposedStart'],$input['startReason']);
             // Recompute from persisted assignment, never just trust simulated output.
             $reconciled=[];$keys=['grossRials','deductionsRials','netRials','paidRials','balanceRials','supervisionRials','coordinationRials','overheadRials','insuranceRials','policyVersion'];
             foreach($review['months'] as $period){
@@ -547,7 +552,7 @@ final class ActualServiceStartCorrection
             }
             $snapshot=['operation'=>self::VERSION,'receiptHash'=>$tokenHash,'requestHash'=>$requestHash,
                 'evidenceHash'=>$plan['fingerprint'],'serviceId'=>$service,'studentId'=>$student,'driverId'=>$driver,
-                'periodId'=>(int)$p['id'],'oldStart'=>$p['effective_from'],'newStart'=>$review['proposedStart'],
+                'periodId'=>(int)$p['id'],'oldStart'=>$p['effective_from'],'newStart'=>$review['proposedStart'],'preservedEnd'=>$p['effective_to'],'membershipPreserved'=>(bool)$p['membership'],
                 'basis'=>$review['basis'],'before'=>$review['months'][0]['before'],'after'=>$after,'months'=>$reconciled,'draftPayrolls'=>$draftResults,'finalizedPayrolls'=>$review['finalizedPayrolls'],
                 'notes'=>$input['notes'],'result'=>'applied','draftPayroll'=>$draftResult,'contractAdjustment'=>$review['contractAdjustment'],
                 'reconstructionRunId'=>$runId,'finalizedPayroll'=>$review['finalizedPayroll'],'postedDocumentsChanged'=>false];
