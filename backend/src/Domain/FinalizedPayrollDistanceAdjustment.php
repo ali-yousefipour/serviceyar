@@ -62,15 +62,43 @@ final class FinalizedPayrollDistanceAdjustment
             'beforeExact'=>(string)$before,'afterExact'=>(string)$after];
     }
 
+    /** Exact change of served days with one independently documented rate.
+     * Reuse the canonical period-rate and final rounding policy. */
+    public static function startAmounts(string $periodFrom,string $periodTo,string $oldStart,string $newStart,int $monthly):array
+    {
+        $den=EffectiveDatedFinancialTimeline::days($periodFrom,EffectiveDatedFinancialTimeline::next($periodTo));
+        if($den<28||$den>31||$monthly<0)throw new \InvalidArgumentException('Invalid actual-start period');
+        $amount=static function(string $start)use($periodFrom,$periodTo,$monthly,$den):Fraction{
+            $lo=max($periodFrom,$start);
+            return $lo>$periodTo?new Fraction(0):VehicleClassEffectiveDates::exactPeriodRate($lo,$periodTo,$monthly,[],$den);
+        };
+        $before=$amount($oldStart);$after=$amount($newStart);
+        $days=$oldStart>$periodTo?0:EffectiveDatedFinancialTimeline::days(max($periodFrom,$oldStart),EffectiveDatedFinancialTimeline::next($periodTo));
+        return ['before'=>MoneyRoundingPolicy::roundFinal($before),'after'=>MoneyRoundingPolicy::roundFinal($after),
+            'days'=>$days,'beforeExact'=>(string)$before,'afterExact'=>(string)$after];
+    }
+
+    /** Actual-start changes use the same immutable approved-member and
+     * historical deduction-policy verification as distance adjustments. */
+    public static function planActualStart(PDO $pdo,int $agency,int $student,int $service,int $driver,
+        string $oldStart,string $newStart,array $month,int $monthly,string $feeSource):array
+    {
+        if($oldStart===$newStart)return [];
+        $from=min($oldStart,$newStart);$last=(new \DateTimeImmutable(max($oldStart,$newStart)))->modify('-1 day')->format('Y-m-d');
+        return self::plan($pdo,$agency,$student,$service,$driver,
+            ['effective_from'=>$oldStart,'effective_to'=>$month['to']],$from,$last,
+            ['oldDriver'=>$monthly,'newDriver'=>$monthly,'feeSource'=>$feeSource],[],[],[],$newStart);
+    }
+
     /** Only approved, matching per-member snapshots justify an automatic
      * difference. Taxi driver shares are exempt from a second deduction.
      * Other sources require an immutable, matching approval-time policy vector. */
     public static function plan(PDO $pdo,int $agency,int $student,int $service,int $driver,array $assignment,
-        string $date,string $end,array $e,array $periods,array $batchPrior=[],array $corrections=[]):array
+        string $date,string $end,array $e,array $periods,array $batchPrior=[],array $corrections=[],?string $newStart=null):array
     {
         if(!self::schemaReady($pdo))
             throw new AuthException(503,'میگریشن ۰۱۹۶ تعدیلات حقوق قطعی را اجرا کنید.','FINALIZED_PAYROLL_DELTA_SCHEMA_REQUIRED');
-        if(!$corrections&&$e['oldDriver']===$e['newDriver'])return [];
+        if($newStart===null&&!$corrections&&$e['oldDriver']===$e['newDriver'])return [];
         $docs=self::rows($pdo,"SELECT d.id,d.document_no,d.date_from,d.date_to,d.status,l.earned,l.net_earned,l.deductible_gross,
             l.exempt_gross,l.total_deductions,l.policy_version,l.supervision_deduction,l.coordination_deduction,
             l.overhead_deduction,l.insurance_deduction,r.source_mode,r.details_json
@@ -104,8 +132,8 @@ final class FinalizedPayrollDistanceAdjustment
             if(count($members)!==1)self::blocked($id,'MISSING_APPROVED_STUDENT_BASIS');
             $m=$members[0];
             $prior=array_values(array_filter($periods,static fn($p)=>$p['subject_type']==='driver_pay'));
-            try{$amount=self::memberAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$assignment['effective_to'],
-                $date,$e['oldDriver'],$e['newDriver'],$prior,$corrections,$end);}
+            try{$amount=$newStart===null?self::memberAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$assignment['effective_to'],
+                $date,$e['oldDriver'],$e['newDriver'],$prior,$corrections,$end):self::startAmounts($doc['date_from'],$doc['date_to'],$assignment['effective_from'],$newStart,$e['oldDriver']);}
             catch(\InvalidArgumentException $x){self::blocked($id,'INVALID_ACCOUNTING_PERIOD');}
             if(($m['feeSource']??null)!==$e['feeSource']||!empty($m['grossBasisType'])||(int)($m['serviceDays']??0)!==30
                 ||!isset($m['activeDays'],$m['periodDiscount'],$m['periodGross'],$m['earnedGross'],$m['deductibleGross'])
@@ -145,7 +173,7 @@ final class FinalizedPayrollDistanceAdjustment
                 'grossDeltaIrr'=>$delta,'deductibleDeltaIrr'=>$taxi?0:$delta,'deductionsDeltaIrr'=>$deductionsDelta,'netDeltaIrr'=>$netDelta,'evidence'=>$amount,
                 'deductionPolicyEvidence'=>$policyEvidence,
                 'originalDocumentEarnedIrr'=>$earned,'originalDocumentNetIrr'=>$net,'source'=>$taxi?'approved_assignment_taxi_driver_share':'approved_assignment_deductible_gross',
-                'memberSnapshot'=>$m,'policyVersion'=>$doc['policy_version']];
+                'memberSnapshot'=>$m,'policyVersion'=>$doc['policy_version'],'correctionKind'=>$newStart===null?'distance':'actual_start'];
         }
         return $out;
     }
