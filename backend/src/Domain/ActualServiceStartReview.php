@@ -147,8 +147,8 @@ final class ActualServiceStartReview
                 'before'=>null,'after'=>null,'blockingReasonCodes'=>[]];
             if($canEstimate){
                 try{
-                    $row['before']=OperationsService::previewDriverTotals($user,$agency,$from,$to,[$driver])[0]??null;
-                    $row['after']=OperationsService::previewAssignmentStart($user,$agency,$from,$to,$service,$student,$driver,$date);
+                    $row['before']=OperationsService::previewDriverTotals($user,$agency,$from,$to,[$driver],$row['beforeDays']===0)[0]??null;
+                    $row['after']=OperationsService::previewAssignmentStart($user,$agency,$from,$to,$service,$student,$driver,$date,$row['afterDays']===0);
                 }catch(AuthException $e){
                     if(!in_array($e->status,[409,422],true))throw $e;
                     $row['blockingReasonCodes'][]=$e->codeName;
