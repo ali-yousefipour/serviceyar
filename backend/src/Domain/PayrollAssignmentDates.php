@@ -76,6 +76,38 @@ final class PayrollAssignmentDates
         $q->execute([$agency,$service,$student,$user,$old['effective_from']??null,$date,$reason]);
         OperationsService::audit($user,$agency,'service_actual_start_change','service_students',$student);
     }
+    /** Correct the start of the selected closed period, without reopening it,
+     * changing membership, or touching a subsequent assignment. Financial
+     * reconstruction and documentary validation belong to the caller. */
+    public static function correctClosedStart(PDO $pdo,int $user,int $agency,int $service,int $student,
+        int $periodId,string $old,string $end,string $date,string $reason):void
+    {
+        if(!$pdo->inTransaction())throw new \LogicException('Closed start correction requires transaction');
+        Authorization::requireAgencyAccess($user,$agency);
+        Authorization::requirePermission($user,'services.manage');
+        Authorization::requirePermission($user,'finance.manage');
+        $reason=trim($reason);
+        if(!OperationsService::validDate($date)||!OperationsService::validDate($old)||!OperationsService::validDate($end)||
+            $date>$end||$date===$old||$reason===''||mb_strlen($reason)>500)
+            throw new AuthException(422,'تاریخ یا علت اصلاح دوره خاتمه‌یافته معتبر نیست.','INVALID_SERVICE_START_DATE');
+        $q=$pdo->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+            WHERE id=? AND agency_id=? AND service_id=? AND student_id=? FOR UPDATE');
+        $q->execute([$periodId,$agency,$service,$student]);$period=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$period||$period['effective_from']!==$old||$period['effective_to']!==$end)
+            throw new AuthException(409,'دوره خاتمه‌یافته تغییر کرده است.','STALE_START_CORRECTION');
+        $q=$pdo->prepare('SELECT id FROM service_assignment_effective_dates WHERE agency_id=? AND student_id=? AND id<>?
+            AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) LIMIT 1 FOR UPDATE');
+        $q->execute([$agency,$student,$periodId,$end,$date]);
+        if($q->fetchColumn())throw new AuthException(409,'شروع پیشنهادی با تخصیص دیگری تداخل دارد.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES');
+        $q=$pdo->prepare('UPDATE service_assignment_effective_dates SET effective_from=?,recorded_by=?,reason=?,updated_at=NOW()
+            WHERE id=? AND agency_id=? AND effective_from=? AND effective_to=?');
+        $q->execute([$date,$user,$reason,$periodId,$agency,$old,$end]);
+        if($q->rowCount()!==1)throw new AuthException(409,'دوره خاتمه‌یافته تغییر کرده است.','STALE_START_CORRECTION');
+        $pdo->prepare('INSERT INTO service_assignment_date_audit (agency_id,service_id,student_id,changed_by,old_effective_from,new_effective_from,reason) VALUES (?,?,?,?,?,?,?)')
+            ->execute([$agency,$service,$student,$user,$old,$date,$reason]);
+        OperationsService::audit($user,$agency,'service_closed_actual_start_change','service_students',$student);
+    }
+
     /**
      * Record the final day actually served (inclusive), independently of any
      * student's contract expiry. Retain the service and financial documents.
