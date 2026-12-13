@@ -691,12 +691,12 @@ final class PayrollDocuments
      * evidence and payment history; no delete/recreate or approval side effect. */
     /** Read-only internal simulation using the same rebuild workflow and
      * the reviewed proposed start, without mutating assignment or document. */
-    public static function previewActualStartDraft(int $uid,int $aid,int $id,int $service,int $student,int $driver,string $start):array
+    public static function previewActualStartDraft(int $uid,int $aid,int $id,int $service,int $student,int $driver,string $start,?int $closedPeriodId=null):array
     {
         Authorization::requirePermission($uid,'finance.manage');Authorization::requireAgencyAccess($uid,$aid);
-        return OperationsService::transaction(static function(PDO $p)use($uid,$aid,$id,$service,$student,$driver,$start){
+        return OperationsService::transaction(static function(PDO $p)use($uid,$aid,$id,$service,$student,$driver,$start,$closedPeriodId){
             $p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
-            return self::rebuildDraft($p,$uid,$aid,$id,['rebuild'=>'preview'],[$service,$student,$driver,$start]);
+            return self::rebuildDraft($p,$uid,$aid,$id,['rebuild'=>'preview'],[$service,$student,$driver,$start,$closedPeriodId]);
         });
     }
 
