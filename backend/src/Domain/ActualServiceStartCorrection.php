@@ -166,6 +166,34 @@ final class ActualServiceStartCorrection
         return ['review'=>$review,'fingerprint'=>self::hash([self::VERSION,$agency,$user,$service,$student,$input,$ctx,$review])];
     }
 
+    /** Existing financial audit ledger, scoped to this student. Receipt hashes
+     * and internal evidence hashes are not included in the UI projection. */
+    public static function context(int $user,int $agency,int $student):array
+    {
+        $pdo=self::access($user,$agency);$ctx=ActualServiceStartReview::context($user,$agency,$student);
+        try{
+            $rows=self::rows($pdo,"SELECT a.id,a.actor_id,a.reason,a.changes_snapshot,a.created_at
+                FROM financial_dependency_change_audit a
+                WHERE a.agency_id=? AND a.entity_type='students' AND a.entity_id=?
+                AND JSON_UNQUOTE(JSON_EXTRACT(a.changes_snapshot,'$.operation'))=?
+                ORDER BY a.id DESC LIMIT 100",[$agency,$student,self::VERSION]);
+        }catch(\PDOException $e){
+            if(in_array((int)($e->errorInfo[1]??0),[1054,1146],true))
+                return $ctx+['correctionHistory'=>[],'auditSchemaReady'=>false];
+            throw $e;
+        }
+        $history=[];
+        foreach($rows as $row){
+            $snapshot=json_decode($row['changes_snapshot'],true,512,JSON_THROW_ON_ERROR);
+            $history[]=['trackingId'=>(int)$row['id'],'actorId'=>(int)$row['actor_id'],'reason'=>$row['reason'],
+                'createdAt'=>$row['created_at'],'serviceId'=>$snapshot['serviceId'],'periodId'=>$snapshot['periodId'],
+                'driverId'=>$snapshot['driverId'],'oldStart'=>$snapshot['oldStart'],'newStart'=>$snapshot['newStart'],
+                'basis'=>$snapshot['basis'],'before'=>$snapshot['before'],'after'=>$snapshot['after'],
+                'notes'=>$snapshot['notes'],'result'=>$snapshot['result']];
+        }
+        return $ctx+['correctionHistory'=>$history,'auditSchemaReady'=>true];
+    }
+
     public static function preview(int $user,int $agency,int $service,int $student,array $body):array
     {
         self::access($user,$agency);$input=self::input($body);
