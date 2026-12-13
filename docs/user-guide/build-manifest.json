@@ -1,11 +1,11 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "1d759cf43b8c7a11da4188fd97bd3035a05be2f4a6b89da50cc0768907a78714",
+    "docs/user-guide/guide.json": "077ec787d7a5dfdecf815480f831c5c39816d731ac3a3d3ec880e9a8fa1ab4ca",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
     "frontend/guide/guide.css": "99b753fd0580d58239f00a08796a20f02f7d3ddfa79f374638da11d88a19e189",
-    "frontend/guide/assistant-engine.js": "7634bea977a009eefdb43d878d7802cfdbaeaa1006d3a44556fcd3ff9bf43874",
+    "frontend/guide/assistant-engine.js": "6dd96eebcecf3bfd471a73cda38da1371da7eab1ae582bc7488b12707e606804",
     "frontend/guide/assistant-ui.js": "5adb66ff838dcf895c3a3f35272997e990f01ebf4bbd481512f2651e20a1e7ee",
     "frontend/guide/assistant.css": "b81e42c496403fb53464a62de8ca0744ba5e5cb4cf5a06cfe5e8c58752b76e4d",
     "frontend/guide/assistant-widget.js": "c860786cd65598117a2a196f9a662ce918995d2497f2b16526a385f04d067431",
@@ -64,5 +64,5 @@
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa",
     "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2"
   },
-  "pdf": "65ec758fc088144959c4382a1747a373b15d4eca1e81982f6168f8b8191c0e38"
+  "pdf": "735edc2726fed9e0730eccaa646de26757054632ead1e9e229c0cfc0dc3c657f"
 }
