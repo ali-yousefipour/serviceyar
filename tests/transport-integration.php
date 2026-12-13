@@ -2316,6 +2316,51 @@ try{
    if($multiReconFlag===null)unset($_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']);else $_ENV['SERVICEYAR_FINANCIAL_RECONSTRUCTION']=$multiReconFlag;
  }
 
+ // Independent legacy periods outside affected months may coexist without
+ // touching the previous assignment. Documented transfers still fail closed.
+ $legacyAgency=insertFixture('agencies',['uuid'=>Uuid::v4(),'name'=>'شرکت آزمون دوره‌های مستقل']);
+ $legacySchool=D::save($uid,$legacyAgency,'schools',['name'=>'مدرسه آزمون دوره مستقل','schoolType'=>'متوسطه']);
+ $legacyStudent=D::save($uid,$legacyAgency,'students',['schoolId'=>$legacySchool['id'],'firstName'=>'دانش‌آموز',
+   'lastName'=>'دو دوره مستقل','mobile'=>'09120000995','monthlyFee'=>'1200000']);
+ $legacySid=(int)$legacyStudent['id'];
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,monthly_fee=1200000,fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$legacySid,$legacyAgency]);
+ $legacyServices=[];$legacyDrivers=[];$legacyCars=[];
+ for($i=0;$i<2;$i++){
+   $car=D::save($uid,$legacyAgency,'vehicles',['plate'=>'QA-START-L'.$i.'-'.$tag,'capacity'=>3,'tariffVehicleClass'=>1]);
+   $driver=D::save($uid,$legacyAgency,'drivers',['firstName'=>'راننده','lastName'=>'مستقل '.$i,'vehicleId'=>$car['id'],'status'=>'active']);
+   $service=D::save($uid,$legacyAgency,'services',['title'=>'سرویس مستقل '.$i,'schoolId'=>$legacySchool['id'],
+     'driverId'=>$driver['id'],'capacity'=>3,'feeSource'=>'agreed','status'=>'active']);
+   $legacyServices[]=(int)$service['id'];$legacyDrivers[]=(int)$driver['id'];$legacyCars[]=(int)$car['id'];
+ }
+ O::assign($uid,$legacyAgency,$legacyServices[0],$legacySid,null,null,$multiFirst['from'],'شروع دوره مستقل پیشین');
+ O::transaction(static function(PDO $pdo)use($uid,$legacyAgency,$legacyServices,$legacySid,$multiFirst){
+   \ServiceYar\Domain\PayrollAssignmentDates::endAt($pdo,$uid,$legacyAgency,$legacyServices[0],$legacySid,$multiFirst['to'],'پایان دوره مستقل پیشین');
+   $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')->execute([$legacyServices[0],$legacySid]);
+ });
+ $legacyOld=(new DateTimeImmutable($multiSecond['from']))->modify('+5 days')->format('Y-m-d');
+ $legacyNew=(new DateTimeImmutable($multiSecond['from']))->modify('+2 days')->format('Y-m-d');
+ O::assign($uid,$legacyAgency,$legacyServices[1],$legacySid,null,null,$legacyOld,'شروع دوره مستقل بعدی');
+ $legacyCtx=$reviewClass::context($uid,$legacyAgency,$legacySid);
+ $legacyPeriods=array_column($legacyCtx['periods'],null,'service_id');$legacyPrevious=$legacyPeriods[$legacyServices[0]];
+ $legacyInput=['periodId'=>(int)$legacyPeriods[$legacyServices[1]]['id'],'actualServiceStart'=>$legacyNew,
+   'startReason'=>'اصلاح مستند دوره بعدی مستقل','months'=>[$multiSecond],'basisConfirmed'=>true,
+   'basisReference'=>'صورتجلسه توافق مستقل دوره بعدی','historicalBasis'=>['confirmed'=>true,
+     'reference'=>'مستند مستقل نرخ و هویت دوره بعدی','from'=>$multiSecond['from'],'to'=>$multiSecond['to'],
+     'parentMonthlyRials'=>(int)$legacyCtx['student']['monthly_fee'],'driverMonthlyRials'=>(int)$legacyCtx['student']['driver_base_monthly'],
+     'driverId'=>$legacyDrivers[1],'vehicleId'=>$legacyCars[1],'deductionRates'=>\ServiceYar\Domain\DriverDeductionPolicy::rates($legacyAgency,$p)]];
+ $legacyFlag=$_ENV['SERVICEYAR_ACTUAL_START_WRITE']??null;$_ENV['SERVICEYAR_ACTUAL_START_WRITE']='true';
+ try{
+   $legacyPlan=$startCorrection::preview($uid,$legacyAgency,$legacyServices[1],$legacySid,$legacyInput);
+   check($legacyPlan['canApply']&&$legacyPlan['isolatedAffectedMonths'],'Disjoint previous service outside affected month is not a false overlap: '.json_encode($legacyPlan['blockingReasonCodes']));
+   $legacyResult=$startCorrection::apply($uid,$legacyAgency,$legacyServices[1],$legacySid,$legacyInput+[
+     'confirmed'=>true,'previewVersion'=>$legacyPlan['previewVersion']]);
+   $legacyAfter=array_column($reviewClass::context($uid,$legacyAgency,$legacySid)['periods'],null,'service_id');
+   check($legacyResult['updated']&&$legacyAfter[$legacyServices[0]]===$legacyPrevious&&
+     $legacyAfter[$legacyServices[1]]['effective_from']===$legacyNew,'Selected independent period changes; previous assignment stays intact');
+ }finally{
+   if($legacyFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$legacyFlag;
+ }
+
  require __DIR__.'/fixtures/student-distance-db-scenarios.inc';
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
