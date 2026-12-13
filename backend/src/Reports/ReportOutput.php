@@ -31,6 +31,11 @@ final class ReportOutput
         $value=preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u','',(string)($value??''))??'';
         return htmlspecialchars($value,ENT_QUOTES|ENT_XML1|ENT_SUBSTITUTE,'UTF-8');
     }
+    /** Localize human-readable output only; machine-readable CSV and numeric XLSX remain exact. */
+    private static function faDigits(mixed $value):string
+    {
+        return strtr((string)($value??''), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹','٠'=>'۰','١'=>'۱','٢'=>'۲','٣'=>'۳','٤'=>'۴','٥'=>'۵','٦'=>'۶','٧'=>'۷','٨'=>'۸','٩'=>'۹']);
+    }
     private static function label(int $n):string
     {
         $s='';while($n){$n--; $s=chr(65+$n%26).$s;$n=intdiv($n,26);}
@@ -97,11 +102,11 @@ final class ReportOutput
             }elseif($format==='csv'){
                 self::write($stream,"\xEF\xBB\xBF");self::csv($stream,$labels);
             }else{
-                self::write($stream,'<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش سرویس‌یار</title><style>body{font-family:Tahoma,sans-serif;padding:16px;color:#17283b}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #d5dbe2;padding:6px;overflow-wrap:anywhere}th{background:#e5edf5}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}@media print{body{padding:0}.print-hint{display:none}}</style><h1>گزارش سرویس‌یار</h1><p class="print-hint">برای چاپ یا ذخیره PDF از Ctrl+P و گزینه Save as PDF استفاده کنید.</p><p>تعداد رکوردها: '.self::esc($expected).'</p>');
-                if($note!==null)self::write($stream,'<p>'.self::esc($note).'</p>');
-                if($totals){self::write($stream,'<p>جمع کل: ');foreach($totals as $k=>$v)self::write($stream,self::esc(self::totalLabel($k,$columns)).' = '.self::esc(($v===null?'نامشخص':self::decimal($v))).' · ');self::write($stream,'</p>');}
+                self::write($stream,'<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش سرویس‌یار</title><style>body{font-family:Tahoma,sans-serif;padding:16px;color:#17283b}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #d5dbe2;padding:6px;overflow-wrap:anywhere}th{background:#e5edf5}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}@media print{body{padding:0}.print-hint{display:none}}</style><h1>گزارش سرویس‌یار</h1><p class="print-hint">برای چاپ یا ذخیره PDF از Ctrl+P و گزینه Save as PDF استفاده کنید.</p><p>تعداد رکوردها: '.self::esc(self::faDigits($expected)).'</p>');
+                if($note!==null)self::write($stream,'<p>'.self::esc(self::faDigits($note)).'</p>');
+                if($totals){self::write($stream,'<p>جمع کل: ');foreach($totals as $k=>$v)self::write($stream,self::esc(self::totalLabel($k,$columns)).' = '.self::esc(self::faDigits($v===null?'نامشخص':self::decimal($v))).' · ');self::write($stream,'</p>');}
                 self::write($stream,'<table><thead><tr>');
-                foreach($labels as $label)self::write($stream,'<th>'.self::esc($label).'</th>');
+                foreach($labels as $label)self::write($stream,'<th>'.self::esc(self::faDigits($label)).'</th>');
                 self::write($stream,'</tr></thead><tbody>');
             }
             $count=0;
@@ -113,7 +118,7 @@ final class ReportOutput
                     $number=in_array($field,$money,true);
                     if($format==='xlsx')$cells[]=self::cell(self::label(++$i).($count+1),$value,$number);
                     elseif($format==='csv')$cells[]=$number?$value:self::safeCsv($value);
-                    else $cells[]='<td>'.self::esc($value).'</td>';
+                    else $cells[]='<td>'.self::esc(self::faDigits($value)).'</td>';
                 }
                 if($format==='xlsx')self::write($stream,'<row r="'.($count+1).'">'.implode('',$cells).'</row>');
                 elseif($format==='csv')self::csv($stream,$cells);
