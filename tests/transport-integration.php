@@ -2024,6 +2024,30 @@ try{
    $laterResult=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$laterInput+[
      'confirmed'=>true,'previewVersion'=>$laterPlan['previewVersion']]);
    check($laterResult['updated'],'Later actual start is applied without replacing assignment');
+   $history=$startCorrection::context($uid,$startAgency,$startId)['correctionHistory'];
+   check(count($history)===2&&$history[0]['trackingId']===$laterResult['trackingId']&&
+     $history[0]['newStart']===$startToday&&!isset($history[0]['receiptHash']),'Correction history is scoped, ordered and omits internal receipts');
+   $draft=PayrollDocuments::create($uid,$startAgency,$startMonth+[
+     'calculationMode'=>'assignment_estimate','confirmEstimate'=>true,
+     'lines'=>[['driverId'=>(int)$startDriver['id'],'amount'=>(int)$laterPlan['months'][0]['after']['netRials']]]]);
+   $draftPlan=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,$startInput);
+   check($draftPlan['canApply']&&(int)($draftPlan['draftPayroll']['documentId']??0)===(int)$draft['id'],
+     'Existing reconciled estimate draft is eligible: '.json_encode($draftPlan['blockingReasonCodes']));
+   $draftConfirm=$startInput+['confirmed'=>true,'previewVersion'=>$draftPlan['previewVersion']];
+   $draftApplied=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$draftConfirm);
+   check((int)$draftApplied['rebuiltDraftId']===(int)$draft['id'],'Atomic correction rebuilds the same draft document');
+   $q=$p->prepare('SELECT status,total_amount FROM payroll_documents WHERE id=? AND agency_id=?');
+   $q->execute([$draft['id'],$startAgency]);$draftStored=$q->fetch(PDO::FETCH_ASSOC);
+   check($draftStored['status']==='draft'&&(int)$draftStored['total_amount']===(int)$draftPlan['draftPayroll']['afterTotal'],
+     'Rebuilt draft preserves its identity and agrees with reviewed total');
+   $draftReplay=$startCorrection::apply($uid,$startAgency,$startServiceId,$startId,$draftConfirm);
+   check($draftReplay['alreadyApplied']&&(int)$draftReplay['rebuiltDraftId']===(int)$draft['id'],'Draft retry does not rebuild twice');
+   // Synthetic finalized status tests the guard only; no real document is approved.
+   $p->prepare("UPDATE payroll_documents SET status='approved' WHERE id=? AND agency_id=?")->execute([$draft['id'],$startAgency]);
+   $finalizedBlocked=$startCorrection::preview($uid,$startAgency,$startServiceId,$startId,$laterInput);
+   check(!$finalizedBlocked['canApply']&&in_array('PAYROLL_DOCUMENT_EXISTS',$finalizedBlocked['blockingReasonCodes'],true),
+     'Finalized payroll remains immutable pending a dedicated adjustment');
+
   }finally{
    if($oldEnvFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$oldEnvFlag;
    if($oldFlag===false)putenv('SERVICEYAR_ACTUAL_START_WRITE');else putenv('SERVICEYAR_ACTUAL_START_WRITE='.$oldFlag);
