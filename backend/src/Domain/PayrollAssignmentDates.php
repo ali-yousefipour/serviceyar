@@ -42,28 +42,43 @@ final class PayrollAssignmentDates
         $q->execute([$agency,$service,$student]);
         if(!$q->fetchColumn())
             throw new AuthException(409,'برای تعیین شروع خدمت ابتدا دانش‌آموز را به سرویس تخصیص دهید.','ASSIGNMENT_REQUIRED');
+        // Serialize corrections for the same pupil across different services.
+        // Lock the pupil before checking the complete assignment history.
+        $lock=$pdo->prepare('SELECT id FROM students WHERE agency_id=? AND id=? FOR UPDATE');
+        $lock->execute([$agency,$student]);
+        if(!$lock->fetchColumn())throw new AuthException(404,'دانش‌آموز یافت نشد.','NOT_FOUND');
         $q=$pdo->prepare('SELECT id,effective_from FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL FOR UPDATE');
         $q->execute([$agency,$service,$student]);
         $old=$q->fetch(PDO::FETCH_ASSOC);
-        // Do not insert a new backdated period that overlaps a closed one.
-        $conflict=$pdo->prepare('SELECT id,effective_from,effective_to FROM service_assignment_effective_dates
-            WHERE agency_id=? AND service_id=? AND student_id=? AND id<>?
-             AND (effective_to IS NULL OR effective_to>=?) LIMIT 1');
-        $conflict->execute([$agency,$service,$student,$old['id']??0,$date]);
-        if($period=$conflict->fetch(PDO::FETCH_ASSOC))
-            throw new AuthException(409,'تاریخ جدید با دوره پیشین خدمت تداخل دارد.','OVERLAPPING_SERVICE_ASSIGNMENT_DATES',
-                ['period'=>['id'=>(int)$period['id'],'from'=>$period['effective_from'],'to'=>$period['effective_to']],
-                 'restoreCandidate'=>!$old && $period['effective_from']===$date && $period['effective_to']!==null]);
-        // A student must never earn driver entitlement from two distinct
-        // services on the same calendar day. Including closed historic rows
-        // prevents a backdated transfer from silently double-paying drivers.
-        $cross=$pdo->prepare('SELECT service_id,effective_from,effective_to
-            FROM service_assignment_effective_dates
-            WHERE agency_id=? AND student_id=? AND service_id<>?
-              AND (effective_to IS NULL OR effective_to>=?) LIMIT 1 FOR UPDATE');
-        $cross->execute([$agency,$student,$service,$date]);
-        if($cross->fetch(PDO::FETCH_ASSOC))
-            throw new AuthException(409,'شروع خدمت با دوره تاریخی یا فعال سرویس دیگری برای همین دانش‌آموز هم‌پوشانی دارد.','CROSS_SERVICE_HISTORICAL_OVERLAP');
+        $conflict=$pdo->prepare('SELECT ad.id,ad.service_id,ad.effective_from,ad.effective_to,sv.title,
+            sv.driver_id AS current_driver_id
+            FROM service_assignment_effective_dates ad
+            JOIN services sv ON sv.id=ad.service_id AND sv.agency_id=ad.agency_id
+            WHERE ad.agency_id=? AND ad.student_id=? AND ad.id<>?
+              AND (ad.effective_to IS NULL OR ad.effective_to>=?)
+            ORDER BY ad.effective_from,ad.id FOR UPDATE');
+        $conflict->execute([$agency,$student,$old['id']??0,$date]);
+        $periods=$conflict->fetchAll(PDO::FETCH_ASSOC);
+        if($periods){
+            $details=[];
+            foreach($periods as $period){
+                $from=max($date,(string)$period['effective_from']);
+                $to=$period['effective_to'];
+                $details[]=['id'=>(int)$period['id'],'serviceId'=>(int)$period['service_id'],
+                    'serviceTitle'=>$period['title'],'currentDriverId'=>(int)$period['current_driver_id'],
+                    'from'=>$period['effective_from'],'to'=>$to,'overlapFrom'=>$from,
+                    'overlapTo'=>$to,'overlapDays'=>$to===null?null:
+                        (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1];
+            }
+            $first=$details[0];
+            $same=$first['serviceId']===$service;
+            throw new AuthException(409,'تاریخ پیشنهادی با دوره مستند دیگری تداخل دارد؛ ابتدا بازه‌های مرتبط را با مدارک تاریخی بررسی کنید.',
+                $same?'OVERLAPPING_SERVICE_ASSIGNMENT_DATES':'CROSS_SERVICE_HISTORICAL_OVERLAP',
+                ['period'=>['id'=>$first['id'],'from'=>$first['from'],'to'=>$first['to']],
+                 'restoreCandidate'=>$same&&!$old&&$first['from']===$date&&$first['to']!==null,
+                 'serviceId'=>$service,'studentId'=>$student,'proposedStart'=>$date,'conflicts'=>$details,
+                 'suggestedAction'=>'اصلاح مستند دوره‌های متداخل از مسیر بازسازی تاریخی؛ هیچ دوره‌ای حذف نمی‌شود.']);
+        }
         if($old && $old['effective_from']===$date)return;
         if($old){
             $q=$pdo->prepare('UPDATE service_assignment_effective_dates SET effective_from=?,recorded_by=?,reason=?,updated_at=NOW() WHERE id=? AND agency_id=?');
