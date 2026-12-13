@@ -325,16 +325,16 @@ final class OperationsService
      * Other unresolved conflicts for the same driver prevent a reliable total.
      */
     public static function previewAssignmentStart(int $uid,int $aid,string $from,string $to,
-        int $serviceId,int $studentId,int $driverId,string $start): array
+        int $serviceId,int $studentId,int $driverId,string $start,bool $allowEmpty=false): array
     {
         return self::previewAssignmentStarts($uid,$aid,$from,$to,$driverId,[
             ['serviceId'=>$serviceId,'studentId'=>$studentId,'start'=>$start]
-        ]);
+        ],$allowEmpty);
     }
 
     /** Internal-only simultaneous simulation; never sum independent driver totals. */
     public static function previewAssignmentStarts(int $uid,int $aid,string $from,string $to,
-        int $driverId,array $proposals): array
+        int $driverId,array $proposals,bool $allowEmpty=false): array
     {
         if(!array_is_list($proposals)||count($proposals)<1||count($proposals)>50)
             throw new AuthException(422,'تعداد اصلاحات پیشنهادی معتبر نیست.','INVALID_REMEDIATION_BATCH');
@@ -360,7 +360,7 @@ final class OperationsService
         if($blocking)return ['verified'=>false,'blockingReasonCodes'=>array_values(array_unique($blocking))];
         foreach($estimate['items'] as $row){
             if((int)$row['id']!==$driverId)continue;
-            if(!$row['estimate_requires_confirmation'])break;
+            if(!$row['estimate_requires_confirmation']&&!($allowEmpty&&self::emptyActualStartEstimate($row)))break;
             return ['verified'=>true,'grossRials'=>$row['gross_earned'],
                 'deductionsRials'=>$row['total_deductions'],'netRials'=>$row['net_earned'],
                 'supervisionRials'=>$row['supervision_deduction'],'coordinationRials'=>$row['coordination_deduction'],
@@ -457,7 +457,7 @@ final class OperationsService
      * state. Never reveal a partial total for a blocked driver; unrelated
      * conflicts do not hide an independently complete driver estimate.
      */
-    public static function previewDriverTotals(int $uid,int $aid,string $from,string $to,array $driverIds):array
+    public static function previewDriverTotals(int $uid,int $aid,string $from,string $to,array $driverIds,bool $allowEmpty=false):array
     {
         $ids=array_values(array_unique(array_filter(array_map('intval',$driverIds),static fn($id)=>$id>0)));
         sort($ids,SORT_NUMERIC);
@@ -469,7 +469,7 @@ final class OperationsService
             $row=$rows[$id]??null;$blocking=[];
             foreach($estimate['conflicts'] as $c)
                 if(PayrollDataHealth::affectsDriver($c,$id))$blocking[]=$c['reasonCode'];
-            if(!$row||empty($row['estimate_requires_confirmation']))$blocking[]='PAYROLL_ESTIMATE_UNAVAILABLE';
+            if(!$row||(empty($row['estimate_requires_confirmation'])&&!($allowEmpty&&self::emptyActualStartEstimate($row))))$blocking[]='PAYROLL_ESTIMATE_UNAVAILABLE';
             $result=['driverId'=>$id,'driverName'=>$row?trim((string)$row['first_name'].' '.(string)$row['last_name']):'',
                 'verified'=>!$blocking,'blockingReasonCodes'=>array_values(array_unique($blocking))];
             if(!$blocking)$result+=['grossRials'=>$row['gross_earned'],'deductionsRials'=>$row['total_deductions'],
@@ -480,6 +480,15 @@ final class OperationsService
             $out[]=$result;
         }
         return $out;
+    }
+
+    /** A zero-service side of an actual-start simulation is valid only when
+     * the driver has no work records and the engine reports zero gross. Cash
+     * may still exist and is checked separately by the correction workflow. */
+    private static function emptyActualStartEstimate(array $row):bool
+    {
+        return empty($row['service_details'])&&!empty($row['missing_work_records'])&&
+            empty($row['recorded_basis_review_required'])&&(float)$row['gross_earned']===0.0;
     }
 
     public static function authorizedBasisReviewRows(int $uid,int $aid,string $from,string $to):array
