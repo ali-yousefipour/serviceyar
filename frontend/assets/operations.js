@@ -3488,6 +3488,7 @@ async function actualServiceStartReview(studentId,preferredService=null,back=nul
   dialog('اصلاح تاریخ شروع خدمت',
    '<section dir="rtl"><h3>'+esc(person(student))+'</h3><p>مدرسه: '+esc(student.school_name||'نامشخص')+'</p>'+
    '<p class="sy-payroll-legacy-warning" role="status">پیش از تأیید، آثار مالی را بررسی کنید. در ماه جاری و ماه‌های گذشته با مستند توافق ثابت، قرارداد و فاکتور یکتای قابل تطبیق، پیش‌نویس حقوق و سند قطعی دارای مبنای مستند بررسی می‌شوند؛ سایر پرونده‌ها نیازمند بازسازی تخصصی‌اند.</p>'+
+   (ctx.writeEnabled===false?'<p role="status" class="sy-payroll-legacy-warning">ثبت نهایی اصلاح تاریخ در این محیط هنوز فعال نشده است؛ بررسی سوابق و محاسبه آثار تغییر امکان‌پذیر است.</p>':'')+
    (back?'<button type="button" id="actualStartBack">بازگشت</button>':'')+
    '<h4>سوابق تخصیص ثبت‌شده</h4>'+simpleTable(['سرویس','شروع','پایان','راننده فعلی سرویس','خودروی فعلی سرویس'],periods.map(p=>[p.title,dt(p.effective_from),p.effective_to?dt(p.effective_to):'—',name(p),car(p)]))+
    '<h4>قراردادهای موجود — بدون محاسبه اصلاحیه</h4>'+simpleTable(['شناسه','شماره قرارداد','وضعیت','مبلغ (ریال)','شروع','پایان'],(ctx.contracts||[]).map(c=>[c.id,c.contract_no||'—',c.status,number(c.amount),dt(c.start_date),dt(c.end_date)]))+
