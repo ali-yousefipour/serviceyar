@@ -30,14 +30,14 @@ final class ActualServiceStartReview
     {
         $pdo=self::access($user,$agency);
         $q=$pdo->prepare('SELECT st.id,st.first_name,st.last_name,sc.name AS school_name,
-            st.monthly_fee,st.tariff_distance_km,st.tariff_vehicle_class
+            st.monthly_fee,st.driver_base_monthly,st.fee_source,st.academic_year,st.tariff_distance_km,st.tariff_vehicle_class,st.is_active
             FROM students st LEFT JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id
             WHERE st.id=? AND st.agency_id=?');
         $q->execute([$student,$agency]);$record=$q->fetch(PDO::FETCH_ASSOC);
         if(!$record)throw new AuthException(404,'دانش‌آموز یافت نشد.','NOT_FOUND');
         // Include ended/detached history as well as a current membership with no recorded date.
         $q=$pdo->prepare('SELECT p.id,p.service_id,p.effective_from,p.effective_to,sv.title,
-            sv.driver_id,dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
+            sv.driver_id,sv.is_active AS service_active,sv.status AS service_status,sv.fee_source AS service_fee_source,dr.vehicle_id,dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             vh.model AS vehicle_model,vh.plate AS vehicle_plate,
             EXISTS(SELECT 1 FROM service_students ss WHERE ss.service_id=sv.id AND ss.student_id=?) AS membership
             FROM (
@@ -100,7 +100,7 @@ final class ActualServiceStartReview
         $out=[];$previous=null;
         foreach($raw as $window){
             $from=$window['from']??null;$to=$window['to']??null;
-            if(!self::date($from)||!self::date($to)||$from>$to||
+            if(!self::date($from)||!self::date($to)||$from>$to||ContractBilling::accountingMonth($from)!==['from'=>$from,'to'=>$to]||
                 self::days($from,$to)<28||self::days($from,$to)>31||
                 ($previous!==null&&(new \DateTimeImmutable($previous))->modify('+1 day')->format('Y-m-d')!==$from))
                 throw new AuthException(422,'ماه‌های بررسی باید کامل و متوالی باشند.','INVALID_START_REVIEW_PERIODS');
