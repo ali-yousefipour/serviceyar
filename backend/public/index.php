@@ -947,6 +947,11 @@ try {
   });
   Response::json(['ok'=>true,'data'=>['updated'=>true,'actualServiceEnd'=>$date]]);
  }
+ if($method==='GET'&&preg_match('#^/api/v1/students/([0-9]+)/actual-start-history$#D',$path,$startHistoryMatch)){
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollAssignmentDates::history(
+   \ServiceYar\Database\Connection::get(),(int)$s['id'],$aid,(int)$startHistoryMatch[1])]);
+ }
  if($method==='POST'&&preg_match('#^/api/v1/services/([0-9]+)/students/([0-9]+)/actual-start$#D',$path,$actualStartMatch)){
   $auth->requireCsrf($s);
   $payload=Request::json();
