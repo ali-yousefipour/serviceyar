@@ -8,8 +8,9 @@ use ServiceYar\Auth\Authorization;
 use ServiceYar\Database\Connection;
 
 /**
- * Independent correction of an unposted, single, open agreed-rate assignment
- * within the current accounting month. All other cases remain review-only.
+ * Independent correction of a single open agreed-rate assignment within the
+ * current accounting month, with strictly reconciled dependent documents.
+ * All other cases remain review-only.
  * Existing assignment writer, payroll engine, preview receipt and audit
  * ledger are reused. Never reinterpret an issued document or a past tariff.
  */
@@ -68,9 +69,8 @@ final class ActualServiceStartCorrection
         self::rows($pdo,'SELECT student_id FROM service_students WHERE student_id=? ORDER BY service_id FOR UPDATE',[$student]);
     }
 
-    /** Conservative financial dependency guard: the current-month writer is
-     * only available before posting financial documents or historical events.
-     * Even cancelled documents are retained and require separate review. */
+    /** Historical rate/identity changes and complex dependent documents are
+     * not yet supported; never silently bypass them. */
     private static function dependencies(PDO $pdo,int $agency,int $service,int $student,int $driver,array $month):array
     {
         $from=$month['from'];$to=$month['to'];$blocked=[];
@@ -270,6 +270,24 @@ final class ActualServiceStartCorrection
             'deltas'=>$deltas,'paymentEvidence'=>$payments,'ledgerEvidence'=>$ledger],'block'=>$block];
     }
 
+    /** Guarantee transactional writers and reviewed audit-trigger side effects
+     * before a write receipt is issued. Do not silently assume host engines. */
+    private static function transactionalStorage(PDO $pdo,bool $draft,bool $reconstruction,bool $finalized):bool
+    {
+        $tables=['service_assignment_effective_dates','service_assignment_date_audit','activity_logs',
+            'financial_dependency_change_audit','payroll_remediation_previews'];
+        if($draft)$tables=array_merge($tables,['payroll_documents','payroll_document_lines',
+            'payroll_service_day_snapshots','payroll_report_detail_snapshots']);
+        if($reconstruction)$tables=array_merge($tables,['financial_reconstruction_runs','financial_reconstruction_lines',
+            'financial_reconstruction_contract_amendments','financial_reconstruction_student_debt_adjustments',
+            'financial_reconstruction_invoice_adjustments','financial_reconstruction_audit']);
+        if($finalized)$tables[]='financial_reconstruction_finalized_payroll_deltas';
+        $marks=implode(',',array_fill(0,count($tables),'?'));
+        $rows=self::rows($pdo,"SELECT TABLE_NAME FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ($marks)",$tables);
+        return count($rows)===count($tables)&&\ServiceYar\Monitoring\AuditTriggerPolicy::safeForRehearsal($pdo,$tables);
+    }
+
     private static function plan(PDO $pdo,int $user,int $agency,int $service,int $student,array $input):array
     {
         $review=ActualServiceStartReview::preview($user,$agency,$service,$student,$input);
@@ -322,6 +340,8 @@ final class ActualServiceStartCorrection
             $draft=$draftReview['draft'];$block=array_merge($block,$draftReview['block']);
         }
         if(!self::enabled())$block[]='START_CORRECTION_WRITE_DISABLED';
+        if(!$block&&!self::transactionalStorage($pdo,$draft!==null,$contract!==null||$finalized!==null,$finalized!==null))
+            $block[]='START_CORRECTION_TRANSACTIONAL_STORAGE_REQUIRED';
         $block=array_values(array_unique($block));
         $basis=['feeSource'=>$st['fee_source'],'parentMonthlyRials'=>$st['monthly_fee'],
             'driverMonthlyRials'=>$st['driver_base_monthly'],'deductionRates'=>DriverDeductionPolicy::rates($agency,$pdo),
@@ -336,7 +356,7 @@ final class ActualServiceStartCorrection
         $review['canApply']=!$block;
         $review['note']=$block?
             'ثبت نهایی این پرونده هنوز مجاز نیست. بررسی تخصصی مبانی یا اسناد وابسته لازم است. مبالغ برآوردی در موارد مسدود قطعی نیستند.':
-            'اصلاح در ماه مالی جاری و بر پایه توافق مستند بررسی شد. اصل قرارداد و فاکتور و دریافت‌های قبلی محفوظ می‌مانند؛ اصلاحیه تعهد و پیش‌نویس حقوق قابل بازسازی، در صورت وجود، همراه اصلاح ثبت می‌شوند.';
+            'اصلاح در ماه مالی جاری و بر پایه توافق مستند بررسی شد. اصل قرارداد و فاکتور و دریافت‌های قبلی محفوظ می‌مانند؛ اصلاحیه تعهد و پیش‌نویس حقوق قابل بازسازی و تعدیل مستقل سند قطعی، در صورت وجود، همراه اصلاح ثبت می‌شوند.';
         // Financial amounts are estimates of unposted entitlement, not newly
         // issued debt or payroll. Explicitly label the absence of documents.
         $review['postedDocumentsChanged']=false;
