@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "077ec787d7a5dfdecf815480f831c5c39816d731ac3a3d3ec880e9a8fa1ab4ca",
+    "docs/user-guide/guide.json": "cc3c0c6ccb0ac981674342e64a38682ede17afb5f8991ce4ca57294546a189a4",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -62,7 +62,8 @@
     "frontend/guide/images/monitoring.png": "5bed076e6749983e2b4a004bed0cddde5979ff1926d48a32533678fcffd596e6",
     "frontend/guide/images/02-report-explicit-company.jpg": "e5f61c8d5f115867dd32520455d0486a3424c47a819429b04fe42c3e8304134a",
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa",
-    "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2"
+    "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2",
+    "frontend/guide/images/actual-service-start-review.png": "9808ae03b2f01a0aefa5cbdf86d8a9b490efbe01c40e33ea1ac4ce79559e49de"
   },
-  "pdf": "735edc2726fed9e0730eccaa646de26757054632ead1e9e229c0cfc0dc3c657f"
+  "pdf": "b67f6fe0e6847138dea12d78047563f4a13d3490244a6babfe00a8cb0a50f893"
 }

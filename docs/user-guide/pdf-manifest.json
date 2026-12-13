@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "077ec787d7a5dfdecf815480f831c5c39816d731ac3a3d3ec880e9a8fa1ab4ca",
+    "docs/user-guide/guide.json": "cc3c0c6ccb0ac981674342e64a38682ede17afb5f8991ce4ca57294546a189a4",
     "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -22,6 +22,7 @@
     "frontend/guide/images/208-vehicle-class-final-preview.jpg": "346ace073984efa35bf7b59df410adc4ddf488e1cc8fc6399346e56dfc4dce17",
     "frontend/guide/images/accounting-documents.png": "b7a47e00d8cd4a4062b2b3654c1261c3164aea97cc9709afeafa29f3a9ff725b",
     "frontend/guide/images/accounts.png": "d7ca3d867a6660811b935e69bb4470c3e7b64058ac9075e7f0859eeaec9d0166",
+    "frontend/guide/images/actual-service-start-review.png": "9808ae03b2f01a0aefa5cbdf86d8a9b490efbe01c40e33ea1ac4ce79559e49de",
     "frontend/guide/images/agreements.png": "f4cc14e6f3665db8373e7b8f4f5ed679881bc3247684f1b03e3fe9e2f461331f",
     "frontend/guide/images/assistant-modal.jpg": "ebb3e590e18827f452b2b59f410cf87056fb477c56408fe44be931ef886490ea",
     "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2",
@@ -57,5 +58,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "735edc2726fed9e0730eccaa646de26757054632ead1e9e229c0cfc0dc3c657f"
+  "pdf": "b67f6fe0e6847138dea12d78047563f4a13d3490244a6babfe00a8cb0a50f893"
 }
