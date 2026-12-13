@@ -2223,10 +2223,18 @@ try{
    $closedCtx=$reviewClass::context($uid,$histAgency,$histStudentId);
    check(count($closedCtx['periods'])===1&&$closedCtx['periods'][0]['effective_to']===$histOld&&
      (int)$closedCtx['periods'][0]['membership']===0,'Closed detached fixture retains original period');
-   $closedInput=array_replace($histInput,['startReason'=>'اصلاح شروع دوره خاتمه یافته بدون بازگشایی']);
+   $attachment=['name'=>'مستند آزمایشی.png','base64'=>'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='];
+   $closedInput=array_replace($histInput,['startReason'=>'اصلاح شروع دوره خاتمه یافته بدون بازگشایی','attachment'=>$attachment]);
+   rejected(fn()=>$startCorrection::preview($uid,$histAgency,$histServiceId,$histStudentId,array_replace($closedInput,[
+     'attachment'=>['name'=>'../bad.png','base64'=>$attachment['base64']]])),'INVALID_START_CORRECTION_ATTACHMENT');
    $closedPlan=$startCorrection::preview($uid,$histAgency,$histServiceId,$histStudentId,$closedInput);
    check($closedPlan['canApply']&&$closedPlan['months'][1]['afterDays']===1&&$closedPlan['months'][0]['beforeDays']===0,
      'Closed period preview caps entitlement at unchanged end: '.json_encode($closedPlan['blockingReasonCodes']));
+   check($closedPlan['attachment']['sha256']===hash('sha256',base64_decode($attachment['base64']))&&
+     !isset($closedPlan['attachment']['base64']),'Preview exposes only evidence metadata and binds original digest');
+   $changedAttachment=$closedInput;$changedAttachment['attachment']['name']='مستند دیگر.png';
+   rejected(fn()=>$startCorrection::apply($uid,$histAgency,$histServiceId,$histStudentId,$changedAttachment+[
+     'confirmed'=>true,'previewVersion'=>$closedPlan['previewVersion']]),'STALE_START_CORRECTION');
    $closedResult=$startCorrection::apply($uid,$histAgency,$histServiceId,$histStudentId,$closedInput+[
      'confirmed'=>true,'previewVersion'=>$closedPlan['previewVersion']]);
    $afterClosed=$reviewClass::context($uid,$histAgency,$histStudentId)['periods'][0];
@@ -2236,6 +2244,14 @@ try{
    $closedHistory=$startCorrection::context($uid,$histAgency,$histStudentId)['correctionHistory'];
    check($closedHistory[0]['preservedEnd']===$histOld&&$closedHistory[0]['months'][1]['afterDays']===1,
      'Closed assignment audit preserves end and per-month day count');
+   check($closedHistory[0]['attachment']['name']===$attachment['name']&&!isset($closedHistory[0]['attachment']['base64']),
+     'Audit history exposes evidence metadata only');
+   $storedEvidence=$startCorrection::evidence($uid,$histAgency,$histStudentId,$closedResult['trackingId']);
+   check($storedEvidence['content']===base64_decode($attachment['base64'])&&$storedEvidence['name']===$attachment['name'],
+     'Private attachment is stored with correction and verified by digest');
+   rejected(fn()=>$startCorrection::evidence($uid,$histAgency,$histStudentId+1,$closedResult['trackingId']),'NOT_FOUND');
+   rejected(fn()=>$startCorrection::evidence($uid,$a,$histStudentId,$closedResult['trackingId']),'NOT_FOUND');
+   rejected(fn()=>$startCorrection::evidence($viewer,$histAgency,$histStudentId,$closedResult['trackingId']),'SCOPE_FORBIDDEN');
 
  }finally{
    if($histFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$histFlag;
