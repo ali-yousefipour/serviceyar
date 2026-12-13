@@ -56,7 +56,14 @@ final class ActualServiceStartCorrection
             'billingConfirmed'=>($body['billingConfirmed']??false)===true,'billingReference'=>trim($body['billingReference']??''),
             'finalizedConfirmed'=>($body['finalizedConfirmed']??false)===true,'creditConfirmed'=>($body['creditConfirmed']??false)===true,
             'historicalBasis'=>$body['historicalBasis']??null,
+            'attachment'=>ActualStartEvidence::normalize($body['attachment']??null),
             'notes'=>trim($body['notes']??'')];
+    }
+
+    private static function fingerprintInput(array $input):array
+    {
+        $input['attachment']=ActualStartEvidence::metadata($input['attachment']);
+        return $input;
     }
 
     private static function lock(PDO $pdo,int $agency,int $service,int $student):void
@@ -273,7 +280,7 @@ final class ActualServiceStartCorrection
 
     /** Guarantee transactional writers and reviewed audit-trigger side effects
      * before a write receipt is issued. Do not silently assume host engines. */
-    private static function transactionalStorage(PDO $pdo,bool $draft,bool $reconstruction,bool $finalized):bool
+    private static function transactionalStorage(PDO $pdo,bool $draft,bool $reconstruction,bool $finalized,bool $attachment=false):bool
     {
         $tables=['service_assignment_effective_dates','service_assignment_date_audit','activity_logs',
             'financial_dependency_change_audit','payroll_remediation_previews'];
@@ -283,6 +290,7 @@ final class ActualServiceStartCorrection
             'financial_reconstruction_contract_amendments','financial_reconstruction_student_debt_adjustments',
             'financial_reconstruction_invoice_adjustments','financial_reconstruction_audit']);
         if($finalized)$tables[]='financial_reconstruction_finalized_payroll_deltas';
+        if($attachment)$tables[]='actual_start_evidence';
         $marks=implode(',',array_fill(0,count($tables),'?'));
         $rows=self::rows($pdo,"SELECT TABLE_NAME FROM information_schema.TABLES
             WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ($marks)",$tables);
@@ -413,8 +421,9 @@ final class ActualServiceStartCorrection
         }
         // Keep legacy single-document presentation while exposing all months.
         $draft=$drafts[0]??null;$finalized=$finalizedRows[0]??null;
+        if($input['attachment']!==null&&!ActualStartEvidence::ready($pdo))$block[]='START_CORRECTION_ATTACHMENT_SCHEMA_REQUIRED';
         if(!self::enabled())$block[]='START_CORRECTION_WRITE_DISABLED';
-        if(!$block&&!self::transactionalStorage($pdo,$draft!==null,$contract!==null||$finalized!==null,$finalized!==null))
+        if(!$block&&!self::transactionalStorage($pdo,$draft!==null,$contract!==null||$finalized!==null,$finalized!==null,$input['attachment']!==null))
             $block[]='START_CORRECTION_TRANSACTIONAL_STORAGE_REQUIRED';
         $block=array_values(array_unique($block));
         $basis=['feeSource'=>$st['fee_source'],'parentMonthlyRials'=>$st['monthly_fee'],
@@ -426,6 +435,7 @@ final class ActualServiceStartCorrection
         $review['contractAdjustment']=$contract;
         $review['finalizedPayroll']=$finalized;
         $review['draftPayrolls']=$drafts;$review['finalizedPayrolls']=$finalizedRows;
+        $review['attachment']=ActualStartEvidence::metadata($input['attachment']);
         $review['blockingReasonCodes']=$block;
         $review['financialImpactVerified']=!$block;
         $review['canApply']=!$block;
@@ -436,7 +446,7 @@ final class ActualServiceStartCorrection
         // issued debt or payroll. Explicitly label the absence of documents.
         $review['postedDocumentsChanged']=false;
         $review['postedStudentDebtDeltaRials']=!$block?($contract['deltaRials']??0):null;
-        return ['review'=>$review,'fingerprint'=>self::hash([self::VERSION,$agency,$user,$service,$student,$input,$ctx,$review])];
+        return ['review'=>$review,'fingerprint'=>self::hash([self::VERSION,$agency,$user,$service,$student,self::fingerprintInput($input),$ctx,$review])];
     }
 
     /** Existing financial audit ledger, scoped to this student. Receipt hashes
@@ -465,9 +475,16 @@ final class ActualServiceStartCorrection
                 'notes'=>$snapshot['notes'],'result'=>$snapshot['result'],'rebuiltDraftId'=>$snapshot['draftPayroll']['documentId']??null,
                 'contractAdjustment'=>$snapshot['contractAdjustment']??null,'reconstructionRunId'=>$snapshot['reconstructionRunId']??null,
                 'finalizedPayroll'=>$snapshot['finalizedPayroll']??null,'months'=>$snapshot['months']??null,
-                'draftPayrolls'=>$snapshot['draftPayrolls']??[],'finalizedPayrolls'=>$snapshot['finalizedPayrolls']??[]];
+                'draftPayrolls'=>$snapshot['draftPayrolls']??[],'finalizedPayrolls'=>$snapshot['finalizedPayrolls']??[],
+                'attachment'=>$snapshot['attachment']??null];
         }
         return $ctx+['correctionHistory'=>$history,'auditSchemaReady'=>true];
+    }
+
+    public static function evidence(int $user,int $agency,int $student,int $audit):array
+    {
+        $pdo=self::access($user,$agency);
+        return ActualStartEvidence::read($pdo,$agency,$student,$audit);
     }
 
     public static function preview(int $user,int $agency,int $service,int $student,array $body):array
@@ -494,7 +511,7 @@ final class ActualServiceStartCorrection
         $input=self::input($body);$token=$body['previewVersion']??null;
         if(($body['confirmed']??false)!==true||!is_string($token)||!preg_match('/^[a-f0-9]{64}$/D',$token))
             throw new AuthException(422,'تأیید پیش‌نمایش معتبر الزامی است.','INVALID_START_CORRECTION_CONFIRMATION');
-        $tokenHash=hash('sha256',$token);$requestHash=self::hash([self::VERSION,$user,$agency,$service,$student,$input]);
+        $tokenHash=hash('sha256',$token);$requestHash=self::hash([self::VERSION,$user,$agency,$service,$student,self::fingerprintInput($input)]);
         return OperationsService::transaction(static function(PDO $pdo)use($user,$agency,$service,$student,$input,$tokenHash,$requestHash):array{
             self::lock($pdo,$agency,$service,$student);
             $receipts=self::rows($pdo,'SELECT evidence_hash,consumed_at,expires_at>UTC_TIMESTAMP() AS live FROM payroll_remediation_previews WHERE token_hash=? AND agency_id=? AND user_id=? FOR UPDATE',[$tokenHash,$agency,$user]);
@@ -554,11 +571,12 @@ final class ActualServiceStartCorrection
                 'evidenceHash'=>$plan['fingerprint'],'serviceId'=>$service,'studentId'=>$student,'driverId'=>$driver,
                 'periodId'=>(int)$p['id'],'oldStart'=>$p['effective_from'],'newStart'=>$review['proposedStart'],'preservedEnd'=>$p['effective_to'],'membershipPreserved'=>(bool)$p['membership'],
                 'basis'=>$review['basis'],'before'=>$review['months'][0]['before'],'after'=>$after,'months'=>$reconciled,'draftPayrolls'=>$draftResults,'finalizedPayrolls'=>$review['finalizedPayrolls'],
-                'notes'=>$input['notes'],'result'=>'applied','draftPayroll'=>$draftResult,'contractAdjustment'=>$review['contractAdjustment'],
+                'notes'=>$input['notes'],'attachment'=>ActualStartEvidence::metadata($input['attachment']),'result'=>'applied','draftPayroll'=>$draftResult,'contractAdjustment'=>$review['contractAdjustment'],
                 'reconstructionRunId'=>$runId,'finalizedPayroll'=>$review['finalizedPayroll'],'postedDocumentsChanged'=>false];
             $pdo->prepare('INSERT INTO financial_dependency_change_audit(agency_id,entity_type,entity_id,actor_id,reason,changes_snapshot,affected_count) VALUES(?,?,?,?,?,?,?)')
                 ->execute([$agency,'students',$student,$user,$input['startReason'],json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),1]);
             $tracking=(int)$pdo->lastInsertId();
+            ActualStartEvidence::store($pdo,$agency,$student,$user,$tracking,$input['attachment']);
             $pdo->prepare('UPDATE payroll_remediation_previews SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=? AND consumed_at IS NULL')->execute([$tokenHash]);
             return ['updated'=>true,'alreadyApplied'=>false,'trackingId'=>$tracking,'actualServiceStart'=>$review['proposedStart'],'rebuiltDraftId'=>$draftResult['documentId']??null,'reconstructionRunId'=>$runId,'rebuiltDraftIds'=>array_column($draftResults,'documentId')];
         });
