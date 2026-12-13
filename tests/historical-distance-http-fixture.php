@@ -94,6 +94,20 @@ if(($argv[1]??'')==='verify'){
         $s['key']='batch-'.hash('sha256',$s['agency'].'|'.$s['key'].'|'.$s['student']);
     }
     eq(snapshot($p,$s),$s['before'],'Current destination and original financial records immutable');
+    if(isset($s['actualStart'])){
+        $as=$s['actualStart'];
+        $period=rows($p,'SELECT id,effective_from,effective_to FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?',[$s['agency'],$as['service'],$as['student']]);
+        eq(count($period),1,'Browser start correction retains one period');
+        eq((int)$period[0]['id'],$as['period'],'Browser start retains period ID');
+        eq($period[0]['effective_from'],$as['new'],'Browser applies historical start');
+        eq($period[0]['effective_to'],$as['end'],'Browser preserves closed end');
+        eq(rows($p,'SELECT student_id FROM service_students WHERE service_id=? AND student_id=?',[$as['service'],$as['student']]),[],'Browser does not reopen membership');
+        $e=rows($p,'SELECT file_name,content_sha256,content FROM actual_start_evidence WHERE agency_id=? AND student_id=?',[$s['agency'],$as['student']]);
+        eq(count($e),1,'Browser attachment posted once');
+        eq($e[0]['file_name'],'actual-start-evidence.png','Browser evidence filename retained');
+        eq($e[0]['content_sha256'],hash('sha256',$e[0]['content']),'Browser evidence digest retained');
+    }
+
     $parentDelta=$s['parentDelta'];$deductionDelta=$s['deductionDelta'];$netDelta=$s['grossDelta']-$deductionDelta;
     $runs=rows($p,"SELECT id FROM financial_reconstruction_runs WHERE agency_id=? AND source_type='student_distance'
         AND JSON_UNQUOTE(JSON_EXTRACT(options_json,'$.requestKey'))=?",[$s['agency'],$s['key']]);
@@ -270,6 +284,21 @@ try{
         $role=(int)$p->query("SELECT id FROM roles WHERE name='school_company_manager'")->fetchColumn();
         ins($p,'user_roles',['user_id'=>$browserUid,'role_id'=>$role]);ins($p,'agency_users',['agency_id'=>$aid,'user_id'=>$browserUid]);
         $s['browserUser']=$browserUser;$s['browserPassword']=$browserPassword;
+        $startVehicle=D::save($uid,$aid,'vehicles',['plate'=>'Start-'.$tag,'model'=>'سواری','capacity'=>4,'tariffVehicleClass'=>1]);
+        $startDriver=(int)D::save($uid,$aid,'drivers',['firstName'=>'راننده','lastName'=>'اصلاح شروع','status'=>'active','vehicleId'=>$startVehicle['id']])['id'];
+        $startStudent=(int)D::save($uid,$aid,'students',['schoolId'=>$school['id'],'firstName'=>'آزمون','lastName'=>'اصلاح تاریخ شروع مرورگر',
+            'mobile'=>'09000000004','academicYear'=>'1405-1406','monthlyFee'=>'1200000','feeSource'=>'agreed'])['id'];
+        $p->prepare("UPDATE students SET driver_base_monthly=1000000,monthly_fee=1200000,fee_source='agreed' WHERE id=? AND agency_id=?")->execute([$startStudent,$aid]);
+        $startService=(int)D::save($uid,$aid,'services',['title'=>'سرویس مستقل آزمون تاریخ '.$tag,'schoolId'=>$school['id'],
+            'driverId'=>$startDriver,'capacity'=>4,'status'=>'active','feeSource'=>'agreed'])['id'];
+        D::assignStudent($uid,$aid,$startService,$startStudent,null,null,'2026-10-25','شروع آزمایشی مستقل');
+        \ServiceYar\Domain\PayrollAssignmentDates::endAt($p,$uid,$aid,$startService,$startStudent,'2026-11-06','خاتمه واقعی مستقل');
+        $p->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')->execute([$startService,$startStudent]);
+        $period=rows($p,'SELECT id FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?',[$aid,$startService,$startStudent])[0];
+        $s['actualStart']=['student'=>$startStudent,'service'=>$startService,'period'=>(int)$period['id'],'driver'=>$startDriver,'vehicle'=>(int)$startVehicle['id'],
+            'old'=>'2026-10-25','new'=>'2026-10-24','end'=>'2026-11-06',
+            'rates'=>\ServiceYar\Domain\DriverDeductionPolicy::rates($aid,$p)];
+
     }
     if($multi)$s['originalRates']=rows($p,'SELECT * FROM vehicle_class_rate_periods WHERE agency_id=? AND subject_id=? ORDER BY id',[$aid,$student]);
     $s['before']=snapshot($p,$s);
