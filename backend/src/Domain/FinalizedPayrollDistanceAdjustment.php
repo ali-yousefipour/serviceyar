@@ -84,7 +84,9 @@ final class FinalizedPayrollDistanceAdjustment
         string $oldStart,string $newStart,array $month,int $monthly,string $feeSource):array
     {
         if($oldStart===$newStart)return [];
-        $from=min($oldStart,$newStart);$last=(new \DateTimeImmutable(max($oldStart,$newStart)))->modify('-1 day')->format('Y-m-d');
+        $from=max($month['from'],min($oldStart,$newStart));
+        $last=min($month['to'],(new \DateTimeImmutable(max($oldStart,$newStart)))->modify('-1 day')->format('Y-m-d'));
+        if($from>$last)return [];
         return self::plan($pdo,$agency,$student,$service,$driver,
             ['effective_from'=>$oldStart,'effective_to'=>$month['to']],$from,$last,
             ['oldDriver'=>$monthly,'newDriver'=>$monthly,'feeSource'=>$feeSource],[],[],[],$newStart);
