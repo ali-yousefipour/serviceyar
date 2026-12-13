@@ -838,6 +838,10 @@ HTML;
    $content.='<div style="border:1px solid #c0d6cc;padding:12px;margin:12px 0">'
      .'<p>شماره اصلاحیه: <strong>'.self::persian((string)$row['run_id']).'</strong> | نسخه: '.self::persian((string)$row['version'])
      .' | تاریخ اثر: '.$esc(self::jalali((string)$row['effective_from'])).'</p>';
+   if(($row['source_type']??null)==='actual_start'&&isset($snapshot['oldStart'],$snapshot['newStart'])){
+    $content.='<p>اصلاح تاریخ واقعی شروع خدمت: '.$esc(self::jalali($snapshot['oldStart'])).' به '.$esc(self::jalali($snapshot['newStart'])).'</p>';
+    $content.='<p>مبلغ تعهد قبل: '.$irr((int)$snapshot['beforeAmountRials']).' | مبلغ تعهد بعد: '.$irr((int)$snapshot['afterAmountRials']).' | مستند: '.$esc((string)$snapshot['reference']).'</p>';
+   }
    if(isset($snapshot['oldDistanceKm'],$snapshot['newDistanceKm'],$snapshot['effectiveToInclusive'])){
     $content.='<p>اصلاح مسافت تاریخی: '.self::persian((string)$snapshot['oldDistanceKm']).' به '.self::persian((string)$snapshot['newDistanceKm']).' کیلومتر | تا '.$esc(self::jalali((string)$snapshot['effectiveToInclusive'])).'</p>';
     $content.='<p>مستند: '.$esc((string)($snapshot['reference']??'')).'</p>';
