@@ -8,8 +8,8 @@ use ServiceYar\Auth\Authorization;
 use ServiceYar\Database\Connection;
 
 /**
- * Independent correction of a single open agreed-rate assignment within the
- * current accounting month, with strictly reconciled dependent documents.
+ * Independent correction of a single open agreed-rate assignment across
+ * documented accounting months, with strictly reconciled dependent documents.
  * All other cases remain review-only.
  * Existing assignment writer, payroll engine, preview receipt and audit
  * ledger are reused. Never reinterpret an issued document or a past tariff.
@@ -313,7 +313,7 @@ final class ActualServiceStartCorrection
         }
         try{$rates=json_decode(DriverDeductionPolicy::validate($raw['deductionRates']??null),true,512,JSON_THROW_ON_ERROR);}
         catch(AuthException $e){return $deny('START_HISTORICAL_POLICY_MISMATCH');}
-        if($rates!==DriverDeductionPolicy::rates($agency,$pdo))return $deny('START_HISTORICAL_POLICY_MISMATCH');
+        if($rates!==json_decode(DriverDeductionPolicy::validate(DriverDeductionPolicy::rates($agency,$pdo)),true,512,JSON_THROW_ON_ERROR))return $deny('START_HISTORICAL_POLICY_MISMATCH');
         $driver=(int)$period['driver_id'];
         // Current active assignments of other pupils can pollute a historic
         // aggregate, even when their historical start is unknown.
@@ -394,7 +394,7 @@ final class ActualServiceStartCorrection
             $window=['from'=>$estimate['from'],'to'=>$estimate['to']];
             if($estimate['beforeDays']===$estimate['afterDays'])continue;
             // Do not silently add an omitted driver to an existing document.
-            if(self::rows($pdo,"SELECT d.id FROM payroll_documents d LEFT JOIN payroll_document_lines l
+            if($estimate['beforeDays']===0&&self::rows($pdo,"SELECT d.id FROM payroll_documents d LEFT JOIN payroll_document_lines l
                 ON l.document_id=d.id AND l.driver_id=? WHERE d.agency_id=? AND d.date_from<=? AND d.date_to>=?
                 AND l.driver_id IS NULL LIMIT 1 FOR UPDATE",[$driver,$agency,$window['to'],$window['from']])){
                 $block[]='START_PAYROLL_DRIVER_NOT_IN_DOCUMENT';continue;
