@@ -18,4 +18,13 @@ checkReview(Review::serviceDays('2026-11-01',null,'2026-10-23','2026-11-21')===2
 checkReview(Review::serviceDays('2026-10-23','2026-10-31','2026-10-23','2026-11-21')===9,'Ended period stays closed');
 checkReview(Review::serviceDays('2026-11-22',null,'2026-10-23','2026-11-21')===0,'No service before actual start');
 checkReview(Review::serviceDays(null,null,'2026-10-23','2026-11-21')===null,'Unknown baseline never zero-filled');
-echo "Actual service start interval and overlap review passed (11 assertions).\n";
+$calendar=\ServiceYar\Domain\ContractBilling::class;
+checkReview($calendar::accountingMonth('2026-10-23')===['from'=>'2026-10-23','to'=>'2026-11-21'],'Aban begins on the canonical date');
+checkReview($calendar::accountingMonth('2026-11-21')===['from'=>'2026-10-23','to'=>'2026-11-21'],'End of Aban is inclusive');
+checkReview($calendar::accountingMonth('2026-11-22')===['from'=>'2026-11-22','to'=>'2026-12-21'],'Next Persian month starts without overlap');
+$finalized=\ServiceYar\Domain\FinalizedPayrollDistanceAdjustment::class;
+$earlier=$finalized::startAmounts('2026-10-23','2026-11-21','2026-11-01','2026-10-23',1000000);
+checkReview($earlier['before']===700000&&$earlier['after']===1000000&&$earlier['days']===21,'Approved member earlier date exact gross');
+$later=$finalized::startAmounts('2026-10-23','2026-11-21','2026-10-23','2026-11-01',1000000);
+checkReview($later['before']===1000000&&$later['after']===700000&&$later['days']===30,'Approved member later date exact gross');
+echo "Actual service start intervals, Persian month boundaries and exact finalized member amounts passed (16 assertions).\n";
