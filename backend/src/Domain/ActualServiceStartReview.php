@@ -93,6 +93,25 @@ final class ActualServiceStartReview
         return $first>$last?0:self::days($first,$last);
     }
 
+    /** A later non-overlapping candidate is guidance, never an automatic
+     * boundary edit or proof of the actual service date. */
+    public static function nonOverlappingCandidate(string $start,?string $end,array $others,string $today):?string
+    {
+        $candidate=$start;
+        for($i=0;$i<=count($others);$i++){
+            $next=$candidate;
+            foreach($others as $other){
+                if(self::intersection($candidate,$end,$other['effective_from'],$other['effective_to'])===null)continue;
+                if($other['effective_from']===null||$other['effective_to']===null)return null;
+                $next=max($next,(new \DateTimeImmutable($other['effective_to']))->modify('+1 day')->format('Y-m-d'));
+            }
+            if($next>$today||($end!==null&&$next>$end))return null;
+            if($next===$candidate)return $candidate===$start?null:$candidate;
+            $candidate=$next;
+        }
+        return null;
+    }
+
     private static function windows(mixed $raw,?string $old,string $date):array
     {
         if(!is_array($raw)||!array_is_list($raw)||count($raw)<1||count($raw)>15)
@@ -139,7 +158,18 @@ final class ActualServiceStartReview
             if($overlap!==null)$conflicts[]=['period'=>$other,'intersection'=>$overlap];
         }
         $driver=(int)$target['driver_id'];$months=[];
-        $canEstimate=!$conflicts&&!$others&&$driver>0&&($end===null?(int)$target['membership']===1:((int)$target['service_active']===1&&$target['service_status']==='active'));
+        // Multiple legacy assignments are eligible only if all other periods
+        // are completely outside the accounting months under correction.
+        // Same-service closed history is not uniquely representable by the
+        // current payroll engine's single closed-period projection.
+        $isolated=true;
+        foreach($others as $other){
+            if($end!==null&&(int)$other['service_id']===$service){$isolated=false;break;}
+            if(self::intersection($windows[0]['from'],$windows[count($windows)-1]['to'],$other['effective_from'],$other['effective_to'])!==null){
+                $isolated=false;break;
+            }
+        }
+        $canEstimate=!$conflicts&&$isolated&&$driver>0&&($end===null?(int)$target['membership']===1:((int)$target['service_active']===1&&$target['service_status']==='active'));
         foreach($windows as $window){
             $from=$window['from'];$to=$window['to'];
             $row=$window+['beforeDays'=>self::serviceDays($old,$end,$from,$to),
@@ -157,7 +187,8 @@ final class ActualServiceStartReview
             $months[]=$row;
         }
         return ['period'=>$target,'proposedStart'=>$date,'conflicts'=>$conflicts,'months'=>$months,
-            'driverEstimateAvailable'=>$canEstimate,
+            'driverEstimateAvailable'=>$canEstimate,'isolatedAffectedMonths'=>$isolated,
+            'nonOverlappingCandidate'=>$conflicts?self::nonOverlappingCandidate($date,$end,$others,$today):null,
             'financialImpactVerified'=>false,'canApply'=>false,
             'blockingReasonCodes'=>['DEPENDENT_DOCUMENT_RECONSTRUCTION_REQUIRED'],
             'contracts'=>$ctx['contracts'],'invoices'=>$ctx['invoices'],
