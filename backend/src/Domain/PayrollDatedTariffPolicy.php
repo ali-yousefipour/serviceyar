@@ -132,15 +132,22 @@ final class PayrollDatedTariffPolicy
     }
 
     /** Called only after a real dated change, inside its original transaction. */
-    public static function reconcile(PDO $pdo,int $uid,int $aid):array
+    public static function reconcile(PDO $pdo,int $uid,int $aid,?string $effectiveFrom=null):array
     {
         $from=self::enabledFrom($pdo,$aid);if($from===null)return [];
+        if($effectiveFrom!==null&&!OperationsService::validDate($effectiveFrom))
+            throw new AuthException(422,'تاریخ اثر بازبینی حقوق معتبر نیست.','INVALID_DATED_PAYROLL_POLICY');
         if(!$pdo->inTransaction())throw new \LogicException('Dated payroll reconciliation requires a transaction');
         $pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
         $lock=$pdo->prepare('SELECT driver_id FROM payroll_authorized_gross WHERE agency_id=? ORDER BY period_from,driver_id FOR UPDATE');
         $lock->execute([$aid]);$lock->fetchAll();
-        $q=$pdo->prepare('SELECT DISTINCT period_from,period_to FROM payroll_authorized_gross WHERE agency_id=? AND period_from>=? ORDER BY period_from LIMIT 25');
-        $q->execute([$aid,$from]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
+        // A dated change cannot affect payroll periods that ended before its
+        // effective date. Do not let unrelated old conflicts block this write.
+        $periodSql='SELECT DISTINCT period_from,period_to FROM payroll_authorized_gross WHERE agency_id=? AND period_from>=?';
+        $periodParams=[$aid,$from];
+        if($effectiveFrom!==null){$periodSql.=' AND period_to>=?';$periodParams[]=$effectiveFrom;}
+        $q=$pdo->prepare($periodSql.' ORDER BY period_from LIMIT 25');
+        $q->execute($periodParams);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
         if(count($periods)>24)throw new AuthException(409,'تعداد دوره‌های تاریخی نیازمند بازبینی مستقل است.','DATED_PAYROLL_PERIOD_REVIEW_REQUIRED');
         $result=[];
         foreach($periods as $period){

@@ -25,6 +25,8 @@ with tempfile.TemporaryDirectory() as temp:
     c = canvas.Canvas(str(OUT), pagesize=(595,842), invariant=1)
     c.setTitle('راهنمای سامانه سرویس‌یار')
     c.setAuthor('ServiceYar')
+    def persian_digits(value):
+        return str(value).translate(str.maketrans('0123456789','۰۱۲۳۴۵۶۷۸۹'))
     def line(value,y,size=11):
         c.setFont('PersianGuide',size)
         c.drawRightString(552,y,get_display(arabic_reshaper.reshape(value)))
@@ -47,7 +49,7 @@ with tempfile.TemporaryDirectory() as temp:
         c.setFillColorRGB(.14,.37,.29)
         y=block('مسیر دسترسی: '+chapter['path'],y)-12
         c.setFillColorRGB(.08,.20,.16)
-        for n,step in enumerate(chapter['steps'],1):y=block(str(n)+'. '+step,y)-6
+        for n,step in enumerate(chapter['steps'],1):y=block(persian_digits(n)+'. '+step,y)-6
         if chapter['note']:
             y=block('نکته کاربردی: '+chapter['note'],y)-12
         if chapter['image']:
@@ -59,7 +61,7 @@ with tempfile.TemporaryDirectory() as temp:
             c.drawImage(ImageReader(str(image)),(595-width)/2,y-height,width,height);y-=height+16
             line(chapter['imageCaption'],y,8);y-=16
         if y<50:raise ValueError('Page overflow: '+chapter['id'])
-        line('راهنمای کار با سامانه سرویس‌یار | صفحه '+str(i),30,8)
+        line('راهنمای کار با سامانه سرویس‌یار | صفحه '+persian_digits(i),30,8)
         # Like an OCR layer: normal Unicode remains searchable in Persian PDF viewers.
         logical=c.beginText(44,735);logical.setFont('PersianGuide',8);logical.setTextRenderMode(3)
         for value in [chapter['title'],chapter['summary'],chapter['path'],*chapter['steps'],chapter['note']]:

@@ -161,15 +161,17 @@ final class OperationsService
             if(PayrollAssignmentDates::schemaReady($p)){
                 $ended=$p->prepare('SELECT COUNT(DISTINCT ss.student_id) AS members,
                     COUNT(DISTINCT IF(ad.effective_to IS NULL,ad.student_id,NULL)) AS open_members,
-                    COUNT(DISTINCT IF(ad.effective_to IS NOT NULL,ad.student_id,NULL)) AS ended_members
+                    COUNT(DISTINCT IF(ad.effective_to IS NOT NULL,ad.student_id,NULL)) AS ended_members,
+                    MAX(ad.effective_to) AS latest_end
                     FROM service_students ss
                     LEFT JOIN service_assignment_effective_dates ad
                       ON ad.service_id=ss.service_id AND ad.student_id=ss.student_id AND ad.agency_id=?
                     WHERE ss.service_id=?');
                 $ended->execute([$aid,$serviceId]);$state=$ended->fetch(PDO::FETCH_ASSOC);
                 if((int)$state['members']>0 && (int)$state['open_members']===0 &&
-                   (int)$state['ended_members']===(int)$state['members'])
-                    throw new AuthException(409,'خدمت این سرویس خاتمه یافته است؛ ابتدا جایگزینی راننده را با تاریخ واقعی تأیید کنید.','SERVICE_ACTUALLY_ENDED');
+                   (int)$state['ended_members']===(int)$state['members'] &&
+                   ($effectiveFrom===null || $state['latest_end']===null || $effectiveFrom<=(string)$state['latest_end']))
+                    throw new AuthException(409,'برای شروع مجدد این سرویس، تاریخ واقعی شروع باید پس از آخرین روز خدمت قبلی باشد.','SERVICE_ACTUALLY_ENDED');
             }
             $q=$p->prepare('SELECT * FROM students WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$studentId,'a'=>$aid]);$student=$q->fetch();
             if(!$student)throw new AuthException(404,'دانش‌آموز پیدا نشد.','NOT_FOUND');
@@ -228,7 +230,7 @@ final class OperationsService
                 $p->prepare("UPDATE students SET service_status='assigned' WHERE id=? AND agency_id=?")->execute([$studentId,$aid]);
                 $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
                 $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
-                PayrollDatedTariffPolicy::reconcile($p,$uid,$aid);
+                PayrollDatedTariffPolicy::reconcile($p,$uid,$aid,$effectiveFrom);
                 return;
             }
             // A new assignment establishes the authoritative vehicle class.
@@ -282,7 +284,7 @@ final class OperationsService
             $driverGross=ServiceFinancialBasis::grossOfService($p,$aid,$serviceId);
             $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
             $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
-            PayrollDatedTariffPolicy::reconcile($p,$uid,$aid);
+            PayrollDatedTariffPolicy::reconcile($p,$uid,$aid,$effectiveFrom);
         });
         self::audit($uid,$aid,'assign_student','services',$serviceId);
     }
