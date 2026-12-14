@@ -221,9 +221,10 @@ try{
     $assignmentInsert=$p->prepare('INSERT INTO service_assignment_effective_dates
       (agency_id,service_id,student_id,effective_from,effective_to,recorded_by,reason) VALUES(?,?,?,?,?,?,?)');
     $assignmentInsert->execute([$agency,$service['id'],$student,'2026-09-23','2026-10-25',$user,'CI service through Aban 3']);
-    \ServiceYar\Domain\PayrollAssignmentDates::record($p,$user,$agency,(int)$service['id'],$student,
+    // Exercise the same registration entry point used by the app so the
+    // assignment and its in-transaction payroll reconciliation stay covered.
+    OperationsService::assign($user,$agency,(int)$service['id'],$student,null,null,
         '2026-10-26','CI service resumes Aban 4');
-    \ServiceYar\Domain\PayrollDatedTariffPolicy::reconcile($p,$user,$agency,'2026-10-26');
     $resumedRows=OperationsService::authorizedBasisReviewRows($user,$agency,'2026-10-23','2026-11-21');
     $resumedDriver=array_column($resumedRows['items'],null,'id')[$driver]??null;
     $resumedServiceRow=null;
