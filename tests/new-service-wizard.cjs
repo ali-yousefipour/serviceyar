@@ -53,9 +53,11 @@ async function checkMemberModal(){
  const full=await runMember({...service,capacity:1},[{id:1,monthly_fee:0}]);
  assert(/id="syServiceAddStudent"\s+disabled/.test(full.markup),'Full service must disable add action');
  assert(full.markup.includes('data-member-actual-start="1"'),'Existing member must expose service start correction');
+ const resumed=await runMember(service,[{id:2,actual_service_end:'2026-09-24',monthly_fee:0}]);
+ assert(!/id="syServiceAddStudent"\s+disabled/.test(resumed.markup),'Historical ended period must not consume current capacity');
 }
 checkMemberModal().catch(err=>{console.error(err);process.exitCode=1;});
-assert(source.includes("Number(service.capacity)-rows.length"),'Available seats must derive from current service capacity');
+assert(source.includes('const liveRows=rows.filter(r=>!r.actual_service_end)')&&source.includes("Number(service.capacity)-liveRows.length"),'Available seats must exclude ended historical periods and derive from current service capacity');
 assert(wizard.includes('id="editServiceVehicle"'),'Missing selected vehicle editor');
 assert(wizard.includes("formResource('vehicles',vehicleId,")&&wizard.includes('driverVehicleCache.set(vehicleId,updated)'),'Vehicle editor must reload saved vehicle');
 assert(wizard.includes('driverId!==selectedId')&&wizard.includes('selectDriver(driver);'),'Vehicle refresh must guard driver changes and synchronize capacity');
