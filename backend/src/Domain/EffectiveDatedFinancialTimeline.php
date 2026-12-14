@@ -150,6 +150,22 @@ final class EffectiveDatedFinancialTimeline
         return $result;
     }
 
+    /** True only when documented assignment rows cover every inclusive day. */
+    public static function assignmentsCoverPeriod(array $periods,string $from,string $to):bool
+    {
+        $serviceIds=[];
+        foreach($periods as $period){
+            $serviceId=(int)($period['service_id']??0);
+            if($serviceId<1)return false;
+            $serviceIds[$serviceId]=true;
+        }
+        if(count($serviceIds)!==1)return false;
+        $partition=self::assignmentPartition($periods,$from,self::next($to));
+        if(!$partition)return false;
+        foreach($partition as $segment)if($segment['kind']!=='assignment')return false;
+        return true;
+    }
+
     /**
      * Price a complete documentary partition for one accounting period.
      * Each row supplies independent, already resolved parent and driver

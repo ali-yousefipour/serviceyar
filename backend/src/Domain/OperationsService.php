@@ -726,8 +726,9 @@ final class OperationsService
             if($actualStart!==null && $actualStart!=='' && !self::validDate((string)$actualStart))
                 throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
             $changes=$driverChangesByService[$serviceId]??[];
-            // One documented closed period can be priced exactly through its
-            // last served day. Ambiguous multiple periods still require review.
+            // A single closed period can be prorated through its last served
+            // day. A resumed service is monthly-estimate eligible only when
+            // its documented membership rows cover every day without a gap.
             $lastServiceEnd=$member['last_service_end']??null;
             $closedCount=(int)($member['closed_service_count']??0);
             $actualEnd=null;
@@ -743,8 +744,29 @@ final class OperationsService
                 if($proposed>$actualEnd)throw new AuthException(422,'شروع بعد از پایان خدمت مجاز نیست.','SERVICE_END_BEFORE_START');
                 $actualStart=$proposed;$previewMatched[$previewKey]=true;
             }
-            if($estimateRequested && !$changes && $lastServiceEnd!==null &&
-                ($closedCount>1 || ($member['actual_service_start']??null)!==null && $lastServiceEnd>=$from && $actualStart<=$to)){
+            $hasCurrentAssignment=($member['actual_service_start']??null)!==null &&
+                (string)$member['actual_service_start']!=='';
+            $needsMembershipReview=$estimateRequested && !$changes && $lastServiceEnd!==null &&
+                ($closedCount>1 || ($hasCurrentAssignment && $lastServiceEnd>=$from && $actualStart<=$to));
+            $membershipCoverage=false;
+            if($needsMembershipReview){
+                $membershipQuery=$p->prepare('SELECT service_id,effective_from,effective_to
+                    FROM service_assignment_effective_dates
+                    WHERE agency_id=? AND service_id=? AND student_id=?
+                      AND effective_from<? AND (effective_to IS NULL OR effective_to>=?)
+                    ORDER BY effective_from');
+                $membershipQuery->execute([$aid,$serviceId,$studentId,
+                    EffectiveDatedFinancialTimeline::next($to),$from]);
+                $membershipCoverage=EffectiveDatedFinancialTimeline::assignmentsCoverPeriod(
+                    $membershipQuery->fetchAll(PDO::FETCH_ASSOC),$from,$to);
+                if($membershipCoverage){
+                    // Adjacent documented periods are continuous service. A
+                    // stop on the 3rd and a restart on the 4th still covers
+                    // the whole month; price it once across that full window.
+                    $actualStart=$from;$actualEnd=$to;
+                }
+            }
+            if($needsMembershipReview&&!$membershipCoverage){
                 $conflicts[]=[
                     'studentId'=>$studentId,
                     'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
