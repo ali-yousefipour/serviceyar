@@ -41,4 +41,8 @@ assert.match(payroll,/SERVICE_ACTUALLY_ENDED/);
 assert.match(api,/effectiveStart/);
 assert.match(ui,/approveDriverChangeForm/);
 assert.match(ui,/serviceActuallyEnded/);
+assert.match(ui,/err\.code==='DRIVER_BASE_MONTHLY_REQUIRED'/);
+assert.match(ui,/item\.studentName\?'دانش‌آموز '\+item\.studentName/);
+assert.match(ui,/item\.serviceName\?'سرویس '\+item\.serviceName/);
+assert.match(ui,/item\.reason\|\|''/);
 console.log('Service end date separation, payroll protection, frontend syntax, and PHP syntax: OK');

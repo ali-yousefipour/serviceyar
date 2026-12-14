@@ -1,7 +1,7 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "ed21f5650ec91d77abcf65d7176e4fef96d9cfda8c7340f19280ea0be2ef3666",
-    "docs/user-guide/build_pdf.py": "1983ceba7e5a8c889e6d40c81311450dd5b4a9ac6bafc2e8a043c81bd098a642",
+    "docs/user-guide/guide.json": "6422230a8379beec73fc1d656715fc41ec4ead265c7f84032bb08de8fb872b36",
+    "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
     "frontend/guide/images/017-driver-bank.jpg": "a82e453887c737b782eba793e676bf240626eec62836b5d95a14a777d744996c",
@@ -51,6 +51,7 @@
     "frontend/guide/images/service-changes.png": "340c123cc40e4dc30f1c2b64919d8d2e4f2478ed560f84ad971c09243ab490d2",
     "frontend/guide/images/service-charges.png": "8e734182eb940ed930eb2836a624e795356d17bb57517fa9d9f1cee1381ff134",
     "frontend/guide/images/service-details.png": "40eef2a398524ccc8b9e72fa0ca5f3ddec772e705f5513b0b10b600459199054",
+    "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5",
     "frontend/guide/images/services-new.png": "934da20800f3566212c8de5a5c1307f8d4d7de4d75e4a9f76e5684113c4ef3a5",
     "frontend/guide/images/services.png": "1714de4fbf63a7fcb374ba9ce770e47af6434d35bf0c0e9a3f344acd7b33a3ea",
     "frontend/guide/images/student-discounts.png": "1ab7019e79e4ca50c644d11d88c0ffabf9c1142edb36f55342191baa564d6071",
@@ -58,5 +59,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "0317624ca30a009b925423e055029927779501cb0e57e80f715ed209461fbe1e"
+  "pdf": "5ad0a6892c36eecd96e947e23811391da1ed2912e6da39a13a9635c8a42a6095"
 }

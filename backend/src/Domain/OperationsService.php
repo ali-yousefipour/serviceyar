@@ -161,15 +161,17 @@ final class OperationsService
             if(PayrollAssignmentDates::schemaReady($p)){
                 $ended=$p->prepare('SELECT COUNT(DISTINCT ss.student_id) AS members,
                     COUNT(DISTINCT IF(ad.effective_to IS NULL,ad.student_id,NULL)) AS open_members,
-                    COUNT(DISTINCT IF(ad.effective_to IS NOT NULL,ad.student_id,NULL)) AS ended_members
+                    COUNT(DISTINCT IF(ad.effective_to IS NOT NULL,ad.student_id,NULL)) AS ended_members,
+                    MAX(ad.effective_to) AS latest_end
                     FROM service_students ss
                     LEFT JOIN service_assignment_effective_dates ad
                       ON ad.service_id=ss.service_id AND ad.student_id=ss.student_id AND ad.agency_id=?
                     WHERE ss.service_id=?');
                 $ended->execute([$aid,$serviceId]);$state=$ended->fetch(PDO::FETCH_ASSOC);
                 if((int)$state['members']>0 && (int)$state['open_members']===0 &&
-                   (int)$state['ended_members']===(int)$state['members'])
-                    throw new AuthException(409,'خدمت این سرویس خاتمه یافته است؛ ابتدا جایگزینی راننده را با تاریخ واقعی تأیید کنید.','SERVICE_ACTUALLY_ENDED');
+                   (int)$state['ended_members']===(int)$state['members'] &&
+                   ($effectiveFrom===null || $state['latest_end']===null || $effectiveFrom<=(string)$state['latest_end']))
+                    throw new AuthException(409,'برای شروع مجدد این سرویس، تاریخ واقعی شروع باید پس از آخرین روز خدمت قبلی باشد.','SERVICE_ACTUALLY_ENDED');
             }
             $q=$p->prepare('SELECT * FROM students WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$studentId,'a'=>$aid]);$student=$q->fetch();
             if(!$student)throw new AuthException(404,'دانش‌آموز پیدا نشد.','NOT_FOUND');
@@ -228,7 +230,7 @@ final class OperationsService
                 $p->prepare("UPDATE students SET service_status='assigned' WHERE id=? AND agency_id=?")->execute([$studentId,$aid]);
                 $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
                 $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
-                PayrollDatedTariffPolicy::reconcile($p,$uid,$aid);
+                PayrollDatedTariffPolicy::reconcile($p,$uid,$aid,$effectiveFrom);
                 return;
             }
             // A new assignment establishes the authoritative vehicle class.
@@ -282,7 +284,7 @@ final class OperationsService
             $driverGross=ServiceFinancialBasis::grossOfService($p,$aid,$serviceId);
             $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
             $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
-            PayrollDatedTariffPolicy::reconcile($p,$uid,$aid);
+            PayrollDatedTariffPolicy::reconcile($p,$uid,$aid,$effectiveFrom);
         });
         self::audit($uid,$aid,'assign_student','services',$serviceId);
     }
@@ -724,8 +726,9 @@ final class OperationsService
             if($actualStart!==null && $actualStart!=='' && !self::validDate((string)$actualStart))
                 throw new AuthException(409,'تاریخ شروع واقعی سرویس معتبر نیست.','INVALID_SERVICE_START_DATE');
             $changes=$driverChangesByService[$serviceId]??[];
-            // One documented closed period can be priced exactly through its
-            // last served day. Ambiguous multiple periods still require review.
+            // A single closed period can be prorated through its last served
+            // day. A resumed service is monthly-estimate eligible only when
+            // its documented membership rows cover every day without a gap.
             $lastServiceEnd=$member['last_service_end']??null;
             $closedCount=(int)($member['closed_service_count']??0);
             $actualEnd=null;
@@ -741,8 +744,29 @@ final class OperationsService
                 if($proposed>$actualEnd)throw new AuthException(422,'شروع بعد از پایان خدمت مجاز نیست.','SERVICE_END_BEFORE_START');
                 $actualStart=$proposed;$previewMatched[$previewKey]=true;
             }
-            if($estimateRequested && !$changes && $lastServiceEnd!==null &&
-                ($closedCount>1 || ($member['actual_service_start']??null)!==null && $lastServiceEnd>=$from && $actualStart<=$to)){
+            $hasCurrentAssignment=($member['actual_service_start']??null)!==null &&
+                (string)$member['actual_service_start']!=='';
+            $needsMembershipReview=$estimateRequested && !$changes && $lastServiceEnd!==null &&
+                ($closedCount>1 || ($hasCurrentAssignment && $lastServiceEnd>=$from && $actualStart<=$to));
+            $membershipCoverage=false;
+            if($needsMembershipReview){
+                $membershipQuery=$p->prepare('SELECT service_id,effective_from,effective_to
+                    FROM service_assignment_effective_dates
+                    WHERE agency_id=? AND service_id=? AND student_id=?
+                      AND effective_from<? AND (effective_to IS NULL OR effective_to>=?)
+                    ORDER BY effective_from');
+                $membershipQuery->execute([$aid,$serviceId,$studentId,
+                    EffectiveDatedFinancialTimeline::next($to),$from]);
+                $membershipCoverage=EffectiveDatedFinancialTimeline::assignmentsCoverPeriod(
+                    $membershipQuery->fetchAll(PDO::FETCH_ASSOC),$from,$to);
+                if($membershipCoverage){
+                    // Adjacent documented periods are continuous service. A
+                    // stop on the 3rd and a restart on the 4th still covers
+                    // the whole month; price it once across that full window.
+                    $actualStart=$from;$actualEnd=$to;
+                }
+            }
+            if($needsMembershipReview&&!$membershipCoverage){
                 $conflicts[]=[
                     'studentId'=>$studentId,
                     'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),

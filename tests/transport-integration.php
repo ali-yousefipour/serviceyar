@@ -1763,6 +1763,15 @@ try{
  check(count(D::serviceStudents($uid,$a,$restoreSid))===1,'Restoration recreates current membership');
  check(D::get($uid,$a,'students',$restoreId)['service_status']==='assigned','Restoration updates student status');
  rejected(fn()=>O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-23','بازیابی حذف اشتباهی آزمایشی',(int)$closed['id'],$closed['effective_to']),'RESTORE_ASSIGNMENT_NOT_ELIGIBLE');
+ \ServiceYar\Domain\OperationsService::transaction(fn(PDO $pdo)=>\ServiceYar\Domain\PayrollAssignmentDates::endAt(
+   $pdo,$uid,$a,$restoreSid,$restoreId,'2026-09-24','پایان دوره آزمایشی'));
+ rejected(fn()=>O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-24','تخصیص هم‌پوشان با پایان قبلی'),
+   'SERVICE_ACTUALLY_ENDED');
+ O::assign($uid,$a,$restoreSid,$restoreId,null,null,'2026-09-25','شروع مجدد پس از پایان دوره قبلی');
+ $periodQuery->execute([$a,$restoreSid,$restoreId]);$resumed=$periodQuery->fetchAll(PDO::FETCH_ASSOC);
+ check(count($resumed)===2&&$resumed[0]['effective_to']==='2026-09-24'&&
+   $resumed[1]['effective_from']==='2026-09-25'&&$resumed[1]['effective_to']===null,
+   'Ended service can resume after the inclusive end day, while same-day overlap remains blocked');
 
  // Changing school in mid-year is not a silent contract cancellation:
  // old and new service histories, school ownership and posted financial

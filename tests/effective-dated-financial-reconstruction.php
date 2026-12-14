@@ -94,6 +94,21 @@ check($partition===[
 check(T::assignmentPartition([],'2026-10-23','2026-10-24')===[
  ['from'=>'2026-10-23','to'=>'2026-10-24','serviceId'=>0,'kind'=>'unassigned']
 ],'Missing membership is not silently assigned');
+$adjacentResume=[
+ ['service_id'=>41,'effective_from'=>'2026-09-23','effective_to'=>'2026-10-25'],
+ ['service_id'=>41,'effective_from'=>'2026-10-26','effective_to'=>null]
+];
+check(T::assignmentsCoverPeriod($adjacentResume,'2026-10-23','2026-11-21'),
+ 'Inclusive end on 3 Aban and restart on 4 Aban continuously cover the month');
+$resumeGap=$adjacentResume;$resumeGap[0]['effective_to']='2026-10-24';
+check(!T::assignmentsCoverPeriod($resumeGap,'2026-10-23','2026-11-21'),
+ 'A missing day between an end and restart must not be estimated as service');
+$lateStart=[['service_id'=>41,'effective_from'=>'2026-10-26','effective_to'=>null]];
+check(!T::assignmentsCoverPeriod($lateStart,'2026-10-23','2026-11-21'),
+ 'A late first start must not be estimated as a full month');
+$crossServiceResume=$adjacentResume;$crossServiceResume[1]['service_id']=42;
+check(!T::assignmentsCoverPeriod($crossServiceResume,'2026-10-23','2026-11-21'),
+ 'A service transfer must not be priced as continuous service on the source service');
 $adjacent=$historical;$adjacent[0]['effective_from']='2026-11-07';
 check(count(T::assignmentPartition($adjacent,'2026-10-23','2026-12-01'))===2,'Adjacent inclusive records do not overlap');
 $overlap=$historical;$overlap[0]['effective_from']='2026-11-06';

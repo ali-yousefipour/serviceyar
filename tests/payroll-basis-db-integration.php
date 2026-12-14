@@ -213,6 +213,35 @@ try{
     $p->exec('ROLLBACK TO SAVEPOINT actual_service_end_fixture');
     $p->exec('RELEASE SAVEPOINT actual_service_end_fixture');
 
+    // Aban 1-3 followed by a documented restart on Aban 4 is continuous
+    // membership. Payroll must not block the new service period as ambiguous.
+    $p->exec('SAVEPOINT adjacent_service_resume_fixture');
+    $p->prepare('DELETE FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?')
+      ->execute([$agency,$service['id'],$student]);
+    $assignmentInsert=$p->prepare('INSERT INTO service_assignment_effective_dates
+      (agency_id,service_id,student_id,effective_from,effective_to,recorded_by,reason) VALUES(?,?,?,?,?,?,?)');
+    $assignmentInsert->execute([$agency,$service['id'],$student,'2026-09-23','2026-10-25',$user,'CI service through Aban 3']);
+    \ServiceYar\Domain\PayrollAssignmentDates::record($p,$user,$agency,(int)$service['id'],$student,
+        '2026-10-26','CI service resumes Aban 4');
+    \ServiceYar\Domain\PayrollDatedTariffPolicy::reconcile($p,$user,$agency,'2026-10-26');
+    $resumedRows=OperationsService::authorizedBasisReviewRows($user,$agency,'2026-10-23','2026-11-21');
+    $resumedDriver=array_column($resumedRows['items'],null,'id')[$driver]??null;
+    $resumedServiceRow=null;
+    foreach($resumedDriver['service_details']??[] as $serviceRow)
+        if((int)$serviceRow['serviceId']===(int)$service['id'])$resumedServiceRow=$serviceRow;
+    $resumedMember=null;
+    foreach($resumedServiceRow['members']??[] as $memberRow)
+        if((int)$memberRow['id']===$student)$resumedMember=$memberRow;
+    requireInvariant($resumedMember!==null&&(int)$resumedMember['activeDays']===30&&
+        (int)$resumedMember['periodGross']===1000000,
+        'Aban 4 restart after an inclusive Aban 3 end must retain the full-month entitlement');
+    $abanFilter=['from'=>'2026-10-23','to'=>'2026-11-21','calculationMode'=>'assignment_estimate'];
+    $p->prepare('UPDATE service_assignment_effective_dates SET effective_to=? WHERE agency_id=? AND service_id=? AND student_id=? AND effective_from=?')
+      ->execute(['2026-10-24',$agency,$service['id'],$student,'2026-09-23']);
+    expectPayrollConflict($user,$agency,$abanFilter,'HISTORICAL_SERVICE_DAYS_UNVERIFIED',$student);
+    $p->exec('ROLLBACK TO SAVEPOINT adjacent_service_resume_fixture');
+    $p->exec('RELEASE SAVEPOINT adjacent_service_resume_fixture');
+
     // Reviewed transfer: preserve the old driver's last working day and
     // create a distinct, documented start for the replacement driver.
     $p->exec('SAVEPOINT dated_driver_change_fixture');

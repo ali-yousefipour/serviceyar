@@ -3635,17 +3635,18 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
   const memberDriverGross=Number(service.driver_gross_monthly??service.driver_base_monthly_total??0);
   if(token!==pageToken||(previousDialog&&!previousDialog.isConnected))return;
   const canManageMembers=can('services','manage')&&can('students');
-  const serviceActuallyEnded=rows.length>0&&rows.every(r=>!!r.actual_service_end&&!r.actual_service_start);
-  const canAssign=canManageMembers&&Number(service.is_active)===1&&service.status!=='cancelled'&&!serviceActuallyEnded;
-  const free=Math.max(0,Number(service.capacity)-rows.length);
-  const canEndWholeService=canManageMembers&&rows.length>0&&rows.every(r=>!!r.actual_service_start);
-  const monthlyTotal=rows.reduce((total,row)=>total+Number(row.monthly_fee||0),0);
+  const liveRows=rows.filter(r=>!r.actual_service_end);
+  const serviceActuallyEnded=rows.length>0&&liveRows.length===0;
+  const canAssign=canManageMembers&&Number(service.is_active)===1&&service.status!=='cancelled';
+  const free=Math.max(0,Number(service.capacity)-liveRows.length);
+  const canEndWholeService=canManageMembers&&liveRows.length>0&&liveRows.every(r=>!!r.actual_service_start);
+  const monthlyTotal=liveRows.reduce((total,row)=>total+Number(row.monthly_fee||0),0);
   const annualMonths=row=>serviceAcademicMonths(row);
-  const annualUnknown=rows.some(row=>annualMonths(row)===null);
-  const annualTotal=annualUnknown?null:rows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
+  const annualUnknown=liveRows.some(row=>annualMonths(row)===null);
+  const annualTotal=annualUnknown?null:liveRows.reduce((total,row)=>total+Math.round(Number(row.monthly_fee||0)*annualMonths(row)),0);
   if(adding&&(!canAssign||free===0)){notify('امکان تخصیص دانش‌آموز به این سرویس وجود ندارد.',true);adding=false;}
-  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(rows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0&&!serviceActuallyEnded?'':'disabled'}>+ افزودن دانش‌آموز</button>${serviceActuallyEnded?'<small role="status">خدمت خاتمه یافته؛ ابتدا جایگزینی راننده را ثبت کنید.</small>':!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(rows.length)} · جای خالی ${number(free)}</p>
-   ${serviceActuallyEnded?'<p role="status" class="sy-payroll-legacy-warning">خدمت این سرویس در تاریخ ثبت‌شده خاتمه یافته است؛ برای شروع مجدد، درخواست جایگزینی راننده را با تاریخ واقعی تأیید کنید. قراردادها و اسناد قبلی محفوظ‌اند.</p>':''}
+  dialog(adding?'افزودن دانش‌آموز به '+service.title:'دانش‌آموزان سرویس '+service.title,`${adding?'':`<div class="sy-service-member-header"><div><strong>ظرفیت ${number(service.capacity)} نفر</strong><span>تخصیص ${number(liveRows.length)} نفر · جای خالی ${number(free)} نفر</span></div>${canManageMembers?`<div><button type="button" class="primary sy-service-add-student" id="syServiceAddStudent" ${free>0&&canAssign?'':'disabled'}>+ افزودن دانش‌آموز</button>${serviceActuallyEnded?'<small role="status">دوره قبلی پایان یافته؛ شروع جدید باید پس از آخرین روز خدمت باشد.</small>':!canAssign?'<small role="status">برای تخصیص، ابتدا سرویس را فعال کنید.</small>':!free?'<small role="status">ظرفیت سرویس تکمیل است.</small>':''}</div>`:''}</div><p>ظرفیت ${number(service.capacity)} · تخصیص ${number(liveRows.length)} · جای خالی ${number(free)}</p>
+   ${serviceActuallyEnded?'<p role="status" class="sy-payroll-legacy-warning">دورهٔ قبلی سرویس پایان یافته است. برای تخصیص جدید، تاریخ شروع باید پس از آخرین روز خدمت قبلی باشد؛ تاریخچه و اسناد قبلی حفظ می‌شوند.</p>':''}
    <p>جمع شهریه ماهانه دانش‌آموزان: ${number(monthlyTotal)} ریال · جمع سالانه: ${annualTotal===null?'نیازمند تعیین مقطع تحصیلی':number(annualTotal)+' ریال'}</p><p class="sy-service-net-summary">مبنای ماهانه حقوق راننده: ${number(memberDriverGross)} ریال · کسورات راننده ${percent(memberNet.rate)}٪: ${number(memberNet.deducted)} ریال · خالص پرداخت ماهانه راننده: ${number(memberNet.net)} ریال</p>
    ${canEndWholeService?'<div class="member-actions"><button type="button" class="danger" id="endWholeService">ثبت پایان واقعی خدمت کل سرویس</button></div>':''}
    ${back?'<button type="button" id="backToDriverServices">'+esc(backLabel)+'</button>':''}
@@ -3842,6 +3843,14 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
         lookupCache={};if(form.isConnected){notify('تخصیص قبلی بازیابی شد؛ مغایرت مالی دوره را بررسی کنید.');await serviceMembers(id,back,backLabel);}
        }catch(restoreError){notify(restoreError.message,true);}
       }else notify(description+'؛ برای دوره مستقل، تاریخ شروع واقعی بعد از پایان قبلی را وارد کنید.',true);
+     }else if(err.code==='DRIVER_BASE_MONTHLY_REQUIRED'&&Array.isArray(err.details?.conflicts)&&err.details.conflicts.length){
+      const conflicts=err.details.conflicts;
+      const causes=conflicts.slice(0,2).map(item=>[
+       item.studentName?'دانش‌آموز '+item.studentName:'',
+       item.serviceName?'سرویس '+item.serviceName:'',
+       item.reason||''
+      ].filter(Boolean).join(' · '));
+      notify('ثبت انجام نشد؛ '+causes.join(' | ')+(conflicts.length>2?' | و '+number(conflicts.length-2)+' مورد دیگر':'')+'؛ سلامت اطلاعات حقوق رانندگان را بررسی کنید.',true);
      }else notify(err.message,true);
     }
    }
