@@ -1486,13 +1486,15 @@ try{
        &&(int)$discountInvoiceList['summary']['amount']===$expectedEffectiveInvoice,
        'Parent financial account and invoice report use the same discounted debt');
   $schoolDebtReportWithDiscount=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$a,[
-    'schoolId'=>$school['id'],'academicYear'=>'1405-1406','positiveOnly'=>'0'
+    'schoolId'=>$taxiSchool['id'],'academicYear'=>'1405-1406','positiveOnly'=>'0'
   ],true);
   $schoolDebtDiscountRow=array_values(array_filter($schoolDebtReportWithDiscount['items'],
     static fn($row)=>(int)$row['student_id']===(int)$taxiStudent['id']));
+  $schoolDebtDiscountActual=$schoolDebtDiscountRow[0]['total_debt']??'missing';
   check(count($schoolDebtDiscountRow)===1
-        &&$schoolDebtDiscountRow[0]['total_debt']===number_format($expectedEffectiveInvoice,2,'.',''),
-        'School debtor report applies the approved student discount exactly once in its academic year');
+        &&$schoolDebtDiscountActual===number_format($expectedEffectiveInvoice,2,'.',''),
+        'School debtor report applies the approved student discount exactly once in its academic year (expected '
+          .number_format($expectedEffectiveInvoice,2,'.','').', got '.$schoolDebtDiscountActual.')');
  // A matching cancellation reverses the entire historical benefit without
  // modifying either the issued invoice or previously received payment.
  insertFixture('student_discount_financial_effects',[
@@ -1511,7 +1513,7 @@ try{
        &&(int)$cancelledDiscountDetail['amount']===$classOriginalAmount,
        'Cancelled student discount reverses invoice effective amount without rewriting the issued charge');
   $schoolDebtReportAfterDiscountCancel=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$a,[
-    'schoolId'=>$school['id'],'academicYear'=>'1405-1406','positiveOnly'=>'0'
+    'schoolId'=>$taxiSchool['id'],'academicYear'=>'1405-1406','positiveOnly'=>'0'
   ],true);
   $schoolDebtDiscountRow=array_values(array_filter($schoolDebtReportAfterDiscountCancel['items'],
     static fn($row)=>(int)$row['student_id']===(int)$taxiStudent['id']));
