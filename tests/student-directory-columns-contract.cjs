@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const root=path.join(__dirname,'..');
+const ui=fs.readFileSync(path.join(root,'frontend/assets/operations.js'),'utf8');
+const css=fs.readFileSync(path.join(root,'frontend/assets/operations.css'),'utf8');
+
+new Function(ui);
+assert.match(ui,/studentDirectoryColumnCatalog=Object\.fromEntries\(\[\.\.\.columns\.students,'address'\]/,'Address must be an available student directory column');
+assert.match(ui,/studentDirectoryDefaultColumns=\['fullName','schoolId','address'/,'Address must be enabled in the default student view');
+assert.match(ui,/sy\.students\.view-columns\.v1\.'\+String\(session\?\.user\?\.id\?\?session\?\.id\?\?'unknown'\)\+'\.'\+currentAgency\.id/,'View preferences must be scoped to the signed-in user and agency');
+assert.match(ui,/state\.visibleColumns=visibleColumns/,'Saved visible columns must be restored for the current page');
+assert.match(ui,/key==='students'\?\(state\.visibleColumns\|\|studentDirectoryDefaultColumns\)/,'Student table must render the selected columns');
+assert.match(ui,/id='studentViewColumns'.*textContent='نمایش ستون‌ها'/,'Student page must offer a visible column settings action');
+assert.match(ui,/state\.visibleColumns=selected[\s\S]*localStorage\.setItem\(storageKey,JSON\.stringify\(selected\)\)/,'Column changes must persist and refresh the view');
+assert.match(ui,/const defaults=\["id","first_name","last_name","national_code","grade","address","mobile"/,'Address must also be in the default student Excel export');
+assert.match(ui,/tableWrap\?\.setAttribute\('tabindex','0'\)/,'Student table scroll region must be keyboard focusable');
+assert.match(css,/@media\(max-width:1100px\)[\s\S]*sy-student-list-v4 tbody\{display:grid/,'Student records must switch to responsive cards for tablet widths');
+assert.match(css,/sy-student-list-v4 td\[data-label="نشانی"\][\s\S]*overflow-wrap:anywhere/,'Student addresses must wrap instead of widening the table');
+console.log('Student directory columns, address default, persistence and responsive layout passed');

@@ -147,12 +147,12 @@ final class OperationsService
         return ['items'=>$rows,'total'=>(int)($rows[0]['total']??0)];
     }
 
-    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): void
+    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null,bool $preserveFinancialBasis=false): void
     {
         self::scope($uid,$aid,'services.manage');
         if($order!==null&&$order<1)throw new AuthException(422,'ترتیب توقف نامعتبر است.','VALIDATION_ERROR');
         $canSetTariff=Authorization::isSuperAdmin($uid)||in_array('students.manage',Authorization::permissions($uid),true);
-        self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd){
+        self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd,$preserveFinancialBasis){
             $p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
@@ -231,6 +231,13 @@ final class OperationsService
                 $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
                 $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
                 PayrollDatedTariffPolicy::reconcile($p,$uid,$aid,$effectiveFrom);
+                return;
+            }
+            if($preserveFinancialBasis){
+                // A dated transfer changes membership only. Tariff, student
+                // billing and posted amounts require their own reviewed flow.
+                $p->prepare("UPDATE students SET service_status='assigned' WHERE id=? AND agency_id=?")
+                    ->execute([$studentId,$aid]);
                 return;
             }
             // A new assignment establishes the authoritative vehicle class.

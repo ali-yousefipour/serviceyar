@@ -62,18 +62,19 @@ final class SchoolServiceBatchTransfer
     {
         self::scoped($user,$agency,false);
         $batch=self::normalized($input,false);
-        $rows=[];$cost=0;$gross=0;
+        $rows=[];$cost=0;$gross=0;$grossComplete=true;
         foreach($batch['studentIds'] as $student){
             $data=SchoolServiceChangeCenter::preview($user,$agency,self::memberRequest($batch,$student,null));
             $rows[]=['studentId'=>$student,'previewFingerprint'=>$data['previewFingerprint'],
                 'impact'=>$data['impact']];
             $cost+=(int)$data['impact']['parentMonthlyBasisIrr'];
-            $gross+=(int)$data['impact']['driverMonthlyBasisIrr'];
+            if($data['impact']['driverMonthlyBasisIrr']===null)$grossComplete=false;
+            else $gross+=(int)$data['impact']['driverMonthlyBasisIrr'];
         }
         return ['type'=>'batch_transfer','serviceId'=>$batch['serviceId'],
             'targetServiceId'=>$batch['targetServiceId'],'lastServiceDate'=>$batch['lastServiceDate'],
             'memberCount'=>count($rows),'members'=>$rows,
-            'totalMonthlyParentBasisIrr'=>$cost,'totalMonthlyDriverBasisIrr'=>$gross,
+            'totalMonthlyParentBasisIrr'=>$cost,'totalMonthlyDriverBasisIrr'=>$grossComplete?$gross:null,
             'contractChanged'=>false,'invoiceChanged'=>false,'requiresFinancialReconciliation'=>true,
             'description'=>'تمام جابه‌جایی‌ها فقط در یک تراکنش انجام می‌شوند؛ قرارداد و فاکتور قطعی مستقیماً تغییر نمی‌کنند.'];
     }
@@ -101,7 +102,7 @@ final class SchoolServiceBatchTransfer
             // complete, or every earlier write is rolled back.
             $q=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
             $q->execute([$agency]);$q->fetchColumn();
-            $events=[];$already=0;
+            $events=[];$already=0;$summaryUpdated=[];$summaryNeedsReview=[];
             foreach($batch['studentIds'] as $student){
                 $key=hash('sha256',$batch['requestKey'].'|school-service-batch|'.$student);
                 $data=self::memberRequest($batch,$student,$key);
@@ -110,12 +111,16 @@ final class SchoolServiceBatchTransfer
                 ]);
                 $events[]=['studentId'=>$student,'eventId'=>(int)$result['id']];
                 if(!empty($result['alreadyApplied']))$already++;
+                foreach($result['serviceSummary']['updated']??[] as $id)$summaryUpdated[]=(int)$id;
+                foreach($result['serviceSummary']['needsBasisReview']??[] as $id)$summaryNeedsReview[]=(int)$id;
             }
             if($already!==0&&$already!==count($batch['studentIds']))
                 throw new AuthException(409,'بازاجرای ناقص انتقال گروهی شناسایی شد؛ بررسی حسابرسی لازم است.','SERVICE_BATCH_PARTIAL_REPLAY');
             OperationsService::audit($user,$agency,'school_service_batch_transfer','services',$batch['serviceId']);
             return ['moved'=>count($events),'alreadyApplied'=>$already===count($events),
-                'events'=>$events,'serviceId'=>$batch['serviceId'],'targetServiceId'=>$batch['targetServiceId']];
+                'events'=>$events,'serviceId'=>$batch['serviceId'],'targetServiceId'=>$batch['targetServiceId'],
+                'serviceSummary'=>['updated'=>array_values(array_unique($summaryUpdated)),
+                    'needsBasisReview'=>array_values(array_unique($summaryNeedsReview))]];
         });
     }
 }

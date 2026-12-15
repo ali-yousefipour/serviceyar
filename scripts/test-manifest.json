@@ -28,7 +28,8 @@
     "tests/student-invoice-finance-consistency.cjs",
     "tests/journal-balance.cjs",
     "tests/student-discount-workflow-contract.cjs",
-    "tests/payroll-period-audit.php"
+    "tests/payroll-period-audit.php",
+    "tests/school-debtors-report-contract.cjs"
   ],
   "contracts": [
     "tests/guide-assistant.cjs",
@@ -40,6 +41,9 @@
     "tests/service-member-driver-net-contract.cjs",
     "tests/student-invoice-finance-consistency.cjs",
     "tests/payroll-snapshot-display-contract.cjs",
-    "tests/vehicle-class-workflow-contract.cjs"
+    "tests/vehicle-class-workflow-contract.cjs",
+    "tests/school-debtors-report-contract.cjs",
+    "tests/student-directory-columns-contract.cjs",
+    "tests/service-transfer-contract.cjs"
   ]
 }

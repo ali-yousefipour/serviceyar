@@ -56,10 +56,56 @@ final class StudentBalance {
   }
   return 'SELECT student_id,SUM(billed) billed,SUM(received) received FROM ('.implode(' UNION ALL ',$facts).') facts GROUP BY student_id';
  }
+ /** Canonical year key, including the abbreviated 1405-06 form accepted by ContractBilling. */
+ public static function academicYearKeySql(string $column): string {
+  if(!preg_match('/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/D',$column))throw new \InvalidArgumentException('Invalid SQL year column');
+  $normalized=self::yearSql($column);
+  $start="SUBSTRING_INDEX($normalized,'-',1)";
+  $end="SUBSTRING_INDEX($normalized,'-',-1)";
+  return "(CASE WHEN $normalized REGEXP '^1[34][0-9]{2}-[0-9]{2}$' THEN CONCAT($start,'-',LEFT($start,2),$end) ELSE $normalized END)";
+ }
+ private static function periodExpression(string $expression): string {
+  if(!preg_match('/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/D',$expression))throw new \InvalidArgumentException('Invalid SQL period expression');
+  return $expression;
+ }
+ /** Exact posted invoice and signed financial adjustments assigned to one school year. */
+ public static function invoicesForAcademicYearSql(string $periodExpression): string {
+  $period=self::periodExpression($periodExpression);
+  $invoiceYear=self::invoiceYearSql('i');
+  $base="(SELECT COALESCE(SUM(i.amount),0) FROM invoices i WHERE i.party_type='student' AND i.party_id=students.id AND i.agency_id=students.agency_id AND i.status<>'cancelled' AND $invoiceYear=$period)";
+  if(VehicleClassSchema::exists())$base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0) FROM vehicle_class_debt_adjustments adj WHERE adj.student_id=students.id AND adj.agency_id=students.agency_id AND ".self::academicYearKeySql('adj.academic_year')."=$period AND adj.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
+  if(StudentDiscountSchema::exists())$base="($base - (SELECT COALESCE(SUM(CASE WHEN sd.event_type='create' THEN sd.student_discount_irr ELSE -sd.student_discount_irr END),0) FROM student_discount_financial_effects sd WHERE sd.student_id=students.id AND sd.agency_id=students.agency_id AND ".self::academicYearKeySql('sd.academic_year')."=$period AND sd.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
+  if(FinancialReconstructionService::schemaReady(\ServiceYar\Database\Connection::get()))
+   $base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0) FROM financial_reconstruction_student_debt_adjustments adj JOIN financial_reconstruction_runs r ON r.id=adj.run_id AND r.agency_id=adj.agency_id WHERE adj.agency_id=students.agency_id AND adj.student_id=students.id AND ".self::academicYearKeySql('adj.academic_year')."=$period AND r.status='applied' AND adj.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
+  // School service-change adjustments have no academic-year link; they remain in the explicit unallocated bucket.
+  return $base;
+ }
+ /** Payments remain attributed to the academic year of their invoice, including cash on cancelled invoices. */
+ public static function receiptsForAcademicYearSql(string $periodExpression): string {
+  $period=self::periodExpression($periodExpression);
+  $invoiceYear=self::invoiceYearSql('i');
+  return "(SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE i.party_type='student' AND i.party_id=students.id AND p.agency_id=students.agency_id AND $invoiceYear=$period)";
+ }
+ private static function unallocatedInvoiceCondition(string $alias): string {
+  $year=self::invoiceYearSql($alias);
+  $valid="($year REGEXP '^1[34][0-9]{2}-1[34][0-9]{2}$' AND CAST(SUBSTRING_INDEX($year,'-',-1) AS UNSIGNED)=CAST(SUBSTRING_INDEX($year,'-',1) AS UNSIGNED)+1)";
+  return "($year IS NULL OR NOT $valid)";
+ }
+ /** Unlinked invoices and yearless approved adjustments match annualBreakdown's unallocated group. */
+ public static function unallocatedInvoicesSql(): string {
+  $base="(SELECT COALESCE(SUM(i.amount),0) FROM invoices i WHERE i.party_type='student' AND i.party_id=students.id AND i.agency_id=students.agency_id AND i.status<>'cancelled' AND ".self::unallocatedInvoiceCondition('i').")";
+  if(SchoolServiceChangeCenter::schemaReady(\ServiceYar\Database\Connection::get()))
+   $base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0) FROM school_service_change_adjustments adj JOIN school_service_change_events ev ON ev.id=adj.change_event_id AND ev.agency_id=adj.agency_id WHERE adj.agency_id=students.agency_id AND adj.student_id=students.id AND adj.status='approved' AND adj.adjustment_kind<>'payroll_correction' AND ev.status='applied' AND ev.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
+  return $base;
+ }
+ /** Direct ledger receipts/refunds have no year attribution and stay unallocated. */
+ public static function unallocatedReceiptsSql(): string {
+  return "((SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE i.party_type='student' AND i.party_id=students.id AND p.agency_id=students.agency_id AND ".self::unallocatedInvoiceCondition('i').") + (SELECT COALESCE(SUM(CASE WHEN le.direction='receipt' THEN le.amount ELSE -le.amount END),0) FROM ledger_entries le WHERE le.agency_id=students.agency_id AND le.party_type='student' AND le.party_id=students.id AND le.is_active=1))";
+ }
  /** Explicit contract/legacy invoice year; unknown documents remain unallocated. */
  public static function invoiceYearSql(string $alias='i'): string {
   if(!preg_match('/^[a-z][a-z0-9_]*$/D',$alias))throw new \InvalidArgumentException('Invalid SQL alias');
-  return "COALESCE((SELECT ".self::yearSql('m.academic_year')." FROM student_contract_invoices m WHERE m.invoice_id=$alias.id AND m.agency_id=$alias.agency_id AND m.student_id=$alias.party_id),(SELECT ".self::yearSql('l.academic_year')." FROM student_service_debt_invoices l WHERE l.invoice_id=$alias.id AND l.agency_id=$alias.agency_id AND l.student_id=$alias.party_id))";
+  return "COALESCE((SELECT ".self::academicYearKeySql('m.academic_year')." FROM student_contract_invoices m WHERE m.invoice_id=$alias.id AND m.agency_id=$alias.agency_id AND m.student_id=$alias.party_id),(SELECT ".self::academicYearKeySql('l.academic_year')." FROM student_service_debt_invoices l WHERE l.invoice_id=$alias.id AND l.agency_id=$alias.agency_id AND l.student_id=$alias.party_id))";
  }
  public static function annualBreakdown(PDO $pdo,int $agency,int $student): array {
   $year=self::invoiceYearSql('i');
