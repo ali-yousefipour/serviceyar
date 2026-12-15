@@ -185,11 +185,11 @@ final class SchoolDebtorsReport
         $params = ['academicYear' => $period['value'], 'agency' => $aid, 'school' => $schoolId];
         if ($positiveOnly) $where[] = 'balances.balance>0';
         if ($search !== '') {
-            $name = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(CONCAT_WS('',students.first_name,students.last_name),'ي','ی'),'ى','ی'),'ك','ک'),'‌',''),' ','')";
-            $grade = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(students.grade,''),'ي','ی'),'ى','ی'),'ك','ک'),'‌',''),' ','')";
+            $name = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(balances.student,''),'ي','ی'),'ى','ی'),'ك','ک'),'‌',''),' ','')";
+            $grade = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(balances.grade,''),'ي','ی'),'ى','ی'),'ك','ک'),'‌',''),' ','')";
             $nameSearch = self::normalizeSearch($search);
             $codeSearch = strtr($search, ['۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4', '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9', '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
-            $where[] = "($name LIKE :searchName ESCAPE '!' OR students.national_code LIKE :searchCode ESCAPE '!' OR $grade LIKE :searchGrade ESCAPE '!')";
+            $where[] = "($name LIKE :searchName ESCAPE '!' OR balances.student_code LIKE :searchCode ESCAPE '!' OR $grade LIKE :searchGrade ESCAPE '!')";
             $params['searchName'] = self::escapeLike($nameSearch);
             $params['searchCode'] = self::escapeLike($codeSearch);
             $params['searchGrade'] = self::escapeLike($nameSearch);
