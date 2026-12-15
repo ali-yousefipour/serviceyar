@@ -344,6 +344,108 @@ try{
    &&(float)$debtors['items'][0]['debt_basis']===(float)$listed['invoice_total']
    &&$debtors['items'][0]['balance_source']==='invoiced',
    'Debtor report matches list balances and includes payments outside the linked annual invoice');
+
+ // School debtors are exact per-period, read-only and use the same filtered
+ // result set for pagination and exports.
+ $schoolDebtorStudents=[];$schoolDebtorInvoices=[];$schoolDebtorPayments=[];$schoolDebtorLedger=[];
+ $addReportStudent=function(string $first,string $code,string $mobile,int $schoolId)use($feeAgency,&$schoolDebtorStudents):int{
+   $id=insertFixture('students',['uuid'=>\ServiceYar\Support\Uuid::v4(),'agency_id'=>$feeAgency,'school_id'=>$schoolId,
+     'first_name'=>$first,'last_name'=>'گزارش مدارس','national_code'=>$code,'mobile'=>$mobile,'grade'=>'پایه سوم',
+     'academic_year'=>'1405-1406','monthly_fee'=>0,'service_status'=>'waiting']);
+   $schoolDebtorStudents[]=$id;return $id;
+ };
+ $addReportInvoice=function(int $student,string $year,string $amount,string $status='open',bool $linked=true)use($feeAgency,$feeService,&$schoolDebtorInvoices):int{
+   $id=insertFixture('invoices',['agency_id'=>$feeAgency,'title'=>'فاکتور گزارش مدرسه','party_type'=>'student','party_id'=>$student,
+     'amount'=>$amount,'status'=>$status,'issue_date'=>'2026-10-01']);
+   $schoolDebtorInvoices[]=$id;
+   if($linked)insertFixture('student_service_debt_invoices',['agency_id'=>$feeAgency,'student_id'=>$student,
+     'academic_year'=>$year,'invoice_id'=>$id,'service_id'=>$feeService['id']]);
+   return $id;
+ };
+ $addReportPayment=function(int $invoice,string $amount)use($feeAgency,&$schoolDebtorPayments):void{
+   $schoolDebtorPayments[]=insertFixture('payments',['agency_id'=>$feeAgency,'invoice_id'=>$invoice,'amount'=>$amount,'payment_date'=>'2026-10-15']);
+ };
+ $reportPartial=$addReportStudent('بدهکار ناقص','0000000101','09120000970',(int)$feeSchool['id']);
+ $partialOldInvoice=$addReportInvoice($reportPartial,'1404-1405','900.00');$addReportPayment($partialOldInvoice,'800.00');
+ $partialInvoice=$addReportInvoice($reportPartial,'1405-1406','1000.25');$addReportPayment($partialInvoice,'250.10');
+ $reportOtherDebt=$addReportStudent('بدهکار دوم','0000000102','09120000971',(int)$feeSchool['id']);
+ $otherDebtInvoice=$addReportInvoice($reportOtherDebt,'1405-1406','400.25');
+ $reportFull=$addReportStudent('پرداخت کامل','0000000103','09120000972',(int)$feeSchool['id']);
+ $fullInvoice=$addReportInvoice($reportFull,'1405-1406','500.00');$addReportPayment($fullInvoice,'500.00');
+ $reportZero=$addReportStudent('مبلغ صفر','0000000104','09120000973',(int)$feeSchool['id']);
+ $zeroInvoice=$addReportInvoice($reportZero,'1405-1406','0.00');
+ $reportCancelled=$addReportStudent('فاکتور ابطال','0000000105','09120000974',(int)$feeSchool['id']);
+ $cancelledInvoice=$addReportInvoice($reportCancelled,'1405-1406','700.00','cancelled');$addReportPayment($cancelledInvoice,'100.00');
+ $reportRefund=$addReportStudent('برگشت وجه','0000000106','09120000975',(int)$feeSchool['id']);
+ $refundInvoice=$addReportInvoice($reportRefund,'','100.50','open',false);$addReportPayment($refundInvoice,'60.25');
+ $schoolOutside=D::save($uid,$feeAgency,'schools',['name'=>'مدرسه جداگانه برای گزارش بدهکاران']);
+ $reportOtherSchool=$addReportStudent('مدرسه دیگر','0000000107','09120000976',(int)$schoolOutside['id']);
+ $outsideInvoice=$addReportInvoice($reportOtherSchool,'1405-1406','999.99');
+ $schoolRefund=insertFixture('ledger_entries',['agency_id'=>$feeAgency,'party_type'=>'student','party_id'=>$reportRefund,
+   'direction'=>'payment','amount'=>'10.00','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ $schoolFilter=['schoolId'=>$feeSchool['id'],'academicYear'=>'1405-1406','pageSize'=>1];
+ $schoolPage1=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['page'=>1]);
+ $schoolPage2=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['page'=>2]);
+ check($schoolPage1['summary']['totalCount']===2&&$schoolPage2['summary']===$schoolPage1['summary']
+   &&$schoolPage1['summary']['totalDebt']==='1400.50'&&$schoolPage1['summary']['totalPaid']==='250.10'
+   &&$schoolPage1['summary']['totalBalance']==='1150.40'
+   &&count($schoolPage1['items'])===1&&count($schoolPage2['items'])===1,
+   'School report totals cover all positive filtered results across pages with exact decimal arithmetic');
+ $partialReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['search'=>'0000000101'],true);
+ check(count($partialReport['items'])===1&&$partialReport['items'][0]['student_id']===$reportPartial
+   &&$partialReport['items'][0]['total_debt']==='1000.25'&&$partialReport['items'][0]['total_paid']==='250.10'
+   &&$partialReport['items'][0]['balance']==='750.15',
+   'School report keeps debt and partial payment attached to the selected academic year');
+ check(\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['search'=>'پایه سوم'],true)['summary']['totalCount']===2,
+   'School report search includes grade and class');
+ check(\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['search'=>'ناموجود'],true)['summary']===
+   ['totalCount'=>0,'totalDebt'=>'0.00','totalPaid'=>'0.00','totalBalance'=>'0.00'],
+   'School report returns zero totals for an empty search');
+ $fullReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['positiveOnly'=>'0','search'=>'0000000103'],true);
+ $zeroReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['positiveOnly'=>'0','search'=>'0000000104'],true);
+ $cancelledReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['positiveOnly'=>'0','search'=>'0000000105'],true);
+ check($fullReport['items'][0]['total_debt']==='500.00'&&$fullReport['items'][0]['total_paid']==='500.00'&&$fullReport['items'][0]['balance']==='0.00'
+   &&$zeroReport['items'][0]['total_debt']==='0.00'&&$zeroReport['items'][0]['balance']==='0.00'
+   &&$cancelledReport['items'][0]['total_debt']==='0.00'&&$cancelledReport['items'][0]['total_paid']==='100.00'
+   &&$cancelledReport['items'][0]['balance']==='0.00',
+   'Zero, fully paid and cancelled invoices follow the existing student balance rules');
+ $refundReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,[
+   'schoolId'=>$feeSchool['id'],'academicYear'=>'unallocated','search'=>'برگشت'
+ ],true);
+ check(count($refundReport['items'])===1&&$refundReport['items'][0]['total_debt']==='100.50'
+   &&$refundReport['items'][0]['total_paid']==='50.25'&&$refundReport['items'][0]['balance']==='50.25'
+   &&\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['search'=>'0000000106'],true)['items']===[],
+   'Unallocated refund stays in its own period bucket and increases the unallocated balance');
+ check(!in_array($reportOtherSchool,array_column($schoolPage1['items'],'student_id'),true)
+   &&\ServiceYar\Domain\SchoolDebtorsReport::options($uid,$feeAgency)['schools']!==[]
+   &&in_array((int)$feeSchool['id'],array_column(\ServiceYar\Domain\SchoolDebtorsReport::options($uid,$feeAgency)['schools'],'id'),true),
+   'School debtor options and rows remain inside the selected agency and school');
+ rejected(fn()=>\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,
+   ['schoolId'=>$school['id'],'academicYear'=>'1405-1406']),'SCHOOL_SCOPE_FORBIDDEN');
+ $schoolExport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter,true);
+ check(count($schoolExport['items'])===2&&$schoolExport['summary']===$schoolPage1['summary'],
+   'School export dataset uses the same filters and totals as paginated pages');
+ require_once __DIR__.'/../backend/src/Reports/SchoolDebtorsWorkbook.php';
+ $reportWorkbook=\ServiceYar\Reports\SchoolDebtorsWorkbook::build($schoolExport);
+ $reportFile=tempnam(sys_get_temp_dir(),'sy-school-debtors-');$reportZip=new ZipArchive();
+ try{
+   check($reportWorkbook->saveAs($reportFile)&&$reportZip->open($reportFile)===true,'School debtor workbook is generated');
+   $reportSheet=$reportZip->getFromName('xl/worksheets/sheet1.xml');
+   $reportDoc=new DOMDocument();$reportDoc->loadXML($reportSheet,LIBXML_NONET);$reportPath=new DOMXPath($reportDoc);$reportPath->registerNamespace('s',$reportDoc->documentElement->namespaceURI);
+   check(str_contains($reportSheet,'rightToLeft="1"')&&str_contains($reportSheet,'autoFilter ref="A5:F7"')
+     &&$reportPath->evaluate('string(//s:c[@r="D8"]/s:v)')==='1400.50'
+     &&$reportPath->evaluate('string(//s:c[@r="E8"]/s:v)')==='250.10'
+     &&$reportPath->evaluate('string(//s:c[@r="F8"]/s:v)')==='1150.40'
+     &&$reportPath->evaluate('string(//s:c[@r="D8"]/@t)')===''
+     ,'Excel stores the same exact all-result totals as numeric cells');
+ }finally{$reportZip->close();@unlink($reportFile);}
+ $p->prepare('DELETE FROM ledger_entries WHERE id=?')->execute([$schoolRefund]);
+ if($schoolDebtorPayments){$marks=implode(',',array_fill(0,count($schoolDebtorPayments),'?'));$p->prepare("DELETE FROM payments WHERE id IN ($marks)")->execute($schoolDebtorPayments);}
+ if($schoolDebtorStudents){$marks=implode(',',array_fill(0,count($schoolDebtorStudents),'?'));$p->prepare("DELETE FROM student_service_debt_invoices WHERE agency_id=? AND student_id IN ($marks)")->execute([$feeAgency,...$schoolDebtorStudents]);}
+ if($schoolDebtorInvoices){$marks=implode(',',array_fill(0,count($schoolDebtorInvoices),'?'));$p->prepare("DELETE FROM invoices WHERE id IN ($marks)")->execute($schoolDebtorInvoices);}
+ if($schoolDebtorStudents){$marks=implode(',',array_fill(0,count($schoolDebtorStudents),'?'));$p->prepare("DELETE FROM students WHERE agency_id=? AND id IN ($marks)")->execute([$feeAgency,...$schoolDebtorStudents]);}
+ D::delete($uid,$feeAgency,'schools',(int)$schoolOutside['id']);
+
  $receipt=insertFixture('ledger_entries',['agency_id'=>$feeAgency,'party_type'=>'student','party_id'=>$feeStudent['id'],
    'direction'=>'receipt','amount'=>'250.50','entry_date'=>'2026-10-01','created_by'=>$uid]);
  $result=\ServiceYar\Domain\StudentDebtors::report($uid,$feeAgency,['academicYear'=>'1405-1406']);
@@ -1383,6 +1485,16 @@ try{
        &&(int)$accountDiscountInvoice[0]['effectiveAmount']===$expectedEffectiveInvoice
        &&(int)$discountInvoiceList['summary']['amount']===$expectedEffectiveInvoice,
        'Parent financial account and invoice report use the same discounted debt');
+  $schoolDebtReportWithDiscount=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$a,[
+    'schoolId'=>$taxiSchool['id'],'academicYear'=>'1405-1406','positiveOnly'=>'0'
+  ],true);
+  $schoolDebtDiscountRow=array_values(array_filter($schoolDebtReportWithDiscount['items'],
+    static fn($row)=>(int)$row['student_id']===(int)$taxiStudent['id']));
+  $schoolDebtDiscountActual=$schoolDebtDiscountRow[0]['total_debt']??'missing';
+  check(count($schoolDebtDiscountRow)===1
+        &&$schoolDebtDiscountActual===number_format($expectedEffectiveInvoice,2,'.',''),
+        'School debtor report applies the approved student discount exactly once in its academic year (expected '
+          .number_format($expectedEffectiveInvoice,2,'.','').', got '.$schoolDebtDiscountActual.')');
  // A matching cancellation reverses the entire historical benefit without
  // modifying either the issued invoice or previously received payment.
  insertFixture('student_discount_financial_effects',[
@@ -1400,6 +1512,14 @@ try{
        &&(int)$cancelledDiscountDetail['effective_amount']===$classOriginalAmount+$expectedAdjustment
        &&(int)$cancelledDiscountDetail['amount']===$classOriginalAmount,
        'Cancelled student discount reverses invoice effective amount without rewriting the issued charge');
+  $schoolDebtReportAfterDiscountCancel=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$a,[
+    'schoolId'=>$taxiSchool['id'],'academicYear'=>'1405-1406','positiveOnly'=>'0'
+  ],true);
+  $schoolDebtDiscountRow=array_values(array_filter($schoolDebtReportAfterDiscountCancel['items'],
+    static fn($row)=>(int)$row['student_id']===(int)$taxiStudent['id']));
+  check(count($schoolDebtDiscountRow)===1
+        &&$schoolDebtDiscountRow[0]['total_debt']===number_format($classOriginalAmount+$expectedAdjustment,2,'.',''),
+        'Reversed discount returns to the original year-specific debt without changing the invoice');
 
 
  // Service change center: strict preview, idempotency, historical dates and
@@ -1672,6 +1792,88 @@ try{
  ]);
  check($retroApplied['status']==='applied',
     'A closed historical student service period still accepts documented absence');
+
+
+ // Membership-only transfer must remain independent of missing payroll bases
+ // elsewhere in the destination service and must not rewrite fiscal documents.
+ $basisSource=D::save($uid,$a,'services',['title'=>'مبدأ انتقال با مبنای ناقص',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>4,'status'=>'active']);
+ $basisTarget=D::save($uid,$a,'services',['title'=>'مقصد انتقال با مبنای ناقص',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>4,'status'=>'active']);
+ $basisTransferStudents=[];
+ for($n=1;$n<=2;$n++){
+   $student=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+     'firstName'=>'انتقال مالی','lastName'=>'آزمایشی '.$n,
+     'mobile'=>'0912000069'.$n,'monthlyFee'=>'1000000']);
+   $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+     ->execute([$student['id'],$a]);
+   $basisTransferStudents[]=(int)$student['id'];
+   O::assign($uid,$a,(int)$basisSource['id'],(int)$student['id'],null,null,
+     '2026-11-01','شروع مستند انتقال با مبنای مالی');
+ }
+ $basisBlocker=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'مبنای','lastName'=>'ناقص مقصد','mobile'=>'09120000693','monthlyFee'=>'1000000']);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+   ->execute([$basisBlocker['id'],$a]);
+ O::assign($uid,$a,(int)$basisTarget['id'],(int)$basisBlocker['id'],null,null,
+   '2026-11-01','عضویت موجود برای آزمون مبنای حقوق');
+ $allBasisStudents=[...$basisTransferStudents,(int)$basisBlocker['id']];
+ $marks=implode(',',array_fill(0,count($allBasisStudents),'?'));
+ $p->prepare("UPDATE students SET driver_base_monthly=NULL WHERE agency_id=? AND id IN ($marks)")
+   ->execute([$a,...$allBasisStudents]);
+ $invoiceSnapshot=$p->prepare("SELECT m.student_id,m.invoice_id,i.amount
+   FROM student_service_debt_invoices m JOIN invoices i ON i.id=m.invoice_id
+   WHERE m.agency_id=? AND m.student_id IN ($marks) ORDER BY m.student_id,m.invoice_id");
+ $invoiceSnapshot->execute([$a,...$allBasisStudents]);$invoicesBeforeTransfer=$invoiceSnapshot->fetchAll(PDO::FETCH_ASSOC);
+ $failedPayroll=static function()use($p,$a,$basisTarget){
+   try{\ServiceYar\Domain\ServiceFinancialBasis::payableOfService($p,$a,(int)$basisTarget['id']);}
+   catch(\ServiceYar\Auth\AuthException $e){return $e->codeName==='DRIVER_BASE_MONTHLY_REQUIRED';}
+   return false;
+ };
+ check($failedPayroll(),'Existing payroll calculation still fails closed on a missing driver basis');
+ $basisBatchPreview=\ServiceYar\Domain\SchoolServiceBatchTransfer::preview($uid,$a,[
+   'serviceId'=>(int)$basisSource['id'],'targetServiceId'=>(int)$basisTarget['id'],
+   'studentIds'=>$basisTransferStudents,'lastServiceDate'=>'2026-11-22',
+   'reason'=>'پیش‌نمایش انتقال گروهی با مبنای مالی ناقص'
+ ]);
+ check($basisBatchPreview['totalMonthlyDriverBasisIrr']===null,
+   'Batch preview displays an unknown driver basis as missing instead of a zero total');
+ foreach($basisTransferStudents as $index=>$studentId){
+   $transfer=['type'=>'transfer','serviceId'=>(int)$basisSource['id'],
+     'targetServiceId'=>(int)$basisTarget['id'],'studentId'=>$studentId,
+     'from'=>'2026-11-22','targetStart'=>'2026-11-23','cause'=>'driver_resignation',
+     'reason'=>'تغییر سرویس با تاریخ شروع روشن و حفظ سوابق مالی'];
+   $preview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$transfer);
+   check($preview['operation']['targetStart']==='2026-11-23'&&
+     $preview['impact']['driverMonthlyBasisIrr']===null,
+     'Transfer preview keeps an unknown driver basis explicit and records the destination first day');
+   $applied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$transfer+[
+     'requestKey'=>str_repeat((string)($index+4),64),'confirmed'=>true,
+     'previewFingerprint'=>$preview['previewFingerprint']
+   ]);
+   check($applied['status']==='applied'&&
+     in_array((int)$basisTarget['id'],$applied['serviceSummary']['needsBasisReview'],true),
+     'Each transfer succeeds without guessing missing bases and reports the stale target summary');
+   $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+     WHERE agency_id=? AND service_id=? AND student_id=?');
+   $q->execute([$a,$basisSource['id'],$studentId]);$sourceDates=$q->fetch(PDO::FETCH_ASSOC);
+   check($sourceDates['effective_to']==='2026-11-22',
+     'Transfer ends the source assignment on the day before destination service begins');
+   $q->execute([$a,$basisTarget['id'],$studentId]);$targetDates=$q->fetch(PDO::FETCH_ASSOC);
+   check($targetDates['effective_from']==='2026-11-23'&&$targetDates['effective_to']===null,
+     'Transfer starts destination service on the exact selected first service day');
+ }
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+ $q->execute([$basisSource['id']]);$sourceCount=(int)$q->fetchColumn();
+ $q->execute([$basisTarget['id']]);$targetCount=(int)$q->fetchColumn();
+ check($sourceCount===0&&$targetCount===3,
+   'Two students can transfer even when the target already contains an invalid-basis student');
+ $invoiceSnapshot->execute([$a,...$allBasisStudents]);
+ check($invoiceSnapshot->fetchAll(PDO::FETCH_ASSOC)===$invoicesBeforeTransfer,
+   'Membership-only transfers leave student invoice records and amounts unchanged');
+ check($failedPayroll(),'Transfers do not silently repair payroll bases or weaken the payroll fail-closed rule');
+ rejected(fn()=>O::payroll($uid,$a,['from'=>'2026-11-01','to'=>'2026-11-30',
+   'calculationMode'=>'assignment_estimate']),'DRIVER_BASE_MONTHLY_REQUIRED');
 
 
  // Atomic split/merge: two student service memberships move together with

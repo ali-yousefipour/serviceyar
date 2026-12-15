@@ -81,12 +81,12 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(422,'مدرسه مقصد برای انتقال تحصیلی الزامی است.','NEW_SCHOOL_REQUIRED');
         }
         $targetStart=null;
-        if($type==='transfer' && isset($input['targetStart'])){
+        if(in_array($type,['transfer','school_transfer'],true) && isset($input['targetStart'])){
             $targetStart=$input['targetStart'];
             if(!is_string($targetStart)||!OperationsService::validDate($targetStart)||
                $targetStart<=(string)$from||
                $targetStart>(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d'))
-                throw new AuthException(422,'اولین روز راننده جدید باید پس از آخرین روز راننده قبلی و حداکثر امروز باشد.','TRANSFER_TARGET_START_INVALID');
+                throw new AuthException(422,'اولین روز سرویس مقصد باید پس از آخرین روز سرویس مبدأ و حداکثر امروز باشد.','TRANSFER_TARGET_START_INVALID');
         }
         $target=null;
         if(in_array($type,['transfer','school_transfer'],true)){
@@ -257,7 +257,7 @@ final class SchoolServiceChangeCenter
     private static function impact(array $b,array $snapshot):array
     {
         $monthlyParent=(int)$snapshot['student']['monthly_fee'];
-        $monthlyDriver=(int)$snapshot['student']['driver_base_monthly'];
+        $monthlyDriver=$snapshot['student']['driver_base_monthly']===null?null:(int)$snapshot['student']['driver_base_monthly'];
         $contractImpact=SchoolServiceContractImpact::estimate($snapshot['contractEvidence'],$monthlyParent,$b['from']);
         $calendarImpact=SchoolServiceCalendarPolicy::estimate($b,$snapshot['student'],
             $snapshot['calendarPolicy'],$snapshot['contractEvidence']);
@@ -273,6 +273,23 @@ final class SchoolServiceChangeCenter
             'refundPolicy'=>'manual_review_required',
             'explanation'=>$b['type']==='temporary_driver'?'راننده اصلی در این بازه برای دانش‌آموز انتخابی حقوق نمی‌گیرد و از روز بعد به صورت مستند بازمی‌گردد؛ قرارداد و فاکتور تغییری نمی‌کنند. حقوق مستند بازه موقت جداگانه برآورد می‌شود.':'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.'
         ];
+    }
+    /** Rebuild service payroll summaries only when every member has an explicit basis. */
+    private static function refreshTransferServiceSummaries(PDO $pdo,int $agency,array $serviceIds):array
+    {
+        $result=['updated'=>[],'needsBasisReview'=>[]];
+        foreach(array_values(array_unique(array_map('intval',$serviceIds))) as $serviceId){
+            try{
+                $net=ServiceFinancialBasis::payableOfService($pdo,$agency,$serviceId)['net_earned'];
+                $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
+                    ->execute([$net,$serviceId,$agency]);
+                $result['updated'][]=$serviceId;
+            }catch(AuthException $e){
+                if($e->codeName!=='DRIVER_BASE_MONTHLY_REQUIRED')throw $e;
+                $result['needsBasisReview'][]=$serviceId;
+            }
+        }
+        return $result;
     }
     private static function fingerprint(int $user,int $agency,array $b,array $snapshot):string
     {
@@ -546,7 +563,7 @@ final class SchoolServiceChangeCenter
                         ->execute([$b['serviceId'],$b['studentId']]);
                     $newStart=$b['targetStart']??(new \DateTimeImmutable($b['from']))->modify('+1 day')->format('Y-m-d');
                     OperationsService::assign($user,$agency,$b['targetServiceId'],$b['studentId'],null,null,
-                        $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason']);
+                        $newStart,'انتقال مستند از سرویس '.$b['serviceId'].'؛ '.$b['reason'],null,null,true);
                     // Store the destination basis as it was actually assigned,
                     // not a reconstruction using a later mutable student cache.
                     $basis=$pdo->prepare('SELECT id,school_id,monthly_fee,driver_base_monthly,academic_year,
@@ -560,12 +577,6 @@ final class SchoolServiceChangeCenter
                     $impact['observedSourceBasis']['assignmentEnds']=$b['from'];
                     $pdo->prepare('UPDATE school_service_change_events SET impact_json=? WHERE agency_id=? AND id=?')
                         ->execute([json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$agency,$event]);
-                    // Refresh both service snapshots after the membership move.
-                    // The destination assignment refreshes its own total; the
-                    // source must not retain the departed student's entitlement.
-                    $sourceNet=ServiceFinancialBasis::payableOfService($pdo,$agency,$b['serviceId'])['net_earned'];
-                    $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
-                        ->execute([$sourceNet,$b['serviceId'],$agency]);
                     if($b['type']==='school_transfer'){
                         $pdo->prepare('INSERT INTO school_service_school_transfers
                            (agency_id,student_id,source_service_id,target_service_id,
@@ -613,9 +624,31 @@ final class SchoolServiceChangeCenter
                 self::startIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
                     $b['from'],$event,$user,$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
             }
+            $serviceSummary=null;
+            if(in_array($b['type'],['transfer','school_transfer'],true))
+                $serviceSummary=self::refreshTransferServiceSummaries($pdo,$agency,
+                    [$b['serviceId'],$b['targetServiceId']]);
+            $datedPayrollReview=null;
+            if(in_array($b['type'],['transfer','school_transfer'],true)){
+                try{
+                    // Reconcile only periods affected by the transfer. A nested
+                    // savepoint prevents partial payroll updates if legacy rate
+                    // evidence is incomplete; the service membership can still
+                    // be recorded for separate financial review.
+                    $datedPayroll=OperationsService::transaction(fn(PDO $tx)=>
+                        PayrollDatedTariffPolicy::reconcile($tx,$user,$agency,$b['from']));
+                }catch(AuthException $e){
+                    if($e->codeName!=='DRIVER_BASE_MONTHLY_REQUIRED')throw $e;
+                    $datedPayroll=[];
+                    $datedPayrollReview=['code'=>$e->codeName,'message'=>'مبنای حقوق در برخی دوره‌های متأثر کامل نیست؛ انتقال ثبت شد و بازبینی حقوق جداگانه لازم است.'];
+                }
+            }else{
+                $datedPayroll=PayrollDatedTariffPolicy::reconcile($pdo,$user,$agency);
+            }
             OperationsService::audit($user,$agency,'school_service_change_'.$b['type'],'services',$b['serviceId']);
             return ['id'=>$event,'status'=>$status,'alreadyApplied'=>false,'impact'=>$impact,
-                'datedPayroll'=>PayrollDatedTariffPolicy::reconcile($pdo,$user,$agency)];
+                'datedPayroll'=>$datedPayroll,'datedPayrollReview'=>$datedPayrollReview,
+                'serviceSummary'=>$serviceSummary];
         });
     }
 }

@@ -3444,6 +3444,55 @@ body.sy-menu-palette-open{overflow:hidden}
  #content .sy-debtors-page .sy-report-table tbody td:last-child{padding:10px;border-radius:6px;border:0}
 }
 
+/* School debtor report: exact-period summaries, sortable table and touch-sized paging. */
+#content .sy-school-debtors-page{min-width:0;max-width:100%}
+#content .sy-school-debtors-page .sy-operation-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));align-items:end;gap:14px;padding:16px;border:1px solid #dce8df;border-radius:12px;background:#f8fbf9}
+#content .sy-school-debtors-page .sy-operation-filters>label{display:grid;gap:7px;min-width:0;max-width:none;align-self:start;color:#425b4b;font-size:12px;font-weight:700}
+#content .sy-school-debtors-page .sy-operation-filters :is(input,select,button){box-sizing:border-box;width:100%;min-width:0;min-height:45px;padding:9px 12px;border:1px solid #cbd9cf;border-radius:10px;background:#fff;color:#24392d;font:inherit}
+#content .sy-school-debtors-page .sy-operation-filters :is(input,select,button):focus-visible{outline:3px solid #d5ae53;outline-offset:2px}
+#content .sy-school-debtors-page .sy-operation-filters button.primary{width:auto;padding-inline:24px}
+#content .sy-school-debtors-page .sy-school-debtor-search{grid-column:span 2}
+#content .sy-school-debtors-page .sy-school-debtor-toggle{display:flex;grid-auto-flow:column;justify-content:start;align-items:center;gap:9px;min-height:45px;padding:0 10px;border:1px solid #dce8df;border-radius:10px;background:#fff}
+#content .sy-school-debtors-page .sy-school-debtor-toggle input{width:20px;min-height:20px;accent-color:#087447}
+#content .sy-school-debtors-page .sy-school-debtor-unit{margin:10px 0 0;color:#526b5c;font-size:12px;line-height:1.9}
+#content .sy-school-debtors-page .sy-operation-header{align-items:center}
+#content .sy-school-debtors-page .sy-operation-result-head{margin-block:20px 12px}
+#content .sy-school-debtors-page #schoolDebtorsStatus{line-height:1.8;overflow-wrap:anywhere}
+#content .sy-school-debtor-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0;padding:12px;border:1px solid #dce8df;border-radius:12px;background:#f8fbf9}
+#content .sy-school-debtor-totals[hidden]{display:none}
+#content .sy-school-debtor-totals article{display:grid;gap:7px;min-width:0;padding:12px;border:1px solid #e1ebe4;border-radius:10px;background:#fff}
+#content .sy-school-debtor-totals article span{color:#526b5c;font-size:12px}
+#content .sy-school-debtor-totals article strong{overflow-wrap:anywhere;color:#005b35;font-size:18px;font-variant-numeric:tabular-nums}
+#content .sy-school-debtor-totals article:last-of-type strong{color:#8c302e}
+#content .sy-school-debtor-totals>p{grid-column:1/-1;margin:0;color:#526b5c;font-size:12px}
+#content .sy-school-debtor-table-wrap{min-width:0;max-width:100%;overflow:auto;border:1px solid #dce8df;border-radius:12px}
+#content .sy-school-debtor-table{width:100%;min-width:850px;border-collapse:separate;border-spacing:0;table-layout:auto}
+#content .sy-school-debtor-table :is(th,td){padding:12px;border-bottom:1px solid #e5eee7;text-align:start;vertical-align:middle;line-height:1.7;overflow-wrap:anywhere}
+#content .sy-school-debtor-table thead th{position:sticky;top:0;z-index:1;background:#e8f3eb;color:#174b2d;font-size:12px}
+#content .sy-school-debtor-table tbody tr:nth-child(even){background:#f8fbf9}
+#content .sy-school-debtor-table td.money{white-space:nowrap;text-align:end;font-variant-numeric:tabular-nums}
+#content .sy-school-debtor-table td:last-child{font-weight:800;color:#8c302e}
+#content .sy-school-debtor-sort{display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:4px 2px;border:0;background:transparent;color:inherit;font:inherit;font-weight:800;cursor:pointer;text-align:start}
+#content .sy-school-debtor-sort:focus-visible{outline:2px solid #a87c13;outline-offset:2px;border-radius:4px}
+#content .sy-school-debtor-pagination{display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0;padding:10px}
+#content .sy-school-debtor-pagination[hidden]{display:none}
+#content .sy-school-debtor-pagination button{min-width:120px;min-height:44px;padding:8px 14px;border:1px solid #cbd9cf;border-radius:10px;background:#fff;color:#174b2d;font:inherit;font-weight:700}
+#content .sy-school-debtor-pagination button:disabled{opacity:.5;cursor:not-allowed}
+#content .sy-school-debtor-pagination span{color:#526b5c;font-size:12px}
+#content .sy-school-debtor-export-status{min-height:24px;color:#526b5c;font-size:12px}
+@media(max-width:760px){
+ #content .sy-school-debtors-page .sy-operation-filters{grid-template-columns:minmax(0,1fr);padding:12px}
+ #content .sy-school-debtors-page .sy-school-debtor-search{grid-column:auto}
+ #content .sy-school-debtors-page .sy-operation-filters button{width:100%;min-height:46px}
+ #content .sy-school-debtors-page .sy-operation-actions{display:grid;grid-template-columns:minmax(0,1fr)}
+ #content .sy-school-debtor-totals{grid-template-columns:minmax(0,1fr);gap:8px}
+ #content .sy-school-debtor-totals article strong{font-size:16px}
+ #content .sy-school-debtor-table-wrap{border-radius:8px}
+ #content .sy-school-debtor-table{min-width:800px}
+ #content .sy-school-debtor-pagination{gap:8px}
+ #content .sy-school-debtor-pagination button{flex:1 1 42%;min-width:0}
+}
+
 /* Contract revision dialog: isolated from the inline create form and glass surfaces. */
 dialog.sy-contract-edit-dialog{position:fixed;inset:0;margin:auto;width:min(880px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;padding:24px;border:1px solid #b9ccc4;border-radius:16px;background:#fff!important;color:#18362d!important;opacity:1!important;backdrop-filter:none!important;box-shadow:0 24px 80px #0005;direction:rtl}
 dialog.sy-contract-edit-dialog::backdrop{background:rgba(10,30,23,.55)}
@@ -3831,3 +3880,33 @@ dialog.sy-contract-edit-dialog::backdrop{background:rgba(10,30,23,.55)}
 #content .sy-payroll-row-actions button,.sy-payroll-detail-table td button{min-height:44px;white-space:normal}
 @media(max-width:900px){:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){:is(#content,.sy-payroll-doc-detail) .sy-payroll-detail-grid{grid-template-columns:minmax(0,1fr)}.sy-payroll-detail-table .sy-payroll-detail-row>td{display:block;width:100%;box-sizing:border-box;padding:10px!important}#content .sy-payroll-driver-table .sy-payroll-detail-row>td{display:block;width:100%;box-sizing:border-box;padding:10px!important}}
+
+/* Student directory display settings and compact responsive records. */
+#content .sy-student-column-settings{min-height:40px;padding:8px 13px;border:1px solid #c9ded0;border-radius:9px;background:#f3f8f4;color:#175a39;font-weight:750}
+#content .sy-student-column-settings:hover{background:#e8f3eb;border-color:#a9cdb5}
+#content .sy-student-directory-table-wrap{overscroll-behavior-inline:contain}
+#content .sy-student-list-v4{min-width:920px;table-layout:auto}
+#content .sy-student-list-v4 td[data-label="نام و نام خانوادگی"]{min-width:145px;font-weight:750;color:#183f2c}
+#content .sy-student-list-v4 td[data-label="نشانی"]{min-width:190px;max-width:300px;white-space:normal;overflow-wrap:anywhere;color:#53675b}
+#content .sy-student-list-v4 td[data-label*="(ریال)"]{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:1100px){
+ #content .sy-student-directory-table-wrap{border:0;overflow:visible;background:transparent}
+ #content .sy-student-list-v4{display:block;width:100%;min-width:0!important}
+ #content .sy-student-list-v4 thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+ #content .sy-student-list-v4 tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:11px}
+ #content .sy-student-list-v4 tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;min-width:0;padding:11px 14px;background:#fff;border:1px solid #dfe9e1;border-radius:12px;box-shadow:0 2px 9px #173c270b}
+ #content .sy-student-list-v4 tbody td{display:grid!important;grid-template-columns:minmax(78px,38%) minmax(0,1fr);align-items:start;gap:8px;width:auto;min-width:0;max-width:none;padding:7px 0;border:0;border-bottom:1px dashed #e7eee8;overflow-wrap:anywhere;white-space:normal!important;line-height:1.75}
+ #content .sy-student-list-v4 tbody td::before{content:attr(data-label);display:block;min-width:0;color:#627a6a;font-size:11px;font-weight:750;line-height:1.7}
+ #content .sy-student-list-v4 tbody td:nth-child(2){display:none!important}
+ #content .sy-student-list-v4 tbody td[data-label="نام و نام خانوادگی"],#content .sy-student-list-v4 tbody td[data-label="نشانی"]{grid-column:1/-1}
+ #content .sy-student-list-v4 tbody td[data-label="نام و نام خانوادگی"]{padding:9px 10px;background:#f2f8f4;border-radius:8px}
+ #content .sy-student-list-v4 tbody td[data-label="نشانی"]{max-width:none}
+ #content .sy-student-list-v4 tbody td:first-child{grid-column:1/-1;display:flex!important;justify-content:flex-start;align-items:center;padding:0 0 7px;border:0}
+ #content .sy-student-list-v4 tbody td.row-actions{grid-column:1/-1;display:flex!important;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:6px;padding:9px 0 0;border:0}
+ #content .sy-student-list-v4 tbody td.row-actions::before{flex:0 0 100%}
+ #content .sy-student-list-v4 tbody td.row-actions button{margin:0;min-height:38px}
+ #content .sy-student-list-v4 tbody tr:has(.sy-empty-results){grid-column:1/-1}
+ #content .sy-student-list-v4 tbody td.empty{display:block!important;text-align:center}
+ #content .sy-student-list-v4 tbody td.empty::before{display:none}
+}
+@media(max-width:520px){#content .sy-student-list-v4 tbody{grid-template-columns:minmax(0,1fr)}#content .sy-student-list-v4 tbody tr{padding:10px 12px}}

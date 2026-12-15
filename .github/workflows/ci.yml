@@ -54,6 +54,9 @@ jobs:
           python3 tests/vendor-neshan-sdk.py
           python3 -m py_compile tools/vendor_neshan_sdk.py
           node --check frontend/assets/operations.js
+          node tests/school-debtors-report-contract.cjs
+          node tests/student-directory-columns-contract.cjs
+          node tests/service-transfer-contract.cjs
           node tests/admin-impersonation-contract.cjs
           node tests/admin-driver-preview-contract.cjs
           node tests/portal-mobile-parent-representative-contract.cjs
