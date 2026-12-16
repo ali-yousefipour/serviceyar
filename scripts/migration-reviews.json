@@ -76,5 +76,11 @@
     "review": "Additive private optional evidence table with restrictive audit FK, bounded content, media and size checks, scoped digest verification and atomic write; no existing financial records changed.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/49080193213/job/150973226415",
     "validation": "Disposable MariaDB applied 0206 then skipped on rerun; 705 transport checks and real browser closed historical start apply, preserved period end and authenticated evidence download passed. Final head CI required."
+  },
+  "database/migrations/0207_driver_payment_classification.sql": {
+    "sha256": "5752f5eddf926eed543aa4e4e303ec1ec66ff1c5e20afc409aab9831e1093aa9",
+    "review": "Additive payment classification and payroll-draft advance snapshot columns. Defaults preserve existing rows; no posted payments, payroll records, or historical balances are rewritten.",
+    "evidence": "Reviewed source: database/migrations/0207_driver_payment_classification.sql. Disposable MariaDB CI evidence is pending.",
+    "validation": "Static and unit checks run locally. Applying the full migration set twice and the transport/payroll database scenarios remain required CI gates before merge."
   }
 }
