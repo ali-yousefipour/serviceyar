@@ -22,6 +22,8 @@ assert.match(report, /students\.grade/);
 assert.match(report, /COUNT\(\*\) AS total_count/);
 assert.match(report, /SUM\(total_debt\)/);
 assert.match(report, /SUM\(total_paid\)/);
+assert.match(report, /SUM\(unallocated_paid\)/);
+assert.match(report, /SUM\(sb\.unallocated_paid\)/);
 assert.match(report, /SUM\(balance\)/);
 assert.match(report, /public static function summaryOptions\(/);
 assert.match(report, /public static function summary\(/);
@@ -50,6 +52,7 @@ assert.match(balance, /\$invoiceYear=self::invoiceYearSql\('i'\)/);
 assert.match(balance, /AND \$invoiceYear=\$period/);
 assert.match(balance, /unallocatedReceiptsSql/);
 assert.match(balance, /le\.is_active=1/);
+assert.match(balance, /Direct ledger receipts\/refunds have no year attribution/i);
 
 for (const path of [
   '/api/v1/operations/school-debtors/options',
@@ -66,7 +69,7 @@ assert.match(routes, /school-debtors\.xlsx'[\s\S]{0,180}SchoolDebtorsWorkbook::d
 assert.match(routes, /school-debtors-summary\.xlsx'[\s\S]{0,180}SchoolDebtorsSummaryWorkbook::download/);
 assert.match(routes, /school-debtors-summary\.json'[\s\S]{0,180}reports\.view/);
 assert.match(summaryWorkbook, /rightToLeft\(\)/);
-assert.match(summaryWorkbook, /autoFilter\('A4:F'/);
+assert.match(summaryWorkbook, /autoFilter\('A4:G'/);
 assert.match(summaryWorkbook, /freezePanes\('A5'\)/);
 assert.match(summaryWorkbook, /a4Landscape\(false\)/);
 assert.match(summaryWorkbook, /'جمع ماهانهٔ مبالغ سرویس \(ریال\)'/);
@@ -84,6 +87,7 @@ assert.match(ui, /\/api\/v1\/reports\/school-debtors-summary\.json\?/);
 assert.match(ui, /downloadSchoolDebtorsSummaryPdf\(/);
 assert.match(ui, /pageSize=12/);
 assert.match(ui, /'مبلغ باقیمانده · ریال'/);
+assert.match(ui, /دریافت خالص فاقد دوره · ریال/);
 assert.match(ui, /ماهانه بر اساس مبالغ فعلی دانش‌آموزان فعال است/);
 assert.match(ui, /data-sort/);
 assert.match(ui, /schoolDebtorRial\(total\.totalDebt\)/);
@@ -93,7 +97,7 @@ assert.match(ui, /data-page/);
 assert.match(ui, /orientation:'landscape'/);
 assert.match(ui, /<thead><tr>/,
   'Each generated PDF page must render its table header again');
-assert.match(ui, /summary\.totalDebt,summary\.totalPaid,summary\.totalBalance/,
+assert.match(ui, /summary\.totalDebt,summary\.totalPaid,summary\.unallocatedReceived,summary\.totalBalance/,
   'PDF totals come from the same server summary as the table and workbook');
 assert.match(ui, /downloadFile\('\/api\/v1\/reports\/school-debtors\.xlsx\?'\+params/);
 assert.match(ui, /api\(scoped\('\/api\/v1\/reports\/school-debtors\.json\?'\+exportFilters\(\)\)\)/);

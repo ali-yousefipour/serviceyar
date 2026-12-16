@@ -16,6 +16,7 @@ final class SchoolDebtorsWorkbook
         'پایه / کلاس',
         'کل بدهی (ریال)',
         'کل پرداختی خالص (ریال)',
+        'دریافت خالص فاقد دوره (ریال)',
         'مانده بدهی (ریال)',
     ];
 
@@ -76,6 +77,7 @@ final class SchoolDebtorsWorkbook
                 self::textCell((string)($item['grade'] ?? '—'), 'center', $background),
                 self::moneyCell($item['total_debt'] ?? '0.00', $background),
                 self::moneyCell($item['total_paid'] ?? '0.00', $background),
+                self::moneyCell($item['unallocated_paid'] ?? '0.00', $background),
                 self::moneyCell($item['balance'] ?? '0.00', $background),
             ];
         }
@@ -87,6 +89,7 @@ final class SchoolDebtorsWorkbook
             '<style bgcolor="#E8F5ED" border="thin#CDDED2"></style>',
             self::moneyCell($summary['totalDebt'] ?? '0.00', '#E8F5ED', true),
             self::moneyCell($summary['totalPaid'] ?? '0.00', '#E8F5ED', true),
+            self::moneyCell($summary['unallocatedReceived'] ?? '0.00', '#E8F5ED', true),
             self::moneyCell($summary['totalBalance'] ?? '0.00', '#E8F5ED', true),
         ];
 
@@ -95,14 +98,14 @@ final class SchoolDebtorsWorkbook
             ->setDefaultFontSize(10)
             ->rightToLeft()
             ->addSheet($rows, 'بدهکاران مدرسه')
-            ->mergeCells('A1:F1')
-            ->mergeCells('A2:F2')
-            ->mergeCells('A3:F3')
-            ->mergeCells('A4:F4')
+            ->mergeCells('A1:G1')
+            ->mergeCells('A2:G2')
+            ->mergeCells('A3:G3')
+            ->mergeCells('A4:G4')
             ->freezePanes('A6')
-            ->autoFilter('A5:F'.max(5, 5 + count($report['items'] ?? [])))
+            ->autoFilter('A5:G'.max(5, 5 + count($report['items'] ?? [])))
             ->a4Landscape(false);
-        foreach ([32, 20, 20, 23, 25, 23] as $index => $width) $book->setColWidth($index + 1, $width);
+        foreach ([30, 18, 17, 21, 21, 24, 20] as $index => $width) $book->setColWidth($index + 1, $width);
         return $book;
     }
 

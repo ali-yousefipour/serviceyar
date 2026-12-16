@@ -2721,6 +2721,53 @@ async function formResource(key,id,onSaved){
  const required={schools:['name'],students:['firstName','lastName','mobile','schoolId'],drivers:['firstName','lastName'],services:['title'],vehicles:['plate'],ledger:['partyType','partyId','direction','amount','entryDate'],'driver-work':['driverId','workDate','amount','amountBasis'],'driver-payments':['driverId','paymentDate','amount','paymentType']};
  dialog((id?'ویرایش ':'ثبت ')+resourceName(key),`<form id="editForm" class="${key==='ledger'?'sy-ledger-editor':''}"><div class="form-grid">${resources[key][1].map(f=>{const defaults={academicYear:year(),nationality:'iranian',capacity:4,feeSource:'taxi',sepandStatus:'unknown',amountBasis:'gross_before_deductions',serviceStatus:'no_request',isRepresentative:0,direction:'receipt',channel:'internal',monthlyFee:0,agreedAmount:0};const original=val(row,f);const v=original!==''?original:(id?'':defaults[f]??''),options=f==='companyAccountId'&&key==='ledger'?companyAccountOptions:f==='bankName'&&key==='accounts'?bankOptions:f==='method'&&key==='ledger'&&id&&row.method&&!fieldOptions(key,f).some(([code])=>code===row.method)?[...fieldOptions(key,f),[row.method,methodLabel(row.method)+' (روش سابق)']]:fieldOptions(key,f),req=required[key]?.includes(f)||f==='companyAccountId'&&key==='ledger'&&!id?'required':'',text=/address|body|note|reason|description|response/i.test(f),relation=relations[f]||(['partyId','ownerId','recipientId'].includes(f)?'party':null),rialField=f==='amount'&&['invoices','payments','driver-payments','school-charges','service-charges','contracts'].includes(key);return `<label>${labels[f]||esc(f)}${req?' *':''}${f==='amount'&&key==='ledger'?`<div class="sy-money-field"><input type="text" name="amountDisplay" data-money-display inputmode="numeric" autocomplete="off" spellcheck="false" dir="ltr" placeholder="۰" aria-label="مبلغ به ریال" ${req} value="${esc(v!==''?number(v):'')}"><span class="sy-money-unit">ریال</span><input type="hidden" name="amount" value="${esc(v)}"></div><small class="sy-money-hint">مبلغ را بدون اعشار وارد کنید؛ ارقام به‌صورت سه‌رقمی جدا می‌شوند.</small>`:options?`<select name="${f}" ${req}><option value="">انتخاب کنید</option>${options.map(([value,title])=>`<option value="${esc(value)}" ${String(v)===String(value)?'selected':''}>${esc(title)}</option>`).join('')}</select>`:relation?`<input data-lookup-search="${f}" placeholder="جستجوی ${labels[f]}" aria-label="جستجوی ${labels[f]}"><select name="${f}" aria-label="${esc(labels[f]||f)}" data-relation="${relation}" ${req}><option value="">انتخاب کنید</option>${v?`<option value="${esc(v)}" selected>#${esc(v)}</option>`:''}</select>`:rialField?`<input type="text" name="${f}" data-rial-amount inputmode="numeric" autocomplete="off" dir="ltr" ${req} placeholder="۰" value="${esc(v!==''?number(v):'')}" aria-label="${esc(labels[f]||f)} به ریال"><small class="sy-money-hint">مبلغ به ریال؛ بدون اعشار و با جداکننده هزارگان</small>`:text?`<textarea name="${f}" maxlength="6000" ${req}>${esc(v)}</textarea>`:`<input name="${f}" ${req} ${/Date$/.test(f)?'type="date"':key==='drivers'&&f==='nationalCode'?'inputmode="numeric" maxlength="10" pattern="[0-9۰-۹٠-٩]{10}" title="کد ملی ده‌رقمی وارد کنید."':/distanceKm/i.test(f)?'type="number" min="0" step="1" inputmode="numeric"':/amount|fee|capacity|score|latitude|longitude|rating|balance/i.test(f)?'type="number" step="any"':/mobile|phone/i.test(f)?'inputmode="tel"':'maxlength="255"'} value="${esc(v)}">`}</label>`}).join('')}</div><p class="muted">مبالغ به ریال و تمام تاریخ‌های ورودی و نمایشی شمسی هستند.</p><button class="primary" id="saveRecord">ذخیره</button></form>`);
  const form=$('editForm');
+ let ledgerSpecialization=null;
+ if(key==='ledger'&&!id){
+  const grid=form.querySelector('.form-grid');
+  const invoiceLabel=document.createElement('label');invoiceLabel.textContent='فاکتور و دورهٔ دریافت';
+  const invoiceSelect=document.createElement('select');invoiceSelect.name='invoiceId';invoiceSelect.setAttribute('aria-label','فاکتور و دورهٔ دریافت');
+  invoiceSelect.append(new Option('ابتدا دانش‌آموز و دریافت را انتخاب کنید',''),new Option('ثبت بدون تخصیص؛ در گزارش «بدون دوره» می‌آید','unallocated'));
+  invoiceLabel.append(invoiceSelect);const invoiceHint=document.createElement('small');invoiceHint.className='sy-money-hint';invoiceHint.textContent='با انتخاب فاکتور، دریافت در همان سال تحصیلی ثبت می‌شود. دریافت‌های قدیمی بدون پیوند، به دوره‌ای نسبت داده نمی‌شوند.';invoiceLabel.append(invoiceHint);grid.append(invoiceLabel);
+  const typeLabel=document.createElement('label');typeLabel.textContent='نوع پرداخت راننده';
+  const driverTypeSelect=document.createElement('select');driverTypeSelect.name='driverPaymentType';driverTypeSelect.setAttribute('aria-label','نوع پرداخت راننده');
+  driverTypeSelect.append(new Option('نوع پرداخت را انتخاب کنید',''),new Option('پرداخت حقوق','salary_payment'),new Option('مساعده','advance'));
+  typeLabel.append(driverTypeSelect);const typeHint=document.createElement('small');typeHint.className='sy-money-hint';typeHint.textContent='این پرداخت در سوابق پرداخت راننده ثبت می‌شود؛ روش و حساب انتخابی برای پیگیری در توضیحات نگهداری می‌شود و پرداخت دوباره در دفتر عمومی ساخته نمی‌شود.';typeLabel.append(typeHint);grid.append(typeLabel);
+  const companyAccount=form.elements.companyAccountId,partyType=form.elements.partyType,direction=form.elements.direction,partyId=form.elements.partyId;
+  const positiveExact=value=>typeof value==='string'&&/^\d+(?:\.\d+)?$/.test(value)&&/[1-9]/.test(value);
+  let invoiceLoad=0;
+  const refreshInvoices=async()=>{
+   const request=++invoiceLoad;invoiceSelect.replaceChildren(new Option('در حال دریافت فاکتورهای دارای مانده…',''),new Option('ثبت بدون تخصیص؛ در گزارش «بدون دوره» می‌آید','unallocated'));
+   if(partyType.value!=='student'||direction.value!=='receipt'||!partyId.value){updateLedgerMode();return;}
+   try{
+    const all=[];let page=1,pages=1;
+    do{
+     const query=new URLSearchParams({partyType:'student',partyId:partyId.value,remainingOnly:'1',limit:'100',page:String(page++)});
+     const result=await api(scoped('/api/v1/invoices?'+query));if(request!==invoiceLoad||!form.isConnected)return;
+     all.push(...(result.items||[]));pages=Number(result.pagination?.pages||1);
+    }while(page<=pages&&page<=51);
+    if(request!==invoiceLoad)return;
+    invoiceSelect.replaceChildren(new Option('یک فاکتور دارای مانده انتخاب کنید',''),new Option('ثبت بدون تخصیص؛ در گزارش «بدون دوره» می‌آید','unallocated'));
+    const eligible=all.filter(item=>item.party_type==='student'&&String(item.party_id)===String(partyId.value)&&item.status!=='cancelled'&&positiveExact(String(item.effective_remaining_amount??item.remaining_amount??'0')));
+    if(eligible.length)for(const item of eligible){
+     const period=item.academic_year||'بدون سال تحصیلی',remaining=item.effective_remaining_amount??item.remaining_amount??'0';
+     invoiceSelect.append(new Option('فاکتور '+number(item.id)+' · '+period+' · '+(item.title||'بدون عنوان')+' · مانده '+schoolDebtorRial(remaining)+' ریال',String(item.id)));
+    }else invoiceSelect.insertBefore(new Option('فاکتور دارای مانده‌ای پیدا نشد','',true,true),invoiceSelect.options[1]);
+    updateLedgerMode();
+   }catch(error){if(request===invoiceLoad&&form.isConnected){invoiceSelect.replaceChildren(new Option('دریافت فاکتورها ناموفق بود',''),new Option('ثبت بدون تخصیص؛ در گزارش «بدون دوره» می‌آید','unallocated'));notify('فهرست فاکتورهای دانش‌آموز دریافت نشد: '+error.message,true);}}
+  };
+  const updateLedgerMode=()=>{
+   const driverMode=partyType.value==='driver'&&direction.value==='payment';
+   const studentReceipt=partyType.value==='student'&&direction.value==='receipt';
+   invoiceLabel.hidden=!studentReceipt;typeLabel.hidden=!driverMode;
+   driverTypeSelect.required=driverMode;invoiceSelect.required=studentReceipt;
+   const invoiceAllocated=studentReceipt&&invoiceSelect.value!==''&&invoiceSelect.value!=='unallocated';
+   if(companyAccount){companyAccount.required=!driverMode&&!invoiceAllocated;companyAccount.closest('label').hidden=false;}
+   ledgerSpecialization=driverMode?'driver-payment':invoiceAllocated?'student-invoice-payment':studentReceipt&&invoiceSelect.value==='unallocated'?'student-unallocated-receipt':null;
+  };
+  invoiceSelect.addEventListener('change',updateLedgerMode);partyType.addEventListener('change',()=>{updateLedgerMode();queueMicrotask(()=>void refreshInvoices());});direction.addEventListener('change',()=>{updateLedgerMode();void refreshInvoices();});partyId.addEventListener('change',()=>void refreshInvoices());
+  if(form.elements.method)form.elements.method.required=true;
+  updateLedgerMode();
+ }
  const studentAssignmentEdits=new Set();
  let savedDistance=Number(row.tariff_distance_km);
  if(key==='students'&&id){
@@ -3226,7 +3273,34 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
    body.confirmDistanceReprice=true;
   }
   if(key==='students'&&id&&savedDistance!==Number(row.tariff_distance_km)&&Number(body.tariffDistanceKm)===savedDistance){delete body.tariffDistanceKm;delete body.monthlyFee;}
-  if(key==='ledger')delete body.amountDisplay;
+  let ledgerSpecialBody=null,ledgerSpecialPath='';
+  if(key==='ledger'){
+   delete body.amountDisplay;
+   if(!id&&ledgerSpecialization==='driver-payment'){
+    const paymentType=body.driverPaymentType;
+    if(!['salary_payment','advance'].includes(paymentType))throw Error('نوع پرداخت راننده را «پرداخت حقوق» یا «مساعده» انتخاب کنید.');
+    const metadata=[String(body.note||'').trim()];
+    if(body.method)metadata.push('روش پرداخت: '+(methodLabel(body.method)||body.method));
+    const accountLabel=form.elements.companyAccountId?.selectedOptions?.[0]?.textContent?.trim();
+    if(body.companyAccountId&&accountLabel&&accountLabel!=='انتخاب کنید')metadata.push('حساب شرکت: '+accountLabel);
+    const note=metadata.filter(Boolean).join(' · ');if(note.length>6000)throw Error('توضیحات و اطلاعات پرداخت طولانی است؛ توضیحات را کوتاه‌تر کنید.');
+    ledgerSpecialPath='/api/v1/driver-payments';
+    ledgerSpecialBody={driverId:body.partyId,paymentDate:body.entryDate,amount:body.amount,paymentType,referenceNo:body.referenceNo,note};
+   }else if(!id&&ledgerSpecialization==='student-invoice-payment'){
+    const invoiceId=body.invoiceId;
+    if(!invoiceId)throw Error('فاکتور و دورهٔ دریافت را انتخاب کنید یا گزینهٔ «بدون تخصیص» را بزنید.');
+    if(invoiceId!=='unallocated'){
+     if(!/^\d+$/.test(String(invoiceId)))throw Error('فاکتور انتخاب‌شده معتبر نیست.');
+     const metadata=[String(body.note||'').trim()];
+     const accountLabel=form.elements.companyAccountId?.selectedOptions?.[0]?.textContent?.trim();
+     if(body.companyAccountId&&accountLabel&&accountLabel!=='انتخاب کنید')metadata.push('حساب شرکت: '+accountLabel);
+     const note=metadata.filter(Boolean).join(' · ');if(note.length>6000)throw Error('توضیحات و اطلاعات دریافت طولانی است؛ توضیحات را کوتاه‌تر کنید.');
+     ledgerSpecialPath='/api/v1/payments';
+     ledgerSpecialBody={invoiceId:Number(invoiceId),paymentDate:body.entryDate,amount:body.amount,method:body.method,referenceNo:body.referenceNo,note};
+    }
+   }
+   delete body.invoiceId;delete body.driverPaymentType;
+  }
   if(key==='vehicles'){
    const typeField=form.elements.vehicleTrim;
    if((!id||typeField?.dataset.vehicleTouched)&&!typeField?.dataset.vehicleFamily)
@@ -3274,7 +3348,8 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
     }
    }
    const savePath='/api/v1/'+key+(id?'/'+id:'');
-   try{await write(savePath,body,id?'PUT':'POST');}
+   if(ledgerSpecialBody)await write(ledgerSpecialPath,ledgerSpecialBody,'POST');
+   else try{await write(savePath,body,id?'PUT':'POST');}
    catch(conflict){
     // The locked server review is authoritative when normalization or
     // concurrent changes invalidate the earlier preview. Never auto-consent.
@@ -3293,7 +3368,11 @@ if(form.elements.mobile){const mobile=form.elements.mobile;mobile.pattern='09[0-
     await window.ServiceYarLoading.upload('/api/v1/schools/'+encodeURIComponent(id)+'/photo?agencyId='+encodeURIComponent(currentAgency.id),payload,{headers:{'X-CSRF-Token':session.csrfToken}});
    }
   }
-  lookupCache={};closeDialog();notify('اطلاعات ذخیره شد.');if(onSaved)onSaved();else if(gridState?.key===key&&gridState.token===pageToken)await loadResource(key);else{location.hash=key;}}catch(err){if($('formError')){$('formError').textContent=err.message;$('formError').hidden=false;$('formError').focus();}}finally{if(button.isConnected)button.disabled=false;}};
+  lookupCache={};
+  const savedResource=ledgerSpecialPath==='/api/v1/driver-payments'?'driver-payments':ledgerSpecialPath==='/api/v1/payments'?'payments':key;
+  closeDialog();notify(ledgerSpecialPath==='/api/v1/driver-payments'?'پرداخت راننده با نوع مشخص ثبت شد؛ دوباره‌شماری در دفتر عمومی انجام نشد.':ledgerSpecialPath==='/api/v1/payments'?'دریافت به فاکتور و دورهٔ انتخابی متصل شد.':'اطلاعات ذخیره شد.');
+  if(onSaved)onSaved();else if(gridState?.key===savedResource&&gridState.token===pageToken)await loadResource(savedResource);else{location.hash=savedResource;}
+ }catch(err){if($('formError')){$('formError').textContent=err.message;$('formError').hidden=false;$('formError').focus();}}finally{if(button.isConnected)button.disabled=false;}};
  }catch(e){notify(e.message,true);}
 }
 function bulkHistoricalDistanceDialog(){
@@ -4322,7 +4401,7 @@ async function downloadSchoolDebtorsPdf(report,onProgress=()=>{}){
  const pages=items.length?Array.from({length:Math.ceil(items.length/pageSize)},(_,i)=>items.slice(i*pageSize,(i+1)*pageSize)):[[]];
  const prepared=new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(report.generatedAt||Date.now()));
  const school=String(report.school?.name||'مدرسه'),period=String(report.periodLabel||report.academicYear||'دوره نامشخص');
- const headings=['نام و نام خانوادگی','کد دانش‌آموزی','پایه / کلاس','کل بدهی · ریال','کل پرداختی خالص · ریال','مانده بدهی · ریال'];
+ const headings=['نام و نام خانوادگی','کد دانش‌آموزی','پایه / کلاس','کل بدهی · ریال','کل پرداختی خالص · ریال','دریافت خالص فاقد دوره · ریال','مانده بدهی · ریال'];
  const border='border:1px solid #cdded2;padding:6px 5px;overflow-wrap:anywhere;';
  const wrap=document.createElement('div');wrap.style.cssText='position:fixed;top:0;left:0;z-index:-1;pointer-events:none';
  const sheet=document.createElement('div');sheet.dir='rtl';sheet.style.cssText='box-sizing:border-box;width:1046px;background:#fff;color:#182820;direction:rtl;font:13px/1.45 Vazirmatn,Tahoma,sans-serif';
@@ -4332,17 +4411,17 @@ async function downloadSchoolDebtorsPdf(report,onProgress=()=>{}){
   for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
    const page=pages[pageIndex],last=pageIndex===pages.length-1;
    const body=page.length?page.map((row,index)=>'<tr style="background:'+(index%2?'#f3f8f4':'#fff')+'">'+[
-    row.student||'—',row.student_code||'—',row.grade||'—',schoolDebtorRial(row.total_debt),schoolDebtorRial(row.total_paid),schoolDebtorRial(row.balance)
+    row.student||'—',row.student_code||'—',row.grade||'—',schoolDebtorRial(row.total_debt),schoolDebtorRial(row.total_paid),schoolDebtorRial(row.unallocated_paid),schoolDebtorRial(row.balance)
    ].map((value,column)=>'<td style="'+border+(column===0?'text-align:right;':'text-align:center;')+'">'+esc(value)+'</td>').join('')+'</tr>').join('')
-    :'<tr><td colspan="6" style="'+border+'text-align:center;color:#63776a">در این فیلتر نتیجه‌ای یافت نشد.</td></tr>';
+    :'<tr><td colspan="7" style="'+border+'text-align:center;color:#63776a">در این فیلتر نتیجه‌ای یافت نشد.</td></tr>';
    const summary=report.summary||{};
    sheet.innerHTML='<header style="border-bottom:3px solid #ffbd00;padding:10px 14px;margin-bottom:9px;text-align:right;background:#f4f8f5">'+
     '<strong style="display:block;color:#005b35;font-size:19px">سرویس‌یار | گزارش بدهکاران مدارس</strong>'+
     '<div style="font-size:12px;margin-top:4px">'+esc(report.agencyName||'شرکت')+' · مدرسه: '+esc(school)+' · دوره: '+esc(period)+'</div>'+
     '<div style="font-size:11px;margin-top:2px;color:#526b5c">زمان تهیه: '+esc(prepared)+' · تعداد نتایج: '+schoolDebtorRial(summary.totalCount||0)+'</div></header>'+
-    '<table style="width:100%;border-collapse:collapse;table-layout:fixed;text-align:center"><colgroup><col style="width:22%"><col style="width:15%"><col style="width:12%"><col style="width:17%"><col style="width:17%"><col style="width:17%"></colgroup>'+
+    '<table style="width:100%;border-collapse:collapse;table-layout:fixed;text-align:center"><colgroup><col style="width:19%"><col style="width:13%"><col style="width:11%"><col style="width:14%"><col style="width:14%"><col style="width:16%"><col style="width:13%"></colgroup>'+
     '<thead><tr>'+headings.map(label=>'<th style="'+border+'background:#087447;color:#fff">'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody>'+
-    (last?'<tfoot><tr style="background:#e8f5ed;color:#005b35;font-weight:bold"><td colspan="3" style="'+border+'text-align:right">مجموع کل</td>'+[summary.totalDebt,summary.totalPaid,summary.totalBalance].map(value=>'<td style="'+border+'">'+schoolDebtorRial(value)+'</td>').join('')+'</tr></tfoot>':'')+
+    (last?'<tfoot><tr style="background:#e8f5ed;color:#005b35;font-weight:bold"><td colspan="3" style="'+border+'text-align:right">مجموع کل</td>'+[summary.totalDebt,summary.totalPaid,summary.unallocatedReceived,summary.totalBalance].map(value=>'<td style="'+border+'">'+schoolDebtorRial(value)+'</td>').join('')+'</tr></tfoot>':'')+
     '</table><p style="text-align:center;font-size:10px;color:#526b5c;margin:8px 0 0">صفحه '+schoolDebtorRial(pageIndex+1)+' از '+schoolDebtorRial(pages.length)+'</p>';
    await document.fonts?.ready;
    const worker=window.html2pdf().set({margin:8,image:{type:'jpeg',quality:0.94},jsPDF:{unit:'mm',format:'a4',orientation:'landscape'},html2canvas:{scale:2,backgroundColor:'#fff',scrollX:0,scrollY:0},pagebreak:{mode:[]}}).from(sheet);
@@ -4363,7 +4442,7 @@ async function downloadSchoolDebtorsSummaryPdf(report,onProgress=()=>{}){
  const items=Array.isArray(report.items)?report.items:[],pageSize=12;
  const pages=items.length?Array.from({length:Math.ceil(items.length/pageSize)},(_,i)=>items.slice(i*pageSize,(i+1)*pageSize)):[[]];
  const prepared=new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(report.generatedAt||Date.now()));
- const period=String(report.periodLabel||report.academicYear||'دوره نامشخص'),headings=['ردیف','نام آموزشگاه','کل بدهی دوره · ریال','جمع ماهانهٔ مبالغ سرویس · ریال','مبلغ دریافتی خالص · ریال','مبلغ باقیمانده · ریال'];
+ const period=String(report.periodLabel||report.academicYear||'دوره نامشخص'),headings=['ردیف','نام آموزشگاه','کل بدهی دوره · ریال','جمع ماهانهٔ مبالغ سرویس · ریال','مبلغ دریافتی خالص · ریال','دریافت خالص فاقد دوره · ریال','مبلغ باقیمانده · ریال'];
  const border='border:1px solid #cdded2;padding:6px 5px;overflow-wrap:anywhere;';
  const wrap=document.createElement('div');wrap.style.cssText='position:fixed;top:0;left:0;z-index:-1;pointer-events:none';
  const sheet=document.createElement('div');sheet.dir='rtl';sheet.style.cssText='box-sizing:border-box;width:1046px;background:#fff;color:#182820;direction:rtl;font:13px/1.45 Vazirmatn,Tahoma,sans-serif';
@@ -4372,17 +4451,17 @@ async function downloadSchoolDebtorsSummaryPdf(report,onProgress=()=>{}){
   for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
    const page=pages[pageIndex],last=pageIndex===pages.length-1,summary=report.summary||{};
    const body=page.length?page.map((row,index)=>'<tr style="background:'+(index%2?'#f3f8f4':'#fff')+'">'+[
-    schoolDebtorRial(pageIndex*pageSize+index+1),row.school_name||'—',schoolDebtorRial(row.total_debt),schoolDebtorRial(row.monthly_amount),schoolDebtorRial(row.total_paid),schoolDebtorRial(row.total_balance)
+    schoolDebtorRial(pageIndex*pageSize+index+1),row.school_name||'—',schoolDebtorRial(row.total_debt),schoolDebtorRial(row.monthly_amount),schoolDebtorRial(row.total_paid),schoolDebtorRial(row.unallocated_received),schoolDebtorRial(row.total_balance)
    ].map((value,column)=>'<td style="'+border+(column===1?'text-align:right;':'text-align:center;')+'">'+esc(value)+'</td>').join('')+'</tr>').join('')
-    :'<tr><td colspan="6" style="'+border+'text-align:center;color:#63776a">در این فیلتر مدرسه‌ای یافت نشد.</td></tr>';
+    :'<tr><td colspan="7" style="'+border+'text-align:center;color:#63776a">در این فیلتر مدرسه‌ای یافت نشد.</td></tr>';
    sheet.innerHTML='<header style="border-bottom:3px solid #ffbd00;padding:10px 14px;margin-bottom:9px;text-align:right;background:#f4f8f5">'+
     '<strong style="display:block;color:#005b35;font-size:19px">سرویس‌یار | گزارش خلاصه بدهکاران مدارس</strong>'+
     '<div style="font-size:12px;margin-top:4px">'+esc(report.agencyName||'شرکت')+' · سال تحصیلی / دوره: '+esc(period)+'</div>'+
     '<div style="font-size:11px;margin-top:2px;color:#526b5c">زمان تهیه: '+esc(prepared)+' · مدارس فیلترشده: '+schoolDebtorRial(summary.schoolCount||0)+'</div></header>'+
-    '<table style="width:100%;border-collapse:collapse;table-layout:fixed;text-align:center"><colgroup><col style="width:6%"><col style="width:22%"><col style="width:18%"><col style="width:18%"><col style="width:18%"><col style="width:18%"></colgroup>'+
+    '<table style="width:100%;border-collapse:collapse;table-layout:fixed;text-align:center"><colgroup><col style="width:5%"><col style="width:20%"><col style="width:15%"><col style="width:16%"><col style="width:14%"><col style="width:16%"><col style="width:14%"></colgroup>'+
     '<thead><tr>'+headings.map(label=>'<th style="'+border+'background:#087447;color:#fff">'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody>'+
-    (last?'<tfoot><tr style="background:#e8f5ed;color:#005b35;font-weight:bold"><td colspan="2" style="'+border+'text-align:right">جمع کل</td>'+[summary.totalDebt,summary.monthlyAmount,summary.totalPaid,summary.totalBalance].map(value=>'<td style="'+border+'">'+schoolDebtorRial(value)+'</td>').join('')+'</tr></tfoot>':'')+
-    '</table><p style="text-align:center;font-size:10px;color:#526b5c;margin:8px 0 0">ماهانه بر اساس مبالغ فعلی دانش‌آموزان فعال است؛ بدهی و دریافت برای دورهٔ انتخابی است. صفحه '+schoolDebtorRial(pageIndex+1)+' از '+schoolDebtorRial(pages.length)+'</p>';
+    (last?'<tfoot><tr style="background:#e8f5ed;color:#005b35;font-weight:bold"><td colspan="2" style="'+border+'text-align:right">جمع کل</td>'+[summary.totalDebt,summary.monthlyAmount,summary.totalPaid,summary.unallocatedReceived,summary.totalBalance].map(value=>'<td style="'+border+'">'+schoolDebtorRial(value)+'</td>').join('')+'</tr></tfoot>':'')+
+    '</table><p style="text-align:center;font-size:10px;color:#526b5c;margin:8px 0 0">ماهانه بر اساس مبالغ فعلی دانش‌آموزان فعال است؛ بدهی و دریافت برای دورهٔ انتخابی است و دریافت فاقد دوره جدا نمایش داده می‌شود. صفحه '+schoolDebtorRial(pageIndex+1)+' از '+schoolDebtorRial(pages.length)+'</p>';
    await document.fonts?.ready;
    const worker=window.html2pdf().set({margin:8,image:{type:'jpeg',quality:0.94},jsPDF:{unit:'mm',format:'a4',orientation:'landscape'},html2canvas:{scale:2,backgroundColor:'#fff',scrollX:0,scrollY:0},pagebreak:{mode:[]}}).from(sheet);
    if(!pdf)pdf=await worker.toPdf().get('pdf');
@@ -4410,7 +4489,7 @@ function schoolDebtorsPage(token){
    <label class="sy-school-debtor-toggle"><input type="checkbox" name="positiveOnly" checked> فقط مانده بدهی مثبت</label>
    <button class="primary" type="submit">نمایش گزارش</button><button type="reset">پاک کردن فیلترها</button>
   </form>
-  <p class="sy-school-debtor-unit">همه مبالغ به ریال هستند. پرداختی خالص پس از اعمال برگشت‌های ثبت‌شده در دفتر مالی نمایش داده می‌شود.</p>
+  <p class="sy-school-debtor-unit">همه مبالغ به ریال هستند. پرداختی خالص هر دوره از فاکتورهای همان دوره است؛ دریافت‌های دفتر عمومیِ بدون پیوند فاکتور در ستون «دریافت خالص فاقد دوره» می‌آیند. در انتخاب «بدون دوره»، آن مبلغ داخل کل دریافتی همان دوره است.</p>
   <div class="sy-operation-result-head"><h3>نتایج گزارش</h3><span id="schoolDebtorsStatus" role="status" aria-live="polite">مدرسه و دوره را انتخاب کنید.</span></div>
   <div id="schoolDebtorsSummary" class="sy-school-debtor-totals" hidden></div>
   <div id="schoolDebtorsResults" class="sy-operation-result"></div>
@@ -4424,7 +4503,7 @@ function schoolDebtorsPage(token){
     <label class="sy-school-debtor-toggle"><input type="checkbox" name="positiveOnly" checked> فقط مدارس با ماندهٔ مثبت</label>
     <button class="primary" type="submit">نمایش خلاصه</button>
    </form>
-   <p class="sy-school-debtor-unit">ماهانه: جمع مبالغ سرویس فعلی دانش‌آموزان فعال هر مدرسه. بدهی، دریافت خالص و مانده به دورهٔ انتخابی و دفتر مالی تعلق دارند؛ مبالغ به ریال‌اند.</p>
+   <p class="sy-school-debtor-unit">ماهانه: جمع مبالغ سرویس فعلی دانش‌آموزان فعال هر مدرسه. بدهی، دریافت دوره و مانده از دفتر مالی همان دوره‌اند؛ دریافت فاقد دوره جدا دیده می‌شود. در انتخاب «بدون دوره» داخل کل دریافتی است؛ مبالغ به ریال‌اند.</p>
    <div class="sy-operation-result-head"><h3>خلاصه مدارس</h3><span id="schoolDebtorsSummaryStatus" role="status" aria-live="polite">سال تحصیلی / دوره را انتخاب کنید.</span></div>
    <div id="schoolDebtorsSummaryCards" class="sy-school-debtor-totals sy-school-debtor-summary-totals" hidden></div>
    <div id="schoolDebtorsSummaryResults" class="sy-operation-result"></div>
@@ -4456,18 +4535,19 @@ function schoolDebtorsPage(token){
  const renderSummary=report=>{
   const total=report.summary||{};
   summary.innerHTML='<article><span>مجموع کل بدهی · ریال</span><strong>'+schoolDebtorRial(total.totalDebt)+'</strong></article>'+
-   '<article><span>مجموع کل پرداختی خالص · ریال</span><strong>'+schoolDebtorRial(total.totalPaid)+'</strong></article>'+
+  '<article><span>مجموع کل پرداختی خالص دوره · ریال</span><strong>'+schoolDebtorRial(total.totalPaid)+'</strong></article>'+
+  '<article><span>دریافت خالص فاقد دوره · ریال</span><strong>'+schoolDebtorRial(total.unallocatedReceived)+'</strong></article>'+
    '<article><span>مجموع مانده بدهی · ریال</span><strong>'+schoolDebtorRial(total.totalBalance)+'</strong></article>'+
    '<p>'+schoolDebtorRial(total.totalCount)+' دانش‌آموز در همه نتایج فیلترشده</p>';
   summary.hidden=false;
  };
  const renderResults=report=>{
-  const columns=[['student','نام و نام خانوادگی'],['student_code','کد دانش‌آموزی'],['grade','پایه / کلاس'],['total_debt','کل بدهی · ریال'],['total_paid','کل پرداختی خالص · ریال'],['balance','مانده بدهی · ریال']];
-  const headings=columns.map(([key,label])=>'<th scope="col" aria-sort="'+(sortBy===key?(sortDirection==='asc'?'ascending':'descending'):'none')+'"><button type="button" class="sy-school-debtor-sort" data-sort="'+key+'">'+esc(label)+(sortBy===key?(sortDirection==='asc'?' ↑':' ↓'):'')+'</button></th>').join('');
+  const columns=[['student','نام و نام خانوادگی','student'],['student_code','کد دانش‌آموزی','studentCode'],['grade','پایه / کلاس','grade'],['total_debt','کل بدهی · ریال','totalDebt'],['total_paid','کل پرداختی خالص · ریال','totalPaid'],['unallocated_paid','دریافت خالص فاقد دوره · ریال','unallocatedReceived'],['balance','مانده بدهی · ریال','balance']];
+  const headings=columns.map(([key,label,sortKey])=>'<th scope="col" aria-sort="'+(sortBy===sortKey?(sortDirection==='asc'?'ascending':'descending'):'none')+'"><button type="button" class="sy-school-debtor-sort" data-sort="'+sortKey+'">'+esc(label)+(sortBy===sortKey?(sortDirection==='asc'?' ↑':' ↓'):'')+'</button></th>').join('');
   const body=(report.items||[]).length?(report.items||[]).map(row=>'<tr>'+columns.map(([key])=>{
-   const value=['total_debt','total_paid','balance'].includes(key)?schoolDebtorRial(row[key]):String(row[key]??'—');
-   return '<td data-label="'+esc(columns.find(column=>column[0]===key)[1])+'" class="'+(['total_debt','total_paid','balance'].includes(key)?'money':'')+'">'+esc(value)+'</td>';
-  }).join('')+'</tr>').join(''):'<tr><td colspan="6" class="empty">برای این مدرسه، دوره و فیلتر نتیجه‌ای یافت نشد.</td></tr>';
+   const numeric=['total_debt','total_paid','unallocated_paid','balance'].includes(key),value=numeric?schoolDebtorRial(row[key]):String(row[key]??'—');
+   return '<td data-label="'+esc(columns.find(column=>column[0]===key)[1])+'" class="'+(numeric?'money':'')+'">'+esc(value)+'</td>';
+  }).join('')+'</tr>').join(''):'<tr><td colspan="7" class="empty">برای این مدرسه، دوره و فیلتر نتیجه‌ای یافت نشد.</td></tr>';
   results.innerHTML='<div class="sy-school-debtor-table-wrap"><table class="sy-school-debtor-table"><thead><tr>'+headings+'</tr></thead><tbody>'+body+'</tbody></table></div>';
   results.querySelectorAll('[data-sort]').forEach(button=>button.onclick=()=>{
    const next=button.dataset.sort;sortDirection=sortBy===next&&sortDirection==='asc'?'desc':(sortBy===next?'asc':'asc');sortBy=next;void load(1);
@@ -4520,19 +4600,20 @@ function schoolDebtorsPage(token){
   const total=report.summary||{};
   summaryCards.innerHTML='<article><span>کل بدهی دوره · ریال</span><strong>'+schoolDebtorRial(total.totalDebt)+'</strong></article>'+
    '<article><span>جمع ماهانهٔ مبالغ سرویس · ریال</span><strong>'+schoolDebtorRial(total.monthlyAmount)+'</strong></article>'+
-   '<article><span>مبلغ دریافتی خالص · ریال</span><strong>'+schoolDebtorRial(total.totalPaid)+'</strong></article>'+
+   '<article><span>مبلغ دریافتی خالص دوره · ریال</span><strong>'+schoolDebtorRial(total.totalPaid)+'</strong></article>'+
+   '<article><span>دریافت خالص فاقد دوره · ریال</span><strong>'+schoolDebtorRial(total.unallocatedReceived)+'</strong></article>'+
    '<article><span>مبلغ باقیمانده · ریال</span><strong>'+schoolDebtorRial(total.totalBalance)+'</strong></article>'+
    '<p>'+schoolDebtorRial(total.schoolCount)+' مدرسه در همه نتایج فیلترشده</p>';
   summaryCards.hidden=false;
  };
  const renderSummaryRows=report=>{
-  const columns=[['school_name','نام آموزشگاه'],['total_debt','کل بدهی دوره · ریال'],['monthly_amount','جمع ماهانهٔ مبالغ سرویس · ریال'],['total_paid','مبلغ دریافتی خالص · ریال'],['total_balance','مبلغ باقیمانده · ریال']];
-  const headings='<th scope="col">ردیف</th>'+columns.map(([key,label])=>'<th scope="col" aria-sort="'+(summarySortBy===key?(summarySortDirection==='asc'?'ascending':'descending'):'none')+'"><button type="button" class="sy-school-debtor-sort" data-summary-sort="'+key+'">'+esc(label)+(summarySortBy===key?(summarySortDirection==='asc'?' ↑':' ↓'):'')+'</button></th>').join('');
+  const columns=[['school_name','نام آموزشگاه','school'],['total_debt','کل بدهی دوره · ریال','totalDebt'],['monthly_amount','جمع ماهانهٔ مبالغ سرویس · ریال','monthlyAmount'],['total_paid','مبلغ دریافتی خالص دوره · ریال','totalPaid'],['unallocated_received','دریافت خالص فاقد دوره · ریال','unallocatedReceived'],['total_balance','مبلغ باقیمانده · ریال','balance']];
+  const headings='<th scope="col">ردیف</th>'+columns.map(([key,label,sortKey])=>'<th scope="col" aria-sort="'+(summarySortBy===sortKey?(summarySortDirection==='asc'?'ascending':'descending'):'none')+'"><button type="button" class="sy-school-debtor-sort" data-summary-sort="'+sortKey+'">'+esc(label)+(summarySortBy===sortKey?(summarySortDirection==='asc'?' ↑':' ↓'):'')+'</button></th>').join('');
   const page=report.pagination||{page:1,pageSize:50,totalPages:1};
   const rows=(report.items||[]).length?(report.items||[]).map((row,index)=>'<tr><td data-label="ردیف">'+schoolDebtorRial((page.page-1)*page.pageSize+index+1)+'</td>'+columns.map(([key,label])=>{
    const numeric=key!=='school_name',value=numeric?schoolDebtorRial(row[key]):String(row[key]??'—');
    return '<td data-label="'+esc(label)+'" class="'+(numeric?'money':'')+'">'+esc(value)+'</td>';
-  }).join('')+'</tr>').join(''):'<tr><td colspan="6" class="empty">برای این دوره و فیلتر مدرسه‌ای یافت نشد.</td></tr>';
+  }).join('')+'</tr>').join(''):'<tr><td colspan="7" class="empty">برای این دوره و فیلتر مدرسه‌ای یافت نشد.</td></tr>';
   summaryResults.innerHTML='<div class="sy-school-debtor-table-wrap"><table class="sy-school-debtor-table"><thead><tr>'+headings+'</tr></thead><tbody>'+rows+'</tbody></table></div>';
   summaryResults.querySelectorAll('[data-summary-sort]').forEach(button=>button.onclick=()=>{
    const next=button.dataset.summarySort;summarySortDirection=summarySortBy===next&&summarySortDirection==='asc'?'desc':'asc';summarySortBy=next;void loadSummary(1);
@@ -4830,7 +4911,7 @@ async function schoolStatementPage(token){
 }
 async function operationPage(key,token){
  const dates=['payroll','finance-report'].includes(key),group=key==='grouping';
- $('content').innerHTML=`<section class="panel sy-operation-page"><header class="sy-operation-header"><div><span class="sy-operation-kicker">مرکز عملیات و گزارش‌ها</span><h2>${esc(titles[key])}</h2><p>فیلترهای موردنظر را انتخاب کنید و نتیجه را در همین صفحه بررسی کنید.</p></div><div class="sy-operation-actions"><button type="button" id="exportOperation" ${key==='finance-report'?'':'hidden'} disabled>خروجی Excel</button><button type="button" id="printOperation" ${key==='payroll'?'hidden':''} disabled aria-label="چاپ نتیجه گزارش">چاپ گزارش</button></div></header><form id="operationFilters" class="filters sy-operation-filters" aria-label="فیلترهای گزارش">${dates?'<label>از تاریخ<input name="from" type="date" required></label><label>تا تاریخ<input name="to" type="date" required></label>':''}${key==='finance-report'?'<label>نوع طرف حساب<select name="partyType"><option value="">همه طرف‌حساب‌ها</option><option value="driver">فقط رانندگان</option><option value="student">فقط دانش‌آموزان</option></select></label>':''}${group?'<label>مدرسه<select name="schoolId" required id="groupSchool"></select></label><label>ظرفیت<input name="capacity" type="number" min="1" max="50" value="4"></label>':''}${key==='payroll'?'<label>روش محاسبه حقوق<select name="calculationMode" id="payrollCalculationMode"><option value="assignment_estimate">برآورد از تخصیص و تاریخ‌های مستند</option><option value="recorded">فقط کارکرد ثبت‌شده</option></select></label>':''}${key==='distances'?'<label>فاصله مستقیم بیشتر از (کیلومتر)<input type="number" name="km" value="20" min="1" max="1000"></label>':''}<button type="submit" class="primary" id="operationSubmit">${key==='monitoring'?'به‌روزرسانی':'نمایش نتایج'}</button></form><div class="sy-operation-result-head"><h3>نتایج ${esc(titles[key])}</h3><span id="operationResultStatus" role="status" aria-live="polite">در انتظار دریافت اطلاعات</span></div><div id="operationResult" class="sy-operation-result" aria-live="polite"></div></section><div id="modal"></div>`;
+ $('content').innerHTML=`<section class="panel sy-operation-page"><header class="sy-operation-header"><div><span class="sy-operation-kicker">مرکز عملیات و گزارش‌ها</span><h2>${esc(titles[key])}</h2><p>فیلترهای موردنظر را انتخاب کنید و نتیجه را در همین صفحه بررسی کنید.</p></div><div class="sy-operation-actions"><button type="button" id="exportOperation" ${key==='finance-report'?'':'hidden'} disabled>خروجی Excel</button><button type="button" id="printOperation" ${key==='payroll'?'hidden':''} disabled aria-label="چاپ نتیجه گزارش">چاپ گزارش</button></div></header><form id="operationFilters" class="filters sy-operation-filters" aria-label="فیلترهای گزارش">${dates?'<label>از تاریخ<input name="from" type="date" required></label><label>تا تاریخ<input name="to" type="date" required></label>':''}${key==='finance-report'?'<label>نوع طرف حساب<select name="partyType"><option value="">همه طرف‌حساب‌ها</option><option value="driver">فقط رانندگان</option><option value="student">فقط دانش‌آموزان</option></select></label><label id="financeDriverFilter" hidden>راننده<select name="driverId"><option value="">همه رانندگان</option></select></label>':''}${group?'<label>مدرسه<select name="schoolId" required id="groupSchool"></select></label><label>ظرفیت<input name="capacity" type="number" min="1" max="50" value="4"></label>':''}${key==='payroll'?'<label>روش محاسبه حقوق<select name="calculationMode" id="payrollCalculationMode"><option value="assignment_estimate">برآورد از تخصیص و تاریخ‌های مستند</option><option value="recorded">فقط کارکرد ثبت‌شده</option></select></label>':''}${key==='distances'?'<label>فاصله مستقیم بیشتر از (کیلومتر)<input type="number" name="km" value="20" min="1" max="1000"></label>':''}<button type="submit" class="primary" id="operationSubmit">${key==='monitoring'?'به‌روزرسانی':'نمایش نتایج'}</button></form><div class="sy-operation-result-head"><h3>نتایج ${esc(titles[key])}</h3><span id="operationResultStatus" role="status" aria-live="polite">در انتظار دریافت اطلاعات</span></div><div id="operationResult" class="sy-operation-result" aria-live="polite"></div></section><div id="modal"></div>`;
  const launchPayrollWizard=groups=>{
   const params=new URLSearchParams(new FormData($('operationFilters')));
   const period={from:params.get('from'),to:params.get('to')};
@@ -4979,6 +5060,13 @@ async function operationPage(key,token){
  $('printOperation').onclick=()=>window.print();
  if(key==='finance-report'){
   const form=$('operationFilters'),exportButton=$('exportOperation'),printButton=$('printOperation');
+  const partyType=form.elements.partyType,driverFilter=$('financeDriverFilter'),driverSelect=form.elements.driverId;
+  try{
+   const drivers=await lookup('drivers',true);if(token!==pageToken)return;
+   driverSelect.replaceChildren(new Option('همه رانندگان',''),...drivers.map(driver=>new Option(person(driver),String(driver.id))));
+  }catch(error){notify('فهرست رانندگان دریافت نشد: '+error.message,true);}
+  const updateDriverFilter=()=>{driverFilter.hidden=partyType.value!=='driver';if(partyType.value!=='driver')driverSelect.value='';};
+  partyType.addEventListener('change',updateDriverFilter);updateDriverFilter();
   const invalidate=()=>{exportButton.disabled=true;printButton.disabled=true;$('operationResultStatus').textContent='فیلترها تغییر کرده‌اند؛ گزارش را دوباره اجرا کنید.';};
   form.addEventListener('input',invalidate);form.addEventListener('change',invalidate);
   exportButton.onclick=()=>{const query=new URLSearchParams(new FormData(form));downloadFile('/api/v1/operations/ledger.xlsx?'+query,'گزارش دریافت و پرداخت.xlsx');};
@@ -5002,8 +5090,25 @@ async function operationPage(key,token){
    row.party_type==='agency'&&String(row.party_id)===String(currentAgency?.id)?currentAgency.name:
    parties[row.party_type]?.get(String(row.party_id))
   )||('شماره '+persianDigits(row.party_id||'—'));
-  result.innerHTML='<div class="sy-finance-report-totals"><strong>جمع فیلترشده</strong><span>دریافت: '+number(d.totals?.receipts||0)+' ریال</span><span>پرداخت: '+number(d.totals?.payments||0)+' ریال</span><span>خالص: '+number(d.totals?.net||0)+' ریال</span></div>'+simpleTable(['نوع طرف حساب','نام طرف حساب','دریافت (ریال)','پرداخت (ریال)','خالص دریافت (ریال)'],
-   (d.items||[]).map(row=>[typeNames[row.party_type]||row.party_type,partyName(row),number(row.receipts),number(row.payments),number(row.net)]));
+  const money=value=>schoolDebtorRial(value??'0'),driverMode=query.get('partyType')==='driver';
+  const flowTable=driverMode
+   ?simpleTable(['نوع طرف حساب','نام راننده','دریافت (ریال)','کل پرداخت (ریال)','پرداخت حقوق (ریال)','مساعده (ریال)','پرداخت دفتر عمومیِ نامشخص (ریال)','خالص (ریال)'],
+     (d.items||[]).map(row=>[typeNames[row.party_type]||row.party_type,partyName(row),money(row.receipts),money(row.payments),money(row.driver_salary_paid),money(row.driver_advance_paid),money(row.driver_unclassified_paid),money(row.net)]))
+   :simpleTable(['نوع طرف حساب','نام طرف حساب','دریافت (ریال)','پرداخت (ریال)','خالص دریافت (ریال)'],
+     (d.items||[]).map(row=>[typeNames[row.party_type]||row.party_type,partyName(row),money(row.receipts),money(row.payments),money(row.net)]));
+  let balancePanel='';
+  if(driverMode){
+   const totals=d.driverBalanceTotals||{},complete=totals.fullyDocumented===true;
+   const balanceRows=(d.driverBalances||[]).map(row=>[
+    row.driver_name||('راننده '+number(row.driver_id)),number(row.approved_periods||0),money(row.approved_salary),money(row.ordinary_paid),
+    row.driver_credit===null?'نیازمند تطبیق':money(row.driver_credit),row.driver_debit===null?'نیازمند تطبیق':money(row.driver_debit),
+    row.review_state==='documented_scope_only'?'مستند · حقوق قطعی':row.review_state==='no_approved_period'?'بدون دوره حقوق قطعی':'نیازمند تطبیق'
+   ]);
+   balancePanel='<section class="sy-driver-balance-report"><h3>مانده مستند رانندگان</h3><p>'+esc(d.driverBalanceScope||'')+' این مانده مستقل از بازه گردش بالاست؛ خالی بودن مبلغ به معنی صفر نیست.</p>'+
+    '<div class="sy-finance-report-totals"><span>بستانکاری رانندگان / بدهی شرکت: '+(complete?money(totals.driverCredit)+' ریال':'نیازمند تطبیق')+'</span><span>بدهکاری رانندگان / بستانکاری شرکت: '+(complete?money(totals.driverDebit)+' ریال':'نیازمند تطبیق')+'</span></div>'+
+    simpleTable(['راننده','دوره قطعی','حقوق قطعی (ریال)','پرداخت عادی شامل مساعده (ریال)','بستانکاری راننده / بدهی شرکت (ریال)','بدهکاری راننده / بستانکاری شرکت (ریال)','وضعیت'],balanceRows);
+  }
+  result.innerHTML='<div class="sy-finance-report-totals"><strong>جمع فیلترشده</strong><span>دریافت: '+money(d.totals?.receipts)+' ریال</span><span>پرداخت: '+money(d.totals?.payments)+' ریال</span>'+(driverMode?'<span>حقوق پرداختی: '+money(d.totals?.driverSalaryPaid)+' ریال</span><span>مساعده: '+money(d.totals?.driverAdvancePaid)+' ریال</span><span>پرداخت نامشخص: '+money(d.totals?.driverUnclassifiedPaid)+' ریال</span>':'')+'<span>خالص: '+money(d.totals?.net)+' ریال</span></div>'+flowTable+balancePanel;
  }
  if(key==='school-report')result.innerHTML=simpleTable(['کد مدرسه','مدرسه','شیفت','نوع','دانش‌آموز','دارای سرویس','جمع ماهیانه'],d.items.map(r=>[r.code,r.name,r.shift,r.school_type,number(r.students),number(r.assigned),number(r.monthly_fees)]));if(key==='monitoring'){const users=await api(scoped('/api/v1/monitoring/users'));if(token!==pageToken||current!==request)return;result.innerHTML='<h3>وضعیت فعالیت کاربران شرکت</h3>'+simpleTable(['کاربر','وضعیت','آخرین ورود','آخرین فعالیت'],users.map(u=>[person(u),Number(u.online)?'آنلاین':'آفلاین',dateText(u.last_login_at),dateText(u.last_seen_at)]))+'<h3>رویدادهای عملیاتی</h3>'+simpleTable(['کاربر','عملیات','بخش','شناسه رکورد','تاریخ'],d.map(r=>[r.user_id,r.action,resourceName(r.entity_type),r.entity_id,dateText(r.created_at)]));}
  if(key==='distances')result.innerHTML='<p class="muted">فاصله مستقیم جغرافیایی است؛ فاصله مسیر جاده‌ای نیازمند سرویس نقشه است.</p>'+simpleTable(['دانش‌آموز','مدرسه','کیلومتر'],d.items.map(r=>[person(r),r.school,number(r.km)]));
@@ -5905,6 +6010,7 @@ async function serviceChangesPage(token){
  '<div class="member-actions"><button type="button" id="syGroupLoadMembers">نمایش دانش‌آموزان مبدأ</button><button type="submit" class="primary">پیش‌نمایش انتقال گروهی</button></div>'+
  '<fieldset id="syGroupTransferMembers"><legend>دانش‌آموزان انتخاب‌شده</legend><p>ابتدا دانش‌آموزان سرویس مبدأ را دریافت کنید.</p></fieldset></form>'+
  '<div id="syGroupTransferPreview" aria-live="polite"></div></section>'+
+ '<section class="panel sy-service-route-roster" id="syRouteRoster"><h3>فهرست دانش‌آموزان مسیر</h3><p>فهرست بر اساس مسیر و تاریخ اثر نمایش داده می‌شود. عضویت مالی هر دانش‌آموز همچنان فقط یک سرویس است.</p><form id="syRouteRosterForm" class="form-grid"><label>سرویس<select name="serviceId" required><option value="">انتخاب کنید</option>'+servicesList.map(r=>'<option value="'+Number(r.id)+'">'+esc(serviceLabel(r))+'</option>').join('')+'</select></label><label>جهت مسیر<select name="direction" required><option value="outbound">رفت</option><option value="inbound">برگشت</option></select></label><label>تاریخ مشاهده<input name="date" type="date" required></label><button type="submit" class="primary">نمایش فهرست مسیر</button></form><div id="syRouteRosterResult" aria-live="polite"></div></section>'+
  '<section class="panel" id="syCalendarPolicyPanel"><h3>قواعد مالی غیبت، تعطیلی و توقف مسیر</h3>'+
  '<p>پیش‌فرض هر علت صفر است. درصدهای تأییدشده فقط پیشنهاد اصلاحیه مالی در انتظار بررسی ایجاد می‌کنند و سند قطعی را بازنویسی نمی‌کنند.</p>'+
  '<form class="form-grid" id="syCalendarPolicyForm">'+
@@ -5961,15 +6067,20 @@ async function serviceChangesPage(token){
  renderSchool();renderService();renderStudent();renderTarget();renderNewSchool();
  const sync=()=>{
   const type=form.elements.type.value;
-  const requiresTarget=type==='transfer'||type==='school_transfer';
+  const routeTransfer=type==='route_transfer';
+  const requiresTarget=type==='transfer'||type==='school_transfer'||routeTransfer;
   $('syServiceChangeDirectionWarning').hidden=!requiresTarget;
-  $('syServiceChangeDateLabel').querySelector('span').textContent=requiresTarget?'اولین روز خدمت سرویس مقصد':'تاریخ مبنا';
-  $('syServiceChangeDateHint').textContent=requiresTarget?'آخرین روز خدمت سرویس مبدأ، یک روز پیش از این تاریخ ثبت می‌شود.':'';
+  $('syServiceChangeDirectionWarning').textContent=routeTransfer
+   ?'این عملیات فقط رانندهٔ یک مسیر را تغییر می‌دهد؛ عضویت مالی دانش‌آموز و بدهی او ثابت می‌ماند. تا وقتی مبلغ مستقل مسیر تعریف نشده، حقوق را از کارکرد ثبت‌شده محاسبه کنید.'
+   :'انتقال دانش‌آموز، کل تخصیص سرویس او را تغییر می‌دهد. اگر فقط یک مسیر جابه‌جا می‌شود، نوع «تغییر راننده یک مسیر» را انتخاب کنید.';
+  $('syServiceChangeDateLabel').querySelector('span').textContent=routeTransfer?'اولین روز مسیر مقصد':requiresTarget?'اولین روز خدمت سرویس مقصد':'تاریخ مبنا';
+  $('syServiceChangeDateHint').textContent=routeTransfer?'تاریخ اثر این مسیر مستقل است؛ عضویت کامل سرویس تغییر نمی‌کند.':requiresTarget?'آخرین روز خدمت سرویس مبدأ، یک روز پیش از این تاریخ ثبت می‌شود.':'';
   $('syServiceTransferTarget').hidden=!requiresTarget;
   form.elements.targetServiceId.required=requiresTarget;
   $('syServiceChangeNewSchool').hidden=type!=='school_transfer';
   form.elements.newSchoolId.required=type==='school_transfer';
-  $('syServiceDirection').hidden=type!=='direction_cancel';form.elements.direction.required=type==='direction_cancel';
+  const needsDirection=type==='direction_cancel'||routeTransfer;
+  $('syServiceDirection').hidden=!needsDirection;form.elements.direction.required=needsDirection;
   $('syServiceTemporaryDriver').hidden=type!=='temporary_driver';
   $('syServiceTemporaryRate').hidden=type!=='temporary_driver';
   form.elements.temporaryDriverId.required=type==='temporary_driver';
@@ -6005,14 +6116,14 @@ async function serviceChangesPage(token){
   try{
    const events=await api(scoped('/api/v1/operations/service-changes/history?serviceId='+encodeURIComponent(form.elements.serviceId.value)));
    if(token!==pageToken)return;
-   const eligible=events.filter(e=>e.status==='applied'&&Number(e.student_id)===Number(form.elements.studentId.value));
+   const eligible=events.filter(e=>e.status==='applied'&&e.event_type!=='route_transfer'&&Number(e.student_id)===Number(form.elements.studentId.value));
    const eventSelect=$('syServiceFinanceForm').elements.changeEventId;
    eventSelect.replaceChildren(new Option('رخداد اعمال‌شده را انتخاب کنید',''),
        ...eligible.map(e=>new Option((types[e.event_type]||e.event_type)+' · '+dateText(e.effective_from)+' · #'+e.id,String(e.id))));
    $('syServiceChangeEvents').innerHTML='<h3>تاریخچه مستند تغییرات</h3>'+
     simpleTable(['شماره','نوع','دانش‌آموز','تاریخ مؤثر','وضعیت','علت'],
-      events.map(e=>[number(e.id),types[e.event_type]||e.event_type,studentNames.get(String(e.student_id))||('شناسه '+number(e.student_id)),dateText(e.effective_from),
-       e.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده',e.reason]));
+      events.map(e=>{let payload={};try{payload=JSON.parse(e.payload_json||'{}');}catch{}return [number(e.id),(types[e.event_type]||e.event_type)+(e.event_type==='route_transfer'?' · '+(payload.direction==='outbound'?'رفت':'برگشت'):''),studentNames.get(String(e.student_id))||('شناسه '+number(e.student_id)),dateText(e.effective_from),
+       e.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده',e.reason];}));
   }catch(error){notify(error.message,true);}
  };
  const groupForm=$('syGroupTransferForm'),groupPreview=$('syGroupTransferPreview');
@@ -6021,6 +6132,19 @@ async function serviceChangesPage(token){
    '<option value="'+Number(r.id)+'">'+esc(serviceLabel(r))+'</option>').join('');
  groupSource.innerHTML=groupOptions(servicesList);
  groupTarget.innerHTML=groupOptions(servicesList);
+ const routeRosterForm=$('syRouteRosterForm'),routeRosterResult=$('syRouteRosterResult');
+ routeRosterForm.onsubmit=async event=>{
+  event.preventDefault();if(!routeRosterForm.reportValidity())return;
+  const serviceId=Number(routeRosterForm.elements.serviceId.value),direction=routeRosterForm.elements.direction.value,date=routeRosterForm.elements.date.value;
+  routeRosterResult.innerHTML='<p class="muted">در حال دریافت فهرست مسیر…</p>';
+  try{
+   const query=new URLSearchParams({direction,date});
+   const members=await api(scoped('/api/v1/services/'+serviceId+'/students?'+query.toString()));
+   if(token!==pageToken||!routeRosterForm.isConnected)return;
+   routeRosterResult.innerHTML='<h4>'+esc(direction==='outbound'?'مسیر رفت':'مسیر برگشت')+' · '+esc(dateText(date))+' · '+number(members.length)+' دانش‌آموز</h4>'+
+    (members.length?simpleTable(['نام دانش‌آموز','پایه','کد دانش‌آموزی'],members.map(row=>[person(row),row.grade||'—',row.student_code||row.national_code||'—'])):'<p class="sy-daily-empty">دانش‌آموزی برای این مسیر و تاریخ پیدا نشد.</p>');
+  }catch(error){routeRosterResult.innerHTML='<p class="sy-operation-error" role="alert">'+esc(error.message)+'</p>';}
+ };
  const groupMembers=$('syGroupTransferMembers');
  const clearGroup=()=>{
   groupMembers.innerHTML='<legend>دانش‌آموزان انتخاب‌شده</legend><p>دانش‌آموزان سرویس مبدأ را دریافت کنید.</p>';
@@ -6204,11 +6328,20 @@ async function serviceChangesPage(token){
    const result=await write('/api/v1/operations/service-changes/preview',body);
    if(token!==pageToken||!form.isConnected)return;
    const impact=result.impact;
+   const routeTransfer=raw.type==='route_transfer';
    const dateFacts=isTransfer?
     [['آخرین روز خدمت مبدأ',dateText(body.from)],['اولین روز خدمت مقصد',dateText(body.targetStart)]]:
+    routeTransfer? [['اولین روز مسیر مقصد',dateText(body.from)]]:
     [['تاریخ مبنا',dateText(body.from)],['خاتمه',body.to?dateText(body.to):'—']];
-   preview.innerHTML='<section class="panel"><h3>پیش‌نمایش تغییر</h3><dl class="detail-grid">'+
-    [['عملیات',result.label],...dateFacts,
+   const detailFacts=routeTransfer?[
+    ['دانش‌آموز',studentNames.get(String(body.studentId))||'دانش‌آموز انتخاب‌شده'],
+    ['جهت مسیر',body.direction==='outbound'?'رفت':'برگشت'],
+    ['راننده فعلی مسیر',impact.sourceDriver||'ثبت نشده'],
+    ['راننده مقصد',impact.targetDriver||'ثبت نشده'],
+    ['عضویت مالی دانش‌آموز','بدون تغییر'],
+    ['محاسبه حقوق این دوره','فقط از کارکرد ثبت‌شده'],
+    ['تغییر بدهی، دریافت یا سند قطعی','ندارد']
+   ]:[
      ...(body.type==='temporary_driver'?[
        ['راننده جایگزین موقت',person(driversList.find(r=>Number(r.id)===Number(result.operation.temporaryDriverId))||{})||'ثبت نشده'],
        ['مبنای ناخالص ماهانه راننده موقت',number(result.operation.temporaryMonthlyIrr)+' ریال']
@@ -6218,14 +6351,15 @@ async function serviceChangesPage(token){
      ['سیاست مالی تعطیلی و غیبت',impact.calendarImpact?.status==='financial_proposal_ready'?'پیشنهاد قابل بررسی':impact.calendarImpact?.status==='no_financial_change'?'بدون اصلاح مالی خودکار':'نیازمند مغایرت‌گیری مالی'],
      ['اعتبار پیشنهادی والدین',impact.calendarImpact?.parentCreditIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.parentCreditIrr||0)+' ریال'],
      ['کاهش پیشنهادی حقوق راننده',impact.calendarImpact?.driverReductionIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.driverReductionIrr||0)+' ریال'],
-
      ['وضعیت شواهد قرارداد',({verified_monthly_rate:'قرارداد و فاکتور همخوان',rate_or_document_mismatch:'اختلاف سند یا تعرفه؛ نیازمند حسابرسی',no_verified_contract:'قرارداد معتبر یافت نشد',multiple_contracts:'قراردادهای هم‌پوشان',not_applicable:'بدون اثر مستقیم بر مدت قرارداد'})[impact.contractImpact?.status]||impact.contractImpact?.status||'ثبت نشده'],
      ['ارزش صرفاً برآوردی روزهای خدمت ارائه‌نشده',impact.illustrativeUnservedValueIrr===null?'قابل برآورد معتبر نیست':number(impact.illustrativeUnservedValueIrr)+' ریال'],
      ['تعداد روزهای باقیمانده در سند',impact.contractImpact?.unservedDays===null?'نامشخص':number(impact.contractImpact?.unservedDays)],
-
      ['وضعیت بعد از تغییر',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending:'در انتظار پایان زمان‌بندی‌شده'})[impact.serviceState]||statuses[impact.serviceState]||'نیازمند بررسی'],
      ['اصلاح قرارداد و فاکتور','نیازمند تأیید مالی مستقل'],
-     ['استرداد یا اعتبار','مبلغ قطعی تعیین نشده است']].map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+
+     ['استرداد یا اعتبار','مبلغ قطعی تعیین نشده است']
+   ];
+   preview.innerHTML='<section class="panel"><h3>پیش‌نمایش تغییر</h3><dl class="detail-grid">'+
+    [['عملیات',result.label],...dateFacts,...detailFacts].map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+
     '</dl><p>'+esc(impact.explanation)+'</p><label><input id="syServiceChangeConsent" type="checkbox"> با آثار عملیاتی و نیاز به بررسی مالی موافقم.</label>'+
     '<button id="syServiceChangeCommit" class="primary" type="button" disabled>تأیید و ثبت تغییر</button></section>';
    const randomBytes=new Uint8Array(32);crypto.getRandomValues(randomBytes);
@@ -6244,7 +6378,14 @@ async function serviceChangesPage(token){
      if(review.length)warningParts.push('مبنای حقوق سرویس '+review.map(number).join('، ')+' ناقص است؛ جمع ماهانه آن به‌روزرسانی نشد تا پس از ثبت مبنای معتبر بازبینی شود.');
      if(saved.datedPayrollReview?.message)warningParts.push(saved.datedPayrollReview.message);
      const warning=warningParts.length?' '+warningParts.join(' '):'';
-     preview.innerHTML='<p role="status">تغییر شماره '+number(saved.id)+' ثبت شد. وضعیت: '+(saved.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده')+'. سوابق و آثار مالی برای بررسی مستقل نگهداری می‌شوند.'+esc(warning)+'</p>';
+     const successText=routeTransfer?'تخصیص مسیر ثبت شد؛ عضویت مالی و اسناد قطعی تغییر نکردند.':'سوابق و آثار مالی برای بررسی مستقل نگهداری می‌شوند.';
+     preview.innerHTML='<p role="status">تغییر شماره '+number(saved.id)+' ثبت شد. وضعیت: '+(saved.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده')+'. '+successText+esc(warning)+'</p>';
+     if(routeTransfer){
+      routeRosterForm.elements.serviceId.value=String(body.targetServiceId);
+      routeRosterForm.elements.direction.value=body.direction;
+      routeRosterForm.elements.date.value=body.from;
+      routeRosterForm.requestSubmit();
+     }
      lookupCache={};await $('schoolServiceChangeHistory').onclick();
     }catch(err){commit.disabled=false;notify(err.message,true);}
    };

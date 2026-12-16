@@ -22,6 +22,7 @@ final class ServiceBulkStatus {
   }
   $ids=array_values($unique);$pdo=Connection::get();
   return OperationsService::transaction(function()use($pdo,$uid,$aid,$ids,$status){
+   $pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
    $placeholders=implode(',',array_fill(0,count($ids),'?'));
    $q=$pdo->prepare("SELECT id,status,is_active FROM services WHERE agency_id=? AND id IN ($placeholders) FOR UPDATE");
    $q->execute(array_merge([$aid],$ids));$rows=$q->fetchAll(PDO::FETCH_ASSOC);
@@ -32,6 +33,7 @@ final class ServiceBulkStatus {
    $changed=0;
    foreach($rows as $row){
     if((string)$row['status']===$status&&(int)$row['is_active']===$active)continue;
+    if($active===0)SchoolServiceRouteAssignment::assertServiceCanBeDeactivated($pdo,$aid,(int)$row['id']);
     $update->execute([$status,$active,$row['id'],$aid]);
     $audit->execute([$aid,$uid,'bulk_status_'.$status,'services',$row['id']]);
     $changed++;

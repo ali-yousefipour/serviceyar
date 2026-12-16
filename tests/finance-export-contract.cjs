@@ -17,16 +17,28 @@ assert.ok(operations.includes("$p=self::scope($uid,$aid,'finance.view')")&&
   operations.includes("['','student','driver']")&&operations.includes("'partyType'=>$partyType"),
   'Receipt and payment filters must be validated and scoped server-side');
 assert.ok(operations.includes('DecimalSum::add($receipts,(string)$item[\'receipts\'])')&&
-  operations.includes("'totals'=>['receipts'=>$receipts,'payments'=>$payments,'net'=>DecimalSum::subtract($receipts,$payments)]"),
+  operations.includes("'driverBalanceTotals'=>$driverBalanceTotals")&&
+  operations.includes("'driverAdvancePaid'=>$advancePaid")&&operations.includes('DomainService::party($p,$aid,\'driver\',$driverId)'),
   'Report totals must use exact decimal sums across all filtered results');
 assert.ok(ui.includes('<option value="driver">فقط رانندگان</option>')&&
   ui.includes('<option value="student">فقط دانش‌آموزان</option>')&&
   ui.includes("'/api/v1/operations/ledger.xlsx?'+query"),
   'The finance report must filter party types and export its current filters');
+assert.ok(ui.includes("ledgerSpecialPath='/api/v1/driver-payments'")&&
+  ui.includes('ledgerSpecialBody={driverId:body.partyId,paymentDate:body.entryDate,amount:body.amount,paymentType,referenceNo:body.referenceNo,note}')&&
+  ui.includes("if(invoiceId!=='unallocated')")&&ui.includes("ledgerSpecialPath='/api/v1/payments'"),
+  'Driver payments must be classified once, and student receipts with no academic-year allocation must remain an explicit ledger path');
 assert.ok(receiptBook.includes('OperationsService::ledgerReport($uid,$aid,$filter)')&&
   receiptBook.includes('rightToLeft()')&&receiptBook.includes('freezePanes(\'A4\')')&&
-  receiptBook.includes('autoFilter(\'A3:E\'')&&receiptBook.includes('همه مبالغ به ریال'),
+  receiptBook.includes('autoFilter(\'A3:H\'')&&receiptBook.includes('مساعده (ریال)')&&
+  receiptBook.includes('مانده رانندگان')&&receiptBook.includes('همه مبالغ به ریال'),
   'Finance Excel must reuse the report dataset and be RTL with currency, filter, and frozen headings');
+assert.ok(operations.includes('driver_salary_paid')&&operations.includes('driver_advance_paid')&&
+  operations.includes('driver_unclassified_paid')&&operations.includes('DriverPaymentEvidence::reviewSql($aid)'),
+  'Driver reports separate salary and advances and use the documentary balance review');
+assert.ok(ui.includes('id="financeDriverFilter"')&&ui.includes('مانده مستند رانندگان')&&
+  ui.includes('row.driver_credit===null')&&ui.includes('row.driver_debit===null'),
+  'The driver report exposes per-driver credit, debit and review status');
 assert.ok(debtor.includes("'installment_1_paid'")&&debtor.includes("'installment_2_paid'")&&
   debtor.includes('DecimalSum::add'),
   'Installment totals must be sourced from invoice-linked payments using exact decimal addition');

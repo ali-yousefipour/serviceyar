@@ -347,6 +347,11 @@ try{
     $p->prepare("INSERT INTO driver_payments(agency_id,driver_id,amount,payment_date,reference_no) VALUES(?,?,100,'2026-11-01','REPORT-CASH')")->execute([$agency,$driver]);
     $review=observedReportPreview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
     reportCheck($review['pagination']['total']===1&&$review['items'][0]['documented_balance']==='400.00','Exact approved payroll less ordinary cash');
+    $p->prepare("INSERT INTO driver_payments(agency_id,driver_id,amount,payment_type,payment_date,reference_no) VALUES(?,?,50,'advance','2026-11-02','REPORT-ADVANCE')")->execute([$agency,$driver]);
+    $p->prepare('UPDATE payroll_document_lines SET paid=150 WHERE document_id=? AND driver_id=?')->execute([$payroll,$driver]);
+    $review=observedReportPreview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
+    reportCheck($review['items'][0]['ordinary_paid']==='150.00'&&$review['items'][0]['documented_balance']==='350.00',
+        'A classified advance reduces documented driver balance exactly once');
     $p->prepare("INSERT INTO ledger_entries(agency_id,party_type,party_id,direction,amount,entry_date,reference_no,created_by,is_active) VALUES(?,'driver',?,'payment',100,'2026-11-01','REPORT-CASH',?,1)")->execute([$agency,$driver,$user]);
     $review=observedReportPreview($user,$agency,'driver-payable-review',['driverId'=>(string)$driver]);
     reportCheck($review['items'][0]['documented_balance']===null&&(int)$review['items'][0]['duplicate_cash_count']===2,'Cross-channel duplicate blocks balance');
