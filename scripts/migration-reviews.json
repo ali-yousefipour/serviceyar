@@ -80,7 +80,7 @@
   "database/migrations/0207_driver_payment_classification.sql": {
     "sha256": "5752f5eddf926eed543aa4e4e303ec1ec66ff1c5e20afc409aab9831e1093aa9",
     "review": "Additive payment classification and payroll-draft advance snapshot columns. Defaults preserve existing rows; no posted payments, payroll records, or historical balances are rewritten.",
-    "evidence": "Reviewed source: database/migrations/0207_driver_payment_classification.sql. Disposable MariaDB CI evidence is pending.",
-    "validation": "Static and unit checks run locally. Applying the full migration set twice and the transport/payroll database scenarios remain required CI gates before merge."
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/49841755269/job/153576983019",
+    "validation": "Disposable MariaDB applied the migration set twice; transport, payroll/report database fixtures, HTTP/CSRF and browser smoke passed at PR head 28e40d30b7e03ecb0da623b5bb2f23d11c04d6ab."
   }
 }
