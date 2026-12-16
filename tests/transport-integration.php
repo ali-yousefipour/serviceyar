@@ -260,7 +260,7 @@ try{
  \ServiceYar\Settings\SettingsService::put($uid,$a,['driver_deduction_rates'=>\ServiceYar\Domain\DriverDeductionPolicy::DEFAULTS]);
  $deductionSample=O::driverDeductions(43125000.0);
  check($deductionSample['supervision_deduction']===1293750.0&&$deductionSample['coordination_deduction']===431250.0&&$deductionSample['overhead_deduction']===3018750.0&&$deductionSample['insurance_deduction']===3363750.0&&$deductionSample['total_deductions']===8107500.0&&$deductionSample['net_earned']===35017500.0,'Default driver deductions are 3+1+7+7.8=18.8 percent');
- $pay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$paid=array_values(array_filter($pay['items'],fn($r)=>(int)$r['id']===(int)$driver['id']))[0];check((float)$paid['gross_earned']===1000.0&&(float)$paid['total_deductions']===188.0&&(float)$paid['insurance_deduction']===78.0&&(float)$paid['balance']===512.0,'Payroll deducts 18.8 percent including 7.8 insurance before real payments');
+ $pay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$paid=array_values(array_filter($pay['items'],fn($r)=>(int)$r['id']===(int)$driver['id']))[0];check((float)$paid['gross_earned']===1000.0&&(float)$paid['total_deductions']===188.0&&(float)$paid['insurance_deduction']===78.0&&(float)$paid['balance']===462.0,'Payroll deducts 18.8 percent including 7.8 insurance and subtracts salary, advance and ledger payments exactly once');
  $p->exec('SAVEPOINT explicit_work_basis_fixture');
  $netWork=D::save($uid,$a,'driver-work',['driverId'=>$driver['id'],'workDate'=>$date,'amount'=>2000,'amountBasis'=>'driver_share']);
  $mixedPay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$mixedRow=array_column($mixedPay['items'],null,'id')[$driver['id']];
