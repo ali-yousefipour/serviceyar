@@ -132,7 +132,7 @@ if(negative){
 }
 for(const amount of [Math.floor(Math.abs(net)/2),Math.abs(net)-Math.floor(Math.abs(net)/2)]){
  const referenceNo='HIST-'+fixture.key+'-'+amount+'-'+remaining;
- const body=negative?{partyType:'driver',partyId:fixture.oldDriver,entryDate:date,direction:'receipt',amount,method:'cash',companyAccountId:accounts[1],referenceNo,note:'استرداد اختصاصی تعدیل تاریخی'}:
+ const body=negative?{partyType:'driver',partyId:fixture.oldDriver,entryDate:date,direction:'receipt',amount,method:'cash',companyAccountId:accounts[1],referenceNo,academicYear:'1405-1406',note:'استرداد اختصاصی تعدیل تاریخی'}:
  {driverId:fixture.oldDriver,paymentDate:date,amount,referenceNo,note:'پرداخت اختصاصی تعدیل تاریخی'};
  const cash=(await call('/api/v1/'+resource+suffix,'POST',body,201)).data;
  const input={sourceResource:resource,sourceId:Number(cash.id),reference:'وجه مستند اختصاص یافته به تعدیل حقوق تاریخی'};
