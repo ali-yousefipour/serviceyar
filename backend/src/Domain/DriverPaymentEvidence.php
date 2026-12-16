@@ -10,6 +10,10 @@ final class DriverPaymentEvidence
     {
         return "(SELECT COALESCE(SUM(dp.amount),0) FROM driver_payments dp WHERE dp.driver_id=$driver AND dp.agency_id=$agency AND dp.payment_date BETWEEN $from AND $to)";
     }
+    public static function advances(string $driver,string $agency,string $from,string $to):string
+    {
+        return "(SELECT COALESCE(SUM(dp.amount),0) FROM driver_payments dp WHERE dp.driver_id=$driver AND dp.agency_id=$agency AND dp.payment_type='advance' AND dp.payment_date BETWEEN $from AND $to)";
+    }
     public static function ledger(string $driver,string $agency,string $from,string $to):string
     {
         return "(SELECT COALESCE(SUM(CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END),0) FROM ledger_entries le WHERE le.party_type='driver' AND le.party_id=$driver AND le.agency_id=$agency AND le.is_active=1 AND le.entry_date BETWEEN $from AND $to)";
@@ -17,7 +21,7 @@ final class DriverPaymentEvidence
     public static function union(int $agency):string
     {
         return "SELECT CONVERT('driver-payments' USING utf8mb4) COLLATE utf8mb4_unicode_ci resource,dp.id source_id,dp.agency_id,dp.driver_id,dp.payment_date cash_date,dp.amount signed_amount,CONVERT(dp.reference_no USING utf8mb4) COLLATE utf8mb4_unicode_ci reference_no
-            FROM driver_payments dp WHERE dp.agency_id=$agency
+            FROM driver_payments dp WHERE dp.agency_id=$agency AND dp.payment_type='salary_payment'
             UNION ALL
             SELECT CONVERT('ledger' USING utf8mb4) COLLATE utf8mb4_unicode_ci,le.id,le.agency_id,le.party_id,le.entry_date,
                 CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END,CONVERT(le.reference_no USING utf8mb4) COLLATE utf8mb4_unicode_ci

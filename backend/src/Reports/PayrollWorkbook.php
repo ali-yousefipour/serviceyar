@@ -7,6 +7,7 @@ use DOMElement;
 use DOMXPath;
 use ServiceYar\Auth\Authorization;
 use ServiceYar\Auth\AuthException;
+use ServiceYar\Domain\Math\DecimalSum;
 use ServiceYar\Domain\PayrollDocuments;
 use ZipArchive;
 
@@ -89,35 +90,39 @@ final class PayrollWorkbook
         $color=$draft?'#FFF4E5':self::BRAND_SOFT;
         $statusInk=$draft?'#956017':self::BRAND_GREEN;
         $period=ExcelLocalization::jalali((string)$payroll['date_from']).' تا '.ExcelLocalization::jalali((string)$payroll['date_to']);
-        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی','اطلاع‌رسانی و هماهنگی','بالاسری شرکت','بیمه راننده','جمع کسورات','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی','حقوق ثبت‌شده سند','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع ناخالص سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)'];
+        $headers=['ردیف','نام','نام خانوادگی','کد ملی','شماره حساب','شبا','کارکرد ناخالص','نظارت و بازرسی','اطلاع‌رسانی و هماهنگی','بالاسری شرکت','بیمه راننده','جمع کسورات','خالص محاسباتی','مبلغ توافقی','پرداخت قبلی (از جمله مساعده)','مساعده پرداخت‌شده (جزء پرداخت قبلی)','حقوق ثبت‌شده سند','مانده پس از پرداخت‌های ثبت‌شده (ریال)','منبع کسورات','تعداد سرویس‌ها','تعداد دانش‌آموزان','مجموع ناخالص سرویس‌ها (ریال)','مجموع مسافت تعرفه (کیلومتر)'];
         $legacy=false;
         foreach($payroll['lines'] as $line)if(empty($line['deductions_historical']))$legacy=true;
         $note=($draft?'پیش‌نویس برای بررسی؛ مجوز پرداخت یا سند تأییدشده نیست.':'سند تأییدشده؛ به‌تنهایی گواه انجام پرداخت نیست.')
             .(!empty($payroll['has_estimated_lines'])?' | مبنای سند: برآورد تخصیص سرویس.':' | مبنای سند: کارکرد ثبت‌شده.')
             .($legacy?' | کسورات فاقد نسخه تاریخی، برآورد با نرخ فعلی هستند.':'')
-            .' | کسورات فقط از مبالغ حقوق ثبت‌شده در سند خوانده می‌شوند؛ سهم‌های نرخ‌نامه اولیا، گواهی صلاحیت و اختلاف گردکردن تعرفه جزو کسورات حقوق نیستند و صرفاً برای اطلاع گزارش می‌شوند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
+            .' | مانده = حقوق ثبت‌شده سند منهای پرداخت قبلی؛ مساعده زیرمجموعه پرداخت قبلی است و دوباره کسر نمی‌شود. | کسورات فقط از مبالغ حقوق ثبت‌شده در سند خوانده می‌شوند؛ سهم‌های نرخ‌نامه اولیا، گواهی صلاحیت و اختلاف گردکردن تعرفه جزو کسورات حقوق نیستند و صرفاً برای اطلاع گزارش می‌شوند. | مجموع مسافت: جمع مسافت تعرفه دانش‌آموزان، نه کیلومتر پیمایش خودرو؛ منبع جزئیات در یادداشت سلول‌ها.';
         // All text, including account IDs and names, is forced to string.
         // Escape before the vendor tag parser to prevent formula/tag injection.
         $label=static function(string $value,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $height=28,int $size=11,string $align='center'):string{
             $value=preg_replace('/[\x00-\x1F\x7F]/u',' ',$value)??'';
             return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" height="'.$height.'" font-size="'.$size.'" border="none none thin'.self::BRAND_LINE.' none"><'.$align.'><middle><wraptext><raw>'.htmlspecialchars($value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</raw></wraptext></middle></'.$align.'></style>'.($bold?'</b>':'');
         };
-        $money=static function(float $v,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $size=12,int $height=28):string{
-            // Keep the cell numeric; whole rials do not need a decimal suffix.
-            $format=round($v,2)===floor(round($v,2))?'#,##0':'#,##0.00';
-            return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" nf="'.$format.'" font-size="'.$size.'" height="'.$height.'" border="none none thin'.self::BRAND_LINE.' none"><center><middle>'.number_format($v,2,'.','').'</middle></center></style>'.($bold?'</b>':'');
+        $money=static function(float|int|string $v,string $bg,string $fg=self::BRAND_INK,bool $bold=false,int $size=12,int $height=28):string{
+            // String values stay exact through the decimal subtraction used for the balance column.
+            $value=is_float($v)?number_format($v,2,'.',''):(string)$v;
+            if(!preg_match('/^-?\d+(?:\.\d{1,2})?$/D',$value))throw new \InvalidArgumentException('Exact workbook amount required');
+            $fraction=str_contains($value,'.')?substr($value,strpos($value,'.')+1):'';
+            $format=trim($fraction,'0')===''?'#,##0':'#,##0.00';
+            return ($bold?'<b>':'').'<style bgcolor="'.$bg.'" color="'.$fg.'" nf="'.$format.'" font-size="'.$size.'" height="'.$height.'" border="none none thin'.self::BRAND_LINE.' none"><center><middle>'.$value.'</middle></center></style>'.($bold?'</b>':'');
         };
         $band=static function(string $value,string $bg,string $fg,int $height,int $size=11)use($label):array{
-            return array_merge([$label($value,$bg,$fg,true,$height,$size)],array_fill(0,20,$label(' ',$bg,$fg,true,$height,$size)));
+            return array_merge([$label($value,$bg,$fg,true,$height,$size)],array_fill(0,22,$label(' ',$bg,$fg,true,$height,$size)));
         };
         $rows=[
             $band('سرویس‌یار | لیست حقوق رانندگان | '.(string)$payroll['agency_name'],self::BRAND_GREEN,'#FFFFFF',40,18),
             $band($status.' | شماره سند: '.(string)$payroll['document_no'].' | دوره: '.$period.' | تعداد رانندگان: '.ExcelLocalization::digits((string)count($payroll['lines'])).' | مبالغ به ریال',$color,$statusInk,34,12),
             $band($note,self::BRAND_SOFT,self::BRAND_INK,34,11),
-            array_map(static fn($h,$i)=>$label($h,$i===15?self::BRAND_GOLD:self::BRAND_GREEN,$i===15?self::BRAND_INK:'#FFFFFF',true,40,12),$headers,array_keys($headers)),
+            array_map(static fn($h,$i)=>$label($h,$i===16?self::BRAND_GOLD:self::BRAND_GREEN,$i===16?self::BRAND_INK:'#FFFFFF',true,40,12),$headers,array_keys($headers)),
         ];
-        $fields=['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','agreed','paid','salary'];
+        $fields=['earned','supervision_deduction','coordination_deduction','overhead_deduction','insurance_deduction','total_deductions','net_earned','agreed','paid','advance_paid','salary','balance'];
         $totals=array_fill(0,count($fields),0.0);
+        $balanceTotal='0.00';
         $tariffRows=self::tariffBreakdownRows($payroll);
         $notes=[];$detailTotals=[0,0,0,0];$detailComplete=[true,true,true,true];
         foreach($payroll['lines'] as $i=>$line){
@@ -129,6 +134,7 @@ final class PayrollWorkbook
             // Financial worksheet columns must exactly match the saved
             // document snapshot. Parent-tariff components are disclosure only.
             $display=$line;
+            $display['balance']=DecimalSum::subtract((string)($line['salary']??0),(string)($line['paid']??0));
             if(is_numeric($tariff[2])&&is_numeric($tariff[3])){
                 $notes['K'.($i+5)]='بیمه سهم شهریه اولیا: '.(string)$tariff[7].' ریال | بیمه کسرشده از حقوق: '.(string)($line['insurance_deduction']??0).' ریال. این دو مبنا مستقل هستند.';
                 $notes['L'.($i+5)]='سهم‌های نرخ‌نامه اولیا و گواهی صلاحیت فقط اطلاع‌رسانی هستند؛ گواهی صلاحیت: '.(string)$tariff[8].' | کسورات واقعی سند حقوق: '.(string)$line['total_deductions'].' ریال.';
@@ -136,9 +142,10 @@ final class PayrollWorkbook
                 $notes['L'.($i+5)]='سهم‌های نرخ‌نامه نامشخص؛ ستون‌های مالی صرفاً از سند حقوق ثبت‌شده خوانده می‌شوند.';
             }
             foreach($fields as $j=>$field){
-                $value=(float)($display[$field]??0);
-                $totals[$j]+=$value;
-                $row[]=$money($value,$field==='salary'?'#FFF5D6':($field==='net_earned'?'#DCEDE2':$bg),$field==='total_deductions'?'#956017':self::BRAND_INK,in_array($field,['net_earned','salary'],true),$field==='salary'?13:12);
+                if($field==='balance'){
+                    $value=(string)$display[$field];$balanceTotal=DecimalSum::add($balanceTotal,$value);$totals[$j]=$balanceTotal;
+                }else{$value=(float)($display[$field]??0);$totals[$j]+=$value;}
+                $row[]=$money($value,$field==='salary'?'#FFF5D6':($field==='balance'?'#DCEDE2':($field==='net_earned'?'#DCEDE2':$bg)),$field==='total_deductions'?'#956017':self::BRAND_INK,in_array($field,['net_earned','salary','balance'],true),$field==='salary'||$field==='balance'?13:12);
             }
             $historical=!empty($line['deductions_historical']);
             $row[]=$label($historical?'ثبت‌شده در سند':'برآورد نرخ فعلی',$historical?$bg:'#FFF4E5',$historical?self::BRAND_INK:'#956017');
@@ -175,7 +182,7 @@ final class PayrollWorkbook
             foreach($values as $j=>$value){
                 if($value===null){$row[]=$label('نامشخص','#FFF4E5','#956017');$detailComplete[$j]=false;}
                 else{$row[]=$money((float)$value,$bg);$detailTotals[$j]+=$value;}
-                $notes[chr(82+$j).($i+5)]=$provenance."\n".implode("\n",$texts[$j]?:['موردی ثبت نشده است.']);
+                $notes[chr(84+$j).($i+5)]=$provenance."\n".implode("\n",$texts[$j]?:['موردی ثبت نشده است.']);
             }
             $rows[]=$row;
         }
@@ -187,12 +194,12 @@ final class PayrollWorkbook
         $rows[]=$summary;
         $writer=\Shuchkin\SimpleXLSXGen::fromArray($rows,$draft?'حقوق - پیش‌نویس':'حقوق - قطعی')
             ->setDefaultFont('Vazirmatn')->setDefaultFontSize(11)->rightToLeft()
-            ->freezePanes('D5')->autoFilter('A4:U'.max(4,$lastData))->a4Landscape(false)->setAuthor('ServiceYar');
-        foreach([1,2,3] as $r)$writer->mergeCells('A'.$r.':U'.$r);
+            ->freezePanes('D5')->autoFilter('A4:W'.max(4,$lastData))->a4Landscape(false)->setAuthor('ServiceYar');
+        foreach([1,2,3] as $r)$writer->mergeCells('A'.$r.':W'.$r);
         $writer->mergeCells('A'.($lastData+1).':F'.($lastData+1));
         // Widths fit numeric cells (including large document totals) and
         // preserve account identifiers; wrapped headings avoid wasted space.
-        foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,16,19,25,24] as $i=>$width)$writer->setColWidth($i+1,$width);
+        foreach([7,18,23,16,25,35,21,19,19,19,19,21,21,21,21,23,22,23,16,19,25,24,24] as $i=>$width)$writer->setColWidth($i+1,$width);
         foreach($notes as $cell=>$note)$writer->addCellNote($cell,$note);
         if(!empty($payroll['finalized_adjustments'])){
             $head=['شماره تعدیل','شناسه راننده','شناسه دانش‌آموز','شناسه سرویس','از تاریخ','تا تاریخ (شامل)','ناخالص قبلی','ناخالص جدید','اختلاف ناخالص','اختلاف کسورات','اختلاف خالص','تسویه‌شده','مانده تعدیل'];
@@ -298,10 +305,10 @@ final class PayrollWorkbook
             }
             $xpath->query('/s:worksheet/s:dimension')->item(0)->setAttribute('ref', 'A1:AZ'.(114 + $offset));
         }
-        // Keep the original Mehr layout intact; append an auditable deduction ledger after column AS.
-        $headers=['AT'=>'کارکرد ناخالص (ریال)','AU'=>'مدیریت، نظارت و بازرسی','AV'=>'اطلاع‌رسانی و هماهنگی','AW'=>'بالاسری شرکت','AX'=>'بیمه راننده','AY'=>'جمع کسورات','AZ'=>'خالص محاسباتی (ریال)'];
+        // Keep the original Mehr layout intact; append an auditable financial ledger after column AS.
+        $headers=['AT'=>'کارکرد ناخالص (ریال)','AU'=>'مدیریت، نظارت و بازرسی','AV'=>'اطلاع‌رسانی و هماهنگی','AW'=>'بالاسری شرکت','AX'=>'بیمه راننده','AY'=>'جمع کسورات','AZ'=>'خالص محاسباتی (ریال)','BA'=>'مساعده پرداخت‌شده (ریال)'];
         foreach($headers as $column=>$label)self::put($byNumber[3],$column,$label);
-        $xpath->query('/s:worksheet/s:dimension')->item(0)->setAttribute('ref','A1:AZ'.(114+$offset));
+        $xpath->query('/s:worksheet/s:dimension')->item(0)->setAttribute('ref','A1:BA'.(114+$offset));
         self::put($byNumber[1], 'A', 'لیست حقوق '.$payroll['agency_name'].' | '.$payroll['date_from'].' تا '.$payroll['date_to']);
         $work = 0.0;
         $salary = 0.0;
@@ -317,7 +324,7 @@ final class PayrollWorkbook
                     self::put($row, $column, $value);
                 }
             }
-            foreach(['AT'=>(float)$line['earned'],'AU'=>(float)$line['supervision_deduction'],'AV'=>(float)$line['coordination_deduction'],'AW'=>(float)$line['overhead_deduction'],'AX'=>(float)$line['insurance_deduction'],'AY'=>(float)$line['total_deductions'],'AZ'=>(float)$line['net_earned']] as $column=>$amount){
+            foreach(['AT'=>(float)$line['earned'],'AU'=>(float)$line['supervision_deduction'],'AV'=>(float)$line['coordination_deduction'],'AW'=>(float)$line['overhead_deduction'],'AX'=>(float)$line['insurance_deduction'],'AY'=>(float)$line['total_deductions'],'AZ'=>(float)$line['net_earned'],'BA'=>(float)($line['advance_paid']??0)] as $column=>$amount){
                 self::put($row,$column,$amount);
             }
             $work += (float)$line['earned'];

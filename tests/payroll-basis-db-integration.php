@@ -527,7 +527,7 @@ try{
         requireInvariant(is_string($xml),'Workbook sheet missing');
         $dom=new DOMDocument();requireInvariant($dom->loadXML($xml,LIBXML_NONET),'Workbook XML invalid');
         $xp=new DOMXPath($dom);$xp->registerNamespace('s','http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-        foreach(['G5'=>1200000,'L5'=>225600,'M5'=>974400,'P5'=>974400] as $cell=>$expected){
+        foreach(['G5'=>1200000,'L5'=>225600,'M5'=>974400,'Q5'=>974400,'R5'=>974400] as $cell=>$expected){
             $v=$xp->query('//s:c[@r="'.$cell.'"]/s:v');
             requireInvariant($v->length===1 && is_numeric($v->item(0)->textContent) && (float)$v->item(0)->textContent===$expected*1.0,'Workbook amount mismatch '.$cell);
         }

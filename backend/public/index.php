@@ -700,6 +700,8 @@ try {
  if($method==='GET'&&$path==='/api/v1/operations/debtors')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\StudentDebtors::report($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/school-debtors/options'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolDebtorsReport::options($s['id'],$aid,$_GET)]);}
  if($method==='GET'&&$path==='/api/v1/operations/school-debtors'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolDebtorsReport::report($s['id'],$aid,$_GET)]);}
+ if($method==='GET'&&$path==='/api/v1/operations/school-debtors/summary/options'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolDebtorsReport::summaryOptions($s['id'],$aid)]);}
+ if($method==='GET'&&$path==='/api/v1/operations/school-debtors/summary'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolDebtorsReport::summary($s['id'],$aid,$_GET)]);}
  if($method==='GET'&&$path==='/api/v1/operations/dashboard/details')Response::json(['ok'=>true,'data'=>OperationsService::dashboardDetails($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/reports/financial-reconciliation.xlsx'){
   Authorization::requirePermission($s['id'],'reports.view');
@@ -720,6 +722,12 @@ try {
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolDebtorsReport::report($s['id'],$aid,$_GET,true)]);
  }
  if($method==='GET'&&$path==='/api/v1/reports/school-debtors.xlsx')\ServiceYar\Reports\SchoolDebtorsWorkbook::download($s['id'],$aid,$_GET);
+ if($method==='GET'&&$path==='/api/v1/reports/school-debtors-summary.json'){
+  Authorization::requirePermission($s['id'],'reports.view');
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolDebtorsReport::summary($s['id'],$aid,$_GET,true)]);
+ }
+ if($method==='GET'&&$path==='/api/v1/reports/school-debtors-summary.xlsx')\ServiceYar\Reports\SchoolDebtorsSummaryWorkbook::download($s['id'],$aid,$_GET);
  if($method==='GET'&&preg_match('#^/api/v1/students/(\d+)/service-finance$#',$path,$m))Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\ServiceFinanceReport::report($s['id'],$aid,$_GET,(int)$m[1])]);
  if($method==='GET'&&$path==='/api/v1/operations/school-statement/rules'){Authorization::requirePermission($s['id'],'finance.view');Response::json(['ok'=>true,'data'=>json_decode(file_get_contents(__DIR__.'/../src/Domain/school-statement-template-1405.json'),true,512,JSON_THROW_ON_ERROR)]);}
  if($method==='GET'&&$path==='/api/v1/reports/school-statements/progress'){Authorization::requirePermission($s['id'],'finance.view');header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\StatementExportProgress::read($s['id'],$aid,(string)($_GET['token']??''))]);}
@@ -1086,6 +1094,7 @@ try {
  }
  if($method==='GET'&&$path==='/api/v1/operations/payroll/health'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\PayrollHealthCheck::report($s['id'],$aid,$_GET)]);}
  if($method==='GET'&&$path==='/api/v1/operations/payroll')Response::json(['ok'=>true,'data'=>OperationsService::payroll($s['id'],$aid,$_GET)]);
+ if($method==='GET'&&$path==='/api/v1/operations/ledger.xlsx')\ServiceYar\Reports\ReceiptPaymentWorkbook::download($s['id'],$aid,$_GET);
  if($method==='GET'&&$path==='/api/v1/operations/ledger')Response::json(['ok'=>true,'data'=>OperationsService::ledgerReport($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/grouping')Response::json(['ok'=>true,'data'=>OperationsService::grouping($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/distances')Response::json(['ok'=>true,'data'=>OperationsService::distances($s['id'],$aid,$_GET)]);

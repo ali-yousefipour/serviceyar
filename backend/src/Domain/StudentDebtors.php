@@ -5,9 +5,54 @@ namespace ServiceYar\Domain;
 use ServiceYar\Auth\AuthException;
 use ServiceYar\Auth\Authorization;
 use ServiceYar\Database\Connection;
+use ServiceYar\Domain\Math\DecimalSum;
 
 final class StudentDebtors
 {
+    /** Paid amounts are attributed only through the invoices recorded in each installment plan. */
+    private static function installmentPayments(\PDO $pdo,int $aid,array &$rows):void
+    {
+        foreach($rows as &$row){$row['installment_1_paid']='0.00';$row['installment_2_paid']='0.00';}
+        unset($row);
+        $studentIds=array_values(array_unique(array_filter(array_map(static fn(array $r):int=>(int)($r['id']??0),$rows))));
+        if(!$studentIds)return;
+        $planInvoices=[];
+        foreach(array_chunk($studentIds,500) as $studentChunk){
+            $marks=implode(',',array_fill(0,count($studentChunk),'?'));
+            $plans=$pdo->prepare("SELECT id,student_id,result_json FROM installment_plans WHERE agency_id=? AND student_id IN ($marks)");
+            $plans->execute(array_merge([$aid],$studentChunk));
+            foreach($plans->fetchAll(\PDO::FETCH_ASSOC) as $plan){
+                try{$result=json_decode((string)$plan['result_json'],true,512,JSON_THROW_ON_ERROR);}catch(\JsonException){continue;}
+                if(!is_array($result))continue;
+                foreach(is_array($result['invoiceIds']??null)?$result['invoiceIds']:[] as $invoiceId){
+                    if((is_int($invoiceId)||is_string($invoiceId))&&ctype_digit((string)$invoiceId)&&(int)$invoiceId>0)
+                        $planInvoices[(int)$invoiceId]=['studentId'=>(int)$plan['student_id'],'planId'=>(int)$plan['id']];
+                }
+            }
+        }
+        if(!$planInvoices)return;
+        $paid=[];$invoiceIds=array_keys($planInvoices);
+        foreach(array_chunk($invoiceIds,500) as $invoiceChunk){
+            $marks=implode(',',array_fill(0,count($invoiceChunk),'?'));
+            $query=$pdo->prepare("SELECT i.id,i.party_id,i.title,i.status,COALESCE(SUM(p.amount),0) paid
+                FROM invoices i LEFT JOIN payments p ON p.invoice_id=i.id AND p.agency_id=i.agency_id
+                WHERE i.agency_id=? AND i.party_type='student' AND i.id IN ($marks)
+                GROUP BY i.id,i.party_id,i.title,i.status");
+            $query->execute(array_merge([$aid],$invoiceChunk));
+            foreach($query->fetchAll(\PDO::FETCH_ASSOC) as $invoice){
+                $id=(int)$invoice['id'];$plan=$planInvoices[$id]??null;
+                if(!$plan||(int)$invoice['party_id']!==$plan['studentId']||$invoice['status']==='cancelled')continue;
+                foreach([1,2] as $number){
+                    $prefix='برنامه '.$plan['planId'].' · قسط '.$number;
+                    if((string)$invoice['title']===$prefix)
+                        $paid[$plan['studentId']][$number]=DecimalSum::add($paid[$plan['studentId']][$number]??'0',(string)$invoice['paid']);
+                }
+            }
+        }
+        foreach($rows as &$row){$student=(int)$row['id'];$row['installment_1_paid']=$paid[$student][1]??'0.00';$row['installment_2_paid']=$paid[$student][2]??'0.00';}
+        unset($row);
+    }
+
     public static function report(int $uid, int $aid, array $filter): array
     {
         return self::build($uid,$aid,$filter,false);
@@ -110,6 +155,7 @@ final class StudentDebtors
         $total=$rows[0]['total_debt']??'0.00';
         foreach ($rows as &$row) unset($row['total_debt']);
         unset($row);
+        self::installmentPayments(Connection::get(),$aid,$rows);
         $agency=Connection::get()->prepare('SELECT name FROM agencies WHERE id=?');
         $agency->execute([$aid]);
         return ['items'=>$rows,'total'=>$total,'unbilledCount'=>count(array_filter($rows,static fn($r)=>$r['balance_source']==='unbilled_service')),'unbilledTotal'=>array_sum(array_map(static fn($r)=>$r['balance_source']==='unbilled_service'?(float)$r['debt']:0,$rows)),'academicYear'=>$year,'agencyName'=>$agency->fetchColumn()?:'شرکت'];

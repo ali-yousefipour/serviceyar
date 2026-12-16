@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "7aafd9986f4294d43d281a6ac340daf6ca8395cc55df888615853c390a945ade",
+    "docs/user-guide/guide.json": "b1e1a2d8212437a9de6f9c3bbd6882d46921f62e4a5949e459c3812b59d137f9",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -47,6 +47,7 @@
     "frontend/guide/images/student-discounts.png": "1ab7019e79e4ca50c644d11d88c0ffabf9c1142edb36f55342191baa564d6071",
     "frontend/guide/images/08-credit-approved.png": "a328d64923f734f6802446d271dac4dab6c242b5de8c1a3425195767332970b2",
     "frontend/guide/images/debtors.png": "ba58c535e853f1c82ee08bb52a86e7ee8cdce5c383a9be9c4dd0afd700d81044",
+    "frontend/guide/images/school-debtors-summary.jpg": "da300924c754013082ea622df367731abe199f59806a64b63b42779f6da686f0",
     "frontend/guide/images/financial-reconciliation.png": "734796772c27fb147c57403b903997180263f40c89c22ab91788fadd6dd87ecb",
     "frontend/guide/images/accounting-documents.png": "b7a47e00d8cd4a4062b2b3654c1261c3164aea97cc9709afeafa29f3a9ff725b",
     "frontend/guide/images/agreements.png": "f4cc14e6f3665db8373e7b8f4f5ed679881bc3247684f1b03e3fe9e2f461331f",
@@ -66,5 +67,5 @@
     "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6",
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5"
   },
-  "pdf": "9c9c59255a5c57818b3e7fa88ebbfa63273fb0dc9249646aae71d1cb8615f756"
+  "pdf": "41df7cdb36679f4e53d1c2cd80c2f524f54384512f9032a8891d628b4a629845"
 }

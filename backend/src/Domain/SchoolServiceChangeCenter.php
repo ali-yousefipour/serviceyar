@@ -66,6 +66,8 @@ final class SchoolServiceChangeCenter
             throw new AuthException(422,'برای وقفه موقت تاریخ پایان الزامی است.','SERVICE_CHANGE_END_REQUIRED');
         if($type==='direction_cancel'&&!in_array($input['direction']??null,['outbound','inbound'],true))
             throw new AuthException(422,'مسیر رفت یا برگشت باید انتخاب شود.','SERVICE_CHANGE_DIRECTION_REQUIRED');
+        if(in_array($type,['transfer','school_transfer'],true)&&!empty($input['direction']))
+            throw new AuthException(422,'مدل فعلی انتقال، کل تخصیص دانش‌آموز را جابه‌جا می‌کند و تفکیک راننده مسیر رفت و برگشت را پشتیبانی نمی‌کند.','SERVICE_TRANSFER_DIRECTION_UNSUPPORTED');
         $temporaryDriver=null;$temporaryMonthly=null;
         if($type==='temporary_driver'){
             $temporaryDriver=filter_var($input['temporaryDriverId']??null,FILTER_VALIDATE_INT);

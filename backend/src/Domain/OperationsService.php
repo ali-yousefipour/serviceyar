@@ -6,6 +6,7 @@ use PDO;
 use ServiceYar\Auth\Authorization;
 use ServiceYar\Auth\AuthException;
 use ServiceYar\Database\Connection;
+use ServiceYar\Domain\Math\DecimalSum;
 
 final class OperationsService
 {
@@ -510,6 +511,12 @@ final class OperationsService
     private static function calculatePayroll(int $uid,int $aid,array $filter,?array $startPreview=null,bool $includeMembers=false,bool $reviewAuthorization=false): array
     {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
+        try{$p->query('SELECT payment_type FROM driver_payments LIMIT 0');}
+        catch(\PDOException $e){
+            if((int)($e->errorInfo[1]??0)===1054||(int)($e->errorInfo[1]??0)===1146)
+                throw new AuthException(503,'ابتدا میگریشن ۰۲۰۷ ثبت نوع پرداخت راننده را اجرا کنید.','DRIVER_ADVANCE_SCHEMA_REQUIRED');
+            throw $e;
+        }
         $estimateRequested=($filter['calculationMode']??'recorded')==='assignment_estimate';
         if(!in_array(($filter['calculationMode']??'recorded'),['recorded','assignment_estimate'],true))throw new AuthException(422,'روش محاسبه حقوق نامعتبر است.','VALIDATION_ERROR');
         $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
@@ -532,6 +539,7 @@ final class OperationsService
           (SELECT COUNT(*) FROM driver_work w WHERE w.driver_id=d.id AND w.agency_id=d.agency_id AND w.work_date BETWEEN :cf AND :ct AND w.status<>\'cancelled\') recorded_work_count,
           '.DriverPaymentEvidence::direct('d.id','d.agency_id',':pf',':pt').' paid,
           '.DriverPaymentEvidence::ledger('d.id','d.agency_id',':lf',':lt').' ledger_paid,
+          '.DriverPaymentEvidence::advances('d.id','d.agency_id',':apf',':apt').' advance_paid,
           (SELECT COALESCE(SUM(s.agreed_amount),0) FROM services s WHERE s.driver_id=d.id AND s.agency_id=d.agency_id AND s.is_active=1) agreed,
           (SELECT COALESCE(SUM(st.driver_base_monthly),0)
              FROM services s
@@ -544,7 +552,16 @@ final class OperationsService
              JOIN students st ON st.id=ss.student_id AND st.agency_id=s.agency_id
              WHERE s.driver_id=d.id AND s.agency_id=d.agency_id AND s.is_active=1 AND s.status=\'active\' AND st.is_active=1) assigned_student_count
           FROM drivers d WHERE d.agency_id=:a AND (d.is_active=1'.$extraDriverSql.') ORDER BY d.last_name,d.first_name');
-        $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to]);$rows=$q->fetchAll();
+        $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to,'apf'=>$from,'apt'=>$to]);$rows=$q->fetchAll();
+        $driverContracts=[];
+        if($estimateRequested){
+            $contracts=$p->prepare("SELECT id,party_id,start_date,end_date FROM contracts
+                WHERE agency_id=? AND party_type='driver' AND status='active' AND party_id IS NOT NULL
+                ORDER BY party_id,start_date,id");
+            $contracts->execute([$aid]);
+            foreach($contracts->fetchAll(PDO::FETCH_ASSOC) as $contract)
+                $driverContracts[(int)$contract['party_id']][]=$contract;
+        }
         $adjustmentCash=FinalizedPayrollSettlement::period($p,$aid,$from,$to);
         $knownDrivers=array_fill_keys(array_map('intval',array_column($rows,'id')),true);
         $recordedBases=[];
@@ -987,6 +1004,41 @@ final class OperationsService
                 if(isset($startPreview['assignments'][$previewKey]))$previewMatched['assignment:'.$previewKey]=true;
                 continue;
             }
+            $driverContract=null;
+            $contractRows=array_values(array_filter($driverContracts[$currentDriver]??[],static function(array $contract)use($from,$to):bool{
+                $start=$contract['start_date']??null;$end=$contract['end_date']??null;
+                if(!is_string($start)||!self::validDate($start)||($end!==null&&!self::validDate((string)$end)))return true;
+                return $start<=$to&&($end===null||(string)$end>=$from);
+            }));
+            if($estimateRequested&&!$changes&&!$substitutes&&$contractRows){
+                if(count($contractRows)!==1||!is_string($contractRows[0]['start_date'])||!self::validDate($contractRows[0]['start_date'])||
+                    ($contractRows[0]['end_date']!==null&&!self::validDate((string)$contractRows[0]['end_date']))){
+                    $conflicts[]=[
+                        'studentId'=>$studentId,'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
+                        'driverId'=>$currentDriver,'driverName'=>trim((string)$member['driver_first_name'].' '.(string)$member['driver_last_name']),
+                        'serviceId'=>$serviceId,'serviceName'=>(string)$member['title'],
+                        'reasonCode'=>'DRIVER_CONTRACT_PERIOD_AMBIGUOUS',
+                        'reason'=>'قرارداد فعال راننده برای این دوره یکتا و دارای تاریخ شروع و پایان معتبر نیست؛ برآورد حقوق با ۳۰ روز انجام نشد.',
+                        'severity'=>'blocking','effectiveDate'=>$from,'recordedBasis'=>$member['driver_base_monthly'],
+                        'suggestedAction'=>'قراردادهای فعال راننده را بررسی کنید و فقط قرارداد معتبر این دوره را با تاریخ‌های درست فعال نگه دارید.'
+                    ];
+                    continue;
+                }
+                $driverContract=$contractRows[0];
+                if((string)$driverContract['start_date']>$to||($driverContract['end_date']!==null&&(string)$driverContract['end_date']<$from))continue;
+                if($actualStart===null||$actualStart===''||(string)$actualStart<(string)$driverContract['start_date'])
+                    $actualStart=(string)$driverContract['start_date'];
+                if($driverContract['end_date']!==null&&($actualEnd===null||(string)$actualEnd>(string)$driverContract['end_date']))
+                    $actualEnd=(string)$driverContract['end_date'];
+            }
+            if($driverContract!==null){
+                $contractLo=max($from,(string)$driverContract['start_date'],(string)($actualStart?:$driverContract['start_date']));
+                $contractHi=min($to,(string)($driverContract['end_date']??$to),(string)($actualEnd??$to));
+                $servicesMap[$serviceKey]['driver_contract_start']=(string)$driverContract['start_date'];
+                $servicesMap[$serviceKey]['driver_contract_end']=$driverContract['end_date'];
+                $servicesMap[$serviceKey]['driver_contract_days']=$contractLo<=$contractHi
+                    ?EffectiveDatedFinancialTimeline::days($contractLo,EffectiveDatedFinancialTimeline::next($contractHi)):0;
+            }
             // Creation time is only a signal of missing legacy evidence, never the actual start.
             $createdInOrAfterPeriod=($actualStart===null||$actualStart==='') &&
                 (substr((string)$member['student_created_at'],0,10)>$from ||
@@ -1142,6 +1194,11 @@ final class OperationsService
             if(!ctype_digit((string)$serviceId)||!is_numeric($days)||floor((float)$days)!==(float)$days||(int)$days<0||(int)$days>30)
                 throw new AuthException(422,'روزهای کارکرد هر سرویس باید عدد صحیح بین صفر تا ۳۰ باشد.','INVALID_SERVICE_DAYS');
         }
+        foreach($byDriver as $services)foreach($services as $service){
+            $serviceId=(int)$service['service_id'];
+            if(isset($service['driver_contract_start'])&&array_key_exists($serviceId,$overrides)&&(int)$overrides[$serviceId]!==30)
+                throw new AuthException(422,'تاریخ قرارداد راننده از قبل در سهم هر دانش‌آموز اعمال شده است؛ تغییر جداگانه روزهای سرویس موجب محاسبه تکراری می‌شود.','DRIVER_CONTRACT_DAYS_LOCKED');
+        }
         $rows=array_values(array_filter($rows,static fn($row)=>(int)$row['driver_current_active']===1||!empty($byDriver[(int)$row['id']])));
         $policyRates=DriverDeductionPolicy::rates($aid);
         foreach($rows as &$r){
@@ -1166,6 +1223,9 @@ final class OperationsService
                   'code'=>$service['code'],'studentCount'=>(int)$service['student_count'],
                   'feeSource'=>$service['fee_source'],'monthlyGross'=>$amount,
                   'days'=>$days,'earnedGross'=>$prorated,'deductibleGross'=>$periodDeductible,'historicalAssignment'=>!empty($service['historical_assignment']),
+                  'driverContractStart'=>$service['driver_contract_start']??null,
+                  'driverContractEnd'=>$service['driver_contract_end']??null,
+                  'driverContractDays'=>$service['driver_contract_days']??null,
                   'studentDiscountIrr'=>ServiceFinancialBasis::prorate((int)($service['student_discount_irr']??0),$days)];
                 if($includeMembers){
                     $members=$service['members']??[];$allocated=0;$cumulative=0;$deductibleCumulative=0;$deductibleAllocated=0;
@@ -1336,11 +1396,32 @@ final class OperationsService
     public static function ledgerReport(int $uid,int $aid,array $filter): array
     {
         $p=self::scope($uid,$aid,'finance.view');[$from,$to]=self::range($filter);
-        $q=$p->prepare('SELECT party_type,party_id,SUM(receipt_amount) receipts,SUM(payment_amount) payments FROM (
+        $partyType=(string)($filter['partyType']??'');
+        if(!in_array($partyType,['','student','driver'],true))
+            throw new AuthException(422,'نوع طرف حساب نامعتبر است.','VALIDATION_ERROR');
+        $partyFilter=$partyType!==''?' WHERE entries.party_type=:party_type':'';
+        $q=$p->prepare('SELECT entries.party_type,entries.party_id,
+          SUM(entries.receipt_amount) receipts,SUM(entries.payment_amount) payments,
+          CASE entries.party_type
+            WHEN \'student\' THEN (SELECT CONCAT_WS(\' \',st.first_name,st.last_name) FROM students st WHERE st.id=entries.party_id AND st.agency_id=:name_a1)
+            WHEN \'driver\' THEN (SELECT CONCAT_WS(\' \',dr.first_name,dr.last_name) FROM drivers dr WHERE dr.id=entries.party_id AND dr.agency_id=:name_a2)
+            WHEN \'school\' THEN (SELECT sc.name FROM schools sc WHERE sc.id=entries.party_id AND sc.agency_id=:name_a3)
+            WHEN \'agency\' THEN (SELECT ag.name FROM agencies ag WHERE ag.id=entries.party_id AND ag.id=:name_a4)
+            WHEN \'invoice\' THEN (SELECT i.title FROM invoices i WHERE i.id=entries.party_id AND i.agency_id=:name_a5)
+            ELSE NULL END party_name
+        FROM (
           SELECT party_type,party_id,CASE WHEN direction=\'receipt\' THEN amount ELSE 0 END receipt_amount,CASE WHEN direction=\'payment\' THEN amount ELSE 0 END payment_amount FROM ledger_entries WHERE agency_id=:a1 AND is_active=1 AND entry_date BETWEEN :f1 AND :t1
           UNION ALL SELECT COALESCE(i.party_type,\'invoice\'),COALESCE(i.party_id,i.id),p.amount,0 FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE p.agency_id=:a2 AND p.payment_date BETWEEN :f2 AND :t2
           UNION ALL SELECT \'driver\',driver_id,0,amount FROM driver_payments WHERE agency_id=:a3 AND payment_date BETWEEN :f3 AND :t3
-        ) entries GROUP BY party_type,party_id ORDER BY party_type,party_id');$q->execute(['a1'=>$aid,'f1'=>$from,'t1'=>$to,'a2'=>$aid,'f2'=>$from,'t2'=>$to,'a3'=>$aid,'f3'=>$from,'t3'=>$to]);return ['items'=>$q->fetchAll(),'from'=>$from,'to'=>$to];
+        ) entries'.$partyFilter.' GROUP BY entries.party_type,entries.party_id ORDER BY entries.party_type,entries.party_id');
+        $params=['a1'=>$aid,'f1'=>$from,'t1'=>$to,'a2'=>$aid,'f2'=>$from,'t2'=>$to,'a3'=>$aid,'f3'=>$from,'t3'=>$to,
+            'name_a1'=>$aid,'name_a2'=>$aid,'name_a3'=>$aid,'name_a4'=>$aid,'name_a5'=>$aid];
+        if($partyType!=='')$params['party_type']=$partyType;
+        $q->execute($params);$items=$q->fetchAll(PDO::FETCH_ASSOC);$receipts='0';$payments='0';
+        foreach($items as &$item){$item['net']=DecimalSum::subtract((string)$item['receipts'],(string)$item['payments']);$receipts=DecimalSum::add($receipts,(string)$item['receipts']);$payments=DecimalSum::add($payments,(string)$item['payments']);}
+        unset($item);
+        return ['items'=>$items,'from'=>$from,'to'=>$to,'partyType'=>$partyType,
+            'totals'=>['receipts'=>$receipts,'payments'=>$payments,'net'=>DecimalSum::subtract($receipts,$payments)]];
     }
 
     public static function schoolReport(int $uid,int $aid): array

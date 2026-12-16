@@ -29,7 +29,8 @@
     "tests/journal-balance.cjs",
     "tests/student-discount-workflow-contract.cjs",
     "tests/payroll-period-audit.php",
-    "tests/school-debtors-report-contract.cjs"
+    "tests/school-debtors-report-contract.cjs",
+    "tests/finance-export-contract.cjs"
   ],
   "contracts": [
     "tests/guide-assistant.cjs",

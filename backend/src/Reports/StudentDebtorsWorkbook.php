@@ -19,6 +19,8 @@ final class StudentDebtorsWorkbook
         'monthly_fee'=>['مبلغ ماهیانه سرویس (ریال)',19],
         'annual_fee'=>['مبلغ سالانه سرویس (غیرمبنای مانده)',19],
         'paid'=>['پرداخت‌شده (ریال)',19],
+        'installment_1_paid'=>['پرداخت قسط اول (ریال)',19],
+        'installment_2_paid'=>['پرداخت قسط دوم (ریال)',19],
         'debt'=>['بدهی باقی‌مانده (ریال)',19],
         'national_code'=>['کد ملی دانش‌آموز',16],
         'father_name'=>['نام پدر',16],
@@ -47,12 +49,12 @@ final class StudentDebtorsWorkbook
         'reconciliation_status'=>['وضعیت تطبیق مالی',32],
         'invoice_total'=>['جمع فاکتورهای معتبر (ریال)',19],
     ];
-    private const MONEY = ['monthly_fee','annual_fee','paid','debt','invoice_total','contract_amount','credit'];
+    private const MONEY = ['monthly_fee','annual_fee','paid','installment_1_paid','installment_2_paid','debt','invoice_total','contract_amount','credit'];
     public static function columns(?string $raw=null): array
     {
         $keys=$raw===null?[]:explode(',',$raw);
         $keys=array_values(array_unique(array_filter($keys,static fn($k)=>isset(self::COLUMNS[$k]))));
-        return $keys?:['student','school','service','basis','guardian_mobile','tariff_distance_km','monthly_fee','invoice_total','paid','debt'];
+        return $keys?:['student','school','service','basis','guardian_mobile','tariff_distance_km','monthly_fee','invoice_total','paid','installment_1_paid','installment_2_paid','debt'];
     }
     private static function value(array $row,string $key): string
     {
@@ -115,11 +117,11 @@ final class StudentDebtorsWorkbook
             $moneyHead=array_map(static fn($key)=>self::COLUMNS[$key][0],$moneyKeys);
             $rows=[
                 ['<center><b><style font-size="14" height="27" bgcolor="#005B35" color="#FFFFFF">'.$label($title).'</style></b></center>'],
-                ['<center><style height="17" color="#005B35">'.$label('تاریخ گزارش‌گیری '.$date.' · سال تحصیلی '.$report['academicYear']).'</style></center>'],
+                ['<center><wraptext><style height="31" color="#005B35">'.$label('تاریخ گزارش‌گیری '.$date.' · سال تحصیلی '.$report['academicYear'].' · پرداخت هر قسط از دریافت ثبت‌شده روی فاکتور همان قسط محاسبه می‌شود؛ برگشت بدون انتساب جدا می‌ماند.').'</style></wraptext></center>'],
                 ['<center><b><style height="19" color="#005B35">'.$label(($report['agencyName']??'شرکت').' - سامانه سرویس یار').'</style></b></center>'],
                 array_merge(array_map(static fn($v)=>'<center><wraptext><b><style height="31" bgcolor="#087447" color="#FFFFFF"'.$border.'>'.$v.'</style></b></wraptext></center>',$head),$moneyHead),
             ];
-            $total='0.00';$debtNumeric=true;
+            $totals=array_fill_keys($moneyKeys,'0.00');$numeric=array_fill_keys($moneyKeys,true);
             foreach ($group['items'] as $item) {
                 $row=array_map(static fn($key)=>self::value($item,$key),$columns);
                 $values=array_map(static function($key)use($item){$value=(string)($item[$key]??0);return DecimalSum::excelNumericSafe($value)?$value:chr(0).$value;},$moneyKeys);
@@ -128,22 +130,21 @@ final class StudentDebtorsWorkbook
                 $row=array_map(static fn(string $value,int $index): string =>
                     ($index===0?'<right>':'<center>').$style.'<raw>'.$label(str_replace(["\r","\n"],' ',$value))
                     .'</raw></style>'.($index===0?'</right>':'</center>'),$row,array_keys($row));
-                $debt=(string)$item['debt'];$total=DecimalSum::add($total,$debt);$debtNumeric=$debtNumeric&&DecimalSum::excelNumericSafe($debt);
+                foreach($moneyKeys as $key){$value=(string)($item[$key]??0);$numeric[$key]=$numeric[$key]&&DecimalSum::excelNumericSafe($value);$totals[$key]=DecimalSum::add($totals[$key],$value);}
                 $rows[]=array_merge($row,$values);
             }
             $last=count($rows);
             $end=self::col(count($head));
-            $number=$total;
             $footerStyle='<b><style bgcolor="#E8F5ED" color="#005B35"'.$border.'>';
             $footer=array_fill(0,count($head)+count($moneyKeys),$footerStyle.'</style></b>');
-            $debtIndex=array_search('debt',$columns,true);
-            if ($debtIndex!==false) {
-                if ($debtIndex!==0) $footer[0]=$footerStyle.'مجموع بدهی</style></b>';
-                $footer[$debtIndex]=$footerStyle.($debtIndex===0?'مجموع: ':'').self::persianMoney($number).'</style></b>';
-                $rawIndex=count($head)+array_search('debt',$moneyKeys,true);
-                $debtColumn=self::col($rawIndex+1);
-                $formula=$last>4?"SUM({$debtColumn}5:{$debtColumn}{$last})":'0';
-                $footer[$rawIndex]=$debtNumeric&&DecimalSum::excelNumericSafe($number)?'<f v="'.$number.'">'.$formula.'</f>':chr(0).$number;
+            foreach(['debt'=>'مجموع بدهی','installment_1_paid'=>'جمع پرداخت قسط اول','installment_2_paid'=>'جمع پرداخت قسط دوم'] as $key=>$caption){
+                $columnIndex=array_search($key,$columns,true);$moneyIndex=array_search($key,$moneyKeys,true);
+                if($columnIndex===false||$moneyIndex===false)continue;
+                if($columnIndex===0)$footer[0]=$footerStyle.$caption.'</style></b>';
+                $footer[$columnIndex]=$footerStyle.self::persianMoney($totals[$key]).'</style></b>';
+                $rawIndex=count($head)+$moneyIndex;$moneyColumn=self::col($rawIndex+1);
+                $formula=$last>4?"SUM({$moneyColumn}5:{$moneyColumn}{$last})":'0';
+                $footer[$rawIndex]=$numeric[$key]&&DecimalSum::excelNumericSafe($totals[$key])?'<f v="'.$totals[$key].'">'.$formula.'</f>':chr(0).$totals[$key];
             }
             $rows[]=$footer;
             $book->addSheet($rows,$name);

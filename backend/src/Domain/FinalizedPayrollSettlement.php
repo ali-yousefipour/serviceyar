@@ -113,13 +113,14 @@ final class FinalizedPayrollSettlement
                 $ledger=$resource==='ledger';$table=$ledger?'ledger_entries':'driver_payments';
                 $date=$ledger?'entry_date':'payment_date';$driver=$ledger?'party_id':'driver_id';
                 $party=$ledger?" AND p.party_type='driver' AND p.is_active=1 AND p.direction=?":'';
+                $paymentKind=$ledger?'':" AND p.payment_type='salary_payment'";
                 $args=[$resource,$agency,(int)$a['driver_id']];
                 if($ledger)$args[]=$remaining>0?'payment':'receipt';
                 array_push($args,$a['recorded_date'],$today,abs($remaining));
                 $matches=self::rows($pdo,"SELECT p.id AS sourceId,p.amount,p.$date AS paymentDate,p.reference_no AS referenceNo,d.document_no AS journalNo
                     FROM $table p JOIN financial_postings fp ON fp.agency_id=p.agency_id AND fp.resource=? AND fp.source_id=p.id
                     JOIN accounting_documents d ON d.id=fp.document_id AND d.agency_id=p.agency_id AND d.status='approved'
-                    WHERE p.agency_id=? AND p.$driver=? $party AND p.$date BETWEEN ? AND ? AND p.amount>0 AND p.amount<=?
+                    WHERE p.agency_id=? AND p.$driver=? $party $paymentKind AND p.$date BETWEEN ? AND ? AND p.amount>0 AND p.amount<=?
                     AND p.amount=d.total_amount AND TRIM(p.reference_no)<>'' AND NOT EXISTS(
                         SELECT 1 FROM finalized_payroll_adjustment_settlements s WHERE s.agency_id=p.agency_id
                         AND s.accounting_document_id=d.id)

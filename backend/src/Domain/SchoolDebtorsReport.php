@@ -24,6 +24,13 @@ final class SchoolDebtorsReport
         'totalPaid' => 'total_paid',
         'balance' => 'balance',
     ];
+    private const SUMMARY_SORTS = [
+        'school' => 'school_name',
+        'totalDebt' => 'total_debt',
+        'monthlyAmount' => 'monthly_amount',
+        'totalPaid' => 'total_paid',
+        'balance' => 'total_balance',
+    ];
 
     private static function authorize(int $uid, int $aid): void
     {
@@ -103,6 +110,50 @@ final class SchoolDebtorsReport
         $periods = array_map(static fn(string $year): array => ['value' => $year, 'label' => $year], array_values($years));
         $periods[] = ['value' => self::UNALLOCATED, 'label' => 'بدون سال تحصیلی · تخصیص نامشخص'];
         return ['schools' => $schools, 'periods' => $periods];
+    }
+
+    /** Period choices for the all-schools summary use only this tenant's records. */
+    public static function summaryOptions(int $uid, int $aid): array
+    {
+        self::authorize($uid, $aid);
+        $pdo = Connection::get();
+        $rawYears = [];
+        $collect = static function (string $sql, array $params) use ($pdo, &$rawYears): void {
+            $query = $pdo->prepare($sql);
+            $query->execute($params);
+            array_push($rawYears, ...$query->fetchAll(PDO::FETCH_COLUMN));
+        };
+
+        $studentYear = StudentBalance::academicYearKeySql('students.academic_year');
+        $collect("SELECT DISTINCT $studentYear FROM students JOIN schools sc ON sc.id=students.school_id AND sc.agency_id=students.agency_id AND sc.is_active=1 WHERE students.agency_id=? AND students.is_active=1 AND students.academic_year IS NOT NULL AND TRIM(students.academic_year)<>''", [$aid]);
+        $invoiceYear = StudentBalance::invoiceYearSql('i');
+        $collect("SELECT DISTINCT $invoiceYear FROM invoices i JOIN students ON students.id=i.party_id AND students.agency_id=i.agency_id JOIN schools sc ON sc.id=students.school_id AND sc.agency_id=students.agency_id AND sc.is_active=1 WHERE i.agency_id=? AND i.party_type='student' AND students.is_active=1", [$aid]);
+        if (VehicleClassSchema::exists($pdo)) {
+            $year = StudentBalance::academicYearKeySql('adj.academic_year');
+            $collect("SELECT DISTINCT $year FROM vehicle_class_debt_adjustments adj JOIN students ON students.id=adj.student_id AND students.agency_id=adj.agency_id JOIN schools sc ON sc.id=students.school_id AND sc.agency_id=students.agency_id AND sc.is_active=1 WHERE adj.agency_id=? AND students.is_active=1 AND adj.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)", [$aid]);
+        }
+        if (StudentDiscountSchema::exists($pdo)) {
+            $year = StudentBalance::academicYearKeySql('sd.academic_year');
+            $collect("SELECT DISTINCT $year FROM student_discount_financial_effects sd JOIN students ON students.id=sd.student_id AND students.agency_id=sd.agency_id JOIN schools sc ON sc.id=students.school_id AND sc.agency_id=students.agency_id AND sc.is_active=1 WHERE sd.agency_id=? AND students.is_active=1 AND sd.effective_date<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)", [$aid]);
+        }
+        if (FinancialReconstructionService::schemaReady($pdo)) {
+            $year = StudentBalance::academicYearKeySql('adj.academic_year');
+            $collect("SELECT DISTINCT $year FROM financial_reconstruction_student_debt_adjustments adj JOIN financial_reconstruction_runs r ON r.id=adj.run_id AND r.agency_id=adj.agency_id JOIN students ON students.id=adj.student_id AND students.agency_id=adj.agency_id JOIN schools sc ON sc.id=students.school_id AND sc.agency_id=students.agency_id AND sc.is_active=1 WHERE adj.agency_id=? AND students.is_active=1 AND r.status='applied' AND adj.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)", [$aid]);
+        }
+
+        $years = [];
+        foreach ($rawYears as $rawYear) {
+            try {
+                $year = ContractBilling::year((string)$rawYear);
+                $years[$year] = $year;
+            } catch (AuthException) {
+                // Invalid historical period labels remain available in the unallocated bucket.
+            }
+        }
+        uksort($years, static fn(string $a, string $b): int => strcmp($b, $a));
+        $periods = array_map(static fn(string $year): array => ['value' => $year, 'label' => $year], array_values($years));
+        $periods[] = ['value' => self::UNALLOCATED, 'label' => 'بدون سال تحصیلی · تخصیص نامشخص'];
+        return ['periods' => $periods];
     }
 
     private static function period(mixed $raw): array
@@ -261,6 +312,124 @@ final class SchoolDebtorsReport
             'summary' => [
                 'totalCount' => $count,
                 'totalDebt' => self::moneyString($summary['total_debt'] ?? '0'),
+                'totalPaid' => self::moneyString($summary['total_paid'] ?? '0'),
+                'totalBalance' => self::moneyString($summary['total_balance'] ?? '0'),
+            ],
+            'pagination' => ['page' => $page, 'pageSize' => $pageSize, 'totalPages' => $totalPages],
+            'filters' => ['search' => $search, 'positiveOnly' => $positiveOnly, 'sortBy' => $sortBy, 'sortDirection' => $direction],
+        ];
+    }
+
+    /** School-level aggregation using the same period debt and receipt expressions as the student report. */
+    public static function summary(int $uid, int $aid, array $filter, bool $allRows = false): array
+    {
+        self::authorize($uid, $aid);
+        $pdo = Connection::get();
+        $period = self::period($filter['academicYear'] ?? null);
+        $search = $filter['search'] ?? '';
+        if (!is_string($search) || mb_strlen($search) > 160)
+            throw new AuthException(422, 'عبارت جست‌وجو معتبر یا در محدوده مجاز نیست.', 'VALIDATION_ERROR');
+        $search = trim($search);
+
+        $positiveOnly = $filter['positiveOnly'] ?? '1';
+        if (!in_array((string)$positiveOnly, ['0', '1'], true))
+            throw new AuthException(422, 'گزینه نمایش مانده بدهی معتبر نیست.', 'VALIDATION_ERROR');
+        $positiveOnly = (string)$positiveOnly === '1';
+        $sortBy = $filter['sortBy'] ?? 'balance';
+        if (!is_string($sortBy) || !isset(self::SUMMARY_SORTS[$sortBy]))
+            throw new AuthException(422, 'ستون مرتب‌سازی معتبر نیست.', 'VALIDATION_ERROR');
+        $direction = strtolower((string)($filter['sortDirection'] ?? 'desc'));
+        if (!in_array($direction, ['asc', 'desc'], true))
+            throw new AuthException(422, 'جهت مرتب‌سازی معتبر نیست.', 'VALIDATION_ERROR');
+        $pageSize = self::pageNumber($filter['pageSize'] ?? null, self::PAGE_SIZE, self::MAX_PAGE_SIZE);
+        $page = self::pageNumber($filter['page'] ?? null, 1, 1000000);
+
+        $periodSql = 'report_period.academic_year';
+        $chargeSql = $period['value'] === self::UNALLOCATED
+            ? StudentBalance::unallocatedInvoicesSql()
+            : StudentBalance::invoicesForAcademicYearSql($periodSql);
+        $paidSql = $period['value'] === self::UNALLOCATED
+            ? StudentBalance::unallocatedReceiptsSql()
+            : StudentBalance::receiptsForAcademicYearSql($periodSql);
+
+        $where = [];
+        $params = ['academicYear' => $period['value'], 'studentAgency' => $aid, 'schoolAgency' => $aid];
+        if ($positiveOnly) $where[] = 'school_rows.total_balance>0';
+        if ($search !== '') {
+            $where[] = "school_rows.school_name LIKE :schoolSearch ESCAPE '!'";
+            $params['schoolSearch'] = self::escapeLike($search);
+        }
+        $filterSql = $where ? ' WHERE '.implode(' AND ', $where) : '';
+        $with = "WITH report_period AS (
+            SELECT CAST(:academicYear AS CHAR(20) CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS academic_year
+        ), student_amounts AS (
+            SELECT students.id AS student_id,students.school_id,COALESCE(students.monthly_fee,0) AS monthly_amount,
+                   $chargeSql AS total_debt,$paidSql AS total_paid
+            FROM students
+            JOIN schools sc ON sc.id=students.school_id AND sc.agency_id=students.agency_id AND sc.is_active=1
+            CROSS JOIN report_period
+            WHERE students.agency_id=:studentAgency AND students.is_active=1
+        ), student_balances AS (
+            SELECT student_id,school_id,monthly_amount,total_debt,total_paid,
+                   CAST(GREATEST(0,ROUND(total_debt-total_paid,2)) AS DECIMAL(30,2)) AS balance
+            FROM student_amounts
+        ), school_rows AS (
+            SELECT sc.id AS school_id,sc.name AS school_name,COUNT(sb.student_id) AS student_count,
+                   CAST(COALESCE(SUM(sb.total_debt),0) AS DECIMAL(30,2)) AS total_debt,
+                   CAST(COALESCE(SUM(sb.monthly_amount),0) AS DECIMAL(30,2)) AS monthly_amount,
+                   CAST(COALESCE(SUM(sb.total_paid),0) AS DECIMAL(30,2)) AS total_paid,
+                   CAST(COALESCE(SUM(sb.balance),0) AS DECIMAL(30,2)) AS total_balance
+            FROM schools sc LEFT JOIN student_balances sb ON sb.school_id=sc.id
+            WHERE sc.agency_id=:schoolAgency AND sc.is_active=1
+            GROUP BY sc.id,sc.name
+        ), filtered AS (
+            SELECT school_rows.* FROM school_rows$filterSql
+        )";
+
+        $summaryQuery = $pdo->prepare($with.' SELECT COUNT(*) AS school_count,
+            CAST(COALESCE(SUM(total_debt),0) AS DECIMAL(30,2)) AS total_debt,
+            CAST(COALESCE(SUM(monthly_amount),0) AS DECIMAL(30,2)) AS monthly_amount,
+            CAST(COALESCE(SUM(total_paid),0) AS DECIMAL(30,2)) AS total_paid,
+            CAST(COALESCE(SUM(total_balance),0) AS DECIMAL(30,2)) AS total_balance FROM filtered');
+        $summaryQuery->execute($params);
+        $summary = $summaryQuery->fetch(PDO::FETCH_ASSOC) ?: [];
+        $count = (int)($summary['school_count'] ?? 0);
+        $totalPages = max(1, (int)ceil($count / $pageSize));
+        $page = min($page, $totalPages);
+
+        $select = $with.' SELECT school_id,school_name,student_count,total_debt,monthly_amount,total_paid,total_balance FROM filtered ORDER BY '.self::SUMMARY_SORTS[$sortBy].' '.$direction.',school_name ASC,school_id ASC';
+        if (!$allRows) $select .= ' LIMIT :limit OFFSET :offset';
+        $itemsQuery = $pdo->prepare($select);
+        foreach ($params as $key => $value) $itemsQuery->bindValue(':'.$key, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
+        if (!$allRows) {
+            $itemsQuery->bindValue(':limit', $pageSize, PDO::PARAM_INT);
+            $itemsQuery->bindValue(':offset', ($page - 1) * $pageSize, PDO::PARAM_INT);
+        }
+        $itemsQuery->execute();
+        $items = $itemsQuery->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($items as &$item) {
+            $item['school_id'] = (int)$item['school_id'];
+            $item['student_count'] = (int)$item['student_count'];
+            $item['total_debt'] = self::moneyString($item['total_debt']);
+            $item['monthly_amount'] = self::moneyString($item['monthly_amount']);
+            $item['total_paid'] = self::moneyString($item['total_paid']);
+            $item['total_balance'] = self::moneyString($item['total_balance']);
+        }
+        unset($item);
+
+        $agencyQuery = $pdo->prepare('SELECT name FROM agencies WHERE id=?');
+        $agencyQuery->execute([$aid]);
+        $generatedAt = new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran'));
+        return [
+            'items' => $items,
+            'academicYear' => $period['value'],
+            'periodLabel' => $period['label'],
+            'agencyName' => (string)($agencyQuery->fetchColumn() ?: 'شرکت'),
+            'generatedAt' => $generatedAt->format(DateTimeImmutable::ATOM),
+            'summary' => [
+                'schoolCount' => $count,
+                'totalDebt' => self::moneyString($summary['total_debt'] ?? '0'),
+                'monthlyAmount' => self::moneyString($summary['monthly_amount'] ?? '0'),
                 'totalPaid' => self::moneyString($summary['total_paid'] ?? '0'),
                 'totalBalance' => self::moneyString($summary['total_balance'] ?? '0'),
             ],

@@ -22,6 +22,12 @@ assert.ok(ui.includes("'اولین روز خدمت سرویس مقصد'")&&
   'The transfer form must send the chosen destination date and derive the prior source date in UTC');
 assert.ok(batch.includes("'totalMonthlyDriverBasisIrr'=>$grossComplete?$gross:null"),
   'Batch transfer preview must not report an unknown basis as zero');
+assert.ok(center.includes("SERVICE_TRANSFER_DIRECTION_UNSUPPORTED")&&
+  center.includes('کل تخصیص دانش‌آموز را جابه‌جا می‌کند'),
+  'The API must reject a one-direction transfer that its membership model cannot represent');
+assert.ok(ui.includes('syServiceChangeDirectionWarning')&&
+  ui.includes('مسیر رفت و برگشت را جدا نمی‌کند')&&ui.includes('Promise.allSettled'),
+  'The transfer UI must warn about whole-service moves and render a recoverable load error');
 
 const chosen='2026-11-22';
 const prior=new Date(chosen+'T00:00:00Z');

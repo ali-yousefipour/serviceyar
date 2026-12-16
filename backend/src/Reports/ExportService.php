@@ -30,7 +30,7 @@ final class ExportService
             'id'=>'شناسه','invoice_id'=>'شناسه فاکتور','amount'=>'مبلغ پرداخت','payment_date'=>'تاریخ پرداخت',
             'method'=>'روش پرداخت','reference_no'=>'شماره پیگیری','created_at'=>'تاریخ ثبت']],
         'ledger' => ['table'=>'ledger_entries','filename'=>'ledger-report.xlsx','date_column'=>'entry_date','columns'=>['id'=>'شناسه','party_type'=>'طرف حساب','party_id'=>'شناسه طرف حساب','direction'=>'نوع عملیات','amount'=>'مبلغ','entry_date'=>'تاریخ','reference_no'=>'شماره پیگیری','is_active'=>'فعال']],
-        'driver-payments' => ['table'=>'driver_payments','filename'=>'driver-payments-report.xlsx','date_column'=>'payment_date','columns'=>['id'=>'شناسه','driver_id'=>'راننده','payment_date'=>'تاریخ پرداخت','amount'=>'مبلغ','reference_no'=>'شماره پیگیری','note'=>'توضیحات']],
+        'driver-payments' => ['table'=>'driver_payments','filename'=>'driver-payments-report.xlsx','date_column'=>'payment_date','columns'=>['id'=>'شناسه','driver_id'=>'راننده','payment_date'=>'تاریخ پرداخت','amount'=>'مبلغ','payment_type'=>'نوع پرداخت','reference_no'=>'شماره پیگیری','note'=>'توضیحات']],
         'driver-work' => ['table'=>'driver_work','filename'=>'driver-work-report.xlsx','date_column'=>'work_date','columns'=>[
             'id'=>'شناسه','driver_id'=>'شناسه راننده','work_date'=>'تاریخ کارکرد','service_id'=>'شناسه سرویس',
             'amount'=>'مبلغ کارکرد','status'=>'وضعیت','note'=>'توضیحات','created_at'=>'تاریخ ثبت']],

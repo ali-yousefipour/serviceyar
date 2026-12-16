@@ -21,7 +21,7 @@ assert.doesNotMatch(payroll,/\b(?:UPDATE|INSERT INTO|DELETE FROM)\s+(?:driver_wo
 assert.match(documents,/if\(\$status!=='draft'\)throw new AuthException\(409,'سند تأییدشده قابل تغییر نیست/,'Approved payroll remains locked');
 assert.match(ui,/r\.assigned_monthly_base/,'UI shows monthly assignment reference');
 assert.match(ui,/r\.work_vs_assigned_monthly_delta/,'UI shows non-authoritative discrepancy');
-assert.match(ui,/اختلاف آن بدهی قطعی محسوب نمی‌شود/,'UI warns against equating different periods');
+assert.match(ui,/اختلاف مبنای ماهانه فعلی با دوره، بدهی قطعی نیست/,'UI warns against equating different periods');
 // Execute the actual calculator apply callback with a gross/net fixture.
 const applyStart=ui.indexOf("box.querySelector('[data-apply]').onclick=()=>{if(!quote)return;");
 assert.ok(applyStart>=0,'Calculator apply handler exists');
