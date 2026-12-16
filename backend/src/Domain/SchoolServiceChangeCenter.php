@@ -25,6 +25,7 @@ final class SchoolServiceChangeCenter
         'direction_cancel'=>'عدم ارائه مسیر رفت یا برگشت',
         'temporary_driver'=>'راننده و خودروی جایگزین موقت',
         'transfer'=>'انتقال دانش‌آموز بین سرویس‌ها',
+        'route_transfer'=>'تغییر راننده یک مسیر',
         'school_transfer'=>'تغییر مدرسه و انتقال تاریخ‌دار سرویس',
     ];
     private const CAUSES=['driver_resignation','student_absence','vehicle_failure',
@@ -300,6 +301,8 @@ final class SchoolServiceChangeCenter
     }
     public static function preview(int $user,int $agency,array $input):array
     {
+        if(($input['type']??null)==='route_transfer')
+            return SchoolServiceRouteAssignment::preview($user,$agency,$input);
         $pdo=self::authorize($user,$agency,false);
         $b=self::input($input);$snapshot=self::snapshot($pdo,$agency,$b,false);
         return ['type'=>$b['type'],'label'=>self::TYPES[$b['type']],
@@ -311,8 +314,10 @@ final class SchoolServiceChangeCenter
     {
         $pdo=self::authorize($user,$agency,false);
         $q=$pdo->prepare('SELECT * FROM school_service_change_events
-            WHERE agency_id=? AND service_id=? ORDER BY id DESC LIMIT 200');
-        $q->execute([$agency,$service]);return $q->fetchAll(PDO::FETCH_ASSOC);
+            WHERE agency_id=? AND (service_id=? OR
+              (event_type=\'route_transfer\' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload_json,\'$.targetServiceId\')) AS UNSIGNED)=?))
+            ORDER BY id DESC LIMIT 200');
+        $q->execute([$agency,$service,$service]);return $q->fetchAll(PDO::FETCH_ASSOC);
     }
     /** Snapshot actual identity on first change; subsequent changes close its open period. */
     private static function closeIdentity(PDO $pdo,int $agency,int $service,int $student,
@@ -510,6 +515,8 @@ final class SchoolServiceChangeCenter
 
     public static function apply(int $user,int $agency,array $input):array
     {
+        if(($input['type']??null)==='route_transfer')
+            return SchoolServiceRouteAssignment::apply($user,$agency,$input);
         $pdo=self::authorize($user,$agency,true);
         $b=self::input($input);$accepted=$input['previewFingerprint']??null;
         if(($input['confirmed']??false)!==true||!is_string($accepted)||!preg_match('/^[a-f0-9]{64}$/D',$accepted))
@@ -544,6 +551,8 @@ final class SchoolServiceChangeCenter
                 $impact['calendarImpact']);
 
             if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
+                SchoolServiceRouteAssignment::closeForMembershipChange(
+                    $pdo,$agency,$b['studentId'],$b['from']);
                 PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
                 if($b['type']==='detach'){
                     $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')

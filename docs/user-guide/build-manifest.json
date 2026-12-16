@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "b1e1a2d8212437a9de6f9c3bbd6882d46921f62e4a5949e459c3812b59d137f9",
+    "docs/user-guide/guide.json": "73704b1210e70a9313bdcd5735c9b0df4491995b0b5d0f895ca8d68860d01bcc",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -35,19 +35,19 @@
     "frontend/guide/images/service-details.png": "40eef2a398524ccc8b9e72fa0ca5f3ddec772e705f5513b0b10b600459199054",
     "frontend/guide/images/grouping.png": "cb27b4abab18c352b6c27698a23055cd3d85db9134d08f8ff73c3c2852de7c3d",
     "frontend/guide/images/packs.png": "fb246c42dba8c9ffe51db3691b48f70d03841e0279ab1b1a6842510b5926ca5d",
-    "frontend/guide/images/service-changes.png": "340c123cc40e4dc30f1c2b64919d8d2e4f2478ed560f84ad971c09243ab490d2",
+    "frontend/guide/images/service-route-transfer.png": "015bea648621438b3ceb6d9db0744c63fb89cca81839ff71496caa8b2f343813",
     "frontend/guide/images/05-absence-preview-zero.png": "137e348d0c69eb532d147763625e9e6435f3d25d424c772256b1d21e6d653219",
     "frontend/guide/images/085-contract-draft.jpg": "0a4125b6f545e60ac438ce5be8e8272adeefc7041791df9f065125042267724a",
     "frontend/guide/images/service-charges.png": "8e734182eb940ed930eb2836a624e795356d17bb57517fa9d9f1cee1381ff134",
     "frontend/guide/images/accounts.png": "d7ca3d867a6660811b935e69bb4470c3e7b64058ac9075e7f0859eeaec9d0166",
     "frontend/guide/images/02-installments-preview.png": "03b4a5128f21f63036e79cc66387c0c937d2ff0db9a032cdac978048e0eccc52",
     "frontend/guide/images/invoices.png": "fcaafb7f3c4eaf9646e0d8280906d13551aba602ded8ac1d99722f3139cac5ca",
-    "frontend/guide/images/ledger.png": "7087576213ea4cd0efee0a9a420f0c7840a7afb3f0dc53d866fb09770e26fede",
+    "frontend/guide/images/ledger-driver-payment.jpg": "d0a9981ccb314b818e484e24e9da6ef8d5e6efc706cc7f3a58e858e6367f124e",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa",
     "frontend/guide/images/student-discounts.png": "1ab7019e79e4ca50c644d11d88c0ffabf9c1142edb36f55342191baa564d6071",
     "frontend/guide/images/08-credit-approved.png": "a328d64923f734f6802446d271dac4dab6c242b5de8c1a3425195767332970b2",
     "frontend/guide/images/debtors.png": "ba58c535e853f1c82ee08bb52a86e7ee8cdce5c383a9be9c4dd0afd700d81044",
-    "frontend/guide/images/school-debtors-summary.jpg": "da300924c754013082ea622df367731abe199f59806a64b63b42779f6da686f0",
+    "frontend/guide/images/school-debtors-summary.jpg": "dfb4824c07a3cbf223594bc79c2063eb13d90e2f77775ebf6c107e1a17fb04f1",
     "frontend/guide/images/financial-reconciliation.png": "734796772c27fb147c57403b903997180263f40c89c22ab91788fadd6dd87ecb",
     "frontend/guide/images/accounting-documents.png": "b7a47e00d8cd4a4062b2b3654c1261c3164aea97cc9709afeafa29f3a9ff725b",
     "frontend/guide/images/agreements.png": "f4cc14e6f3665db8373e7b8f4f5ed679881bc3247684f1b03e3fe9e2f461331f",
@@ -55,7 +55,7 @@
     "frontend/guide/images/payroll-health.png": "eaa702b53f4cb1f098752832fbd95f9d960e5cef0a5f4dbfb3a13ee5c793731f",
     "frontend/guide/images/payroll-payslip.png": "1772ceb3404c563d932b535e8b55363a5cd911cf69a4f8595c2aaa4dadc16dbe",
     "frontend/guide/images/11-payroll-approved.png": "9cefa633c85a1ff75a1e50efc2b588890d06dae8e8d12fe2012f943ea112f6e1",
-    "frontend/guide/images/driver-payments.png": "2037f4fb556a2f18a03c09c15b47c6ae096e6c5162c59579cca8a72293ed6974",
+    "frontend/guide/images/finance-driver-report.png": "eea79a11105d66af07a0f9931afdb1b7414bcce1cadbadd394f176e89ae0a0d1",
     "frontend/guide/images/finance-report.png": "f8e566b9d2deb610692d5a312f9a7e973ea58c8febb04214c44cfd8ba1295363",
     "frontend/guide/images/110-statement-preview.jpg": "c2485387aadbe2dd629140c8310733f4704c8822536a615400a5d1e9a2378885",
     "frontend/guide/images/organization.png": "0186219ad3844e0ead12d4b7dd669b40b07cd6ffdb4295a4c93fa7660932c006",
@@ -67,5 +67,5 @@
     "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6",
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5"
   },
-  "pdf": "41df7cdb36679f4e53d1c2cd80c2f524f54384512f9032a8891d628b4a629845"
+  "pdf": "a6ed63e3e9b38a2a9492849494306d8a1e5d6f08980bb9836a20e60adbbf3cf3"
 }

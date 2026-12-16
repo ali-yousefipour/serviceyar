@@ -21,7 +21,7 @@ final class DriverPaymentEvidence
     public static function union(int $agency):string
     {
         return "SELECT CONVERT('driver-payments' USING utf8mb4) COLLATE utf8mb4_unicode_ci resource,dp.id source_id,dp.agency_id,dp.driver_id,dp.payment_date cash_date,dp.amount signed_amount,CONVERT(dp.reference_no USING utf8mb4) COLLATE utf8mb4_unicode_ci reference_no
-            FROM driver_payments dp WHERE dp.agency_id=$agency AND dp.payment_type='salary_payment'
+            FROM driver_payments dp WHERE dp.agency_id=$agency
             UNION ALL
             SELECT CONVERT('ledger' USING utf8mb4) COLLATE utf8mb4_unicode_ci,le.id,le.agency_id,le.party_id,le.entry_date,
                 CASE WHEN le.direction='payment' THEN le.amount ELSE -le.amount END,CONVERT(le.reference_no USING utf8mb4) COLLATE utf8mb4_unicode_ci

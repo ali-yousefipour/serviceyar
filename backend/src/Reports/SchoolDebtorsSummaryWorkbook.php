@@ -47,11 +47,11 @@ final class SchoolDebtorsSummaryWorkbook
         $prepared = ExcelLocalization::digits($prepared->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y/m/d H:i'));
         $title = '<center><b><style font-size="15" height="31" bgcolor="#005B35" color="#FFFFFF">سرویس‌یار · خلاصه بدهکاران مدارس</style></b></center>';
         $meta = '<right><style height="22" bgcolor="#F3F8F4" color="#234B37">';
-        $headers = ['ردیف','نام آموزشگاه','کل بدهی دوره (ریال)','جمع ماهانهٔ مبالغ سرویس (ریال)','مبلغ دریافتی خالص (ریال)','مبلغ باقیمانده (ریال)'];
+        $headers = ['ردیف','نام آموزشگاه','کل بدهی دوره (ریال)','جمع ماهانهٔ مبالغ سرویس (ریال)','مبلغ دریافتی خالص (ریال)','دریافت خالص فاقد دوره (ریال)','مبلغ باقیمانده (ریال)'];
         $rows = [
             [$title],
             [$meta.'شرکت: '.htmlspecialchars($agency, ENT_XML1 | ENT_QUOTES, 'UTF-8').' · سال تحصیلی / دوره: '.htmlspecialchars($period, ENT_XML1 | ENT_QUOTES, 'UTF-8').' · زمان تهیه: '.$prepared.'</style></right>'],
-            [$meta.'جمع ماهانه از مبالغ فعلی دانش‌آموزان فعال هر مدرسه است؛ بدهی و دریافت از موتور مالی همان دوره خوانده می‌شود.</style></right>'],
+            [$meta.'جمع ماهانه از مبالغ فعلی دانش‌آموزان فعال هر مدرسه است؛ دریافت فاقد دوره جداست و در انتخاب دورهٔ بدون سال داخل مبلغ دریافتی منظور شده است.</style></right>'],
             array_map(static fn(string $header): string => '<center><middle><wraptext><b><style height="38" bgcolor="#087447" color="#FFFFFF" border="thin#CDDED2">'.htmlspecialchars($header, ENT_XML1 | ENT_QUOTES, 'UTF-8').'</style></b></wraptext></middle></center>', $headers),
         ];
         foreach (($report['items'] ?? []) as $index => $item) {
@@ -62,6 +62,7 @@ final class SchoolDebtorsSummaryWorkbook
                 self::moneyCell($item['total_debt'] ?? '0.00', $background),
                 self::moneyCell($item['monthly_amount'] ?? '0.00', $background),
                 self::moneyCell($item['total_paid'] ?? '0.00', $background),
+                self::moneyCell($item['unallocated_received'] ?? '0.00', $background),
                 self::moneyCell($item['total_balance'] ?? '0.00', $background),
             ];
         }
@@ -72,6 +73,7 @@ final class SchoolDebtorsSummaryWorkbook
             self::moneyCell($summary['totalDebt'] ?? '0.00', '#E8F5ED', true),
             self::moneyCell($summary['monthlyAmount'] ?? '0.00', '#E8F5ED', true),
             self::moneyCell($summary['totalPaid'] ?? '0.00', '#E8F5ED', true),
+            self::moneyCell($summary['unallocatedReceived'] ?? '0.00', '#E8F5ED', true),
             self::moneyCell($summary['totalBalance'] ?? '0.00', '#E8F5ED', true),
         ];
 
@@ -81,13 +83,13 @@ final class SchoolDebtorsSummaryWorkbook
             ->setDefaultFontSize(10)
             ->rightToLeft()
             ->addSheet($rows, 'خلاصه مدارس')
-            ->mergeCells('A1:F1')
-            ->mergeCells('A2:F2')
-            ->mergeCells('A3:F3')
+            ->mergeCells('A1:G1')
+            ->mergeCells('A2:G2')
+            ->mergeCells('A3:G3')
             ->freezePanes('A5')
-            ->autoFilter('A4:F'.max(4, $lastRow))
+            ->autoFilter('A4:G'.max(4, $lastRow))
             ->a4Landscape(false);
-        foreach ([10, 30, 22, 27, 24, 25] as $index => $width) $book->setColWidth($index + 1, $width);
+        foreach ([9, 28, 20, 25, 21, 23, 22] as $index => $width) $book->setColWidth($index + 1, $width);
         return $book;
     }
 

@@ -3468,7 +3468,7 @@ body.sy-menu-palette-open{overflow:hidden}
 #content .sy-school-debtors-page .sy-operation-result-head{margin-block:20px 12px}
 #content .sy-school-debtors-page #schoolDebtorsStatus{line-height:1.8;overflow-wrap:anywhere}
 #content .sy-school-debtor-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0;padding:12px;border:1px solid #dce8df;border-radius:12px;background:#f8fbf9}
-#content .sy-school-debtor-summary-totals{grid-template-columns:repeat(4,minmax(0,1fr))}
+#content .sy-school-debtor-summary-totals{grid-template-columns:repeat(5,minmax(0,1fr))}
 #content .sy-school-debtor-totals[hidden]{display:none}
 #content .sy-school-debtor-totals article{display:grid;gap:7px;min-width:0;padding:12px;border:1px solid #e1ebe4;border-radius:10px;background:#fff}
 #content .sy-school-debtor-totals article span{color:#526b5c;font-size:12px}
@@ -3490,6 +3490,7 @@ body.sy-menu-palette-open{overflow:hidden}
 #content .sy-school-debtor-pagination button:disabled{opacity:.5;cursor:not-allowed}
 #content .sy-school-debtor-pagination span{color:#526b5c;font-size:12px}
 #content .sy-school-debtor-export-status{min-height:24px;color:#526b5c;font-size:12px}
+@media(max-width:1100px){#content .sy-school-debtor-summary-totals{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px){
  #content .sy-school-debtors-page .sy-operation-filters{grid-template-columns:minmax(0,1fr);padding:12px}
  #content .sy-school-debtors-page .sy-school-debtor-search{grid-column:auto}

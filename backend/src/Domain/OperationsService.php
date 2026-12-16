@@ -521,6 +521,13 @@ final class OperationsService
         if(!in_array(($filter['calculationMode']??'recorded'),['recorded','assignment_estimate'],true))throw new AuthException(422,'روش محاسبه حقوق نامعتبر است.','VALIDATION_ERROR');
         $periodDays=(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days+1;
         if($estimateRequested&&($periodDays<28||$periodDays>31))throw new AuthException(422,'برآورد ماهانه فقط برای بازه کامل ۲۸ تا ۳۱ روزه مجاز است.','INVALID_ESTIMATE_PERIOD');
+        if($estimateRequested&&SchoolServiceRouteAssignment::schemaReady($p)){
+            $routeSplit=$p->prepare('SELECT 1 FROM service_student_route_assignments
+                WHERE agency_id=? AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) LIMIT 1');
+            $routeSplit->execute([$aid,$to,$from]);
+            if($routeSplit->fetchColumn())
+                throw new AuthException(409,'در این دوره مسیر رفت یا برگشت به راننده جدا تخصیص یافته است و نرخ مستقل مسیر ثبت نشده؛ برای جلوگیری از محاسبه کامل مبلغ دانش‌آموز برای رانندگان مختلف، «فقط کارکرد ثبت‌شده» را انتخاب کنید.','DIRECTIONAL_ROUTE_ESTIMATE_UNSUPPORTED');
+        }
         $approvedBasis=$estimateRequested&&!$reviewAuthorization?PayrollAuthorizedBasis::load($p,$aid,$from,$to):[];
         $requestedMembers=$includeMembers;
         if($approvedBasis)$includeMembers=true;
@@ -1399,9 +1406,23 @@ final class OperationsService
         $partyType=(string)($filter['partyType']??'');
         if(!in_array($partyType,['','student','driver'],true))
             throw new AuthException(422,'نوع طرف حساب نامعتبر است.','VALIDATION_ERROR');
-        $partyFilter=$partyType!==''?' WHERE entries.party_type=:party_type':'';
+        $driverIdRaw=$filter['driverId']??'';$driverId=null;
+        if($driverIdRaw!==''){
+            if($partyType!=='driver'||!is_scalar($driverIdRaw)||!ctype_digit((string)$driverIdRaw)||(int)$driverIdRaw<1)
+                throw new AuthException(422,'فیلتر راننده معتبر نیست.','VALIDATION_ERROR');
+            $driverId=(int)$driverIdRaw;DomainService::party($p,$aid,'driver',$driverId);
+        }
+        $partyClauses=[];$params=['a1'=>$aid,'f1'=>$from,'t1'=>$to,'a2'=>$aid,'f2'=>$from,'t2'=>$to,'a3'=>$aid,'f3'=>$from,'t3'=>$to,
+            'name_a1'=>$aid,'name_a2'=>$aid,'name_a3'=>$aid,'name_a4'=>$aid,'name_a5'=>$aid];
+        if($partyType!==''){$partyClauses[]='entries.party_type=:party_type';$params['party_type']=$partyType;}
+        if($driverId!==null){$partyClauses[]='entries.party_id=:driver_id';$params['driver_id']=$driverId;}
+        $partyFilter=$partyClauses?' WHERE '.implode(' AND ',$partyClauses):'';
         $q=$p->prepare('SELECT entries.party_type,entries.party_id,
-          SUM(entries.receipt_amount) receipts,SUM(entries.payment_amount) payments,
+          CAST(COALESCE(SUM(entries.receipt_amount),0) AS DECIMAL(30,2)) receipts,
+          CAST(COALESCE(SUM(entries.payment_amount),0) AS DECIMAL(30,2)) payments,
+          CAST(COALESCE(SUM(entries.driver_salary_paid),0) AS DECIMAL(30,2)) driver_salary_paid,
+          CAST(COALESCE(SUM(entries.driver_advance_paid),0) AS DECIMAL(30,2)) driver_advance_paid,
+          CAST(COALESCE(SUM(entries.driver_unclassified_paid),0) AS DECIMAL(30,2)) driver_unclassified_paid,
           CASE entries.party_type
             WHEN \'student\' THEN (SELECT CONCAT_WS(\' \',st.first_name,st.last_name) FROM students st WHERE st.id=entries.party_id AND st.agency_id=:name_a1)
             WHEN \'driver\' THEN (SELECT CONCAT_WS(\' \',dr.first_name,dr.last_name) FROM drivers dr WHERE dr.id=entries.party_id AND dr.agency_id=:name_a2)
@@ -1410,18 +1431,68 @@ final class OperationsService
             WHEN \'invoice\' THEN (SELECT i.title FROM invoices i WHERE i.id=entries.party_id AND i.agency_id=:name_a5)
             ELSE NULL END party_name
         FROM (
-          SELECT party_type,party_id,CASE WHEN direction=\'receipt\' THEN amount ELSE 0 END receipt_amount,CASE WHEN direction=\'payment\' THEN amount ELSE 0 END payment_amount FROM ledger_entries WHERE agency_id=:a1 AND is_active=1 AND entry_date BETWEEN :f1 AND :t1
-          UNION ALL SELECT COALESCE(i.party_type,\'invoice\'),COALESCE(i.party_id,i.id),p.amount,0 FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE p.agency_id=:a2 AND p.payment_date BETWEEN :f2 AND :t2
-          UNION ALL SELECT \'driver\',driver_id,0,amount FROM driver_payments WHERE agency_id=:a3 AND payment_date BETWEEN :f3 AND :t3
+          SELECT party_type,party_id,CASE WHEN direction=\'receipt\' THEN amount ELSE 0 END receipt_amount,
+            CASE WHEN direction=\'payment\' THEN amount ELSE 0 END payment_amount,0 driver_salary_paid,0 driver_advance_paid,
+            CASE WHEN party_type=\'driver\' AND direction=\'payment\' THEN amount ELSE 0 END driver_unclassified_paid
+          FROM ledger_entries WHERE agency_id=:a1 AND is_active=1 AND entry_date BETWEEN :f1 AND :t1
+          UNION ALL SELECT COALESCE(i.party_type,\'invoice\'),COALESCE(i.party_id,i.id),p.amount,0,0,0,0 FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE p.agency_id=:a2 AND p.payment_date BETWEEN :f2 AND :t2
+          UNION ALL SELECT \'driver\',driver_id,0,amount,
+            CASE WHEN payment_type=\'salary_payment\' THEN amount ELSE 0 END,
+            CASE WHEN payment_type=\'advance\' THEN amount ELSE 0 END,0
+          FROM driver_payments WHERE agency_id=:a3 AND payment_date BETWEEN :f3 AND :t3
         ) entries'.$partyFilter.' GROUP BY entries.party_type,entries.party_id ORDER BY entries.party_type,entries.party_id');
-        $params=['a1'=>$aid,'f1'=>$from,'t1'=>$to,'a2'=>$aid,'f2'=>$from,'t2'=>$to,'a3'=>$aid,'f3'=>$from,'t3'=>$to,
-            'name_a1'=>$aid,'name_a2'=>$aid,'name_a3'=>$aid,'name_a4'=>$aid,'name_a5'=>$aid];
-        if($partyType!=='')$params['party_type']=$partyType;
-        $q->execute($params);$items=$q->fetchAll(PDO::FETCH_ASSOC);$receipts='0';$payments='0';
-        foreach($items as &$item){$item['net']=DecimalSum::subtract((string)$item['receipts'],(string)$item['payments']);$receipts=DecimalSum::add($receipts,(string)$item['receipts']);$payments=DecimalSum::add($payments,(string)$item['payments']);}
+        $q->execute($params);$items=$q->fetchAll(PDO::FETCH_ASSOC);$receipts='0';$payments='0';$salaryPaid='0';$advancePaid='0';$unclassifiedPaid='0';
+        foreach($items as &$item){
+            $item['net']=DecimalSum::subtract((string)$item['receipts'],(string)$item['payments']);
+            $receipts=DecimalSum::add($receipts,(string)$item['receipts']);$payments=DecimalSum::add($payments,(string)$item['payments']);
+            $salaryPaid=DecimalSum::add($salaryPaid,(string)$item['driver_salary_paid']);
+            $advancePaid=DecimalSum::add($advancePaid,(string)$item['driver_advance_paid']);
+            $unclassifiedPaid=DecimalSum::add($unclassifiedPaid,(string)$item['driver_unclassified_paid']);
+        }
         unset($item);
+        $driverBalances=[];$driverBalanceTotals=['driverCredit'=>null,'driverDebit'=>null,'fullyDocumented'=>false,'driverCount'=>0];
+        if($partyType==='driver'){
+            $reviewSql=DriverPaymentEvidence::reviewSql($aid);
+            $balanceFilter=$driverId===null?'':' AND d.id=:balance_driver';
+            $balanceQuery=$p->prepare("SELECT d.id driver_id,CONCAT_WS(' ',d.first_name,d.last_name) driver_name,
+                COALESCE(r.approved_periods,0) approved_periods,COALESCE(r.approved_salary,0) approved_salary,
+                COALESCE(r.snapshot_paid,0) snapshot_paid,COALESCE(r.ordinary_paid,0) ordinary_paid,
+                COALESCE(r.adjustment_net,0) adjustment_net,COALESCE(r.adjustment_settled,0) adjustment_settled,
+                COALESCE(r.unallocated_cash,0) unallocated_cash,COALESCE(r.review_state,'no_approved_period') review_state,
+                r.documented_balance
+                FROM drivers d LEFT JOIN ($reviewSql) r ON r.id=d.id
+                WHERE d.agency_id=:balance_agency$balanceFilter ORDER BY d.last_name,d.first_name,d.id");
+            $balanceParams=['balance_agency'=>$aid];if($driverId!==null)$balanceParams['balance_driver']=$driverId;
+            $balanceQuery->execute($balanceParams);$driverBalances=$balanceQuery->fetchAll(PDO::FETCH_ASSOC);
+            $balanceByDriver=[];$credit='0';$debit='0';$fullyDocumented=true;
+            foreach($driverBalances as &$balance){
+                $balance['driver_id']=(int)$balance['driver_id'];$raw=$balance['documented_balance'];
+                if($balance['review_state']!=='documented_scope_only'||$raw===null){
+                    $balance['driver_credit']=null;$balance['driver_debit']=null;$fullyDocumented=false;
+                }elseif(str_starts_with((string)$raw,'-')){
+                    $balance['driver_credit']='0';$balance['driver_debit']=substr((string)$raw,1);
+                    $debit=DecimalSum::add($debit,$balance['driver_debit']);
+                }else{
+                    $balance['driver_credit']=(string)$raw;$balance['driver_debit']='0';
+                    $credit=DecimalSum::add($credit,$balance['driver_credit']);
+                }
+                $balanceByDriver[$balance['driver_id']]=$balance;
+            }
+            unset($balance);
+            foreach($items as &$item)if($item['party_type']==='driver'&&isset($balanceByDriver[(int)$item['party_id']])){
+                $balance=$balanceByDriver[(int)$item['party_id']];
+                $item['driver_balance_state']=$balance['review_state'];$item['driver_documented_balance']=$balance['documented_balance'];
+                $item['driver_credit']=$balance['driver_credit'];$item['driver_debit']=$balance['driver_debit'];
+            }
+            unset($item);
+            $driverBalanceTotals=['driverCredit'=>$fullyDocumented?$credit:null,'driverDebit'=>$fullyDocumented?$debit:null,
+                'fullyDocumented'=>$fullyDocumented,'driverCount'=>count($driverBalances)];
+        }
         return ['items'=>$items,'from'=>$from,'to'=>$to,'partyType'=>$partyType,
-            'totals'=>['receipts'=>$receipts,'payments'=>$payments,'net'=>DecimalSum::subtract($receipts,$payments)]];
+            'driverBalances'=>$driverBalances,'driverBalanceTotals'=>$driverBalanceTotals,
+            'driverBalanceScope'=>'مانده فقط در محدوده حقوق تأییدشده و پرداخت‌های مستند؛ دوره‌های نامطمئن نیازمند تطبیق‌اند.',
+            'totals'=>['receipts'=>$receipts,'payments'=>$payments,'net'=>DecimalSum::subtract($receipts,$payments),
+                'driverSalaryPaid'=>$salaryPaid,'driverAdvancePaid'=>$advancePaid,'driverUnclassifiedPaid'=>$unclassifiedPaid]];
     }
 
     public static function schoolReport(int $uid,int $aid): array

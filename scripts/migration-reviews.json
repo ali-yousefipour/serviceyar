@@ -82,5 +82,11 @@
     "review": "Additive payment classification and payroll-draft advance snapshot columns. Defaults preserve existing rows; no posted payments, payroll records, or historical balances are rewritten.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/49841755269/job/153576983019",
     "validation": "Disposable MariaDB applied the migration set twice; transport, payroll/report database fixtures, HTTP/CSRF and browser smoke passed at PR head 28e40d30b7e03ecb0da623b5bb2f23d11c04d6ab."
+  },
+  "database/migrations/0208_service_student_route_assignments.sql": {
+    "sha256": "443d927b8df899048f303c81a02f0fb1acdd69eda498730e47eaae4303390982",
+    "review": "Additive effective-dated route overlay with restrictive tenant, student, service and applied-change-event references. It does not duplicate billing membership, backfill routes, or modify financial or service membership records.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/49910474983/job/153821990808",
+    "validation": "Disposable MariaDB 11.4 at the PR #130 merge SHA b891539d9f4dc165ca3c93b278710d94eb484e01 applied migration 0208 and skipped it on the repeated migration pass. Route integration and final-head CI remain required; this run stopped later at an unrelated school-summary assertion."
   }
 }

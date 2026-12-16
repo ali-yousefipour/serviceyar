@@ -22,6 +22,7 @@ final class SchoolDebtorsReport
         'grade' => 'grade',
         'totalDebt' => 'total_debt',
         'totalPaid' => 'total_paid',
+        'unallocatedReceived' => 'unallocated_paid',
         'balance' => 'balance',
     ];
     private const SUMMARY_SORTS = [
@@ -29,6 +30,7 @@ final class SchoolDebtorsReport
         'totalDebt' => 'total_debt',
         'monthlyAmount' => 'monthly_amount',
         'totalPaid' => 'total_paid',
+        'unallocatedReceived' => 'unallocated_received',
         'balance' => 'total_balance',
     ];
 
@@ -231,6 +233,11 @@ final class SchoolDebtorsReport
         $paidSql = $period['value'] === self::UNALLOCATED
             ? StudentBalance::unallocatedReceiptsSql()
             : StudentBalance::receiptsForAcademicYearSql($periodSql);
+        // Direct ledger receipts have no academic-year attribution. Keep them
+        // visible beside (never inside) the selected year's invoice payments.
+        $unallocatedPaidSql = $period['value'] === self::UNALLOCATED
+            ? '0'
+            : StudentBalance::unallocatedReceiptsSql();
 
         $where = [];
         $params = ['academicYear' => $period['value'], 'agency' => $aid, 'school' => $schoolId];
@@ -255,7 +262,8 @@ final class SchoolDebtorsReport
                    students.national_code AS student_code,
                    COALESCE(NULLIF(TRIM(students.grade),''),'—') AS grade,
                    $chargeSql AS total_debt,
-                   $paidSql AS total_paid
+                   $paidSql AS total_paid,
+                   $unallocatedPaidSql AS unallocated_paid
             FROM students
             JOIN schools sc ON sc.id=students.school_id AND sc.agency_id=students.agency_id AND sc.is_active=1
             CROSS JOIN report_period
@@ -271,6 +279,7 @@ final class SchoolDebtorsReport
         $summaryQuery = $pdo->prepare($with.' SELECT COUNT(*) AS total_count,
             CAST(COALESCE(SUM(total_debt),0) AS DECIMAL(30,2)) AS total_debt,
             CAST(COALESCE(SUM(total_paid),0) AS DECIMAL(30,2)) AS total_paid,
+            CAST(COALESCE(SUM(unallocated_paid),0) AS DECIMAL(30,2)) AS unallocated_paid,
             CAST(COALESCE(SUM(balance),0) AS DECIMAL(30,2)) AS total_balance FROM filtered');
         $summaryQuery->execute($params);
         $summary = $summaryQuery->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -279,7 +288,7 @@ final class SchoolDebtorsReport
         $page = min($page, $totalPages);
 
         $order = self::SORTS[$sortBy];
-        $select = $with.' SELECT student_id,student,student_code,grade,total_debt,total_paid,balance FROM filtered ORDER BY '.$order.' '.$direction.',student ASC,student_id ASC';
+        $select = $with.' SELECT student_id,student,student_code,grade,total_debt,total_paid,unallocated_paid,balance FROM filtered ORDER BY '.$order.' '.$direction.',student ASC,student_id ASC';
         if (!$allRows) {
             $select .= ' LIMIT :limit OFFSET :offset';
         }
@@ -295,6 +304,7 @@ final class SchoolDebtorsReport
             $item['student_id'] = (int)$item['student_id'];
             $item['total_debt'] = self::moneyString($item['total_debt']);
             $item['total_paid'] = self::moneyString($item['total_paid']);
+            $item['unallocated_paid'] = self::moneyString($item['unallocated_paid']);
             $item['balance'] = self::moneyString($item['balance']);
         }
         unset($item);
@@ -313,6 +323,7 @@ final class SchoolDebtorsReport
                 'totalCount' => $count,
                 'totalDebt' => self::moneyString($summary['total_debt'] ?? '0'),
                 'totalPaid' => self::moneyString($summary['total_paid'] ?? '0'),
+                'unallocatedReceived' => self::moneyString($summary['unallocated_paid'] ?? '0'),
                 'totalBalance' => self::moneyString($summary['total_balance'] ?? '0'),
             ],
             'pagination' => ['page' => $page, 'pageSize' => $pageSize, 'totalPages' => $totalPages],
@@ -351,6 +362,9 @@ final class SchoolDebtorsReport
         $paidSql = $period['value'] === self::UNALLOCATED
             ? StudentBalance::unallocatedReceiptsSql()
             : StudentBalance::receiptsForAcademicYearSql($periodSql);
+        $unallocatedPaidSql = $period['value'] === self::UNALLOCATED
+            ? '0'
+            : StudentBalance::unallocatedReceiptsSql();
 
         $where = [];
         $params = ['academicYear' => $period['value'], 'studentAgency' => $aid, 'schoolAgency' => $aid];
@@ -364,13 +378,13 @@ final class SchoolDebtorsReport
             SELECT CAST(:academicYear AS CHAR(20) CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS academic_year
         ), student_amounts AS (
             SELECT students.id AS student_id,students.school_id,COALESCE(students.monthly_fee,0) AS monthly_amount,
-                   $chargeSql AS total_debt,$paidSql AS total_paid
+                   $chargeSql AS total_debt,$paidSql AS total_paid,$unallocatedPaidSql AS unallocated_paid
             FROM students
             JOIN schools sc ON sc.id=students.school_id AND sc.agency_id=students.agency_id AND sc.is_active=1
             CROSS JOIN report_period
             WHERE students.agency_id=:studentAgency AND students.is_active=1
         ), student_balances AS (
-            SELECT student_id,school_id,monthly_amount,total_debt,total_paid,
+            SELECT student_id,school_id,monthly_amount,total_debt,total_paid,unallocated_paid,
                    CAST(GREATEST(0,ROUND(total_debt-total_paid,2)) AS DECIMAL(30,2)) AS balance
             FROM student_amounts
         ), school_rows AS (
@@ -378,6 +392,7 @@ final class SchoolDebtorsReport
                    CAST(COALESCE(SUM(sb.total_debt),0) AS DECIMAL(30,2)) AS total_debt,
                    CAST(COALESCE(SUM(sb.monthly_amount),0) AS DECIMAL(30,2)) AS monthly_amount,
                    CAST(COALESCE(SUM(sb.total_paid),0) AS DECIMAL(30,2)) AS total_paid,
+                   CAST(COALESCE(SUM(sb.unallocated_paid),0) AS DECIMAL(30,2)) AS unallocated_received,
                    CAST(COALESCE(SUM(sb.balance),0) AS DECIMAL(30,2)) AS total_balance
             FROM schools sc LEFT JOIN student_balances sb ON sb.school_id=sc.id
             WHERE sc.agency_id=:schoolAgency AND sc.is_active=1
@@ -390,6 +405,7 @@ final class SchoolDebtorsReport
             CAST(COALESCE(SUM(total_debt),0) AS DECIMAL(30,2)) AS total_debt,
             CAST(COALESCE(SUM(monthly_amount),0) AS DECIMAL(30,2)) AS monthly_amount,
             CAST(COALESCE(SUM(total_paid),0) AS DECIMAL(30,2)) AS total_paid,
+            CAST(COALESCE(SUM(unallocated_received),0) AS DECIMAL(30,2)) AS unallocated_received,
             CAST(COALESCE(SUM(total_balance),0) AS DECIMAL(30,2)) AS total_balance FROM filtered');
         $summaryQuery->execute($params);
         $summary = $summaryQuery->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -397,7 +413,7 @@ final class SchoolDebtorsReport
         $totalPages = max(1, (int)ceil($count / $pageSize));
         $page = min($page, $totalPages);
 
-        $select = $with.' SELECT school_id,school_name,student_count,total_debt,monthly_amount,total_paid,total_balance FROM filtered ORDER BY '.self::SUMMARY_SORTS[$sortBy].' '.$direction.',school_name ASC,school_id ASC';
+        $select = $with.' SELECT school_id,school_name,student_count,total_debt,monthly_amount,total_paid,unallocated_received,total_balance FROM filtered ORDER BY '.self::SUMMARY_SORTS[$sortBy].' '.$direction.',school_name ASC,school_id ASC';
         if (!$allRows) $select .= ' LIMIT :limit OFFSET :offset';
         $itemsQuery = $pdo->prepare($select);
         foreach ($params as $key => $value) $itemsQuery->bindValue(':'.$key, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
@@ -413,6 +429,7 @@ final class SchoolDebtorsReport
             $item['total_debt'] = self::moneyString($item['total_debt']);
             $item['monthly_amount'] = self::moneyString($item['monthly_amount']);
             $item['total_paid'] = self::moneyString($item['total_paid']);
+            $item['unallocated_received'] = self::moneyString($item['unallocated_received']);
             $item['total_balance'] = self::moneyString($item['total_balance']);
         }
         unset($item);
@@ -431,6 +448,7 @@ final class SchoolDebtorsReport
                 'totalDebt' => self::moneyString($summary['total_debt'] ?? '0'),
                 'monthlyAmount' => self::moneyString($summary['monthly_amount'] ?? '0'),
                 'totalPaid' => self::moneyString($summary['total_paid'] ?? '0'),
+                'unallocatedReceived' => self::moneyString($summary['unallocated_received'] ?? '0'),
                 'totalBalance' => self::moneyString($summary['total_balance'] ?? '0'),
             ],
             'pagination' => ['page' => $page, 'pageSize' => $pageSize, 'totalPages' => $totalPages],

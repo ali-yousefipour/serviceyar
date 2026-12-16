@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "b1e1a2d8212437a9de6f9c3bbd6882d46921f62e4a5949e459c3812b59d137f9",
+    "docs/user-guide/guide.json": "73704b1210e70a9313bdcd5735c9b0df4491995b0b5d0f895ca8d68860d01bcc",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -28,15 +28,15 @@
     "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2",
     "frontend/guide/images/dashboard.png": "0d605699894ae2b63b19916aa2a1781a3996efb91305caa5cb0c07fd43a0cb11",
     "frontend/guide/images/debtors.png": "ba58c535e853f1c82ee08bb52a86e7ee8cdce5c383a9be9c4dd0afd700d81044",
-    "frontend/guide/images/driver-payments.png": "2037f4fb556a2f18a03c09c15b47c6ae096e6c5162c59579cca8a72293ed6974",
     "frontend/guide/images/driver-ratings.png": "a126ff699a975f25d7e2f0ea2c6185aba16a373b67fbb5365efc047977bf6cbb",
     "frontend/guide/images/driver-work.png": "cac4a91f7fe7f050a95e3eeeb24fa78ba42cf23ea611aa04794e228b5413dd19",
     "frontend/guide/images/drivers.png": "356f8ddfa952f2b32c5080bdee19e9e25a205514be64b00dd8de94a3005b9b9a",
+    "frontend/guide/images/finance-driver-report.png": "eea79a11105d66af07a0f9931afdb1b7414bcce1cadbadd394f176e89ae0a0d1",
     "frontend/guide/images/finance-report.png": "f8e566b9d2deb610692d5a312f9a7e973ea58c8febb04214c44cfd8ba1295363",
     "frontend/guide/images/financial-reconciliation.png": "734796772c27fb147c57403b903997180263f40c89c22ab91788fadd6dd87ecb",
     "frontend/guide/images/grouping.png": "cb27b4abab18c352b6c27698a23055cd3d85db9134d08f8ff73c3c2852de7c3d",
     "frontend/guide/images/invoices.png": "fcaafb7f3c4eaf9646e0d8280906d13551aba602ded8ac1d99722f3139cac5ca",
-    "frontend/guide/images/ledger.png": "7087576213ea4cd0efee0a9a420f0c7840a7afb3f0dc53d866fb09770e26fede",
+    "frontend/guide/images/ledger-driver-payment.jpg": "d0a9981ccb314b818e484e24e9da6ef8d5e6efc706cc7f3a58e858e6367f124e",
     "frontend/guide/images/monitoring.png": "5bed076e6749983e2b4a004bed0cddde5979ff1926d48a32533678fcffd596e6",
     "frontend/guide/images/organization.png": "0186219ad3844e0ead12d4b7dd669b40b07cd6ffdb4295a4c93fa7660932c006",
     "frontend/guide/images/packs.png": "fb246c42dba8c9ffe51db3691b48f70d03841e0279ab1b1a6842510b5926ca5d",
@@ -46,13 +46,13 @@
     "frontend/guide/images/portal-vehicle-requests.png": "5bec4b335a2634eda362b05cf8c45d26d72c202bb1a3736829ed67ee1c2e9e70",
     "frontend/guide/images/previous-students.png": "fc90ae8b63de1d4eea9343625438e54dfe2d3d2d8d67359476c584a89cbf0e7c",
     "frontend/guide/images/representatives.png": "e5c35b43c33225a355fe57923f06ed696bd52df458cf7aa0077daf2df1d878c4",
-    "frontend/guide/images/school-debtors-summary.jpg": "da300924c754013082ea622df367731abe199f59806a64b63b42779f6da686f0",
+    "frontend/guide/images/school-debtors-summary.jpg": "dfb4824c07a3cbf223594bc79c2063eb13d90e2f77775ebf6c107e1a17fb04f1",
     "frontend/guide/images/school-report.png": "04d79203e3f418e149b1d03f47e688b844b930e8eb13053326ea5b25b1137fba",
     "frontend/guide/images/schools.png": "125b47d1b801110469efc26456bbdd6fb3e50109597e2afce3636406039e0625",
-    "frontend/guide/images/service-changes.png": "340c123cc40e4dc30f1c2b64919d8d2e4f2478ed560f84ad971c09243ab490d2",
     "frontend/guide/images/service-charges.png": "8e734182eb940ed930eb2836a624e795356d17bb57517fa9d9f1cee1381ff134",
     "frontend/guide/images/service-details.png": "40eef2a398524ccc8b9e72fa0ca5f3ddec772e705f5513b0b10b600459199054",
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5",
+    "frontend/guide/images/service-route-transfer.png": "015bea648621438b3ceb6d9db0744c63fb89cca81839ff71496caa8b2f343813",
     "frontend/guide/images/services-new.png": "934da20800f3566212c8de5a5c1307f8d4d7de4d75e4a9f76e5684113c4ef3a5",
     "frontend/guide/images/services.png": "1714de4fbf63a7fcb374ba9ce770e47af6434d35bf0c0e9a3f344acd7b33a3ea",
     "frontend/guide/images/student-discounts.png": "1ab7019e79e4ca50c644d11d88c0ffabf9c1142edb36f55342191baa564d6071",
@@ -60,5 +60,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "41df7cdb36679f4e53d1c2cd80c2f524f54384512f9032a8891d628b4a629845"
+  "pdf": "a6ed63e3e9b38a2a9492849494306d8a1e5d6f08980bb9836a20e60adbbf3cf3"
 }

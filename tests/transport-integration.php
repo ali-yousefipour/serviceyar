@@ -244,7 +244,7 @@ try{
  rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>10,'entryDate'=>'2026-11-01','method'=>'cash']),'COMPANY_ACCOUNT_REQUIRED');
 
  rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>10,'entryDate'=>'2026-11-01','method'=>'cash','companyAccountId'=>$foreignAccount['id']]),'CROSS_SCOPE_REFERENCE');
- $date=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');D::save($uid,$a,'driver-work',['driverId'=>$driver['id'],'workDate'=>$date,'amount'=>1000]);D::save($uid,$a,'driver-payments',['driverId'=>$driver['id'],'paymentDate'=>$date,'amount'=>200]);D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>100,'entryDate'=>$date,'method'=>'cash','companyAccountId'=>$companyAccount['id']]);
+ $date=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');D::save($uid,$a,'driver-work',['driverId'=>$driver['id'],'workDate'=>$date,'amount'=>1000]);D::save($uid,$a,'driver-payments',['driverId'=>$driver['id'],'paymentDate'=>$date,'amount'=>200,'paymentType'=>'salary_payment']);D::save($uid,$a,'driver-payments',['driverId'=>$driver['id'],'paymentDate'=>$date,'amount'=>50,'paymentType'=>'advance']);D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>100,'entryDate'=>$date,'method'=>'cash','companyAccountId'=>$companyAccount['id']]);
  $workFilters=['driverId'=>$driver['id'],'dateFrom'=>$date,'dateTo'=>$date,'status'=>'pending'];
  check(D::list($uid,$a,'driver-work',$workFilters)['pagination']['total']===1,'Work date range includes both endpoints');
  check(D::list($uid,$a,'driver-work',array_replace($workFilters,['status'=>'approved']))['items']===[],'Work review status filters the matching dates');
@@ -260,7 +260,7 @@ try{
  \ServiceYar\Settings\SettingsService::put($uid,$a,['driver_deduction_rates'=>\ServiceYar\Domain\DriverDeductionPolicy::DEFAULTS]);
  $deductionSample=O::driverDeductions(43125000.0);
  check($deductionSample['supervision_deduction']===1293750.0&&$deductionSample['coordination_deduction']===431250.0&&$deductionSample['overhead_deduction']===3018750.0&&$deductionSample['insurance_deduction']===3363750.0&&$deductionSample['total_deductions']===8107500.0&&$deductionSample['net_earned']===35017500.0,'Default driver deductions are 3+1+7+7.8=18.8 percent');
- $pay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$paid=array_values(array_filter($pay['items'],fn($r)=>(int)$r['id']===(int)$driver['id']))[0];check((float)$paid['gross_earned']===1000.0&&(float)$paid['total_deductions']===188.0&&(float)$paid['insurance_deduction']===78.0&&(float)$paid['balance']===512.0,'Payroll deducts 18.8 percent including 7.8 insurance before real payments');
+ $pay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$paid=array_values(array_filter($pay['items'],fn($r)=>(int)$r['id']===(int)$driver['id']))[0];check((float)$paid['gross_earned']===1000.0&&(float)$paid['total_deductions']===188.0&&(float)$paid['insurance_deduction']===78.0&&(float)$paid['balance']===462.0,'Payroll deducts 18.8 percent including 7.8 insurance and subtracts salary, advance and ledger payments exactly once');
  $p->exec('SAVEPOINT explicit_work_basis_fixture');
  $netWork=D::save($uid,$a,'driver-work',['driverId'=>$driver['id'],'workDate'=>$date,'amount'=>2000,'amountBasis'=>'driver_share']);
  $mixedPay=O::payroll($uid,$a,['from'=>$date,'to'=>$date]);$mixedRow=array_column($mixedPay['items'],null,'id')[$driver['id']];
@@ -383,6 +383,8 @@ try{
  $outsideInvoice=$addReportInvoice($reportOtherSchool,'1405-1406','999.99');
  $schoolRefund=insertFixture('ledger_entries',['agency_id'=>$feeAgency,'party_type'=>'student','party_id'=>$reportRefund,
    'direction'=>'payment','amount'=>'10.00','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ $schoolUnallocatedReceipt=insertFixture('ledger_entries',['agency_id'=>$feeAgency,'party_type'=>'student','party_id'=>$reportPartial,
+   'direction'=>'receipt','amount'=>'75.25','entry_date'=>'2026-10-15','created_by'=>$uid]);
  $schoolFilter=['schoolId'=>$feeSchool['id'],'academicYear'=>'1405-1406','pageSize'=>1];
  $schoolPage1=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['page'=>1]);
  $schoolPage2=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['page'=>2]);
@@ -394,12 +396,17 @@ try{
  $partialReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['search'=>'0000000101'],true);
  check(count($partialReport['items'])===1&&$partialReport['items'][0]['student_id']===$reportPartial
    &&$partialReport['items'][0]['total_debt']==='1000.25'&&$partialReport['items'][0]['total_paid']==='250.10'
+   &&$partialReport['items'][0]['unallocated_paid']==='75.25'&&$partialReport['summary']['unallocatedReceived']==='75.25'
    &&$partialReport['items'][0]['balance']==='750.15',
-   'School report keeps debt and partial payment attached to the selected academic year');
+   'School report keeps annual payment separate and exposes direct ledger receipts without guessing a year');
+ $studentInvoices=D::list($uid,$feeAgency,'invoices',['partyType'=>'student','partyId'=>(string)$reportPartial,'remainingOnly'=>'1','limit'=>100]);
+ check(count($studentInvoices['items'])===2&&array_reduce($studentInvoices['items'],fn($ok,$invoice)=>$ok&&((int)$invoice['party_id']===$reportPartial),true)
+   &&in_array('1405-1406',array_column($studentInvoices['items'],'academic_year'),true),
+   'Invoice lookup for new student receipts is restricted to that tenant-scoped student and exposes invoice year');
  check(\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['search'=>'پایه سوم'],true)['summary']['totalCount']===2,
    'School report search includes grade and class');
  check(\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['search'=>'ناموجود'],true)['summary']===
-   ['totalCount'=>0,'totalDebt'=>'0.00','totalPaid'=>'0.00','totalBalance'=>'0.00'],
+   ['totalCount'=>0,'totalDebt'=>'0.00','totalPaid'=>'0.00','unallocatedReceived'=>'0.00','totalBalance'=>'0.00'],
    'School report returns zero totals for an empty search');
  $fullReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['positiveOnly'=>'0','search'=>'0000000103'],true);
  $zeroReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['positiveOnly'=>'0','search'=>'0000000104'],true);
@@ -414,6 +421,7 @@ try{
  ],true);
  check(count($refundReport['items'])===1&&$refundReport['items'][0]['total_debt']==='100.50'
    &&$refundReport['items'][0]['total_paid']==='50.25'&&$refundReport['items'][0]['balance']==='50.25'
+   &&$refundReport['items'][0]['unallocated_paid']==='0.00'
    &&\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['search'=>'0000000106'],true)['items']===[],
    'Unallocated refund stays in its own period bucket and increases the unallocated balance');
  check(!in_array($reportOtherSchool,array_column($schoolPage1['items'],'student_id'),true)
@@ -446,6 +454,9 @@ try{
  $monthlyQuery->execute([$feeAgency,$feeSchool['id']]);$monthlyExpected=(string)$monthlyQuery->fetchColumn();
  check($feeSchoolSummary!==null&&$feeSchoolSummary['total_debt']===$schoolSummaryAmounts['summary']['totalDebt']
    &&$feeSchoolSummary['total_paid']===$schoolSummaryAmounts['summary']['totalPaid']
+   // The fee school also has a 10.00 unallocated refund, so net receipts are
+   // 75.25 received less 10.00 refunded. Keep this outside the selected year.
+   &&$feeSchoolSummary['unallocated_received']==='65.25'
    &&$feeSchoolSummary['total_balance']===$schoolSummaryAmounts['summary']['totalBalance']
    &&$feeSchoolSummary['monthly_amount']===$monthlyExpected,
    'School totals match the canonical student report and exact current monthly-fee sum');
@@ -461,7 +472,7 @@ try{
  $emptySchoolSummary=\ServiceYar\Domain\SchoolDebtorsReport::summary($uid,$feeAgency,
    $schoolSummaryFilter+['search'=>'ناموجود'],true);
  check($emptySchoolSummary['items']===[]&&$emptySchoolSummary['summary']===
-   ['schoolCount'=>0,'totalDebt'=>'0.00','monthlyAmount'=>'0.00','totalPaid'=>'0.00','totalBalance'=>'0.00'],
+   ['schoolCount'=>0,'totalDebt'=>'0.00','monthlyAmount'=>'0.00','totalPaid'=>'0.00','unallocatedReceived'=>'0.00','totalBalance'=>'0.00'],
    'All-school summary returns zero totals when no school matches');
  $schoolSummaryAll=\ServiceYar\Domain\SchoolDebtorsReport::summary($uid,$feeAgency,$schoolSummaryFilter,true);
  check(!in_array((int)$otherSchool['id'],array_column($schoolSummaryAll['items'],'school_id'),true)
@@ -479,13 +490,15 @@ try{
    $summarySheet=$summaryZip->getFromName('xl/worksheets/sheet1.xml');
    $summaryDoc=new DOMDocument();$summaryDoc->loadXML($summarySheet,LIBXML_NONET);
    $summaryPath=new DOMXPath($summaryDoc);$summaryPath->registerNamespace('s',$summaryDoc->documentElement->namespaceURI);
-   check(str_contains($summarySheet,'rightToLeft="1"')&&str_contains($summarySheet,'autoFilter ref="A4:F5"')
+   check(str_contains($summarySheet,'rightToLeft="1"')&&str_contains($summarySheet,'autoFilter ref="A4:G5"')
      &&$summaryPath->evaluate('string(//s:c[@r="C5"]/s:v)')===$oneSchoolSummary['items'][0]['total_debt']
      &&$summaryPath->evaluate('string(//s:c[@r="D5"]/s:v)')===$oneSchoolSummary['items'][0]['monthly_amount']
      &&$summaryPath->evaluate('string(//s:c[@r="E5"]/s:v)')===$oneSchoolSummary['items'][0]['total_paid']
-     &&$summaryPath->evaluate('string(//s:c[@r="F5"]/s:v)')===$oneSchoolSummary['items'][0]['total_balance']
+     &&$summaryPath->evaluate('string(//s:c[@r="F5"]/s:v)')===$oneSchoolSummary['items'][0]['unallocated_received']
+     &&$summaryPath->evaluate('string(//s:c[@r="G5"]/s:v)')===$oneSchoolSummary['items'][0]['total_balance']
      &&$summaryPath->evaluate('string(//s:c[@r="C5"]/@t)')===""
      &&$summaryPath->evaluate('string(//s:c[@r="D6"]/s:v)')===$oneSchoolSummary['summary']['monthlyAmount']
+     &&$summaryPath->evaluate('string(//s:c[@r="F6"]/s:v)')===$oneSchoolSummary['summary']['unallocatedReceived']
      &&str_contains(\ServiceYar\Reports\SchoolDebtorsSummaryWorkbook::filename($oneSchoolSummary),'1405-1406'),
      'Excel rows and numeric all-result totals match the filtered school report');
  }finally{$summaryZip->close();@unlink($summaryFile);}
@@ -497,14 +510,16 @@ try{
    check($reportWorkbook->saveAs($reportFile)&&$reportZip->open($reportFile)===true,'School debtor workbook is generated');
    $reportSheet=$reportZip->getFromName('xl/worksheets/sheet1.xml');
    $reportDoc=new DOMDocument();$reportDoc->loadXML($reportSheet,LIBXML_NONET);$reportPath=new DOMXPath($reportDoc);$reportPath->registerNamespace('s',$reportDoc->documentElement->namespaceURI);
-   check(str_contains($reportSheet,'rightToLeft="1"')&&str_contains($reportSheet,'autoFilter ref="A5:F7"')
+   check(str_contains($reportSheet,'rightToLeft="1"')&&str_contains($reportSheet,'autoFilter ref="A5:G7"')
      &&$reportPath->evaluate('string(//s:c[@r="D8"]/s:v)')==='1400.50'
      &&$reportPath->evaluate('string(//s:c[@r="E8"]/s:v)')==='250.10'
-     &&$reportPath->evaluate('string(//s:c[@r="F8"]/s:v)')==='1150.40'
+     &&$reportPath->evaluate('string(//s:c[@r="F8"]/s:v)')==='75.25'
+     &&$reportPath->evaluate('string(//s:c[@r="G8"]/s:v)')==='1150.40'
+     &&$reportPath->evaluate('string(//s:c[@r="F6"]/s:v)')==='75.25'
      &&$reportPath->evaluate('string(//s:c[@r="D8"]/@t)')===''
      ,'Excel stores the same exact all-result totals as numeric cells');
  }finally{$reportZip->close();@unlink($reportFile);}
- $p->prepare('DELETE FROM ledger_entries WHERE id=?')->execute([$schoolRefund]);
+ $p->prepare('DELETE FROM ledger_entries WHERE id IN (?,?)')->execute([$schoolRefund,$schoolUnallocatedReceipt]);
  if($schoolDebtorPayments){$marks=implode(',',array_fill(0,count($schoolDebtorPayments),'?'));$p->prepare("DELETE FROM payments WHERE id IN ($marks)")->execute($schoolDebtorPayments);}
  if($schoolDebtorStudents){$marks=implode(',',array_fill(0,count($schoolDebtorStudents),'?'));$p->prepare("DELETE FROM student_service_debt_invoices WHERE agency_id=? AND student_id IN ($marks)")->execute([$feeAgency,...$schoolDebtorStudents]);}
  if($schoolDebtorInvoices){$marks=implode(',',array_fill(0,count($schoolDebtorInvoices),'?'));$p->prepare("DELETE FROM invoices WHERE id IN ($marks)")->execute($schoolDebtorInvoices);}
@@ -666,14 +681,21 @@ try{
  check(NeginSms::result((object)['SendSmsResult'=>12])['accepted']===false,'Negin positive error code rejected');
  check(NeginSms::result((object)['SendSmsResult'=>0,'pMessageIds'=>(object)['long'=>[1001]]])['id']==='1001','Negin provider ID preserved');
  $cash=O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date]);$studentCash=array_values(array_filter($cash['items'],fn($r)=>$r['party_type']==='student'&&(int)$r['party_id']===(int)$s1['id']))[0];check((float)$studentCash['receipts']===1234.0,'Financial report includes verified invoice receipts');
- $driverCash=array_values(array_filter($cash['items'],fn($r)=>$r['party_type']==='driver'&&(int)$r['party_id']===(int)$driver['id']))[0];check((float)$driverCash['payments']===300.0,'Financial report includes driver payments and ledger');
+ $driverCash=array_values(array_filter($cash['items'],fn($r)=>$r['party_type']==='driver'&&(int)$r['party_id']===(int)$driver['id']))[0];check((float)$driverCash['payments']===350.0,'Financial report includes driver payments and ledger');
  $driverOnly=O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'driver']);
  $studentOnly=O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'student']);
+ $driverBalanceRow=array_values(array_filter($driverOnly['driverBalances'],fn($r)=>(int)$r['driver_id']===(int)$driver['id']))[0]??null;
  check($driverOnly['items']!==[]&&count(array_filter($driverOnly['items'],fn($r)=>$r['party_type']!=='driver'))===0
    &&(float)$driverOnly['totals']['payments']===array_sum(array_map(static fn($r)=>(float)$r['payments'],$driverOnly['items']))
-   &&count(array_filter($studentOnly['items'],fn($r)=>$r['party_type']!=='student'))===0,
+   &&count(array_filter($studentOnly['items'],fn($r)=>$r['party_type']!=='student'))===0
+   &&$driverOnly['items'][0]['driver_salary_paid']==='200.00'&&$driverOnly['items'][0]['driver_advance_paid']==='50.00'
+   &&$driverOnly['items'][0]['driver_unclassified_paid']==='100.00'
+   &&$driverBalanceRow!==null&&$driverBalanceRow['review_state']==='no_approved_period'
+   &&$driverBalanceRow['driver_credit']===null&&$driverBalanceRow['driver_debit']===null,
    'Receipt/payment report applies separate tenant-scoped party filters and full-result totals');
  rejected(fn()=>O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'school']),'VALIDATION_ERROR');
+ rejected(fn()=>O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'student','driverId'=>$driver['id']]),'VALIDATION_ERROR');
+ rejected(fn()=>O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'driver','driverId'=>$foreign['id']]),'CROSS_SCOPE_REFERENCE');
  $row=D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'receipt','amount'=>10,'entryDate'=>$date,'method'=>'cash','companyAccountId'=>$companyAccount['id']]);D::delete($uid,$a,'ledger',(int)$row['id']);$visible=D::list($uid,$a,'ledger',['active'=>'1']);check(!in_array($row['id'],array_column($visible['items'],'id')),'Inactive ledger entries are hidden by active filter');
  $zipFile=tempnam(sys_get_temp_dir(),'sy-import-');$zip=new ZipArchive();$zip->open($zipFile,ZipArchive::CREATE|ZipArchive::OVERWRITE);
  $zip->addFromString('xl/sharedStrings.xml','<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>firstName</t></si><si><t>lastName</t></si><si><t>mobile</t></si><si><t>آزمایش</t></si><si><t>اکسل</t></si><si><t>09120000333</t></si></sst>');
@@ -1963,6 +1985,88 @@ try{
  $q->execute([$basisTarget['id']]);$targetCount=(int)$q->fetchColumn();
  check($sourceCount===0&&$targetCount===3,
    'Two students can transfer even when the target already contains an invalid-basis student');
+
+ // A directional route override is operational only: it must leave the one
+ // billing membership intact, appear in route rosters, enforce capacity and
+ // block an unpriced assignment-based payroll estimate.
+ $routeService=D::save($uid,$a,'services',['title'=>'مقصد مسیر برگشت آزمایشی',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>1,'status'=>'active']);
+ $splitStudent=(int)$basisTransferStudents[0];
+ $routeBody=['type'=>'route_transfer','serviceId'=>(int)$basisTarget['id'],
+   'targetServiceId'=>(int)$routeService['id'],'studentId'=>$splitStudent,
+   'direction'=>'inbound','from'=>'2026-11-24','cause'=>'driver_resignation',
+   'reason'=>'ثبت مسیر برگشت با راننده دوم'];
+ $routePreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$routeBody);
+ check($routePreview['impact']['billingMembershipUnchanged']===true&&
+   $routePreview['impact']['payrollBasis']==='recorded_work_required',
+   'Route preview clearly preserves billing membership and requires recorded work for payroll');
+ $routeApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$routeBody+[
+   'requestKey'=>str_repeat('5',64),'confirmed'=>true,
+   'previewFingerprint'=>$routePreview['previewFingerprint']
+ ]);
+ $routeRow=$p->prepare('SELECT service_id,effective_from,effective_to FROM service_student_route_assignments
+   WHERE agency_id=? AND student_id=? AND direction=?');
+ $routeRow->execute([$a,$splitStudent,'inbound']);$routeRecord=$routeRow->fetch(PDO::FETCH_ASSOC);
+ check($routeApplied['status']==='applied'&&(int)$routeRecord['service_id']===(int)$routeService['id']&&
+   $routeRecord['effective_from']==='2026-11-24'&&$routeRecord['effective_to']===null,
+   'Directional assignment is effective-dated and stored in its own operational table');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE student_id=?');
+ $q->execute([$splitStudent]);
+ check((int)$q->fetchColumn()===1,
+   'A route split does not duplicate the student service membership used by billing');
+ $inbound=\ServiceYar\Domain\DomainService::serviceStudents($uid,$a,(int)$routeService['id'],'inbound','2026-11-24');
+ $outbound=\ServiceYar\Domain\DomainService::serviceStudents($uid,$a,(int)$basisTarget['id'],'outbound','2026-11-24');
+ check(in_array($splitStudent,array_map('intval',array_column($inbound,'id')),true)&&
+   in_array($splitStudent,array_map('intval',array_column($outbound,'id')),true),
+   'Route rosters show the student with the correct driver in both directions');
+ rejected(fn()=>D::delete($uid,$a,'services',(int)$routeService['id']),'SERVICE_HAS_ACTIVE_ROUTE_ASSIGNMENTS');
+ rejected(fn()=>D::delete($uid,$a,'services',(int)$basisTarget['id']),'SERVICE_HAS_ACTIVE_ROUTE_ASSIGNMENTS');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,array_merge($routeBody,[
+   'studentId'=>(int)$basisTransferStudents[1]
+ ])),'CAPACITY_EXCEEDED');
+ rejected(fn()=>O::payroll($uid,$a,['from'=>'2026-11-01','to'=>'2026-11-30',
+   'calculationMode'=>'assignment_estimate']),'DIRECTIONAL_ROUTE_ESTIMATE_UNSUPPORTED');
+ $wholeTarget=D::save($uid,$a,'services',['title'=>'مقصد انتقال کامل پس از مسیر آزمایشی',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>4,'status'=>'active']);
+ $wholeMove=['type'=>'transfer','serviceId'=>(int)$basisTarget['id'],
+   'targetServiceId'=>(int)$wholeTarget['id'],'studentId'=>$splitStudent,
+   'from'=>'2026-11-30','targetStart'=>'2026-12-01','cause'=>'driver_resignation',
+   'reason'=>'انتقال کامل پس از پایان مسیر مستقل'];
+ $wholePreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$wholeMove);
+ \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$wholeMove+[
+   'requestKey'=>str_repeat('6',64),'confirmed'=>true,
+   'previewFingerprint'=>$wholePreview['previewFingerprint']
+ ]);
+ $routeRow->execute([$a,$splitStudent,'inbound']);$routeRecord=$routeRow->fetch(PDO::FETCH_ASSOC);
+ check($routeRecord['effective_to']==='2026-11-30',
+   'A later whole-service transfer closes the directional override on its final served day');
+ $q=$p->prepare('SELECT effective_to FROM school_service_change_events WHERE id=? AND agency_id=?');
+ $q->execute([$routeApplied['id'],$a]);
+ check($q->fetchColumn()==='2026-11-30',
+   'Route history shows the same final service day as its effective-dated assignment');
+ D::delete($uid,$a,'services',(int)$routeService['id']);
+ check((int)D::get($uid,$a,'services',(int)$routeService['id'])['is_active']===0,
+   'A route destination can be deactivated after all of its effective route assignments end');
+ $releasedStudent=(int)$basisTransferStudents[1];
+ $releaseRouteService=D::save($uid,$a,'services',['title'=>'مقصد مسیر برای آزمون آزادسازی',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>4,'status'=>'active']);
+ $releaseBody=['type'=>'route_transfer','serviceId'=>(int)$basisTarget['id'],
+   'targetServiceId'=>(int)$releaseRouteService['id'],'studentId'=>$releasedStudent,
+   'direction'=>'inbound','from'=>'2026-11-24','cause'=>'driver_resignation',
+   'reason'=>'آزمون بستن مسیر هنگام آزادسازی'];
+ $releasePreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$releaseBody);
+ $releaseApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$releaseBody+[
+   'requestKey'=>str_repeat('7',64),'confirmed'=>true,
+   'previewFingerprint'=>$releasePreview['previewFingerprint']
+ ]);
+ D::removeStudent($uid,$a,(int)$basisTarget['id'],$releasedStudent);
+ $routeRow->execute([$a,$releasedStudent,'inbound']);$releasedRoute=$routeRow->fetch(PDO::FETCH_ASSOC);
+ $tehranToday=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+ check($releasedRoute['effective_to']===$tehranToday,
+   'Legacy membership removal closes route overrides on the actual Tehran service end day');
+ $q->execute([$releaseApplied['id'],$a]);
+ check($q->fetchColumn()===$tehranToday,
+   'Legacy removal also closes the route history event period');
  $invoiceSnapshot->execute([$a,...$allBasisStudents]);
  check($invoiceSnapshot->fetchAll(PDO::FETCH_ASSOC)===$invoicesBeforeTransfer,
    'Membership-only transfers leave student invoice records and amounts unchanged');
