@@ -348,10 +348,10 @@ try{
  // School debtors are exact per-period, read-only and use the same filtered
  // result set for pagination and exports.
  $schoolDebtorStudents=[];$schoolDebtorInvoices=[];$schoolDebtorPayments=[];$schoolDebtorLedger=[];
- $addReportStudent=function(string $first,string $code,string $mobile,int $schoolId)use($feeAgency,&$schoolDebtorStudents):int{
+ $addReportStudent=function(string $first,string $code,string $mobile,int $schoolId,string $monthlyFee='0.00')use($feeAgency,&$schoolDebtorStudents):int{
    $id=insertFixture('students',['uuid'=>\ServiceYar\Support\Uuid::v4(),'agency_id'=>$feeAgency,'school_id'=>$schoolId,
      'first_name'=>$first,'last_name'=>'گزارش مدارس','national_code'=>$code,'mobile'=>$mobile,'grade'=>'پایه سوم',
-     'academic_year'=>'1405-1406','monthly_fee'=>0,'service_status'=>'waiting']);
+     'academic_year'=>'1405-1406','monthly_fee'=>$monthlyFee,'service_status'=>'waiting']);
    $schoolDebtorStudents[]=$id;return $id;
  };
  $addReportInvoice=function(int $student,string $year,string $amount,string $status='open',bool $linked=true)use($feeAgency,$feeService,&$schoolDebtorInvoices):int{
@@ -365,10 +365,10 @@ try{
  $addReportPayment=function(int $invoice,string $amount)use($feeAgency,&$schoolDebtorPayments):void{
    $schoolDebtorPayments[]=insertFixture('payments',['agency_id'=>$feeAgency,'invoice_id'=>$invoice,'amount'=>$amount,'payment_date'=>'2026-10-15']);
  };
- $reportPartial=$addReportStudent('بدهکار ناقص','0000000101','09120000970',(int)$feeSchool['id']);
+ $reportPartial=$addReportStudent('بدهکار ناقص','0000000101','09120000970',(int)$feeSchool['id'],'100.10');
  $partialOldInvoice=$addReportInvoice($reportPartial,'1404-1405','900.00');$addReportPayment($partialOldInvoice,'800.00');
  $partialInvoice=$addReportInvoice($reportPartial,'1405-1406','1000.25');$addReportPayment($partialInvoice,'250.10');
- $reportOtherDebt=$addReportStudent('بدهکار دوم','0000000102','09120000971',(int)$feeSchool['id']);
+ $reportOtherDebt=$addReportStudent('بدهکار دوم','0000000102','09120000971',(int)$feeSchool['id'],'200.20');
  $otherDebtInvoice=$addReportInvoice($reportOtherDebt,'1405-1406','400.25');
  $reportFull=$addReportStudent('پرداخت کامل','0000000103','09120000972',(int)$feeSchool['id']);
  $fullInvoice=$addReportInvoice($reportFull,'1405-1406','500.00');$addReportPayment($fullInvoice,'500.00');
@@ -425,6 +425,71 @@ try{
  $schoolExport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter,true);
  check(count($schoolExport['items'])===2&&$schoolExport['summary']===$schoolPage1['summary'],
    'School export dataset uses the same filters and totals as paginated pages');
+
+ // The all-schools workbook tab uses the canonical per-student balance for
+ // the selected period, then aggregates exact decimals by active tenant school.
+ $summaryOptions=\ServiceYar\Domain\SchoolDebtorsReport::summaryOptions($uid,$feeAgency);
+ check(in_array('1405-1406',array_column($summaryOptions['periods'],'value'),true)
+   &&in_array('unallocated',array_column($summaryOptions['periods'],'value'),true),
+   'All-school period options include posted years and an explicit unallocated bucket');
+ $schoolSummaryFilter=['academicYear'=>'1405-1406','pageSize'=>1,'positiveOnly'=>'0'];
+ $schoolSummaryPage1=\ServiceYar\Domain\SchoolDebtorsReport::summary($uid,$feeAgency,$schoolSummaryFilter+['page'=>1]);
+ $schoolSummaryPage2=\ServiceYar\Domain\SchoolDebtorsReport::summary($uid,$feeAgency,$schoolSummaryFilter+['page'=>2]);
+ check($schoolSummaryPage1['summary']['schoolCount']===2&&$schoolSummaryPage2['summary']===$schoolSummaryPage1['summary']
+   &&count($schoolSummaryPage1['items'])===1&&count($schoolSummaryPage2['items'])===1,
+   'All-school summary totals cover filtered schools across pages');
+ $feeSchoolSummary=array_values(array_filter(array_merge($schoolSummaryPage1['items'],$schoolSummaryPage2['items']),
+   fn($row)=>(int)$row['school_id']===(int)$feeSchool['id']))[0]??null;
+ $schoolSummaryAmounts=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,
+   ['schoolId'=>$feeSchool['id'],'academicYear'=>'1405-1406','positiveOnly'=>'0'],true);
+ $monthlyQuery=$p->prepare('SELECT CAST(COALESCE(SUM(monthly_fee),0) AS DECIMAL(30,2)) FROM students WHERE agency_id=? AND school_id=? AND is_active=1');
+ $monthlyQuery->execute([$feeAgency,$feeSchool['id']]);$monthlyExpected=(string)$monthlyQuery->fetchColumn();
+ check($feeSchoolSummary!==null&&$feeSchoolSummary['total_debt']===$schoolSummaryAmounts['summary']['totalDebt']
+   &&$feeSchoolSummary['total_paid']===$schoolSummaryAmounts['summary']['totalPaid']
+   &&$feeSchoolSummary['total_balance']===$schoolSummaryAmounts['summary']['totalBalance']
+   &&$feeSchoolSummary['monthly_amount']===$monthlyExpected,
+   'School totals match the canonical student report and exact current monthly-fee sum');
+ $summaryUnallocated=\ServiceYar\Domain\SchoolDebtorsReport::summary($uid,$feeAgency,
+   ['academicYear'=>'unallocated','search'=>'مدرسه صورت‌وضعیت','positiveOnly'=>'0'],true);
+ $studentUnallocated=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,
+   ['schoolId'=>$feeSchool['id'],'academicYear'=>'unallocated','positiveOnly'=>'0'],true);
+ check(count($summaryUnallocated['items'])===1
+   &&$summaryUnallocated['items'][0]['total_debt']===$studentUnallocated['summary']['totalDebt']
+   &&$summaryUnallocated['items'][0]['total_paid']===$studentUnallocated['summary']['totalPaid']
+   &&$summaryUnallocated['items'][0]['total_balance']===$studentUnallocated['summary']['totalBalance'],
+   'All-school unallocated period preserves direct ledger refunds without mixing school years');
+ $emptySchoolSummary=\ServiceYar\Domain\SchoolDebtorsReport::summary($uid,$feeAgency,
+   $schoolSummaryFilter+['search'=>'ناموجود'],true);
+ check($emptySchoolSummary['items']===[]&&$emptySchoolSummary['summary']===
+   ['schoolCount'=>0,'totalDebt'=>'0.00','monthlyAmount'=>'0.00','totalPaid'=>'0.00','totalBalance'=>'0.00'],
+   'All-school summary returns zero totals when no school matches');
+ $schoolSummaryAll=\ServiceYar\Domain\SchoolDebtorsReport::summary($uid,$feeAgency,$schoolSummaryFilter,true);
+ check(!in_array((int)$otherSchool['id'],array_column($schoolSummaryAll['items'],'school_id'),true)
+   &&count(array_filter($schoolSummaryAll['items'],fn($row)=>(int)$row['school_id']===(int)$schoolOutside['id']))===1,
+   'All-school rows are tenant-scoped and never include another company school');
+
+ require_once __DIR__.'/../backend/src/Reports/SchoolDebtorsSummaryWorkbook.php';
+ $oneSchoolSummary=\ServiceYar\Domain\SchoolDebtorsReport::summary($uid,$feeAgency,
+   $schoolSummaryFilter+['search'=>'مدرسه صورت‌وضعیت'],true);
+ $summaryWorkbook=\ServiceYar\Reports\SchoolDebtorsSummaryWorkbook::build($oneSchoolSummary);
+ $summaryFile=tempnam(sys_get_temp_dir(),'sy-school-summary-');$summaryZip=new ZipArchive();
+ try{
+   check($summaryWorkbook->saveAs($summaryFile)&&$summaryZip->open($summaryFile)===true,
+     'All-school summary workbook is generated');
+   $summarySheet=$summaryZip->getFromName('xl/worksheets/sheet1.xml');
+   $summaryDoc=new DOMDocument();$summaryDoc->loadXML($summarySheet,LIBXML_NONET);
+   $summaryPath=new DOMXPath($summaryDoc);$summaryPath->registerNamespace('s',$summaryDoc->documentElement->namespaceURI);
+   check(str_contains($summarySheet,'rightToLeft="1"')&&str_contains($summarySheet,'autoFilter ref="A4:F5"')
+     &&$summaryPath->evaluate('string(//s:c[@r="C5"]/s:v)')===$oneSchoolSummary['items'][0]['total_debt']
+     &&$summaryPath->evaluate('string(//s:c[@r="D5"]/s:v)')===$oneSchoolSummary['items'][0]['monthly_amount']
+     &&$summaryPath->evaluate('string(//s:c[@r="E5"]/s:v)')===$oneSchoolSummary['items'][0]['total_paid']
+     &&$summaryPath->evaluate('string(//s:c[@r="F5"]/s:v)')===$oneSchoolSummary['items'][0]['total_balance']
+     &&$summaryPath->evaluate('string(//s:c[@r="C5"]/@t)')===""
+     &&$summaryPath->evaluate('string(//s:c[@r="D6"]/s:v)')===$oneSchoolSummary['summary']['monthlyAmount']
+     &&str_contains(\ServiceYar\Reports\SchoolDebtorsSummaryWorkbook::filename($oneSchoolSummary),'1405-1406'),
+     'Excel rows and numeric all-result totals match the filtered school report');
+ }finally{$summaryZip->close();@unlink($summaryFile);}
+
  require_once __DIR__.'/../backend/src/Reports/SchoolDebtorsWorkbook.php';
  $reportWorkbook=\ServiceYar\Reports\SchoolDebtorsWorkbook::build($schoolExport);
  $reportFile=tempnam(sys_get_temp_dir(),'sy-school-debtors-');$reportZip=new ZipArchive();
@@ -602,6 +667,13 @@ try{
  check(NeginSms::result((object)['SendSmsResult'=>0,'pMessageIds'=>(object)['long'=>[1001]]])['id']==='1001','Negin provider ID preserved');
  $cash=O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date]);$studentCash=array_values(array_filter($cash['items'],fn($r)=>$r['party_type']==='student'&&(int)$r['party_id']===(int)$s1['id']))[0];check((float)$studentCash['receipts']===1234.0,'Financial report includes verified invoice receipts');
  $driverCash=array_values(array_filter($cash['items'],fn($r)=>$r['party_type']==='driver'&&(int)$r['party_id']===(int)$driver['id']))[0];check((float)$driverCash['payments']===300.0,'Financial report includes driver payments and ledger');
+ $driverOnly=O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'driver']);
+ $studentOnly=O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'student']);
+ check($driverOnly['items']!==[]&&count(array_filter($driverOnly['items'],fn($r)=>$r['party_type']!=='driver'))===0
+   &&(float)$driverOnly['totals']['payments']===array_sum(array_map(static fn($r)=>(float)$r['payments'],$driverOnly['items']))
+   &&count(array_filter($studentOnly['items'],fn($r)=>$r['party_type']!=='student'))===0,
+   'Receipt/payment report applies separate tenant-scoped party filters and full-result totals');
+ rejected(fn()=>O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'school']),'VALIDATION_ERROR');
  $row=D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'receipt','amount'=>10,'entryDate'=>$date,'method'=>'cash','companyAccountId'=>$companyAccount['id']]);D::delete($uid,$a,'ledger',(int)$row['id']);$visible=D::list($uid,$a,'ledger',['active'=>'1']);check(!in_array($row['id'],array_column($visible['items'],'id')),'Inactive ledger entries are hidden by active filter');
  $zipFile=tempnam(sys_get_temp_dir(),'sy-import-');$zip=new ZipArchive();$zip->open($zipFile,ZipArchive::CREATE|ZipArchive::OVERWRITE);
  $zip->addFromString('xl/sharedStrings.xml','<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>firstName</t></si><si><t>lastName</t></si><si><t>mobile</t></si><si><t>آزمایش</t></si><si><t>اکسل</t></si><si><t>09120000333</t></si></sst>');
@@ -807,10 +879,33 @@ try{
  rejected(fn()=>\ServiceYar\Domain\InstallmentPlan::create($uid,$a,$planBody),'INSTALLMENT_PREVIEW_REQUIRED');
  $planBody['approvalDigest']=\ServiceYar\Domain\InstallmentPlan::preview($planBody)['approvalDigest'];
  rejected(fn()=>\ServiceYar\Domain\InstallmentPlan::create($uid,$a,$planBody),'INSTALLMENT_EXISTING_INVOICE');
- $installmentStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'اقساط','lastName'=>'آزمایشی','mobile'=>'09120000088']);
+ $installmentStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'اقساط','lastName'=>'آزمایشی','mobile'=>'09120000088','academicYear'=>'1405-1406']);
  $planBody['studentId']=$installmentStudent['id'];
  $planBody['approvalDigest']=\ServiceYar\Domain\InstallmentPlan::preview($planBody)['approvalDigest'];
  $plan=\ServiceYar\Domain\InstallmentPlan::create($uid,$a,$planBody);check(count($plan['invoiceIds'])===4,'Installments create advance and three invoice debts');
+ insertFixture('payments',['agency_id'=>$a,'invoice_id'=>$plan['invoiceIds'][1],'amount'=>'12.34','payment_date'=>'2026-11-01']);
+ insertFixture('payments',['agency_id'=>$a,'invoice_id'=>$plan['invoiceIds'][2],'amount'=>'30.00','payment_date'=>'2026-11-02']);
+ insertFixture('installment_plans',['agency_id'=>$a,'student_id'=>$installmentStudent['id'],
+   'request_key'=>'installment-scalar-'.$tag,'payload_hash'=>str_repeat('a',64),'result_json'=>'true']);
+ $installmentDebtors=\ServiceYar\Domain\StudentDebtors::report($uid,$a,['academicYear'=>'1405-1406','student'=>'اقساط آزمایشی']);
+ $installmentDebt=$installmentDebtors['items'][0]??null;
+ check($installmentDebt!==null&&$installmentDebt['installment_1_paid']==='12.34'
+   &&$installmentDebt['installment_2_paid']==='30.00',
+   'Debtor report attributes exact invoice-linked payments to the first and second installment and tolerates scalar legacy JSON');
+ require_once __DIR__.'/../backend/src/Reports/StudentDebtorsWorkbook.php';
+ $installmentWorkbook=\ServiceYar\Reports\StudentDebtorsWorkbook::build($installmentDebtors,false);
+ $installmentFile=tempnam(sys_get_temp_dir(),'sy-installment-debtors-');$installmentZip=new ZipArchive();
+ try{
+   check($installmentWorkbook->saveAs($installmentFile)&&$installmentZip->open($installmentFile)===true,
+     'Installment debtor workbook is generated');
+   $xml=$installmentZip->getFromName('xl/worksheets/sheet1.xml');$docXml=new DOMDocument();$docXml->loadXML($xml,LIBXML_NONET);
+   $path=new DOMXPath($docXml);$path->registerNamespace('s',$docXml->documentElement->namespaceURI);
+   check($path->evaluate('string(//s:c[@r="P5"]/s:v)')==='12.34'
+     &&$path->evaluate('string(//s:c[@r="Q5"]/s:v)')==='30.00'
+     &&$path->evaluate('string(//s:c[@r="P6"]/s:f)')==='SUM(P5:P5)'
+     &&$path->evaluate('string(//s:c[@r="Q6"]/s:f)')==='SUM(Q5:Q5)',
+     'Excel installment values and all-result totals are numeric and match the report');
+ }finally{$installmentZip->close();@unlink($installmentFile);}
  $again=\ServiceYar\Domain\InstallmentPlan::create($uid,$a,$planBody);check($again===$plan,'Retry does not create duplicate invoices');
  rejected(fn()=>\ServiceYar\Domain\InstallmentPlan::create($uid,$a,array_merge($planBody,['total'=>'101'])),'INSTALLMENT_PREVIEW_CHANGED');
  $changedPlan=array_merge($planBody,['total'=>'101']);
@@ -2467,6 +2562,45 @@ try{
  }finally{
    if($histFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$histFlag;
  }
+
+ // A signed driver contract start must bound the estimate and advance cash
+ // must be counted once, retained in the draft snapshot, and shown separately.
+ $contractAgency=insertFixture('agencies',['uuid'=>Uuid::v4(),'name'=>'شرکت آزمون شروع قرارداد راننده']);
+ $contractSchool=D::save($uid,$contractAgency,'schools',['name'=>'مدرسه آزمون شروع قرارداد']);
+ $contractCar=D::save($uid,$contractAgency,'vehicles',['plate'=>'QA-CONTRACT-'.$tag,'capacity'=>2,'tariffVehicleClass'=>1]);
+ $contractDriver=D::save($uid,$contractAgency,'drivers',['firstName'=>'راننده','lastName'=>'شروع قرارداد','vehicleId'=>$contractCar['id'],'status'=>'active']);
+ $contractStudent=D::save($uid,$contractAgency,'students',['schoolId'=>$contractSchool['id'],
+   'firstName'=>'دانش‌آموز','lastName'=>'شروع دیرهنگام','mobile'=>'09120000991','academicYear'=>'1405-1406','monthlyFee'=>'1200000']);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,monthly_fee=1200000,fee_source='agreed' WHERE id=? AND agency_id=?")
+   ->execute([$contractStudent['id'],$contractAgency]);
+ $contractService=D::save($uid,$contractAgency,'services',['title'=>'سرویس شروع قرارداد',
+   'schoolId'=>$contractSchool['id'],'driverId'=>$contractDriver['id'],'capacity'=>2,'feeSource'=>'agreed','status'=>'active']);
+ O::assign($uid,$contractAgency,(int)$contractService['id'],(int)$contractStudent['id'],null,null,
+   '2026-09-23','شروع واقعی خدمت پیش از قرارداد راننده');
+ insertFixture('contracts',['agency_id'=>$contractAgency,'title'=>'قرارداد راننده شروع دیرهنگام',
+   'contract_no'=>'QA-'.$tag,'party_type'=>'driver','party_id'=>$contractDriver['id'],
+   'start_date'=>'2026-11-23','end_date'=>'2027-06-30','amount'=>'1000000','status'=>'active']);
+ D::save($uid,$contractAgency,'driver-payments',['driverId'=>$contractDriver['id'],
+   'paymentDate'=>'2026-11-24','amount'=>'40000','paymentType'=>'advance','referenceNo'=>'QA-ADV-'.$tag]);
+ $contractPayroll=O::payroll($uid,$contractAgency,['from'=>'2026-11-01','to'=>'2026-11-30',
+   'calculationMode'=>'assignment_estimate'],true);
+ $contractLine=array_values(array_filter($contractPayroll['items'],fn($row)=>(int)$row['id']===(int)$contractDriver['id']))[0]??null;
+ $contractDetail=array_values(array_filter($contractLine['service_details']??[],fn($service)=>(int)$service['serviceId']===(int)$contractService['id']))[0]??null;
+ $contractMember=$contractDetail['members'][0]??null;
+ check($contractLine!==null&&$contractDetail!==null&&$contractMember!==null
+   &&(int)$contractMember['activeDays']===8&&(int)$contractDetail['driverContractDays']===8
+   &&(int)$contractLine['gross_earned']===266667,
+   'Contract start on 23 Aban limits November estimate to eight days using exact final rounding');
+ check((int)$contractLine['paid']===40000&&(int)$contractLine['advance_paid']===40000
+   &&(int)$contractLine['balance']===(int)$contractLine['net_earned']-40000,
+   'Advance reduces the remaining payroll balance once while staying an informational subset');
+ $contractDraft=PayrollDocuments::create($uid,$contractAgency,['from'=>'2026-11-01','to'=>'2026-11-30',
+   'calculationMode'=>'assignment_estimate','confirmEstimate'=>true,
+   'lines'=>[['driverId'=>(int)$contractDriver['id'],'amount'=>(int)$contractLine['net_earned']]]]);
+ $q=$p->prepare('SELECT paid,advance_paid FROM payroll_document_lines WHERE document_id=? AND driver_id=?');
+ $q->execute([$contractDraft['id'],$contractDriver['id']]);$contractSnapshot=$q->fetch(PDO::FETCH_ASSOC);
+ check((int)$contractSnapshot['paid']===40000&&(int)$contractSnapshot['advance_paid']===40000,
+   'Draft payroll snapshots the advance with the existing paid total');
 
  // Two historical approved months: a later start removes the first
  // month's entitlement and changes the second without rewriting either doc.

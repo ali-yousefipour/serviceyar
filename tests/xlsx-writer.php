@@ -25,8 +25,9 @@ try {
 } finally { $zip->close(); @unlink($tmp); }
 
 require_once __DIR__.'/../backend/src/Reports/PayrollWorkbook.php';
+require_once __DIR__.'/../backend/src/Domain/Math/DecimalSum.php';
 $fixture=['status'=>'draft','agency_name'=>'شرکت آزمایشی','document_no'=>'EST-20261023-test','date_from'=>'2026-10-23','date_to'=>'2026-11-21','has_estimated_lines'=>true,'lines'=>[
- ['first_name'=>'<f>1+1</f>','last_name'=>'آزمون','national_code'=>'0012345678','bank_account'=>'0000123456','iban'=>'IR001234567890123456789012','earned'=>1000000,'supervision_deduction'=>20000,'coordination_deduction'=>10000,'overhead_deduction'=>40000,'insurance_deduction'=>30000,'total_deductions'=>100000,'net_earned'=>900000,'agreed'=>50000,'paid'=>1000,'salary'=>899000,'deductions_historical'=>true],
+ ['first_name'=>'<f>1+1</f>','last_name'=>'آزمون','national_code'=>'0012345678','bank_account'=>'0000123456','iban'=>'IR001234567890123456789012','earned'=>1000000,'supervision_deduction'=>20000,'coordination_deduction'=>10000,'overhead_deduction'=>40000,'insurance_deduction'=>30000,'total_deductions'=>100000,'net_earned'=>900000,'agreed'=>50000,'paid'=>1000,'advance_paid'=>300,'salary'=>899000,'deductions_historical'=>true],
  ['first_name'=>'راننده','last_name'=>'دوم','earned'=>2000000,'total_deductions'=>200000,'net_earned'=>1800000,'salary'=>1800000,'deductions_historical'=>false],
 ]];
 $fixture['lines'][0]['driver_id']=1;$fixture['lines'][1]['driver_id']=2;
@@ -49,16 +50,16 @@ foreach(['draft','approved'] as $status){
         $styles=$zip->getFromName('xl/styles.xml');
         $xml=new DOMDocument();if(!$xml->loadXML($sheet,LIBXML_NONET))throw new RuntimeException('Bad payroll sheet XML');
         $xpath=new DOMXPath($xml);$xpath->registerNamespace('s',$xml->documentElement->namespaceURI);
-        foreach(['G5'=>'1000000','H5'=>'20000','I5'=>'10000','J5'=>'40000','K5'=>'30000','L5'=>'100000','M5'=>'900000','P5'=>'899000','G7'=>'3000000','P7'=>'2699000','R5'=>'1','S5'=>'2','T5'=>'1000000','U5'=>'6.25'] as $cell=>$value){
+        foreach(['G5'=>'1000000','H5'=>'20000','I5'=>'10000','J5'=>'40000','K5'=>'30000','L5'=>'100000','M5'=>'900000','P5'=>'300','Q5'=>'899000','R5'=>'898000','G7'=>'3000000','P7'=>'300','Q7'=>'2699000','R7'=>'2698000','T5'=>'1','U5'=>'2','V5'=>'1000000','W5'=>'6.25'] as $cell=>$value){
             $actual=$xpath->evaluate("string(//s:c[@r='$cell']/s:v)");
             if(!is_numeric($actual)||(float)$actual!==(float)$value)throw new RuntimeException('Wrong stored amount: '.$cell.' '.$actual);
         }
-        foreach(['A4:U6','A1:U1','rightToLeft="1"','orientation="landscape"','topLeftCell="D5"'] as $expected)
+        foreach(['A4:W6','A1:W1','rightToLeft="1"','orientation="landscape"','topLeftCell="D5"'] as $expected)
             if(!str_contains($sheet,$expected))throw new RuntimeException('Missing report layout: '.$expected);
         foreach(['0012345678','0000123456','IR001234567890123456789012','۱۴۰۵/۰۸/۰۱','برآورد نرخ فعلی',$status==='draft'?'پیش‌نویس':'سند قطعی'] as $expected)
             if(!str_contains($shared,$expected))throw new RuntimeException('Missing report metadata: '.$expected);
         $comments=$zip->getFromName('xl/comments1.xml');$vml=$zip->getFromName('xl/drawings/vmlDrawing1.vml');
-        foreach(['K5','L5','R5','S5','T5','U5','گواهی صلاحیت','سرویس الف','دانش آموز الف'] as $expected)if(!str_contains($comments,$expected))throw new RuntimeException('Missing note '.$expected);
+        foreach(['K5','L5','T5','U5','V5','W5','گواهی صلاحیت','سرویس الف','دانش آموز الف'] as $expected)if(!str_contains($comments,$expected))throw new RuntimeException('Missing note '.$expected);
         // Excel requires zero-based authorId values that index the authors list.
         $commentDoc=new DOMDocument();if(!$commentDoc->loadXML($comments,LIBXML_NONET))throw new RuntimeException('Bad comments XML');
         $cx=new DOMXPath($commentDoc);$cx->registerNamespace('s',$commentDoc->documentElement->namespaceURI);
@@ -78,13 +79,13 @@ foreach(['draft','approved'] as $status){
             if(!str_contains($styles,$expected))throw new RuntimeException('Missing brand or number style: '.$expected);
         $styleDoc=new DOMDocument();if(!$styleDoc->loadXML($styles,LIBXML_NONET))throw new RuntimeException('Bad payroll style XML');
         $sx=new DOMXPath($styleDoc);$sx->registerNamespace('s',$styleDoc->documentElement->namespaceURI);
-        foreach(['A1'=>18,'A2'=>12,'A4'=>12,'B5'=>11,'G5'=>12,'P5'=>13,'P7'=>13] as $cell=>$size){
+        foreach(['A1'=>18,'A2'=>12,'A4'=>12,'B5'=>11,'G5'=>12,'P5'=>12,'Q5'=>13,'Q7'=>13,'R5'=>13] as $cell=>$size){
             $styleIndex=(int)$xpath->evaluate("string(//s:c[@r='$cell']/@s)");
             $fontId=(int)$sx->evaluate('string(/s:styleSheet/s:cellXfs/s:xf['.($styleIndex+1).']/@fontId)');
             $actual=(int)$sx->evaluate('string(/s:styleSheet/s:fonts/s:font['.($fontId+1).']/s:sz/@val)');
             if($actual!==$size)throw new RuntimeException('Unexpected font size: '.$cell.' '.$actual);
         }
-        foreach(['P4','P7'] as $cell){
+        foreach(['Q4','Q7'] as $cell){
             $styleIndex=(int)$xpath->evaluate("string(//s:c[@r='$cell']/@s)");
             $fillId=(int)$sx->evaluate('string(/s:styleSheet/s:cellXfs/s:xf['.($styleIndex+1).']/@fillId)');
             $fill=$sx->evaluate('string(/s:styleSheet/s:fills/s:fill['.($fillId+1).']/s:patternFill/s:fgColor/@rgb)');

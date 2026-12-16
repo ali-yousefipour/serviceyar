@@ -16,7 +16,7 @@ assert.doesNotMatch(display,/\+share/,'Parent-side share incorrectly added to pa
 assert.match(workbook,/\$display=\$line;/,'Workbook must use the unchanged recorded document line');
 assert.doesNotMatch(workbook,/\$display\['earned'\]\s*=/,'Workbook must not inflate driver gross');
 assert.doesNotMatch(workbook,/\$display\['total_deductions'\]\s*=/,'Workbook must not inflate deductions');
-assert.match(workbook,/array_fill\(0,20,/,'Workbook must keep 21 salary columns');
+assert.match(workbook,/array_fill\(0,22,/,'Workbook must keep the 23-column salary layout');
 for(const field of ['net_earned','deductible_gross','exempt_gross','policy_version']){
   assert.ok(ddl.includes('ADD COLUMN '+field),'Snapshot migration missing '+field);
   assert.ok(docs.includes(field),'Payroll documents must preserve '+field);

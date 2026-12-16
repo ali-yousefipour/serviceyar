@@ -69,7 +69,7 @@ final class ReportRegistry
                 'money'=>['amount']],
             'driver-payments'=>['title'=>'پرداخت‌های رانندگان','module'=>'finance','table'=>'driver_payments','date'=>'payment_date',
                 'filters'=>['search','driverId','amountMin','amountMax'],
-                'fields'=>['id'=>'شناسه','driver_id'=>'شناسه راننده','payment_date'=>'تاریخ پرداخت','amount'=>'مبلغ (ریال)','reference_no'=>'پیگیری','note'=>'توضیحات'],'money'=>['amount']],
+                'fields'=>['id'=>'شناسه','driver_id'=>'شناسه راننده','payment_date'=>'تاریخ پرداخت','amount'=>'مبلغ (ریال)','payment_type'=>'نوع پرداخت','reference_no'=>'پیگیری','note'=>'توضیحات'],'money'=>['amount']],
             'driver-work'=>['title'=>'کارکرد ثبت‌شده (نه حقوق محاسبه‌شده)','module'=>'finance','table'=>'driver_work','date'=>'work_date',
                 'filters'=>['search','driverId','serviceId','status','amountMin','amountMax'],
                 'fields'=>['id'=>'شناسه','driver_id'=>'شناسه راننده','service_id'=>'شناسه سرویس','work_date'=>'تاریخ کارکرد','amount'=>'مبلغ ثبت‌شده (ریال)','amount_basis'=>'نوع مبنای مبلغ','status'=>'وضعیت','note'=>'توضیحات','created_at'=>'تاریخ ثبت'],'money'=>['amount']],
