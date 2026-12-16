@@ -454,7 +454,9 @@ try{
  $monthlyQuery->execute([$feeAgency,$feeSchool['id']]);$monthlyExpected=(string)$monthlyQuery->fetchColumn();
  check($feeSchoolSummary!==null&&$feeSchoolSummary['total_debt']===$schoolSummaryAmounts['summary']['totalDebt']
    &&$feeSchoolSummary['total_paid']===$schoolSummaryAmounts['summary']['totalPaid']
-   &&$feeSchoolSummary['unallocated_received']==='75.25'
+   // The fee school also has a 10.00 unallocated refund, so net receipts are
+   // 75.25 received less 10.00 refunded. Keep this outside the selected year.
+   &&$feeSchoolSummary['unallocated_received']==='65.25'
    &&$feeSchoolSummary['total_balance']===$schoolSummaryAmounts['summary']['totalBalance']
    &&$feeSchoolSummary['monthly_amount']===$monthlyExpected,
    'School totals match the canonical student report and exact current monthly-fee sum');
