@@ -239,12 +239,12 @@ try{
  \ServiceYar\Settings\SettingsService::put($uid,$a,['finance_payment_methods'=>$customMethods]);
  check(count(\ServiceYar\Domain\AgencyPaymentMethods::get($uid,$a))===2,'Company can replace its method catalogue');
  check(count(\ServiceYar\Domain\AgencyPaymentMethods::get($uid,$b))===6,'Company payment methods are isolated');
- rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>10,'entryDate'=>'2026-11-01','method'=>'bank','companyAccountId'=>$companyAccount['id']]),'PAYMENT_METHOD_DISABLED');
+ rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>10,'entryDate'=>'2026-11-01','method'=>'bank','companyAccountId'=>$companyAccount['id'],'academicYear'=>'1405-1406']),'PAYMENT_METHOD_DISABLED');
  \ServiceYar\Settings\SettingsService::put($uid,$a,['finance_payment_methods'=>\ServiceYar\Domain\AgencyPaymentMethods::DEFAULTS]);
- rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>10,'entryDate'=>'2026-11-01','method'=>'cash']),'COMPANY_ACCOUNT_REQUIRED');
+ rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>10,'entryDate'=>'2026-11-01','method'=>'cash','academicYear'=>'1405-1406']),'COMPANY_ACCOUNT_REQUIRED');
 
- rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>10,'entryDate'=>'2026-11-01','method'=>'cash','companyAccountId'=>$foreignAccount['id']]),'CROSS_SCOPE_REFERENCE');
- $date=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');D::save($uid,$a,'driver-work',['driverId'=>$driver['id'],'workDate'=>$date,'amount'=>1000]);D::save($uid,$a,'driver-payments',['driverId'=>$driver['id'],'paymentDate'=>$date,'amount'=>200]);D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>100,'entryDate'=>$date,'method'=>'cash','companyAccountId'=>$companyAccount['id']]);
+ rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>10,'entryDate'=>'2026-11-01','method'=>'cash','companyAccountId'=>$foreignAccount['id'],'academicYear'=>'1405-1406']),'CROSS_SCOPE_REFERENCE');
+ $date=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');D::save($uid,$a,'driver-work',['driverId'=>$driver['id'],'workDate'=>$date,'amount'=>1000]);D::save($uid,$a,'driver-payments',['driverId'=>$driver['id'],'paymentDate'=>$date,'amount'=>200]);D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>100,'entryDate'=>$date,'method'=>'cash','companyAccountId'=>$companyAccount['id'],'academicYear'=>'1405-1406']);
  $workFilters=['driverId'=>$driver['id'],'dateFrom'=>$date,'dateTo'=>$date,'status'=>'pending'];
  check(D::list($uid,$a,'driver-work',$workFilters)['pagination']['total']===1,'Work date range includes both endpoints');
  check(D::list($uid,$a,'driver-work',array_replace($workFilters,['status'=>'approved']))['items']===[],'Work review status filters the matching dates');
@@ -383,6 +383,76 @@ try{
  $outsideInvoice=$addReportInvoice($reportOtherSchool,'1405-1406','999.99');
  $schoolRefund=insertFixture('ledger_entries',['agency_id'=>$feeAgency,'party_type'=>'student','party_id'=>$reportRefund,
    'direction'=>'payment','amount'=>'10.00','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ $schoolLegacyReceipt=insertFixture('ledger_entries',['agency_id'=>$feeAgency,'party_type'=>'student','party_id'=>$reportOtherSchool,
+   'direction'=>'receipt','amount'=>'35.25','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ $schoolDebtorLedger[]=$schoolRefund;$schoolDebtorLedger[]=$schoolLegacyReceipt;
+ $allocationPreview=\ServiceYar\Domain\LedgerAcademicYearAttribution::preview($uid,$feeAgency,
+   ['schoolId'=>$schoolOutside['id'],'academicYear'=>'۱۴۰۵/۱۴۰۶']);
+ check($allocationPreview['entryCount']===1&&$allocationPreview['studentCount']===1
+   &&$allocationPreview['totalAmount']==='35.25'&&$allocationPreview['academicYear']==='1405-1406',
+   'Legacy receipt preview is tenant and school scoped with exact amount and normalized Jalali year');
+ rejected(fn()=>\ServiceYar\Domain\LedgerAcademicYearAttribution::applySchoolReceipts($uid,$feeAgency,[
+   'schoolId'=>$schoolOutside['id'],'academicYear'=>'1405-1406','reason'=>'دریافت مربوط به دوره انتخابی است.',
+    'expectedEntryCount'=>2,'expectedTotalAmount'=>'35.25','expectedSnapshotHash'=>$allocationPreview['snapshotHash'],
+    'confirmation'=>'ASSIGN_UNALLOCATED_STUDENT_RECEIPTS'
+ ]),'PREVIEW_STALE');
+  rejected(fn()=>\ServiceYar\Domain\LedgerAcademicYearAttribution::applySchoolReceipts($uid,$feeAgency,[
+    'schoolId'=>$schoolOutside['id'],'academicYear'=>'1405-1406','reason'=>'دریافت مربوط به دوره انتخابی است.',
+    'expectedEntryCount'=>$allocationPreview['entryCount'],'expectedTotalAmount'=>$allocationPreview['totalAmount'],
+    'expectedSnapshotHash'=>str_repeat('0',64),'confirmation'=>'ASSIGN_UNALLOCATED_STUDENT_RECEIPTS'
+  ]),'PREVIEW_STALE');
+ $allocationResult=\ServiceYar\Domain\LedgerAcademicYearAttribution::applySchoolReceipts($uid,$feeAgency,[
+   'schoolId'=>$schoolOutside['id'],'academicYear'=>'1405-1406','reason'=>'دریافت مربوط به دوره انتخابی است.',
+   'expectedEntryCount'=>$allocationPreview['entryCount'],'expectedTotalAmount'=>$allocationPreview['totalAmount'],
+    'expectedSnapshotHash'=>$allocationPreview['snapshotHash'],
+   'confirmation'=>'ASSIGN_UNALLOCATED_STUDENT_RECEIPTS'
+ ]);
+ check($allocationResult['entryCount']===1&&$allocationResult['totalAmount']==='35.25',
+   'Bulk receipt classification appends one auditable period event without changing its posted amount');
+ $allocatedSchoolReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,[
+   'schoolId'=>$schoolOutside['id'],'academicYear'=>'1405-1406','positiveOnly'=>'0','search'=>'0000000107'
+ ],true);
+ $unallocatedSchoolReport=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,[
+   'schoolId'=>$schoolOutside['id'],'academicYear'=>'unallocated','positiveOnly'=>'0','search'=>'0000000107'
+ ],true);
+ check(count($allocatedSchoolReport['items'])===1&&$allocatedSchoolReport['items'][0]['total_paid']==='35.25'
+   &&$unallocatedSchoolReport['items'][0]['total_paid']==='0.00',
+   'Assigned direct receipts move from unallocated into the selected school year exactly once');
+ $bulkYearAgency=insertFixture('agencies',['uuid'=>Uuid::v4(),'name'=>'شرکت تخصیص گروهی آزمون']);
+ $bulkReceipt=insertFixture('ledger_entries',['agency_id'=>$bulkYearAgency,'party_type'=>'student','party_id'=>900001,'direction'=>'receipt','amount'=>'100.25','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ $bulkPayment=insertFixture('ledger_entries',['agency_id'=>$bulkYearAgency,'party_type'=>'driver','party_id'=>900002,'direction'=>'payment','amount'=>'25.75','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ $bulkReassigned=insertFixture('ledger_entries',['agency_id'=>$bulkYearAgency,'party_type'=>'school','party_id'=>900003,'direction'=>'receipt','amount'=>'50.00','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ $bulkAlreadyAssigned=insertFixture('ledger_entries',['agency_id'=>$bulkYearAgency,'party_type'=>'agency','party_id'=>$bulkYearAgency,'direction'=>'receipt','amount'=>'10.00','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ $bulkInactive=insertFixture('ledger_entries',['agency_id'=>$bulkYearAgency,'party_type'=>'student','party_id'=>900004,'direction'=>'payment','amount'=>'900.00','entry_date'=>'2026-10-15','is_active'=>0,'created_by'=>$uid]);
+ $bulkForeign=insertFixture('ledger_entries',['agency_id'=>$b,'party_type'=>'student','party_id'=>900005,'direction'=>'receipt','amount'=>'700.00','entry_date'=>'2026-10-15','created_by'=>$uid]);
+ insertFixture('ledger_entry_academic_year_events',['agency_id'=>$bulkYearAgency,'ledger_entry_id'=>$bulkReassigned,'academic_year'=>'1404-1405','reason'=>'تخصیص قبلی آزمایشی','created_by'=>$uid]);
+ insertFixture('ledger_entry_academic_year_events',['agency_id'=>$bulkYearAgency,'ledger_entry_id'=>$bulkAlreadyAssigned,'academic_year'=>'1405-1406','reason'=>'تخصیص مقصد قبلی','created_by'=>$uid]);
+ $allLedgerPreview=\ServiceYar\Domain\LedgerAcademicYearAttribution::previewAll($uid,$bulkYearAgency,['academicYear'=>'۱۴۰۵/۱۴۰۶']);
+ check($allLedgerPreview['activeEntryCount']===4&&$allLedgerPreview['entryCount']===3&&$allLedgerPreview['receiptCount']===2&&$allLedgerPreview['paymentCount']===1
+   &&$allLedgerPreview['receiptAmount']==='150.25'&&$allLedgerPreview['paymentAmount']==='25.75'&&$allLedgerPreview['canApply']===true,
+   'Company-wide preview separates exact receipt and payment totals, reassigns older years, and scopes active entries to one tenant');
+ rejected(fn()=>\ServiceYar\Domain\LedgerAcademicYearAttribution::applyAll($uid,$bulkYearAgency,[
+   'academicYear'=>'1405-1406','reason'=>'همه اسناد مربوط به سال مقصد هستند.','expectedEntryCount'=>$allLedgerPreview['entryCount'],
+   'expectedReceiptAmount'=>$allLedgerPreview['receiptAmount'],'expectedPaymentAmount'=>$allLedgerPreview['paymentAmount'],
+   'expectedSnapshotHash'=>str_repeat('0',64),'confirmation'=>'ASSIGN_ALL_LEDGER_ENTRIES'
+ ]),'PREVIEW_STALE');
+ $allLedgerResult=\ServiceYar\Domain\LedgerAcademicYearAttribution::applyAll($uid,$bulkYearAgency,[
+   'academicYear'=>'1405-1406','reason'=>'همه اسناد مربوط به سال مقصد هستند.','expectedEntryCount'=>$allLedgerPreview['entryCount'],
+   'expectedReceiptAmount'=>$allLedgerPreview['receiptAmount'],'expectedPaymentAmount'=>$allLedgerPreview['paymentAmount'],
+   'expectedSnapshotHash'=>$allLedgerPreview['snapshotHash'],'confirmation'=>'ASSIGN_ALL_LEDGER_ENTRIES'
+ ]);
+ $allLedgerAfter=\ServiceYar\Domain\LedgerAcademicYearAttribution::previewAll($uid,$bulkYearAgency,['academicYear'=>'1405-1406']);
+ $eventCount=$p->prepare('SELECT ledger_entry_id,COUNT(*) event_count,MAX(id) latest_id FROM ledger_entry_academic_year_events WHERE agency_id=? GROUP BY ledger_entry_id');
+ $eventCount->execute([$bulkYearAgency]);$yearEvents=[];foreach($eventCount->fetchAll(PDO::FETCH_ASSOC) as $event)$yearEvents[(int)$event['ledger_entry_id']]=(int)$event['event_count'];
+ $latestYear=$p->prepare('SELECT academic_year FROM ledger_entry_academic_year_events WHERE agency_id=? AND ledger_entry_id=? ORDER BY id DESC LIMIT 1');
+ $latestYear->execute([$bulkYearAgency,$bulkReassigned]);$reassignedYear=$latestYear->fetchColumn();
+ $amountCheck=$p->prepare('SELECT amount FROM ledger_entries WHERE agency_id=? AND id=?');$amountCheck->execute([$bulkYearAgency,$bulkReceipt]);$originalReceiptAmount=$amountCheck->fetchColumn();
+ check($allLedgerResult['entryCount']===3&&$allLedgerResult['receiptCount']===2&&$allLedgerResult['paymentCount']===1
+   &&$allLedgerResult['receiptAmount']==='150.25'&&$allLedgerResult['paymentAmount']==='25.75'&&$allLedgerAfter['entryCount']===0
+   &&$yearEvents[$bulkReceipt]===1&&$yearEvents[$bulkPayment]===1&&$yearEvents[$bulkReassigned]===2
+   &&$yearEvents[$bulkAlreadyAssigned]===1&&!isset($yearEvents[$bulkInactive])&&!isset($yearEvents[$bulkForeign])
+   &&$reassignedYear==='1405-1406'&&$originalReceiptAmount==='100.25',
+   'Company-wide allocation preserves posted amounts and prior audit history, skips inactive/already-target rows, and leaves other tenants unchanged');
  $schoolFilter=['schoolId'=>$feeSchool['id'],'academicYear'=>'1405-1406','pageSize'=>1];
  $schoolPage1=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['page'=>1]);
  $schoolPage2=\ServiceYar\Domain\SchoolDebtorsReport::report($uid,$feeAgency,$schoolFilter+['page'=>2]);
@@ -504,7 +574,7 @@ try{
      &&$reportPath->evaluate('string(//s:c[@r="D8"]/@t)')===''
      ,'Excel stores the same exact all-result totals as numeric cells');
  }finally{$reportZip->close();@unlink($reportFile);}
- $p->prepare('DELETE FROM ledger_entries WHERE id=?')->execute([$schoolRefund]);
+ if($schoolDebtorLedger){$marks=implode(',',array_fill(0,count($schoolDebtorLedger),'?'));$p->prepare("DELETE FROM ledger_entry_academic_year_events WHERE agency_id=? AND ledger_entry_id IN ($marks)")->execute([$feeAgency,...$schoolDebtorLedger]);$p->prepare("DELETE FROM ledger_entries WHERE id IN ($marks)")->execute($schoolDebtorLedger);}
  if($schoolDebtorPayments){$marks=implode(',',array_fill(0,count($schoolDebtorPayments),'?'));$p->prepare("DELETE FROM payments WHERE id IN ($marks)")->execute($schoolDebtorPayments);}
  if($schoolDebtorStudents){$marks=implode(',',array_fill(0,count($schoolDebtorStudents),'?'));$p->prepare("DELETE FROM student_service_debt_invoices WHERE agency_id=? AND student_id IN ($marks)")->execute([$feeAgency,...$schoolDebtorStudents]);}
  if($schoolDebtorInvoices){$marks=implode(',',array_fill(0,count($schoolDebtorInvoices),'?'));$p->prepare("DELETE FROM invoices WHERE id IN ($marks)")->execute($schoolDebtorInvoices);}
@@ -674,7 +744,7 @@ try{
    &&count(array_filter($studentOnly['items'],fn($r)=>$r['party_type']!=='student'))===0,
    'Receipt/payment report applies separate tenant-scoped party filters and full-result totals');
  rejected(fn()=>O::ledgerReport($uid,$a,['from'=>$date,'to'=>$date,'partyType'=>'school']),'VALIDATION_ERROR');
- $row=D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'receipt','amount'=>10,'entryDate'=>$date,'method'=>'cash','companyAccountId'=>$companyAccount['id']]);D::delete($uid,$a,'ledger',(int)$row['id']);$visible=D::list($uid,$a,'ledger',['active'=>'1']);check(!in_array($row['id'],array_column($visible['items'],'id')),'Inactive ledger entries are hidden by active filter');
+ $row=D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'receipt','amount'=>10,'entryDate'=>$date,'method'=>'cash','companyAccountId'=>$companyAccount['id'],'academicYear'=>'1405-1406']);D::delete($uid,$a,'ledger',(int)$row['id']);$visible=D::list($uid,$a,'ledger',['active'=>'1']);check(!in_array($row['id'],array_column($visible['items'],'id')),'Inactive ledger entries are hidden by active filter');
  $zipFile=tempnam(sys_get_temp_dir(),'sy-import-');$zip=new ZipArchive();$zip->open($zipFile,ZipArchive::CREATE|ZipArchive::OVERWRITE);
  $zip->addFromString('xl/sharedStrings.xml','<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>firstName</t></si><si><t>lastName</t></si><si><t>mobile</t></si><si><t>آزمایش</t></si><si><t>اکسل</t></si><si><t>09120000333</t></si></sst>');
  $zip->addFromString('xl/worksheets/sheet1.xml','<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row><row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" t="s"><v>4</v></c><c r="C2" t="s"><v>5</v></c></row></sheetData></worksheet>');$zip->close();
@@ -805,7 +875,13 @@ try{
  $reversed=\ServiceYar\Domain\ChequeReceipts::transition($uid,$a,$postedId,['status'=>'bounced','date'=>'2026-11-01','note'=>'برگشت آزمایشی']);
  $reverse=J::get($uid,$a,(int)$reversed['reversal_document_id']);check($reverse['status']==='approved'&&$reverse['lines'][0]['credit']==='1234.50','Bounce reverses receipt journal exactly');
  $postDebit=D::save($uid,$a,'accounts',['code'=>'POST-D-'.$tag,'title'=>'حساب دریافت']);$postCredit=D::save($uid,$a,'accounts',['code'=>'POST-C-'.$tag,'title'=>'طرف مقابل']);
- $source=D::save($uid,$a,'ledger',['partyType'=>'student','partyId'=>$s1['id'],'direction'=>'receipt','amount'=>'51.25','entryDate'=>'2026-11-01','method'=>'cash','companyAccountId'=>$postDebit['id']]);
+ $sourceBody=['partyType'=>'student','partyId'=>$s1['id'],'direction'=>'receipt','amount'=>'51.25','entryDate'=>'2026-11-01','method'=>'cash','companyAccountId'=>$postDebit['id']];
+ rejected(fn()=>D::save($uid,$a,'ledger',$sourceBody),'LEDGER_ACADEMIC_YEAR_REQUIRED');
+ rejected(fn()=>D::save($uid,$a,'ledger',['partyType'=>'driver','partyId'=>$driver['id'],'direction'=>'payment','amount'=>'1.00','entryDate'=>'2026-11-01','method'=>'cash','companyAccountId'=>$postDebit['id']]),'LEDGER_ACADEMIC_YEAR_REQUIRED');
+ $source=D::save($uid,$a,'ledger',$sourceBody+['academicYear'=>'۱۴۰۵/۱۴۰۶']);
+ $sourceYear=D::get($uid,$a,'ledger',(int)$source['id']);
+ check($sourceYear['academic_year']==='1405-1406'&&count($sourceYear['academic_year_history'])===1,
+   'New student cash receipt requires and retains a separately audited academic-year assignment');
  $postingBody=['debitAccountId'=>$postDebit['id'],'creditAccountId'=>$postCredit['id']];
  rejected(fn()=>\ServiceYar\Domain\FinancialPosting::post($viewer,$a,'ledger',(int)$source['id'],$postingBody),'FORBIDDEN');
  rejected(fn()=>\ServiceYar\Domain\FinancialPosting::post($uid,$b,'ledger',(int)$source['id'],$postingBody),'NOT_FOUND');
@@ -1121,7 +1197,7 @@ try{
  check((int)$taxiStudent['monthly_fee']===12090569&&(int)$taxiStudent['driver_base_monthly']===10000000,'Taxi student rate separates parent tuition and driver base');
  $taxiAccount=D::save($uid,$a,'accounts',['code'=>'TAXI-'.$tag,'title'=>'دریافت‌های تعرفه سازمانی']);
  D::save($uid,$a,'ledger',['partyType'=>'student','partyId'=>$taxiStudent['id'],'direction'=>'receipt','amount'=>1000000,
-   'entryDate'=>'2026-11-05','method'=>'cash','companyAccountId'=>$taxiAccount['id']]);
+   'entryDate'=>'2026-11-05','method'=>'cash','companyAccountId'=>$taxiAccount['id'],'academicYear'=>'1405-1406']);
  $unassignedTuition=D::get($uid,$a,'students',(int)$taxiStudent['id']);
  check((int)$unassignedTuition['paid_total']===1000000&&(int)$unassignedTuition['outstanding_fee']===0&&(int)$unassignedTuition['student_credit']===1000000,
    'Unassigned student has a receipt credit but no unissued tuition debt');
@@ -1390,6 +1466,14 @@ try{
   'amount'=>1, // UI value cannot override the authoritative server calculation
   'overrides'=>['managerName'=>'مدیر نمونه']
  ]);
+  rejected(fn()=>$docApi::issue($uid,$a,'driver',[
+   'partyId'=>(int)$contractDriver,'startDate'=>'2026-10-01','endDate'=>'2027-06-22',
+   'overrides'=>['managerName'=>'مدیر نمونه']
+  ]),'DRIVER_CONTRACT_PERIOD_CONFLICT');
+  rejected(fn()=>D::save($uid,$a,'contracts',[
+   'title'=>'قرارداد فعال بدون تاریخ','partyType'=>'driver','partyId'=>$contractDriver,
+   'status'=>'active','amount'=>'1000'
+  ]),'INVALID_CONTRACT_DATES');
  $driverContract=$p->prepare('SELECT amount,snapshot_json FROM contracts WHERE id=? AND agency_id=?');
  $driverContract->execute([$driverDoc['id'],$a]);$storedDriver=$driverContract->fetch(PDO::FETCH_ASSOC);
  check((int)$storedDriver['amount']===$expectedAnnual,

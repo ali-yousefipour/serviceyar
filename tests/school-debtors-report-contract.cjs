@@ -5,11 +5,14 @@ const read = file => fs.readFileSync(file, 'utf8');
 
 const report = read('backend/src/Domain/SchoolDebtorsReport.php');
 const balance = read('backend/src/Domain/StudentBalance.php');
+const ledgerYear = read('backend/src/Domain/LedgerAcademicYearAttribution.php');
 const workbook = read('backend/src/Reports/SchoolDebtorsWorkbook.php');
 const summaryWorkbook = read('backend/src/Reports/SchoolDebtorsSummaryWorkbook.php');
 const routes = read('backend/public/index.php');
+const domain = read('backend/src/Domain/DomainService.php');
 const ui = read('frontend/assets/operations.js');
 const css = read('frontend/assets/operations.css');
+const guide = read('docs/user-guide/guide.json');
 
 assert.match(report, /Authorization::requireAgencyAccess\(\$uid, \$aid\)/);
 assert.match(report, /Authorization::requirePermission\(\$uid, 'finance\.view'\)/);
@@ -50,17 +53,45 @@ assert.match(balance, /\$invoiceYear=self::invoiceYearSql\('i'\)/);
 assert.match(balance, /AND \$invoiceYear=\$period/);
 assert.match(balance, /unallocatedReceiptsSql/);
 assert.match(balance, /le\.is_active=1/);
+assert.match(balance, /LedgerAcademicYearAttribution::expression\('le'\)/,
+  'Direct student ledger entries count only in their explicitly attributed year');
+assert.match(balance, /\$ledgerWhere=LedgerAcademicYearAttribution::expression\('le'\)\.' IS NULL'/,
+  'Only direct receipts without an assigned year remain in the unallocated report');
+assert.match(ledgerYear, /ledger_entry_academic_year_events/);
+assert.match(ledgerYear, /Authorization::requirePermission\(\$uid, 'finance\.manage'\)/);
+assert.match(ledgerYear, /expectedEntryCount/);
+assert.match(ledgerYear, /expectedTotalAmount/);
+assert.match(ledgerYear, /expectedSnapshotHash/);
+assert.match(ledgerYear, /hash_equals\(\$expectedHash, self::snapshotHash\(\$rows\)\)/,
+  'Bulk classification must match the exact receipt ids and amounts reviewed in preview');
+assert.match(ledgerYear, /ledgerYearDiffersFrom/);
+assert.match(ledgerYear, /ledgerSnapshotHash/);
+assert.match(ledgerYear, /ASSIGN_ALL_LEDGER_ENTRIES/);
+assert.match(ledgerYear, /expectedReceiptAmount/);
+assert.match(ledgerYear, /expectedPaymentAmount/);
+assert.match(ledgerYear, /FOR UPDATE/,
+  'Bulk classification locks and rechecks the previewed ledger rows');
+assert.match(ledgerYear, /created_by/,
+  'Academic-year attribution records the actor independently from the posted transaction');
+assert.match(domain, /LEDGER_ACADEMIC_YEAR_REQUIRED/,
+  'Every new receipt or payment ledger record must include an academic year');
 
 for (const path of [
   '/api/v1/operations/school-debtors/options',
   '/api/v1/operations/school-debtors',
   '/api/v1/operations/school-debtors/summary/options',
   '/api/v1/operations/school-debtors/summary',
+  '/api/v1/operations/ledger-academic-year-allocation/preview',
+  '/api/v1/operations/ledger-academic-year-allocation/apply',
+  '/api/v1/operations/ledger-academic-year-allocation/preview-all',
+  '/api/v1/operations/ledger-academic-year-allocation/apply-all',
   '/api/v1/reports/school-debtors.json',
   '/api/v1/reports/school-debtors.xlsx',
   '/api/v1/reports/school-debtors-summary.json',
   '/api/v1/reports/school-debtors-summary.xlsx',
 ]) assert.ok(routes.includes(path), `Missing route ${path}`);
+assert.ok(routes.includes('/api/v1/ledger/(\\\\d+)/academic-year'),
+  'Individual ledger academic-year classification has a CSRF-protected route');
 assert.match(routes, /school-debtors\.json'[\s\S]{0,180}reports\.view/);
 assert.match(routes, /school-debtors\.xlsx'[\s\S]{0,180}SchoolDebtorsWorkbook::download/);
 assert.match(routes, /school-debtors-summary\.xlsx'[\s\S]{0,180}SchoolDebtorsSummaryWorkbook::download/);
@@ -82,6 +113,22 @@ assert.match(ui, /\/api\/v1\/operations\/school-debtors\/summary\/options/);
 assert.match(ui, /\/api\/v1\/reports\/school-debtors-summary\.xlsx\?/);
 assert.match(ui, /\/api\/v1\/reports\/school-debtors-summary\.json\?/);
 assert.match(ui, /downloadSchoolDebtorsSummaryPdf\(/);
+assert.match(ui, /academicYearReason/);
+assert.match(ui, /schoolDebtorsAllocateReceipts/);
+assert.match(ui, /ledgerAssignAllYears/);
+assert.match(ui, /allocateAllLedgerEntries\(academicYearKey\(year\(\)\)/);
+assert.match(ui, /if\(yearField\)yearField\.required=true/,
+  'Every ledger record is saved with an explicit academic year');
+assert.match(ui, /activeEntryCount/);
+assert.match(ui, /expectedReceiptAmount:preview\.receiptAmount/);
+assert.match(ui, /expectedPaymentAmount:preview\.paymentAmount/);
+assert.match(ui, /confirmation:'ASSIGN_ALL_LEDGER_ENTRIES'/);
+assert.match(ui, /preview-all/);
+assert.match(ui, /expectedTotalAmount:preview\.totalAmount/);
+assert.match(ui, /expectedSnapshotHash:preview\.snapshotHash/);
+assert.match(ui, /data-ledger-year/);
+assert.match(guide, /images\/ledger-year-attribution\.png/);
+assert.match(guide, /images\/school-debtors-allocation\.png/);
 assert.match(ui, /pageSize=12/);
 assert.match(ui, /'مبلغ باقیمانده · ریال'/);
 assert.match(ui, /ماهانه بر اساس مبالغ فعلی دانش‌آموزان فعال است/);

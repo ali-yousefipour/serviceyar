@@ -500,6 +500,23 @@ HTML;
   $defaults=ContractBilling::defaults($data['academicYear'],ServiceFinancialBasis::monthsOfStudent(['grade'=>$data['grade'],'school_type'=>$data['schoolType'],'education_levels'=>$data['educationLevels']??''])===8.5);
   return self::issueInternal(0,$agencyId,'parent',['partyId'=>$studentId]+$defaults);
  }
+  /** Serialize active driver contract issuance and reject ambiguous periods. */
+  public static function assertDriverPeriodAvailable(PDO $pdo,int $agencyId,int $driverId,string $start,string $end,?int $exceptContractId=null): void {
+   if(!OperationsService::validDate($start)||!OperationsService::validDate($end)||$end<$start)
+    throw new AuthException(422,'بازه زمانی قرارداد راننده نامعتبر است.','INVALID_CONTRACT_DATES');
+   $driver=$pdo->prepare('SELECT id FROM drivers WHERE id=? AND agency_id=? AND is_active=1 FOR UPDATE');
+   $driver->execute([$driverId,$agencyId]);
+   if(!$driver->fetchColumn())throw new AuthException(404,'راننده قرارداد در شرکت پیدا نشد.','DRIVER_NOT_FOUND');
+   $sql="SELECT id FROM contracts WHERE agency_id=? AND party_type='driver' AND party_id=? AND status='active' AND ".
+    ($exceptContractId===null?'':'id<>? AND ').
+    "(start_date IS NULL OR end_date IS NULL OR start_date='0000-00-00' OR end_date='0000-00-00' OR (start_date<=? AND end_date>=?)) ORDER BY id LIMIT 1 FOR UPDATE";
+   $params=[$agencyId,$driverId];if($exceptContractId!==null)$params[]=$exceptContractId;
+   array_push($params,$end,$start);
+   $overlap=$pdo->prepare($sql);$overlap->execute($params);$conflict=$overlap->fetchColumn();
+   if($conflict!==false)throw new AuthException(409,
+    'برای این راننده قرارداد فعال دیگری با بازه هم‌پوشان یا تاریخ ناقص وجود دارد؛ قرارداد پیشین را با مدرک معتبر تعیین تکلیف کنید.',
+    'DRIVER_CONTRACT_PERIOD_CONFLICT',['conflictingContractId'=>(int)$conflict]);
+  }
  private static function issueInternal(int $uid,int $agencyId,string $kind,array $input): array {
   $pdo=Connection::get();self::ensureSchema($pdo);ContractSchemaMaintenance::requireReady($pdo);
   if(!in_array($kind,['parent','driver'],true))throw new AuthException(422,'نوع قرارداد نامعتبر است.','INVALID_CONTRACT_TYPE');
@@ -521,6 +538,7 @@ HTML;
   if($missing)throw new AuthException(422,'ثبت قرارداد ممکن نیست؛ اطلاعات زیر تکمیل نشده است: '.implode('، ',$missing).'. لطفاً اطلاعات پرونده دانش‌آموز، ولی یا شرکت را تکمیل و دوباره تلاش کنید.','CONTRACT_REQUIRED_DATA_MISSING');
   $template=self::template($pdo,$kind);
   return OperationsService::transaction(function(PDO $pdo)use($uid,$agencyId,$kind,$partyId,$start,$end,$amount,$values,$template) {
+    if($kind==='driver')self::assertDriverPeriodAvailable($pdo,$agencyId,(int)$partyId,$start,$end);
    $annual=$kind==='driver'?self::driverAnnualAmount($pdo,$agencyId,(int)$partyId):null;
    $period=null;
    if($kind==='parent'){

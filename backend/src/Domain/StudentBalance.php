@@ -84,7 +84,12 @@ final class StudentBalance {
  public static function receiptsForAcademicYearSql(string $periodExpression): string {
   $period=self::periodExpression($periodExpression);
   $invoiceYear=self::invoiceYearSql('i');
-  return "(SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE i.party_type='student' AND i.party_id=students.id AND p.agency_id=students.agency_id AND $invoiceYear=$period)";
+  $ledger='0';
+  if(LedgerAcademicYearAttribution::schemaReady()){
+   $assigned=LedgerAcademicYearAttribution::expression('le');
+   $ledger="(SELECT COALESCE(SUM(CASE WHEN le.direction='receipt' THEN le.amount ELSE -le.amount END),0) FROM ledger_entries le WHERE le.agency_id=students.agency_id AND le.party_type='student' AND le.party_id=students.id AND le.is_active=1 AND $assigned=$period)";
+  }
+  return "((SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE i.party_type='student' AND i.party_id=students.id AND p.agency_id=students.agency_id AND $invoiceYear=$period) + $ledger)";
  }
  private static function unallocatedInvoiceCondition(string $alias): string {
   $year=self::invoiceYearSql($alias);
@@ -98,9 +103,11 @@ final class StudentBalance {
    $base="($base + (SELECT COALESCE(SUM(adj.amount_irr),0) FROM school_service_change_adjustments adj JOIN school_service_change_events ev ON ev.id=adj.change_event_id AND ev.agency_id=adj.agency_id WHERE adj.agency_id=students.agency_id AND adj.student_id=students.id AND adj.status='approved' AND adj.adjustment_kind<>'payroll_correction' AND ev.status='applied' AND ev.effective_from<=DATE(UTC_TIMESTAMP() + INTERVAL 210 MINUTE)))";
   return $base;
  }
- /** Direct ledger receipts/refunds have no year attribution and stay unallocated. */
+ /** Direct ledger receipts/refunds without an explicit year stay unallocated. */
  public static function unallocatedReceiptsSql(): string {
-  return "((SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE i.party_type='student' AND i.party_id=students.id AND p.agency_id=students.agency_id AND ".self::unallocatedInvoiceCondition('i').") + (SELECT COALESCE(SUM(CASE WHEN le.direction='receipt' THEN le.amount ELSE -le.amount END),0) FROM ledger_entries le WHERE le.agency_id=students.agency_id AND le.party_type='student' AND le.party_id=students.id AND le.is_active=1))";
+  $ledgerWhere='1=1';
+  if(LedgerAcademicYearAttribution::schemaReady())$ledgerWhere=LedgerAcademicYearAttribution::expression('le').' IS NULL';
+  return "((SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.agency_id=p.agency_id WHERE i.party_type='student' AND i.party_id=students.id AND p.agency_id=students.agency_id AND ".self::unallocatedInvoiceCondition('i').") + (SELECT COALESCE(SUM(CASE WHEN le.direction='receipt' THEN le.amount ELSE -le.amount END),0) FROM ledger_entries le WHERE le.agency_id=students.agency_id AND le.party_type='student' AND le.party_id=students.id AND le.is_active=1 AND $ledgerWhere))";
  }
  /** Explicit contract/legacy invoice year; unknown documents remain unallocated. */
  public static function invoiceYearSql(string $alias='i'): string {
@@ -116,9 +123,13 @@ final class StudentBalance {
    if(!isset($groups[$key]))$groups[$key]=['invoiced'=>0.0,'received'=>0.0];
    $groups[$key]['invoiced']+=(float)$row['invoiced'];$groups[$key]['received']+=(float)$row['received'];
   }
-  $q=$pdo->prepare("SELECT COALESCE(SUM(CASE WHEN direction='receipt' THEN amount ELSE -amount END),0) FROM ledger_entries WHERE agency_id=? AND party_type='student' AND party_id=? AND is_active=1");
-  $q->execute([$agency,$student]);$ledger=(float)$q->fetchColumn();
-  if($ledger!==0.0){$groups['unallocated']??=['invoiced'=>0.0,'received'=>0.0];$groups['unallocated']['received']+=$ledger;}
+  $ledgerYear=LedgerAcademicYearAttribution::schemaReady($pdo)?LedgerAcademicYearAttribution::expression('le'):'NULL';
+  $q=$pdo->prepare("SELECT $ledgerYear academic_year,COALESCE(SUM(CASE WHEN le.direction='receipt' THEN le.amount ELSE -le.amount END),0) received FROM ledger_entries le WHERE le.agency_id=? AND le.party_type='student' AND le.party_id=? AND le.is_active=1 GROUP BY academic_year");
+  $q->execute([$agency,$student]);
+  foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+   try{$key=ContractBilling::year((string)$row['academic_year']);}catch(\ServiceYar\Auth\AuthException $e){$key='unallocated';}
+   $groups[$key]??=['invoiced'=>0.0,'received'=>0.0];$groups[$key]['received']+=(float)$row['received'];
+  }
   // Class-change adjustments are signed charges, never cash receipts.
   // A negative adjustment reduces outstanding debt without mutating a
   // previously issued invoice or the student's payment history.
