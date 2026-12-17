@@ -416,7 +416,8 @@ final class DomainService {
     WHEN 'school' THEN (SELECT sc.name FROM schools sc WHERE sc.id=ledger_entries.party_id AND sc.agency_id=ledger_entries.agency_id)
     WHEN 'agency' THEN (SELECT a.name FROM agencies a WHERE a.id=ledger_entries.party_id AND a.id=ledger_entries.agency_id)
    END AS party_name,
-   (SELECT CONCAT_WS(' · ',a.code,a.title) FROM accounting_accounts a WHERE a.id=ledger_entries.company_account_id AND a.agency_id=ledger_entries.agency_id) AS company_account_name";
+   (SELECT CONCAT_WS(' · ',a.code,a.title) FROM accounting_accounts a WHERE a.id=ledger_entries.company_account_id AND a.agency_id=ledger_entries.agency_id) AS company_account_name".
+   (LedgerAcademicYearAttribution::schemaReady($pdo)?','.LedgerAcademicYearAttribution::expression('ledger_entries').' AS academic_year':'');
   if($resource==='services')$select="services.*,
    (SELECT COALESCE(SUM(st.monthly_fee),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id) AS students_monthly_total,
     (SELECT COALESCE(SUM(st.driver_base_monthly),0) FROM service_students ss JOIN students st ON st.id=ss.student_id AND st.agency_id=services.agency_id AND st.is_active=1 WHERE ss.service_id=services.id) AS driver_base_monthly_total,
@@ -693,6 +694,14 @@ final class DomainService {
     WHERE le.id=:id AND le.agency_id=:a");
    $p->execute(['id'=>$id,'a'=>$aid]);
    $row=array_merge($row,$p->fetch()?:[]);
+   $row['academic_year']=null;$row['academic_year_history']=[];
+   if(LedgerAcademicYearAttribution::schemaReady(Connection::get())){
+    $history=Connection::get()->prepare("SELECT e.academic_year,e.reason,e.created_at,COALESCE(NULLIF(TRIM(CONCAT_WS(' ',u.first_name,u.last_name)),''),u.username) AS created_by_name
+      FROM ledger_entry_academic_year_events e LEFT JOIN users u ON u.id=e.created_by
+      WHERE e.agency_id=? AND e.ledger_entry_id=? ORDER BY e.id DESC LIMIT 20");
+    $history->execute([$aid,$id]);$row['academic_year_history']=$history->fetchAll(\PDO::FETCH_ASSOC);
+    $row['academic_year']=$row['academic_year_history'][0]['academic_year']??null;
+   }
   }
   return $row;
  }
@@ -788,11 +797,23 @@ final class DomainService {
     $vehicleDriverSpecified=false;
   }
 if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entries',$pdo),true))throw new AuthException(503,'برای ثبت دریافت و پرداخت جدید، ابتدا مهاجرت دیتابیس 0031 را اجرا کنید.','FINANCE_SCHEMA_UPDATE_REQUIRED');if($resource==='accounts'&&!in_array('bank_name',thisColumns('accounting_accounts',$pdo),true))throw new AuthException(503,'ساختار اطلاعات بانکی حساب‌ها نیازمند اجرای مهاجرت 0031 است.','FINANCE_SCHEMA_UPDATE_REQUIRED');$data=[];foreach($c['fields'] as $f){$camel=preg_replace_callback('/_([a-z])/',fn($m)=>strtoupper($m[1]),$f);if(array_key_exists($camel,$b))$data[$f]=$b[$camel];elseif(array_key_exists($f,$b))$data[$f]=$b[$f];}
+  $ledgerYearProvided=false;$ledgerAcademicYear=null;$ledgerYearReason='';
+  if($resource==='ledger'){
+   $ledgerYearProvided=array_key_exists('academicYear',$b)||array_key_exists('academic_year',$b);
+   if($ledgerYearProvided){
+    LedgerAcademicYearAttribution::requireSchema($pdo);
+    $ledgerAcademicYear=LedgerAcademicYearAttribution::normalizeYear($b['academicYear']??$b['academic_year']??null);
+    $reason=$b['academicYearReason']??$b['academic_year_reason']??'';
+    $ledgerYearReason=is_string($reason)?$reason:'';
+   }
+  }
   foreach($data as $f=>$v){if(is_array($v)||is_object($v))throw new AuthException(422,'مقدار ورودی نامعتبر است.','VALIDATION_ERROR');}
   if($resource==='vehicles'&&!in_array('owner_name',thisColumns('vehicles',$pdo),true))
    throw new AuthException(503,'برای ثبت یا ویرایش مالک خودرو، مهاجرت دیتابیس 0029_vehicle_owner_name.sql باید اجرا شود.','VEHICLE_SCHEMA_UPDATE_REQUIRED');
   if($resource==='vehicles'&&array_key_exists('owner_national_code',$data)&&!in_array('owner_national_code',thisColumns('vehicles',$pdo),true))
    throw new AuthException(503,'برای فراخوانی راننده با کد ملی، ابتدا مهاجرت دیتابیس 0106_vehicle_owner_national_code.sql را اجرا کنید.','VEHICLE_OWNER_SCHEMA_UPDATE_REQUIRED');
+  if($resource==='ledger'&&!$id&&(!$ledgerYearProvided||$ledgerAcademicYear===null))
+   throw new AuthException(422,'سال تحصیلی این دریافت یا پرداخت را مشخص کنید.','LEDGER_ACADEMIC_YEAR_REQUIRED');
   if($id)FinancialPosting::assertEditable($aid,$resource,$id);
   if($resource==='invoices'&&$id)ContractBilling::assertInvoiceEditable($pdo,$aid,$id);
   // Capture the exact locked wallet state, not a stale directory snapshot.
@@ -801,6 +822,8 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    $wallet->execute([$id,$aid]);$existing=$wallet->fetch(\PDO::FETCH_ASSOC);
    if(!$existing)throw new AuthException(404,'کیف پول یافت نشد.','NOT_FOUND');
   }else $existing=$id?self::get($uid,$aid,$resource,$id):[];
+  $ledgerYearRequiresReason=$resource==='ledger'&&$id!==null&&$ledgerYearProvided
+   &&(string)($existing['academic_year']??'')!==(string)($ledgerAcademicYear??'');
   // MySQL DECIMAL may return "5.00" while the browser submits "5". Compare
   // normalized numeric distances, not their textual representations.
   $distanceChanged=$resource==='students'&&$id&&array_key_exists('tariff_distance_km',$data)
@@ -902,6 +925,11 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
      throw new AuthException(422,'تاریخ شروع و پایان قرارداد باید معتبر باشند.','INVALID_CONTRACT_DATES');
    if($start!==null&&$end!==null&&$start!==''&&$end!==''&&$end<$start)
     throw new AuthException(422,'تاریخ پایان قرارداد نباید قبل از تاریخ شروع باشد.','INVALID_CONTRACT_DATES');
+    if(($merged['party_type']??'')==='driver'&&($merged['status']??'')==='active'&&
+       (!is_string($start)||!OperationsService::validDate($start)||!is_string($end)||!OperationsService::validDate($end)))
+     throw new AuthException(422,'قرارداد فعال راننده باید تاریخ شروع و پایان معتبر داشته باشد.','INVALID_CONTRACT_DATES');
+    if(($merged['party_type']??'')==='driver'&&($merged['status']??'')==='active')
+     ContractDocuments::assertDriverPeriodAvailable($pdo,$aid,(int)($merged['party_id']??0),(string)$start,(string)$end,$id);
    if(array_key_exists('amount',$data)&&$data['amount']!==null){
     $amount=(string)$data['amount'];
     if(!preg_match('/^[0-9]{1,15}(?:\\.0{1,2})?$/D',$amount))
@@ -1124,6 +1152,8 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
   $wasCreate=!$id;
   if(!$id){$data['agency_id']=$aid;if(in_array('uuid',thisColumns($c['table'],$pdo),true))$data['uuid']=Uuid::v4();$cols=array_keys($data);$sql='INSERT INTO '.$c['table'].' ('.implode(',',$cols).') VALUES ('.implode(',',array_map(fn($x)=>':'.$x,$cols)).')';$st=$pdo->prepare($sql);$st->execute($data);$id=(int)$pdo->lastInsertId();}
   else{$sets=[];$params=['id'=>$id,'agency'=>$aid];foreach($data as $f=>$v){if($f==='agency_id'||$f==='uuid')continue;$sets[]="$f=:$f";$params[$f]=$v;}if(!$sets&&!$vehicleDriverSpecified)throw new AuthException(422,'تغییری ارسال نشده است.','VALIDATION_ERROR');if($sets)$pdo->prepare('UPDATE '.$c['table'].' SET '.implode(',',$sets).' WHERE id=:id AND agency_id=:agency')->execute($params);}
+  if($resource==='ledger'&&$ledgerYearProvided)
+   LedgerAcademicYearAttribution::record($pdo,$uid,$aid,(int)$id,$ledgerAcademicYear,$ledgerYearReason,$ledgerYearRequiresReason);
   if($resource==='wallets'){
    $wallet=$pdo->prepare('SELECT * FROM wallets WHERE id=? AND agency_id=? FOR UPDATE');
    $wallet->execute([$id,$aid]);$afterWallet=$wallet->fetch(\PDO::FETCH_ASSOC);

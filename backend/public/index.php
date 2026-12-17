@@ -696,6 +696,22 @@ try {
   $auth->requireCsrf($s);
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\FinancialReconciliation::linkBatch($s['id'],$aid,Request::json())]);
  }
+ if($method==='POST'&&$path==='/api/v1/operations/ledger-academic-year-allocation/preview'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\LedgerAcademicYearAttribution::preview($s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/ledger-academic-year-allocation/apply'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\LedgerAcademicYearAttribution::applySchoolReceipts($s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/ledger-academic-year-allocation/preview-all'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\LedgerAcademicYearAttribution::previewAll($s['id'],$aid,Request::json())]);
+ }
+ if($method==='POST'&&$path==='/api/v1/operations/ledger-academic-year-allocation/apply-all'){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\LedgerAcademicYearAttribution::applyAll($s['id'],$aid,Request::json())]);
+ }
  if($method==='GET'&&$path==='/api/v1/operations/financial-reconciliation')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\FinancialReconciliation::report($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/debtors')Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\StudentDebtors::report($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/operations/school-debtors/options'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SchoolDebtorsReport::options($s['id'],$aid,$_GET)]);}
@@ -1446,6 +1462,10 @@ try {
   if(($body['confirmation']??'')!=='DELETE_STUDENT_PERMANENTLY')throw new AuthException(422,'تأیید حذف دائمی الزامی است.','CONFIRMATION_REQUIRED');
   DomainService::permanentlyDeleteStudent($s['id'],$aid,(int)$studentDeleteMatch[1]);
   Response::json(['ok'=>true,'data'=>['deletedPermanently'=>true]]);
+ }
+ if($method==='POST'&&preg_match('#^/api/v1/ledger/(\\d+)/academic-year$#D',$path,$ledgerYearMatch)){
+  $auth->requireCsrf($s);
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\LedgerAcademicYearAttribution::classify($s['id'],$aid,(int)$ledgerYearMatch[1],Request::json())]);
  }
  $domainMap=['schools','students','drivers','vehicles','services','packs','contracts','driver-work','driver-payments','school-charges','service-charges','invoices','payments','accounts','accounting-documents','wallets','messages','driver-changes','ledger','driver-ratings','parent-reports'];
  foreach($domainMap as $resource){

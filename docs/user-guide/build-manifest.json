@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "b1e1a2d8212437a9de6f9c3bbd6882d46921f62e4a5949e459c3812b59d137f9",
+    "docs/user-guide/guide.json": "4562a2897270934b092a2edde8ac3b585b2dea1ffbfef09debdccddfec611543",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -42,12 +42,13 @@
     "frontend/guide/images/accounts.png": "d7ca3d867a6660811b935e69bb4470c3e7b64058ac9075e7f0859eeaec9d0166",
     "frontend/guide/images/02-installments-preview.png": "03b4a5128f21f63036e79cc66387c0c937d2ff0db9a032cdac978048e0eccc52",
     "frontend/guide/images/invoices.png": "fcaafb7f3c4eaf9646e0d8280906d13551aba602ded8ac1d99722f3139cac5ca",
-    "frontend/guide/images/ledger.png": "7087576213ea4cd0efee0a9a420f0c7840a7afb3f0dc53d866fb09770e26fede",
+    "frontend/guide/images/ledger-year-attribution.png": "d1f03833c8844fffc1b3bfd444de2c48da5eb2064c3e1e9eb2fb0b3ec1ce0572",
+    "frontend/guide/images/ledger-year-bulk-preview.png": "718fc9771601db4692cb4a0b792dfb0c0755e8589cf1acb7e3562880944f795d",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa",
     "frontend/guide/images/student-discounts.png": "1ab7019e79e4ca50c644d11d88c0ffabf9c1142edb36f55342191baa564d6071",
     "frontend/guide/images/08-credit-approved.png": "a328d64923f734f6802446d271dac4dab6c242b5de8c1a3425195767332970b2",
     "frontend/guide/images/debtors.png": "ba58c535e853f1c82ee08bb52a86e7ee8cdce5c383a9be9c4dd0afd700d81044",
-    "frontend/guide/images/school-debtors-summary.jpg": "da300924c754013082ea622df367731abe199f59806a64b63b42779f6da686f0",
+    "frontend/guide/images/school-debtors-allocation.png": "8cfbc0f5a909c51efb4073156840ab7306063e23b8116ecf6f84dc444c15411f",
     "frontend/guide/images/financial-reconciliation.png": "734796772c27fb147c57403b903997180263f40c89c22ab91788fadd6dd87ecb",
     "frontend/guide/images/accounting-documents.png": "b7a47e00d8cd4a4062b2b3654c1261c3164aea97cc9709afeafa29f3a9ff725b",
     "frontend/guide/images/agreements.png": "f4cc14e6f3665db8373e7b8f4f5ed679881bc3247684f1b03e3fe9e2f461331f",
@@ -67,5 +68,5 @@
     "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6",
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5"
   },
-  "pdf": "41df7cdb36679f4e53d1c2cd80c2f524f54384512f9032a8891d628b4a629845"
+  "pdf": "e70151df5773dca4329ab84f69d17a9eb5646d03931c909a5598c7ce922ee88b"
 }

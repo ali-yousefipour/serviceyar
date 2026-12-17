@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "b1e1a2d8212437a9de6f9c3bbd6882d46921f62e4a5949e459c3812b59d137f9",
+    "docs/user-guide/guide.json": "4562a2897270934b092a2edde8ac3b585b2dea1ffbfef09debdccddfec611543",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -36,7 +36,8 @@
     "frontend/guide/images/financial-reconciliation.png": "734796772c27fb147c57403b903997180263f40c89c22ab91788fadd6dd87ecb",
     "frontend/guide/images/grouping.png": "cb27b4abab18c352b6c27698a23055cd3d85db9134d08f8ff73c3c2852de7c3d",
     "frontend/guide/images/invoices.png": "fcaafb7f3c4eaf9646e0d8280906d13551aba602ded8ac1d99722f3139cac5ca",
-    "frontend/guide/images/ledger.png": "7087576213ea4cd0efee0a9a420f0c7840a7afb3f0dc53d866fb09770e26fede",
+    "frontend/guide/images/ledger-year-attribution.png": "d1f03833c8844fffc1b3bfd444de2c48da5eb2064c3e1e9eb2fb0b3ec1ce0572",
+    "frontend/guide/images/ledger-year-bulk-preview.png": "718fc9771601db4692cb4a0b792dfb0c0755e8589cf1acb7e3562880944f795d",
     "frontend/guide/images/monitoring.png": "5bed076e6749983e2b4a004bed0cddde5979ff1926d48a32533678fcffd596e6",
     "frontend/guide/images/organization.png": "0186219ad3844e0ead12d4b7dd669b40b07cd6ffdb4295a4c93fa7660932c006",
     "frontend/guide/images/packs.png": "fb246c42dba8c9ffe51db3691b48f70d03841e0279ab1b1a6842510b5926ca5d",
@@ -46,7 +47,7 @@
     "frontend/guide/images/portal-vehicle-requests.png": "5bec4b335a2634eda362b05cf8c45d26d72c202bb1a3736829ed67ee1c2e9e70",
     "frontend/guide/images/previous-students.png": "fc90ae8b63de1d4eea9343625438e54dfe2d3d2d8d67359476c584a89cbf0e7c",
     "frontend/guide/images/representatives.png": "e5c35b43c33225a355fe57923f06ed696bd52df458cf7aa0077daf2df1d878c4",
-    "frontend/guide/images/school-debtors-summary.jpg": "da300924c754013082ea622df367731abe199f59806a64b63b42779f6da686f0",
+    "frontend/guide/images/school-debtors-allocation.png": "8cfbc0f5a909c51efb4073156840ab7306063e23b8116ecf6f84dc444c15411f",
     "frontend/guide/images/school-report.png": "04d79203e3f418e149b1d03f47e688b844b930e8eb13053326ea5b25b1137fba",
     "frontend/guide/images/schools.png": "125b47d1b801110469efc26456bbdd6fb3e50109597e2afce3636406039e0625",
     "frontend/guide/images/service-changes.png": "340c123cc40e4dc30f1c2b64919d8d2e4f2478ed560f84ad971c09243ab490d2",
@@ -60,5 +61,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "41df7cdb36679f4e53d1c2cd80c2f524f54384512f9032a8891d628b4a629845"
+  "pdf": "e70151df5773dca4329ab84f69d17a9eb5646d03931c909a5598c7ce922ee88b"
 }
