@@ -105,6 +105,11 @@ for(const path of ['/api/v1/ledger','/api/v1/reports/ledger','/api/v1/reports/le
  await request(scoped(path+'?schoolId=invalid'),{status:422});
  await request(scoped(path+'?schoolId=9223372036854775807'),{status:404});
 }
+const directSchoolPayment=(await request(scoped('/api/v1/ledger'),{method:'POST',body:{partyType:'school',partyId:school.id,direction:'payment',amount:2345,entryDate:'2026-11-01',method:'cash',companyAccountId:companyBankAccount.id,referenceNo:'LEDGER-SCHOOL-DIRECT-TEST',academicYear:'1405-1406'},status:201})).data;
+assert.ok((await ledgerSearch({schoolId:school.id,partyType:'school',direction:'payment',search:'LEDGER-SCHOOL-DIRECT-TEST'})).some(row=>Number(row.id)===Number(directSchoolPayment.id)));checks++;
+assert.ok(!(await ledgerSearch({schoolId:otherLedgerSchool.id,search:'LEDGER-SCHOOL-DIRECT-TEST'})).some(row=>Number(row.id)===Number(directSchoolPayment.id)));checks++;
+const directSchoolReport=(await request(scoped('/api/v1/reports/ledger?'+new URLSearchParams({schoolId:school.id,search:'LEDGER-SCHOOL-DIRECT-TEST'})))).data;
+assert.equal(directSchoolReport.pagination.total,1);assert.equal(Number(directSchoolReport.totals.payments),2345);checks+=2;
 const byName=await ledgerSearch({partySearch:'دانش‌آموز تست HTTP'});
 assert.ok(byName.some(row=>Number(row.id)===Number(ledgerEntry.id)));checks++;
 assert.equal(byName.find(row=>Number(row.id)===Number(ledgerEntry.id))?.party_name,'دانش‌آموز تست HTTP');checks++;

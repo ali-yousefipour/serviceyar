@@ -985,7 +985,8 @@ async function ledgerReportPage(token=pageToken){
  <div id="ledgerReportBody" aria-live="polite" aria-busy="false"><div class="sy-ledger-report-state" role="status"><strong>در حال آماده‌سازی گزارش</strong><p>نتایج پس از دریافت اطلاعات نمایش داده می‌شوند.</p></div></div>
  </section>`;
  const form=$('gridFilters');$('ledgerTabRecords').onclick=()=>resourcePage('ledger',token);$('content').querySelector('[data-ledger-records]')?.addEventListener('click',()=>resourcePage('ledger',token));
- if(saved){const values=new URLSearchParams(saved);for(const [key,value] of values){const el=form.elements[key];if(el){if(key==='schoolId'&&value&&![...el.options].some(o=>o.value===value)){notify('مدرسه انتخاب‌شده دیگر در فهرست شرکت موجود نیست؛ مدرسه را دوباره انتخاب کنید.',true);el.value='';}else el.value=value;}}if(['amountMin','amountMax'].some(k=>values.get(k)))form.querySelector('details')?.setAttribute('open','');}
+ let missingSavedSchool=false;
+ if(saved){const values=new URLSearchParams(saved);for(const [key,value] of values){const el=form.elements[key];if(el){if(key==='schoolId'&&value&&![...el.options].some(o=>o.value===value)){notify('مدرسه انتخاب‌شده دیگر در فهرست شرکت موجود نیست؛ مدرسه را دوباره انتخاب کنید.',true);missingSavedSchool=true;el.value='';}else el.value=value;}}if(['amountMin','amountMax'].some(k=>values.get(k)))form.querySelector('details')?.setAttribute('open','');}
  let ready=false,version=0,exportQuery='';
  const query=()=>{const p=new URLSearchParams(new FormData(form));p.set('agencyId',currentAgency.id);return p;};
  const names={student:'دانش‌آموز',driver:'راننده',school:'مدرسه',agency:'شرکت'};
@@ -1021,6 +1022,7 @@ async function ledgerReportPage(token=pageToken){
  // The report button submits the filter form, avoiding duplicate API requests.
  $('ledgerReportPrint').onclick=()=>{if(ready)window.print();};
  $('ledgerReportExcel').onclick=()=>{if(ready&&exportQuery)downloadFile('/api/v1/reports/ledger/export?'+exportQuery,'گزارش-دریافت-پرداخت.xlsx');};
+ if(missingSavedSchool){invalidate();return;}
  await render();
 }
 const resourceSortFields={
