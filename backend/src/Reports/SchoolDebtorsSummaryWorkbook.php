@@ -35,7 +35,8 @@ final class SchoolDebtorsSummaryWorkbook
             throw new \InvalidArgumentException('Exact decimal amount required for school summary workbook');
         $strong = $bold ? '<b>' : '';
         $close = $bold ? '</b>' : '';
-        return $strong.'<style numFmt="#,##0.00" bgcolor="'.$background.'" color="'.($bold ? '#005B35' : '#182820').'" border="thin#CDDED2">'.$number.'</style>'.$close;
+         $format = preg_match('/\.[0-9]*[1-9][0-9]*$/D', $number) ? '#,##0.###############' : '#,##0';
+        return $strong.'<style nf="'.$format.'" bgcolor="'.$background.'" color="'.($bold ? '#005B35' : '#182820').'" border="thin#CDDED2">'.$number.'</style>'.$close;
     }
 
     public static function build(array $report): SimpleXLSXGen
