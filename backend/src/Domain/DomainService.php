@@ -236,6 +236,13 @@ final class DomainService {
    return ['vehicle'=>$vehicle,'driver'=>$driver,'imported'=>true,'linked'=>true];
   });
  }
+ /** Minimal school directory for finance users, restricted to their authorized agency. */
+ public static function ledgerSchoolOptions(int $uid,int $aid): array {
+  self::scope($uid,$aid,'finance');
+  $st=Connection::get()->prepare('SELECT id,name,is_active FROM schools WHERE agency_id=? ORDER BY name,id');
+  $st->execute([$aid]);
+  return $st->fetchAll(\PDO::FETCH_ASSOC);
+ }
  public static function list(int $uid,int $aid,string $resource,array $q,bool $reportPlan=false): array {
   $c=self::cfg($resource); self::scope($uid,$aid,$c['permission']);
   if($resource==='services'&&!$reportPlan)self::refreshServiceCapacity(Connection::get(),$aid);
@@ -350,6 +357,21 @@ final class DomainService {
    }
   }
   if($resource==='ledger'){
+   // A school filter covers direct school transactions and its student parties.
+   // Driver/company transactions are not attributed without a documented link.
+   $schoolId=$q['schoolId']??'';
+   if($schoolId!==''){
+    if((!is_string($schoolId)&&!is_int($schoolId))||!preg_match('/^[1-9][0-9]*$/D',(string)$schoolId)||filter_var($schoolId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])===false)
+     throw new AuthException(422,'شناسه مدرسه معتبر نیست.','VALIDATION_ERROR');
+    $school=Connection::get()->prepare('SELECT id FROM schools WHERE id=? AND agency_id=?');
+    $school->execute([(int)$schoolId,$aid]);
+    if(!$school->fetchColumn())throw new AuthException(404,'مدرسه در شرکت انتخاب‌شده یافت نشد.','SCHOOL_NOT_FOUND');
+    $where.=" AND ((ledger_entries.party_type='school' AND ledger_entries.party_id=:ledger_school_direct)
+      OR (ledger_entries.party_type='student' AND EXISTS(SELECT 1 FROM students ls
+       WHERE ls.id=ledger_entries.party_id AND ls.agency_id=ledger_entries.agency_id AND ls.school_id=:ledger_school_student)))";
+    $params['ledger_school_direct']=(int)$schoolId;
+    $params['ledger_school_student']=(int)$schoolId;
+   }
    $types=['student','driver','school','agency'];
    $partyType=$q['partyType']??'';
    if($partyType!==''&&(!is_string($partyType)||!in_array($partyType,$types,true)))
