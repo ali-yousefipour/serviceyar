@@ -28,6 +28,7 @@ const remediationRoutes=['preview','apply','preview-batch','apply-batch','basis-
  'historical-rate-preview','historical-rate-apply','historical-assignment-preview','historical-assignment-apply','mixed-preview','mixed-apply'];
 for(const route of remediationRoutes)
  await request('/api/v1/operations/payroll/remediation/'+route,{method:'POST',body:{},status:401});
+await request('/api/v1/ledger/school-options',{status:401});
 await request('/api/v1/reports/organization/options',{status:401});
 await request('/api/v1/reports/organization?scope=all',{status:401});
 await request('/api/v1/reports/organization/export?scope=all&format=xlsx',{status:401});
@@ -88,6 +89,27 @@ assert.ok(student.uuid);checks++;
 const companyBankAccount=(await request(scoped('/api/v1/accounts'),{method:'POST',body:{code:'HTTP-BANK-'+Date.now(),title:'حساب آزمون شرکت'},status:201})).data;
 const ledgerEntry=(await request(scoped('/api/v1/ledger'),{method:'POST',body:{partyType:'student',partyId:student.id,direction:'receipt',amount:12345,entryDate:'2026-11-01',method:'cash',companyAccountId:companyBankAccount.id,referenceNo:'LEDGER-SEARCH-TEST',academicYear:'1405-1406'},status:201})).data;
 const ledgerSearch=async filters=>(await request(scoped('/api/v1/ledger?'+new URLSearchParams(filters)))).data.items;
+const ledgerSchools=(await request(scoped('/api/v1/ledger/school-options'))).data;
+assert.ok(ledgerSchools.some(row=>Number(row.id)===Number(school.id)));checks++;
+assert.ok((await ledgerSearch({schoolId:school.id})).some(row=>Number(row.id)===Number(ledgerEntry.id)));checks++;
+const otherLedgerSchool=(await request(scoped('/api/v1/schools'),{method:'POST',body:{name:'مدرسه دیگر آزمون فیلتر مالی'},status:201})).data;
+assert.ok(!(await ledgerSearch({schoolId:otherLedgerSchool.id})).some(row=>Number(row.id)===Number(ledgerEntry.id)));checks++;
+const ledgerSchoolReportPath=scoped('/api/v1/reports/ledger?'+new URLSearchParams({schoolId:school.id,search:'LEDGER-SEARCH-TEST'}));
+const ledgerSchoolReport=(await request(ledgerSchoolReportPath)).data;
+assert.equal(ledgerSchoolReport.pagination.total,1);assert.equal(Number(ledgerSchoolReport.totals.receipts),12345);checks+=2;
+const emptySchoolReport=(await request(scoped('/api/v1/reports/ledger?'+new URLSearchParams({schoolId:otherLedgerSchool.id,search:'LEDGER-SEARCH-TEST'})))).data;
+assert.equal(emptySchoolReport.pagination.total,0);assert.equal(Number(emptySchoolReport.totals.receipts),0);checks+=2;
+const ledgerSchoolXlsx=await request(scoped('/api/v1/reports/ledger/export?'+new URLSearchParams({schoolId:school.id,search:'LEDGER-SEARCH-TEST'})),{raw:true});
+assert.equal(String.fromCharCode(...ledgerSchoolXlsx.data.slice(0,2)),'PK');checks++;
+for(const path of ['/api/v1/ledger','/api/v1/reports/ledger','/api/v1/reports/ledger/export']){
+ await request(scoped(path+'?schoolId=invalid'),{status:422});
+ await request(scoped(path+'?schoolId=9223372036854775807'),{status:404});
+}
+const directSchoolPayment=(await request(scoped('/api/v1/ledger'),{method:'POST',body:{partyType:'school',partyId:school.id,direction:'payment',amount:2345,entryDate:'2026-11-01',method:'cash',companyAccountId:companyBankAccount.id,referenceNo:'LEDGER-SCHOOL-DIRECT-TEST',academicYear:'1405-1406'},status:201})).data;
+assert.ok((await ledgerSearch({schoolId:school.id,partyType:'school',direction:'payment',search:'LEDGER-SCHOOL-DIRECT-TEST'})).some(row=>Number(row.id)===Number(directSchoolPayment.id)));checks++;
+assert.ok(!(await ledgerSearch({schoolId:otherLedgerSchool.id,search:'LEDGER-SCHOOL-DIRECT-TEST'})).some(row=>Number(row.id)===Number(directSchoolPayment.id)));checks++;
+const directSchoolReport=(await request(scoped('/api/v1/reports/ledger?'+new URLSearchParams({schoolId:school.id,search:'LEDGER-SCHOOL-DIRECT-TEST'})))).data;
+assert.equal(directSchoolReport.pagination.total,1);assert.equal(Number(directSchoolReport.totals.payments),2345);checks+=2;
 const byName=await ledgerSearch({partySearch:'دانش‌آموز تست HTTP'});
 assert.ok(byName.some(row=>Number(row.id)===Number(ledgerEntry.id)));checks++;
 assert.equal(byName.find(row=>Number(row.id)===Number(ledgerEntry.id))?.party_name,'دانش‌آموز تست HTTP');checks++;

@@ -1316,6 +1316,7 @@ try {
  if($method==='GET'&&$path==='/api/v1/reports/catalog')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportRegistry::catalog($s['id'],$aid,($_GET['includeStatus']??'0')==='1')]);
  if($method==='GET'&&$path==='/api/v1/reports/preview')Response::json(['ok'=>true,'data'=>\ServiceYar\Reports\ReportEngine::preview($s['id'],$aid,(string)($_GET['resource']??''),$_GET)]);
  if($method==='GET'&&$path==='/api/v1/reports/download')\ServiceYar\Reports\ReportEngine::export($s['id'],$aid,(string)($_GET['resource']??''),$_GET);
+ if($method==='GET'&&$path==='/api/v1/ledger/school-options'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>DomainService::ledgerSchoolOptions($s['id'],$aid)]);}
  if($method==='GET'&&$path==='/api/v1/reports/ledger')Response::json(['ok'=>true,'data'=>ReportService::ledger($s['id'],$aid,$_GET)]);
  if($method==='GET'&&$path==='/api/v1/reports/ledger/export')ExportService::ledgerReport($s['id'],$aid,$_GET);
  if($method==='GET'&&$path==='/api/v1/reports/export'){ExportService::xlsx($s['id'],$aid,(string)($_GET['resource']??'schools'));}

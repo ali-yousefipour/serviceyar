@@ -89,8 +89,23 @@ assert(source.includes("filterForm.querySelector('.ledger-filter-more .ledger-fi
 for(const marker of ['#content .sy-ledger-kpis','#content .sy-ledger-kpi','#content .sy-ledger-filters-v3','#content .sy-ledger-results .sy-ledger-data-table','@media(max-width:650px)'])
  assert(theme.includes(marker),'Institutional responsive ledger styles missing '+marker);
 // Report tab must use the same financial design without changing the reporting workflow.
-assert(source.includes("ledgerFilterForm(mode='records')"),'Ledger filter must support records/report modes');
-assert(source.includes("ledgerFilterForm('report')"),'Report tab must use the shared redesigned finance filters');
+assert(source.includes("ledgerFilterForm(mode='records',schools=[])"),'Ledger filter must support records/report modes and scoped school choices');
+assert(source.includes("ledgerFilterForm('report',schools)"),'Report tab must use the shared redesigned finance filters');
+assert(source.includes("ledgerFilterForm('records',ledgerSchools)"),'Records must use the same school selector');
+const schoolFormStart=source.indexOf("function ledgerFilterForm(");
+const schoolFormEnd=source.indexOf("function ledgerSummaryMarkup()",schoolFormStart);
+assert(schoolFormStart>=0&&schoolFormEnd>schoolFormStart);
+const schoolContext={agencyMethodChoices:[],ledgerMethods:{},esc:value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')};
+vm.runInNewContext(source.slice(schoolFormStart,schoolFormEnd)+'\nthis.ledgerFilterForm=ledgerFilterForm;',schoolContext);
+for(const mode of ['records','report']){
+ const form=schoolContext.ledgerFilterForm(mode,[{id:17,name:'مدرسه <آزمون>',is_active:1},{id:18,name:'مدرسه قدیمی',is_active:0}]);
+ assert.equal((form.match(/name="schoolId"/g)||[]).length,1);
+ assert(form.includes('همه مدارس شرکت')&&form.includes('value="17"')&&form.includes('مدرسه &lt;آزمون&gt;'));
+ assert(form.includes('مدرسه قدیمی (غیرفعال)'));
+}
+assert(source.includes("api(scoped('/api/v1/ledger/school-options'))"),'School directory must be company-scoped');
+assert(source.includes("filterForm.elements.schoolId.addEventListener('change'"),'School selection must refresh records');
+assert(source.includes('if(missingSavedSchool){invalidate();return;}'),'Unavailable saved school must not silently broaden the report');
 assert(source.includes("mode==='report'?'id=\"ledgerReportApply\"':''"),'Report submit button must be rendered inside the form');
 assert(source.includes('sy-ledger-report-page-header')&&source.includes('sy-ledger-report-page-panel'),'Report needs a distinct coordinated page and panel layout');
 assert(source.includes('sy-ledger-report-output-head')&&source.includes('sy-ledger-report-nav'),'Report results and navigation must have defined visual regions');
