@@ -61,8 +61,8 @@ final class ReportOutput
     {
         // Excel numbers have 15 significant decimal digits. Preserve
         // larger exact values as text rather than silently round them.
-        if($number&&$value!==''&&strlen(ltrim(str_replace('.','',ltrim($value,'-')),'0'))<=15)
-            return '<c r="'.$ref.'" s="2"><v>'.self::esc($value).'</v></c>';
+        if($number&&$value!==''&&strlen(ltrim(str_replace('.','',str_contains($value,'.')?rtrim(rtrim($value,'0'),'.'):$value),'-0'))<=15)
+            return '<c r="'.$ref.'" s="'.(preg_match('/\.[0-9]*[1-9][0-9]*$/D',$value)?3:2).'"><v>'.self::esc($value).'</v></c>';
         return '<c r="'.$ref.'"'.($header?' s="1"':'').' t="inlineStr"><is><t xml:space="preserve">'.self::esc($value).'</t></is></c>';
     }
     private static function csv($stream,array $cells):void
@@ -171,7 +171,7 @@ final class ReportOutput
             'xl/workbook.xml'=>$header.'<workbook xmlns="'.$ns.'" xmlns:r="'.$rels.'"><sheets><sheet name="گزارش" sheetId="1" r:id="rId1"/><sheet name="خلاصه" sheetId="2" r:id="rId2"/></sheets></workbook>',
             'xl/_rels/workbook.xml.rels'=>$header.'<Relationships xmlns="'.$pkg.'"><Relationship Id="rId1" Type="'.$rels.'/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="'.$rels.'/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="'.$rels.'/styles" Target="styles.xml"/></Relationships>',
             'xl/worksheets/sheet2.xml'=>$summary,
-            'xl/styles.xml'=>$header.'<styleSheet xmlns="'.$ns.'"><fonts count="2"><font><sz val="11"/><name val="Vazirmatn"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Vazirmatn"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF123B53"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>'
+            'xl/styles.xml'=>$header.'<styleSheet xmlns="'.$ns.'"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.###############"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Vazirmatn"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Vazirmatn"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF123B53"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>'
         ];
     }
 
