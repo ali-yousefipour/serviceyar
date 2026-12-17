@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {inflateRawSync} from 'node:zlib';
 const base=process.env.SERVICEYAR_TEST_URL||'http://127.0.0.1:8080';
 if(process.env.SERVICEYAR_TEST_DATABASE!=='1'||!['127.0.0.1','localhost'].includes(new URL(base).hostname))throw new Error('API tests require explicit test opt-in and a loopback server.');
 let cookie='',csrf='',aid=0,checks=0;
@@ -101,6 +102,34 @@ const emptySchoolReport=(await request(scoped('/api/v1/reports/ledger?'+new URLS
 assert.equal(emptySchoolReport.pagination.total,0);assert.equal(Number(emptySchoolReport.totals.receipts),0);checks+=2;
 const ledgerSchoolXlsx=await request(scoped('/api/v1/reports/ledger/export?'+new URLSearchParams({schoolId:school.id,search:'LEDGER-SEARCH-TEST'})),{raw:true});
 assert.equal(String.fromCharCode(...ledgerSchoolXlsx.data.slice(0,2)),'PK');checks++;
+// Inspect actual OOXML, not just the ZIP signature.
+function xlsxPart(bytes,name){
+ const b=Buffer.from(bytes);let end=b.length-22;
+ while(end>=0&&b.readUInt32LE(end)!==0x06054b50)end--;
+ assert.ok(end>=0,'ZIP directory missing');
+ let p=b.readUInt32LE(end+16);
+ for(let i=0;i<b.readUInt16LE(end+10);i++){
+  assert.equal(b.readUInt32LE(p),0x02014b50);
+  const n=b.readUInt16LE(p+28),extra=b.readUInt16LE(p+30),comment=b.readUInt16LE(p+32);
+  if(b.toString('utf8',p+46,p+46+n)===name){
+   const offset=b.readUInt32LE(p+42),start=offset+30+b.readUInt16LE(offset+26)+b.readUInt16LE(offset+28);
+   const data=b.subarray(start,start+b.readUInt32LE(p+20));
+   const method=b.readUInt16LE(p+10);assert.ok([0,8].includes(method));
+   return (method===8?inflateRawSync(data):data).toString('utf8');
+  }
+  p+=46+n+extra+comment;
+ }
+ throw new Error('Missing XLSX part '+name);
+}
+const ledgerStyles=xlsxPart(ledgerSchoolXlsx.data,'xl/styles.xml');
+assert.match(ledgerStyles,/<cellXfs count="4">.*?<xf numFmtId="3"[^>]*applyNumberFormat="1"/s);
+const ledgerSheet=xlsxPart(ledgerSchoolXlsx.data,'xl/worksheets/sheet1.xml');
+assert.match(ledgerSheet,/<c r="F2" s="2"><v>12345(?:\.0+)?<\/v><\/c>/);
+assert.match(ledgerSheet,/<c r="G2" s="2"><v>0(?:\.0+)?<\/v><\/c>/);
+const ledgerSummary=xlsxPart(ledgerSchoolXlsx.data,'xl/worksheets/sheet2.xml');
+assert.match(ledgerSummary,/<c r="B1" s="2"><v>2<\/v><\/c>/);
+assert.match(ledgerSummary,/<c r="B2" s="2"><v>12345(?:\.0+)?<\/v><\/c>/);
+checks+=5;
 for(const path of ['/api/v1/ledger','/api/v1/reports/ledger','/api/v1/reports/ledger/export']){
  await request(scoped(path+'?schoolId=invalid'),{status:422});
  await request(scoped(path+'?schoolId=9223372036854775807'),{status:404});

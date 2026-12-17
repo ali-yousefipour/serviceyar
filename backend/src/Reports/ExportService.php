@@ -425,7 +425,9 @@ final class ExportService
                 $numericField=(bool)preg_match('/(^|_)(amount|fee|salary|balance|debit|credit|receipt|payment|paid|earned|deduction|invoiced|received|total|monthly|estimated|work|insurance|supervision|coordination|overhead|net)(_|$)/i',$field);
                 if((is_int($value)||is_float($value)||($numericField&&is_string($value)&&is_numeric($value)))&&is_numeric($value)){
                     // Only genuine amounts are coerced; identifiers never lose leading zeros.
-                    $cells[]='<style nf="[$-0429]#,##0">'.(string)(0+$value).'</style>';
+                    $numeric=(string)$value;
+                    $format=preg_match('/\.[0-9]*[1-9][0-9]*$/D',$numeric)?'[$-0429]#,##0.###############':'[$-0429]#,##0';
+                    $cells[]='<style nf="'.$format.'">'.$numeric.'</style>';
                 }else{
                     // ID, IBAN, tracking number, dates and text stay text.
                     $cells[]=$safeText($value);
