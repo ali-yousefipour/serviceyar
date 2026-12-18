@@ -3758,6 +3758,69 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    </form>
    <div id="syAssignActions" class="wizard-actions"><button type="button" id="cancelServiceAssign">انصراف</button><span id="syAssignHint" role="status">ابتدا دانش‌آموز را انتخاب کنید.</span><button type="submit" form="assignForm" id="syAssignSubmit" class="primary" disabled>ثبت دانش‌آموز در سرویس</button></div>`:canAssign&&!free?'<p>ظرفیت این سرویس تکمیل است.</p>':''}`);
   const endWholeButton=$('endWholeService');
+  if(canManageMembers&&can('finance','manage')){
+   for(const student of rows.filter(row=>row.actual_service_start&&Number(row.has_test_assignment_reason)===1)){
+    const removeButton=$('modal').querySelector('[data-remove-member="'+Number(student.id)+'"]');
+    if(!removeButton)continue;
+    const voidButton=document.createElement('button');
+    voidButton.type='button';voidButton.textContent='بررسی ابطال آزمایشی';
+    voidButton.title='فقط برای تخصیص با مستند آزمایشی که حتی یک روز خدمت نداشته است';
+    voidButton.dataset.voidTestMember=String(student.id);
+    removeButton.before(voidButton);
+    voidButton.onclick=()=>{
+     dialog('ابطال تخصیص آزمایشی بدون روز خدمت',
+      '<form id="voidTestAssignmentForm" class="form-grid">'+
+      '<p>این مسیر فقط برای تخصیصی است که با علت آزمایشی ثبت شده و دانش‌آموز حتی یک روز در این سرویس خدمت نگرفته است. سامانه پیش از ثبت، سابقه مالی و حقوق را بررسی می‌کند. دوره‌ها و اسناد قبلی محفوظ می‌مانند.</p>'+
+      '<p>دانش‌آموز: '+esc(person(student))+' · شروع ثبت‌شده: '+esc(dateText(student.actual_service_start))+'</p>'+
+      '<label><input name="confirmedNoService" type="checkbox" required> تأیید می‌کنم این دانش‌آموز در این سرویس هیچ روزی خدمت نگرفته است.</label>'+
+      '<label>علت و مستند ابطال<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>'+
+      '<div id="voidTestAssignmentReview" aria-live="polite"></div>'+
+      '<button class="primary" type="submit">پیش‌نمایش ابطال</button>'+
+      '<button type="button" id="cancelVoidTestAssignment">بازگشت</button></form>');
+     const form=$('voidTestAssignmentForm'),review=$('voidTestAssignmentReview');
+     $('cancelVoidTestAssignment').onclick=()=>serviceMembers(id,back,backLabel);
+     form.onsubmit=async event=>{
+      event.preventDefault();if(!form.reportValidity())return;
+      const body={type:'void_test_assignment',serviceId:Number(id),studentId:Number(student.id),
+       from:student.actual_service_start,cause:'other',reason:form.elements.reason.value.trim(),
+       confirmedNoService:form.elements.confirmedNoService.checked};
+      const submit=form.querySelector('button[type=submit]');submit.disabled=true;
+      try{
+       const preview=await write('/api/v1/operations/service-changes/preview',body);
+       if(!form.isConnected)return;
+       const impact=preview.impact;
+       review.innerHTML='<section class="panel"><h4>پیش‌نمایش آثار</h4><dl class="detail-grid">'+
+        '<div><dt>روز خدمت افزوده‌شده</dt><dd>'+number(impact.recordedServiceDays)+'</dd></div>'+
+        '<div><dt>عضویت جاری</dt><dd>از سرویس حذف می‌شود</dd></div>'+
+        '<div><dt>جمع ماهانه سرویس</dt><dd>با اعضای باقی‌مانده بازسازی می‌شود</dd></div>'+
+        '<div><dt>دوره‌ها و اسناد قبلی</dt><dd>بدون تغییر؛ سابقه ابطال ثبت می‌شود</dd></div>'+
+        '</dl><p>'+esc(impact.explanation)+'</p>'+
+        '<label><input id="confirmVoidTestAssignment" type="checkbox"> پیش‌نمایش را خواندم و ابطال این تخصیص بدون روز خدمت را تأیید می‌کنم.</label>'+
+        '<button type="button" id="applyVoidTestAssignment" class="danger" disabled>تأیید نهایی ابطال</button></section>';
+       const confirmVoid=$('confirmVoidTestAssignment'),apply=$('applyVoidTestAssignment');
+       const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);
+       const requestKey=[...bytes].map(value=>value.toString(16).padStart(2,'0')).join('');
+       confirmVoid.onchange=()=>{apply.disabled=!confirmVoid.checked;};
+       apply.onclick=async()=>{
+        if(!confirmVoid.checked)return;
+        apply.disabled=true;
+        try{
+         const saved=await write('/api/v1/operations/service-changes/apply',{
+          ...body,requestKey,previewFingerprint:preview.previewFingerprint,confirmed:true
+         });
+         lookupCache={};
+         notify(saved.serviceSummaryRebuilt
+          ?'تخصیص آزمایشی حذف شد؛ جمع سرویس بازسازی و سابقه ابطال ثبت شد.'
+          :'ابطال ثبت شد؛ جمع سرویس نیازمند بازبینی است.',!saved.serviceSummaryRebuilt);
+         await serviceMembers(id,back,backLabel);
+        }catch(error){apply.disabled=false;notify(error.message,true);}
+       };
+      }catch(error){notify(error.message,true);}
+      finally{if(submit.isConnected)submit.disabled=false;}
+     };
+    };
+   }
+  }
   if(endWholeButton)endWholeButton.onclick=()=>{
    const earliest=rows.reduce((latest,r)=>r.actual_service_start>latest?r.actual_service_start:latest,rows[0].actual_service_start);
    dialog('خاتمه واقعی خدمت کل سرویس',`<form id="wholeServiceEndForm" class="form-grid">
@@ -6035,6 +6098,14 @@ async function serviceChangesPage(token){
  '<p id="syCalendarPolicyStatus" role="status" aria-live="polite"></p></section></section>';
  const form=$('schoolServiceChangeForm');
  const preview=$('syServiceChangePreview');
+ const noServiceAttestation=document.createElement('label');
+ noServiceAttestation.id='syTestAssignmentNoServiceAttestation';
+ noServiceAttestation.hidden=true;
+ const noServiceCheck=document.createElement('input');
+ noServiceCheck.type='checkbox';noServiceCheck.name='confirmedNoService';
+ noServiceAttestation.append(noServiceCheck,
+  document.createTextNode(' تأیید می‌کنم تخصیص آزمایشی بوده و دانش‌آموز حتی یک روز خدمت نگرفته است.'));
+ $('syServiceChangeDateLabel').after(noServiceAttestation);
  const makePicker=(name,rows,label,searchText,eligible=()=>true,empty='انتخاب کنید')=>{
   const search=$('syChangeSearch_'+name),select=form.elements[name],count=$('syChangeCount_'+name);
   const items=rows.map(row=>({row,id:String(row.id),label:label(row),key:normalizeServiceSearch(searchText(row))}))
@@ -6079,8 +6150,12 @@ async function serviceChangesPage(token){
  const sync=()=>{
   const type=form.elements.type.value;
   const requiresTarget=type==='transfer'||type==='school_transfer';
+  const voidTest=type==='void_test_assignment';
   $('syServiceChangeDirectionWarning').hidden=!requiresTarget;
-  $('syServiceChangeDateLabel').querySelector('span').textContent=requiresTarget?'اولین روز خدمت سرویس مقصد':'تاریخ مبنا';
+  $('syServiceChangeDateLabel').querySelector('span').textContent=requiresTarget?'اولین روز خدمت سرویس مقصد':voidTest?'تاریخ شروع ثبت‌شده':'تاریخ مبنا';
+  noServiceAttestation.hidden=!voidTest;noServiceCheck.required=voidTest;
+  form.elements.reason.minLength=voidTest?10:5;
+  if(!voidTest)noServiceCheck.checked=false;
   $('syServiceChangeDateHint').textContent=requiresTarget?'آخرین روز خدمت سرویس مبدأ، یک روز پیش از این تاریخ ثبت می‌شود.':'';
   $('syServiceTransferTarget').hidden=!requiresTarget;
   form.elements.targetServiceId.required=requiresTarget;
@@ -6099,6 +6174,7 @@ async function serviceChangesPage(token){
    ?'تاریخ مبنا آخرین روز ارائه خدمت است و همان روز در کارکرد محسوب می‌شود؛ تعلیق از روز بعد آغاز می‌شود. بازگشت فقط با ثبت «شروع مجدد خدمت» انجام می‌شود.'
    :['terminate','detach','transfer','school_transfer','schedule_end'].includes(type)
     ?'تاریخ مبنا آخرین روز خدمت سرویس فعلی است و همان روز محاسبه می‌شود. در انتقال، شروع سرویس مقصد روز بعد است.'
+    :type==='void_test_assignment'?'تاریخ را دقیقاً برابر شروع تخصیص ثبت‌شده بگذارید. این گزینه فقط برای تخصیص آزمایشی بدون حتی یک روز خدمت است.'
     :type==='resume'?'تاریخ مبنا اولین روز شروع مجدد خدمت است و همان روز محاسبه می‌شود.'
     :interval?'تاریخ مبنا اولین روز بازه است؛ تاریخ پایان نیز جزو بازه محاسبه می‌شود.'
     :'نوع تغییر را انتخاب کنید تا معنای تاریخ مشخص شود.';
@@ -6122,7 +6198,8 @@ async function serviceChangesPage(token){
   try{
    const events=await api(scoped('/api/v1/operations/service-changes/history?serviceId='+encodeURIComponent(form.elements.serviceId.value)));
    if(token!==pageToken)return;
-   const eligible=events.filter(e=>e.status==='applied'&&Number(e.student_id)===Number(form.elements.studentId.value));
+   const eligible=events.filter(e=>e.status==='applied'&&e.event_type!=='void_test_assignment'&&
+     Number(e.student_id)===Number(form.elements.studentId.value));
    const eventSelect=$('syServiceFinanceForm').elements.changeEventId;
    eventSelect.replaceChildren(new Option('رخداد اعمال‌شده را انتخاب کنید',''),
        ...eligible.map(e=>new Option((types[e.event_type]||e.event_type)+' · '+dateText(e.effective_from)+' · #'+e.id,String(e.id))));
@@ -6299,6 +6376,7 @@ async function serviceChangesPage(token){
   const raw=Object.fromEntries(new FormData(form));
   delete raw.schoolFilter;
   const body={...raw,serviceId:Number(raw.serviceId),studentId:Number(raw.studentId)};
+  body.confirmedNoService=body.type==='void_test_assignment'&&noServiceCheck.checked;
   const isTransfer=['transfer','school_transfer'].includes(raw.type);
   if(isTransfer){
    const firstDay=new Date(raw.from+'T00:00:00Z');
@@ -6321,10 +6399,16 @@ async function serviceChangesPage(token){
    const result=await write('/api/v1/operations/service-changes/preview',body);
    if(token!==pageToken||!form.isConnected)return;
    const impact=result.impact;
-   const dateFacts=isTransfer?
+   const dateFacts=body.type==='void_test_assignment'?
+    [['تاریخ شروع تخصیص آزمایشی',dateText(body.from)]]:
+    isTransfer?
     [['آخرین روز خدمت مبدأ',dateText(body.from)],['اولین روز خدمت مقصد',dateText(body.targetStart)]]:
     [['تاریخ مبنا',dateText(body.from)],['خاتمه',body.to?dateText(body.to):'—']];
-   preview.innerHTML='<section class="panel"><h3>پیش‌نمایش تغییر</h3><dl class="detail-grid">'+
+   const reviewRows=body.type==='void_test_assignment'?
+    [['عملیات',result.label],...dateFacts,
+     ['روز خدمت افزوده‌شده',number(impact.recordedServiceDays)],
+     ['تخصیص جاری','حذف می‌شود'],['جمع ماهانه سرویس','با اعضای باقی‌مانده بازسازی می‌شود'],
+     ['دوره‌ها و اسناد قبلی','بدون تغییر؛ سابقه ابطال ثبت می‌شود']]:
     [['عملیات',result.label],...dateFacts,
      ...(body.type==='temporary_driver'?[
        ['راننده جایگزین موقت',person(driversList.find(r=>Number(r.id)===Number(result.operation.temporaryDriverId))||{})||'ثبت نشده'],
@@ -6335,15 +6419,16 @@ async function serviceChangesPage(token){
      ['سیاست مالی تعطیلی و غیبت',impact.calendarImpact?.status==='financial_proposal_ready'?'پیشنهاد قابل بررسی':impact.calendarImpact?.status==='no_financial_change'?'بدون اصلاح مالی خودکار':'نیازمند مغایرت‌گیری مالی'],
      ['اعتبار پیشنهادی والدین',impact.calendarImpact?.parentCreditIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.parentCreditIrr||0)+' ریال'],
      ['کاهش پیشنهادی حقوق راننده',impact.calendarImpact?.driverReductionIrr===null?'قابل محاسبه نیست':number(impact.calendarImpact?.driverReductionIrr||0)+' ریال'],
-
      ['وضعیت شواهد قرارداد',({verified_monthly_rate:'قرارداد و فاکتور همخوان',rate_or_document_mismatch:'اختلاف سند یا تعرفه؛ نیازمند حسابرسی',no_verified_contract:'قرارداد معتبر یافت نشد',multiple_contracts:'قراردادهای هم‌پوشان',not_applicable:'بدون اثر مستقیم بر مدت قرارداد'})[impact.contractImpact?.status]||impact.contractImpact?.status||'ثبت نشده'],
      ['ارزش صرفاً برآوردی روزهای خدمت ارائه‌نشده',impact.illustrativeUnservedValueIrr===null?'قابل برآورد معتبر نیست':number(impact.illustrativeUnservedValueIrr)+' ریال'],
      ['تعداد روزهای باقیمانده در سند',impact.contractImpact?.unservedDays===null?'نامشخص':number(impact.contractImpact?.unservedDays)],
-
      ['وضعیت بعد از تغییر',({active:'فعال',suspended:'تعلیق‌شده',terminated:'خاتمه‌یافته',pending:'در انتظار پایان زمان‌بندی‌شده'})[impact.serviceState]||statuses[impact.serviceState]||'نیازمند بررسی'],
      ['اصلاح قرارداد و فاکتور','نیازمند تأیید مالی مستقل'],
-     ['استرداد یا اعتبار','مبلغ قطعی تعیین نشده است']].map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+
-    '</dl><p>'+esc(impact.explanation)+'</p><label><input id="syServiceChangeConsent" type="checkbox"> با آثار عملیاتی و نیاز به بررسی مالی موافقم.</label>'+
+     ['استرداد یا اعتبار','مبلغ قطعی تعیین نشده است']];
+   preview.innerHTML='<section class="panel"><h3>پیش‌نمایش تغییر</h3><dl class="detail-grid">'+
+    reviewRows.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+
+    '</dl><p>'+esc(impact.explanation)+'</p><label><input id="syServiceChangeConsent" type="checkbox"> '+
+    (body.type==='void_test_assignment'?'پیش‌نمایش را خواندم و حذف تخصیص آزمایشی بدون روز خدمت را تأیید می‌کنم.':'با آثار عملیاتی و نیاز به بررسی مالی موافقم.')+'</label>'+
     '<button id="syServiceChangeCommit" class="primary" type="button" disabled>تأیید و ثبت تغییر</button></section>';
    const randomBytes=new Uint8Array(32);crypto.getRandomValues(randomBytes);
    const requestKey=[...randomBytes].map(v=>v.toString(16).padStart(2,'0')).join('');
@@ -6361,7 +6446,9 @@ async function serviceChangesPage(token){
      if(review.length)warningParts.push('مبنای حقوق سرویس '+review.map(number).join('، ')+' ناقص است؛ جمع ماهانه آن به‌روزرسانی نشد تا پس از ثبت مبنای معتبر بازبینی شود.');
      if(saved.datedPayrollReview?.message)warningParts.push(saved.datedPayrollReview.message);
      const warning=warningParts.length?' '+warningParts.join(' '):'';
-     preview.innerHTML='<p role="status">تغییر شماره '+number(saved.id)+' ثبت شد. وضعیت: '+(saved.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده')+'. سوابق و آثار مالی برای بررسی مستقل نگهداری می‌شوند.'+esc(warning)+'</p>';
+     preview.innerHTML='<p role="status">'+(body.type==='void_test_assignment'
+      ?'تخصیص آزمایشی شماره '+number(saved.id)+' حذف شد؛ جمع سرویس بازسازی و سابقه ابطال نگهداری شد.'
+      :'تغییر شماره '+number(saved.id)+' ثبت شد. وضعیت: '+(saved.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده')+'. سوابق و آثار مالی برای بررسی مستقل نگهداری می‌شوند.'+esc(warning))+'</p>';
      lookupCache={};await $('schoolServiceChangeHistory').onclick();
     }catch(err){commit.disabled=false;notify(err.message,true);}
    };

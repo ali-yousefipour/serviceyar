@@ -26,6 +26,7 @@ final class SchoolServiceChangeCenter
         'temporary_driver'=>'راننده و خودروی جایگزین موقت',
         'transfer'=>'انتقال دانش‌آموز بین سرویس‌ها',
         'school_transfer'=>'تغییر مدرسه و انتقال تاریخ‌دار سرویس',
+        'void_test_assignment'=>'ابطال تخصیص آزمایشی بدون روز خدمت',
     ];
     private const CAUSES=['driver_resignation','student_absence','vehicle_failure',
         'official_school_closure','emergency_closure','parent_request','other'];
@@ -54,7 +55,7 @@ final class SchoolServiceChangeCenter
         $type=$input['type']??null;
         $service=filter_var($input['serviceId']??null,FILTER_VALIDATE_INT);
         $student=filter_var($input['studentId']??null,FILTER_VALIDATE_INT);
-        $from=$input['from']??null;$to=$input['to']??null;
+        $from=$input['from']??null;$to=$type==='void_test_assignment'?null:($input['to']??null);
         $reason=$input['reason']??null;$cause=$input['cause']??'other';
         if(!is_string($type)||!isset(self::TYPES[$type])||!$service||!$student||
             !is_string($from)||!OperationsService::validDate($from)||
@@ -62,6 +63,10 @@ final class SchoolServiceChangeCenter
             !is_string($reason)||trim($reason)===''||mb_strlen(trim($reason))>500||
             !is_string($cause)||!in_array($cause,self::CAUSES,true))
             throw new AuthException(422,'نوع عملیات، سرویس، دانش‌آموز، بازه و مستند باید معتبر باشند.','SERVICE_CHANGE_INVALID');
+        if($type==='void_test_assignment'&&($input['confirmedNoService']??false)!==true)
+            throw new AuthException(422,'تأیید صریح انجام‌نشدن حتی یک روز خدمت الزامی است.','TEST_ASSIGNMENT_NO_SERVICE_CONFIRMATION_REQUIRED');
+        if($type==='void_test_assignment'&&mb_strlen(trim($reason))<10)
+            throw new AuthException(422,'برای ابطال تخصیص آزمایشی، مستند حداقل ۱۰ نویسه‌ای لازم است.','TEST_ASSIGNMENT_EVIDENCE_REQUIRED');
         if(in_array($type,['absence','school_closure','direction_cancel'],true)&&$to===null)
             throw new AuthException(422,'برای وقفه موقت تاریخ پایان الزامی است.','SERVICE_CHANGE_END_REQUIRED');
         if($type==='direction_cancel'&&!in_array($input['direction']??null,['outbound','inbound'],true))
@@ -97,7 +102,7 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(422,'سرویس مقصد معتبر و متفاوت از مبدأ انتخاب کنید.','SERVICE_TRANSFER_DESTINATION_REQUIRED');
         }
         $today=(new \DateTimeImmutable('now',new \DateTimeZone('Asia/Tehran')))->format('Y-m-d');
-        if(in_array($type,['terminate','detach','suspend','transfer','school_transfer','resume','temporary_driver'],true)&&$from>$today)
+        if(in_array($type,['terminate','detach','suspend','transfer','school_transfer','resume','temporary_driver','void_test_assignment'],true)&&$from>$today)
             throw new AuthException(422,'تاریخ آینده فقط از مسیر زمان‌بندی‌شده مجاز است.','FUTURE_SERVICE_CHANGE_REQUIRES_SCHEDULE');
         if($type==='temporary_driver'&&$to>$today)
             throw new AuthException(422,'ثبت کارکرد جایگزین موقت فقط برای بازه انجام‌شده مجاز است.','TEMPORARY_DRIVER_FUTURE_END');
@@ -108,7 +113,9 @@ final class SchoolServiceChangeCenter
         $key=$input['requestKey']??null;
         if($key!==null&&(!is_string($key)||!preg_match('/^[a-f0-9]{64}$/D',$key)))
             throw new AuthException(422,'شناسه یکتای درخواست معتبر نیست.','INVALID_REQUEST_KEY');
-        return ['type'=>$type,'serviceId'=>$service,'studentId'=>$student,'from'=>$from,'to'=>$to,
+        return ['type'=>$type,'serviceId'=>$service,'studentId'=>$student,'from'=>$from,
+            'to'=>$type==='void_test_assignment'?$from:$to,
+            'confirmedNoService'=>$type==='void_test_assignment',
             'reason'=>trim($reason),'cause'=>$cause,'direction'=>$type==='direction_cancel'?$input['direction']:null,
             'targetServiceId'=>$target,'targetStart'=>$targetStart,'newSchoolId'=>$newSchool,'temporaryDriverId'=>$temporaryDriver,
             'temporaryMonthlyIrr'=>$temporaryMonthly,'requestKey'=>$key];
@@ -129,7 +136,7 @@ final class SchoolServiceChangeCenter
             throw new AuthException(404,'دانش‌آموز فعال یافت نشد.','NOT_FOUND');
         $q=$pdo->prepare('SELECT service_id FROM service_students WHERE student_id=?'.($lock?' FOR UPDATE':''));
         $q->execute([$b['studentId']]);$assignments=$q->fetchAll(PDO::FETCH_COLUMN);
-        $q=$pdo->prepare('SELECT id,effective_from,effective_to FROM service_assignment_effective_dates
+        $q=$pdo->prepare('SELECT id,effective_from,effective_to,reason FROM service_assignment_effective_dates
           WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY effective_from,id'.($lock?' FOR UPDATE':''));
         $q->execute([$agency,$b['serviceId'],$b['studentId']]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
         $open=array_values(array_filter($periods,static fn($r)=>$r['effective_to']===null));
@@ -144,6 +151,113 @@ final class SchoolServiceChangeCenter
         if($open&&in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)&&
             $b['from']<$open[0]['effective_from'])
             throw new AuthException(422,'آخرین روز خدمت قبل از تاریخ شروع دوره است.','SERVICE_END_BEFORE_START');
+        if($b['type']==='void_test_assignment'){
+            if(!$open||count($periods)!==1||(string)$open[0]['effective_from']!==$b['from'])
+                throw new AuthException(409,'ابطال فقط برای تخصیص یگانه و باز با همان تاریخ شروع ثبت‌شده مجاز است.','TEST_ASSIGNMENT_PERIOD_NOT_VOIDABLE');
+            if(($service['status']??null)!=='active')
+                throw new AuthException(409,'ابطال تخصیص آزمایشی فقط برای سرویس فعال انجام می‌شود.','TEST_ASSIGNMENT_SERVICE_NOT_ACTIVE');
+            if(!preg_match('/(?:تست|آزمایش|test)/iu',(string)($open[0]['reason']??'')))
+                throw new AuthException(409,'علت ثبت‌شدهٔ شروع خدمت، آزمایشی بودن تخصیص را تأیید نمی‌کند.','TEST_ASSIGNMENT_REASON_REQUIRED');
+
+            $q=$pdo->prepare('SELECT id FROM school_service_change_events
+                WHERE agency_id=? AND service_id=? AND student_id=?'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId']]);
+            if($q->fetchColumn())
+                throw new AuthException(409,'برای این تخصیص سابقهٔ تغییر خدمت ثبت شده است؛ ابطال مستقیم مجاز نیست.','TEST_ASSIGNMENT_HAS_SERVICE_EVENTS');
+
+            if((int)($service['driver_id']??0)<1)
+                throw new AuthException(409,'رانندهٔ سرویس مشخص نیست؛ امکان بررسی کامل اسناد حقوق وجود ندارد.','TEST_ASSIGNMENT_DRIVER_REQUIRED');
+            foreach([
+                ['school_service_identity_periods','id'],
+                ['service_student_temporary_drivers','id'],
+                ['service_assignment_date_audit','id'],
+                ['student_service_debt_invoices','invoice_id'],
+                ['invoices','issue_date'],
+                ['payroll_service_day_snapshots','document_id'],
+                ['payroll_documents','date_from'],
+                ['payroll_document_lines','driver_id'],
+                ['payroll_authorized_gross','members_json']
+            ] as [$table,$column]){
+                try{$pdo->query("SELECT {$column} FROM {$table} LIMIT 0");}
+                catch(\PDOException $e){
+                    if(in_array((int)($e->errorInfo[1]??0),[1054,1146],true))
+                        throw new AuthException(503,'ساختارهای لازم برای بررسی تخصیص، مالی و حقوق کامل نیستند؛ سلامت داده را بررسی کنید.','TEST_ASSIGNMENT_DEPENDENCY_SCHEMA_REQUIRED');
+                    throw $e;
+                }
+            }
+
+            $q=$pdo->prepare('SELECT id FROM school_service_identity_periods
+                WHERE agency_id=? AND service_id=? AND student_id=? LIMIT 1'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId']]);
+            if($q->fetchColumn())
+                throw new AuthException(409,'برای این تخصیص سابقهٔ هویت راننده ثبت شده است؛ ابطال مستقیم مجاز نیست.','TEST_ASSIGNMENT_HAS_IDENTITY_HISTORY');
+
+            $q=$pdo->prepare('SELECT id FROM service_student_temporary_drivers
+                WHERE agency_id=? AND service_id=? AND student_id=? LIMIT 1'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId']]);
+            if($q->fetchColumn())
+                throw new AuthException(409,'برای این تخصیص رانندهٔ جایگزین ثبت شده است؛ ابطال مستقیم مجاز نیست.','TEST_ASSIGNMENT_HAS_TEMPORARY_DRIVER');
+
+            $q=$pdo->prepare('SELECT old_effective_from,new_effective_from FROM service_assignment_date_audit
+                WHERE agency_id=? AND service_id=? AND student_id=?'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId']]);
+            $dateAudit=$q->fetchAll(PDO::FETCH_ASSOC);
+            if(count($dateAudit)!==1||$dateAudit[0]['old_effective_from']!==null||
+                (string)$dateAudit[0]['new_effective_from']!==$b['from'])
+                throw new AuthException(409,'تاریخ شروع این تخصیص اصلاح شده یا سابقهٔ تاریخ کامل نیست؛ ابطال مستقیم مجاز نیست.','TEST_ASSIGNMENT_DATE_HISTORY_CHANGED');
+
+            $q=$pdo->prepare('SELECT invoice_id FROM student_service_debt_invoices
+                WHERE agency_id=? AND service_id=? AND student_id=? LIMIT 1'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId']]);
+            if($q->fetchColumn())
+                throw new AuthException(409,'برای همین تخصیص فاکتور سرویس ثبت شده است؛ سند مالی باید جداگانه بررسی شود.','TEST_ASSIGNMENT_HAS_SERVICE_INVOICE');
+
+            $q=$pdo->prepare("SELECT i.id FROM invoices i
+                WHERE i.agency_id=? AND i.party_type='student' AND i.party_id=?
+                  AND i.issue_date>=?
+                  AND NOT EXISTS(SELECT 1 FROM student_service_debt_invoices bound
+                    WHERE bound.invoice_id=i.id)
+                LIMIT 1".($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['studentId'],$b['from']]);
+            if($q->fetchColumn())
+                throw new AuthException(409,'فاکتور دانش‌آموز در بازهٔ تخصیص ثبت شده اما به سرویس مشخصی پیوند ندارد؛ ابتدا حساب را بررسی کنید.','TEST_ASSIGNMENT_HAS_UNLINKED_INVOICE');
+
+            $q=$pdo->prepare('SELECT snapshot.id FROM payroll_service_day_snapshots snapshot
+                JOIN payroll_documents document ON document.id=snapshot.document_id AND document.agency_id=?
+                WHERE snapshot.service_id=? AND document.date_to>=?
+                LIMIT 1'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['from']]);
+            if($q->fetchColumn())
+                throw new AuthException(409,'مبنای این سرویس در سند حقوق دوره‌ای ثبت شده است؛ ابتدا سند حقوق را بازبینی کنید.','TEST_ASSIGNMENT_HAS_PAYROLL_SNAPSHOT');
+
+            $driverId=(int)($service['driver_id']??0);
+            if($driverId>0){
+                $q=$pdo->prepare('SELECT document.id FROM payroll_documents document
+                    JOIN payroll_document_lines line ON line.document_id=document.id
+                    WHERE document.agency_id=? AND line.driver_id=?
+                      AND document.date_to>=?
+                      AND NOT EXISTS(SELECT 1 FROM payroll_service_day_snapshots any_snapshot
+                        WHERE any_snapshot.document_id=document.id)
+                    LIMIT 1'.($lock?' FOR UPDATE':''));
+                $q->execute([$agency,$driverId,$b['from']]);
+                if($q->fetchColumn())
+                    throw new AuthException(409,'سند حقوق هم‌پوشان بدون تفکیک سرویس وجود دارد؛ ابتدا مبنای آن را بررسی کنید.','TEST_ASSIGNMENT_HAS_UNSCOPED_PAYROLL');
+
+                $q=$pdo->prepare('SELECT members_json FROM payroll_authorized_gross
+                    WHERE agency_id=? AND driver_id=? AND period_to>=?'.($lock?' FOR UPDATE':''));
+                $q->execute([$agency,$driverId,$b['from']]);
+                foreach($q->fetchAll(PDO::FETCH_COLUMN) as $membersJson){
+                    $members=json_decode((string)$membersJson,true,512,JSON_THROW_ON_ERROR);
+                    if(!is_array($members)||isset($members['archivedDecision']))continue;
+                    foreach($members as $member){
+                        if(is_array($member)&&
+                            (int)($member['serviceId']??0)===$b['serviceId']&&
+                            (int)($member['studentId']??0)===$b['studentId'])
+                            throw new AuthException(409,'مبنای حقوق تأییدشده به این تخصیص وابسته است؛ پیش از هر اصلاح، سند حقوق را بررسی کنید.','TEST_ASSIGNMENT_HAS_AUTHORIZED_PAYROLL');
+                    }
+                }
+            }
+        }
         if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)
             &&ServiceTemporaryDrivers::schemaReady($pdo)){
             $q=$pdo->prepare('SELECT id FROM service_student_temporary_drivers
@@ -260,6 +374,15 @@ final class SchoolServiceChangeCenter
     {
         $monthlyParent=(int)$snapshot['student']['monthly_fee'];
         $monthlyDriver=$snapshot['student']['driver_base_monthly']===null?null:(int)$snapshot['student']['driver_base_monthly'];
+        if($b['type']==='void_test_assignment')return [
+            'serviceState'=>'voided','contractChanged'=>false,'invoiceChanged'=>false,
+            'settledPayrollChanged'=>false,'requiresFinancialReconciliation'=>false,
+            'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
+            'observedSourceBasis'=>self::observedBasis($snapshot['student'],$snapshot['service']),
+            'recordedServiceDays'=>0,'membershipRemoved'=>true,'preservedFinancialRecords'=>true,
+            'serviceSummary'=>'rebuilt_from_remaining_members',
+            'explanation'=>'فقط تخصیص آزمایشیِ بدون روز خدمت و تاریخ شروع آن از محاسبات جاری حذف می‌شود. سابقهٔ ابطال برای حسابرسی باقی می‌ماند؛ دوره‌های پیشین، قراردادها، فاکتورها، دریافت‌ها و اسناد حقوق تغییر نمی‌کنند. بازسازی جمع سرویس با مبنای اعضای باقی‌مانده انجام می‌شود و اگر مبنایی ناقص باشد، کل ثبت بازگردانده می‌شود.'
+        ];
         $contractImpact=SchoolServiceContractImpact::estimate($snapshot['contractEvidence'],$monthlyParent,$b['from']);
         $calendarImpact=SchoolServiceCalendarPolicy::estimate($b,$snapshot['student'],
             $snapshot['calendarPolicy'],$snapshot['contractEvidence']);
@@ -440,6 +563,8 @@ final class SchoolServiceChangeCenter
             if(!$event)throw new AuthException(404,'رخداد تغییر سرویس پیدا نشد.','NOT_FOUND');
             if($event['status']!=='applied')
                 throw new AuthException(409,'برای رخداد اعمال‌نشده اصلاحیه مالی صادر نمی‌شود.','SERVICE_CHANGE_NOT_APPLIED');
+            if($event['event_type']==='void_test_assignment')
+                throw new AuthException(409,'ابطال تخصیص بدون روز خدمت، مبنای اصلاحیه مالی نیست؛ اسناد پیشین مستقل و محفوظ‌اند.','TEST_ASSIGNMENT_FINANCIAL_ADJUSTMENT_NOT_APPLICABLE');
             if($event['student_id']===null)
                 throw new AuthException(409,'رخداد باید به دانش‌آموز مشخص متصل باشد.','SERVICE_FINANCE_STUDENT_REQUIRED');
             $q=$pdo->prepare('INSERT INTO school_service_change_adjustments
@@ -540,10 +665,35 @@ final class SchoolServiceChangeCenter
                 json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
                 $b['requestKey'],$user,$status==='applied'?$today:null]);
             $event=(int)$pdo->lastInsertId();
-            SchoolServiceCalendarPolicy::createPending($pdo,$agency,$event,$b['studentId'],
-                $impact['calendarImpact']);
+            if($b['type']!=='void_test_assignment')
+                SchoolServiceCalendarPolicy::createPending($pdo,$agency,$event,$b['studentId'],
+                    $impact['calendarImpact']);
 
-            if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
+            if($b['type']==='void_test_assignment'){
+                $date=$pdo->prepare('DELETE FROM service_assignment_effective_dates
+                    WHERE agency_id=? AND service_id=? AND student_id=? AND effective_from=? AND effective_to IS NULL');
+                $date->execute([$agency,$b['serviceId'],$b['studentId'],$b['from']]);
+                if($date->rowCount()!==1)
+                    throw new AuthException(409,'تاریخ شروع تخصیص تغییر کرده است؛ پیش‌نمایش را دوباره بررسی کنید.','STALE_TEST_ASSIGNMENT_PERIOD');
+                $member=$pdo->prepare('DELETE ss FROM service_students ss
+                    JOIN services sv ON sv.id=ss.service_id AND sv.agency_id=?
+                    JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
+                    WHERE ss.service_id=? AND ss.student_id=?');
+                $member->execute([$agency,$b['serviceId'],$b['studentId']]);
+                if($member->rowCount()!==1)
+                    throw new AuthException(409,'عضویت دانش‌آموز در سرویس تغییر کرده است؛ پیش‌نمایش را دوباره بررسی کنید.','STALE_TEST_ASSIGNMENT_MEMBERSHIP');
+                $pdo->prepare("UPDATE students st SET service_status='waiting'
+                    WHERE st.id=? AND st.agency_id=? AND st.is_active=1
+                      AND NOT EXISTS(SELECT 1 FROM service_students ss JOIN services sv
+                        ON sv.id=ss.service_id AND sv.agency_id=st.agency_id
+                        WHERE ss.student_id=st.id AND sv.is_active=1 AND sv.status<>'cancelled')")
+                    ->execute([$b['studentId'],$agency]);
+                $auditReason='ابطال تخصیص آزمایشی بدون انجام خدمت؛ تاریخ شروع حذف‌شده '.$b['from'].'؛ '.$b['reason'];
+                $pdo->prepare('INSERT INTO service_assignment_date_audit
+                    (agency_id,service_id,student_id,changed_by,old_effective_from,new_effective_from,reason)
+                    VALUES(?,?,?,?,?,?,?)')
+                    ->execute([$agency,$b['serviceId'],$b['studentId'],$user,$b['from'],$b['from'],$auditReason]);
+            } elseif(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
                 PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
                 if($b['type']==='detach'){
                     $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
@@ -601,7 +751,7 @@ final class SchoolServiceChangeCenter
                 $query=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
                 $query->execute([$agency,$driverId]);$vehicleId=$query->fetchColumn()?:null;
             }
-            if(in_array($b['type'],['terminate','detach','suspend','resume'],true)){
+            if(in_array($b['type'],['terminate','detach','suspend','resume','void_test_assignment'],true)){
                 $net=ServiceFinancialBasis::payableOfService($pdo,$agency,$b['serviceId'])['net_earned'];
                 $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
                     ->execute([$net,$b['serviceId'],$agency]);
@@ -630,6 +780,8 @@ final class SchoolServiceChangeCenter
             if(in_array($b['type'],['transfer','school_transfer'],true))
                 $serviceSummary=self::refreshTransferServiceSummaries($pdo,$agency,
                     [$b['serviceId'],$b['targetServiceId']]);
+            elseif($b['type']==='void_test_assignment')
+                $serviceSummary=['updated'=>[$b['serviceId']],'needsBasisReview'=>[]];
             $datedPayrollReview=null;
             if(in_array($b['type'],['transfer','school_transfer'],true)){
                 try{
@@ -644,13 +796,15 @@ final class SchoolServiceChangeCenter
                     $datedPayroll=[];
                     $datedPayrollReview=['code'=>$e->codeName,'message'=>'مبنای حقوق در برخی دوره‌های متأثر کامل نیست؛ انتقال ثبت شد و بازبینی حقوق جداگانه لازم است.'];
                 }
+            }elseif($b['type']==='void_test_assignment'){
+                $datedPayroll=[];
             }else{
                 $datedPayroll=PayrollDatedTariffPolicy::reconcile($pdo,$user,$agency);
             }
             OperationsService::audit($user,$agency,'school_service_change_'.$b['type'],'services',$b['serviceId']);
             return ['id'=>$event,'status'=>$status,'alreadyApplied'=>false,'impact'=>$impact,
                 'datedPayroll'=>$datedPayroll,'datedPayrollReview'=>$datedPayrollReview,
-                'serviceSummary'=>$serviceSummary];
+                'serviceSummary'=>$serviceSummary,'serviceSummaryRebuilt'=>$b['type']==='void_test_assignment'];
         });
     }
 }
