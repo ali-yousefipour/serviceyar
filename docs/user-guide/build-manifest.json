@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "f2052222e3ad1c061cb7b432c270b14bfa3608a4a7afe10b5e59126221bb120f",
+    "docs/user-guide/guide.json": "fe5f548d76a23a1fdf6cc36c2af8524a832da0df1e96809aec6fc1ec916bd9e5",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -69,5 +69,5 @@
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5",
     "frontend/guide/images/service-test-assignment-void.png": "4d48985c0e36760f7e2b8659017bd54c6815354fa604d44681b07aca7b56d1c8"
   },
-  "pdf": "4807a2160f7aa60e26de1e1c3f798383660f0d62947f7e02fad3dec8a2c01c04"
+  "pdf": "bb7aae1f925a70318cf4e8d10f43e00fd3afea3bd4c15973bb0d822084f08d60"
 }

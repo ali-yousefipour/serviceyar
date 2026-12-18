@@ -1471,6 +1471,10 @@ try{
    'overrides'=>['managerName'=>'مدیر نمونه']
   ]),'DRIVER_CONTRACT_PERIOD_CONFLICT');
   rejected(fn()=>D::save($uid,$a,'contracts',[
+   'title'=>'نسخه هم‌پوشان قرارداد راننده','partyType'=>'driver','partyId'=>$contractDriver,
+   'status'=>'active','startDate'=>'2026-10-01','endDate'=>'2027-06-22','amount'=>'1000'
+  ]),'DRIVER_CONTRACT_PERIOD_CONFLICT');
+  rejected(fn()=>D::save($uid,$a,'contracts',[
    'title'=>'قرارداد فعال بدون تاریخ','partyType'=>'driver','partyId'=>$contractDriver,
    'status'=>'active','amount'=>'1000'
   ]),'INVALID_CONTRACT_DATES');
