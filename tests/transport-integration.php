@@ -2968,8 +2968,13 @@ try{
  $q->execute([$voidAgency,(int)$voidService['id']]);$voidServiceNet=(int)$q->fetchColumn();
  $expectedRemainingNet=\ServiceYar\Domain\ServiceFinancialBasis::payableOfService(
    $p,$voidAgency,(int)$voidService['id'])['net_earned'];
+ $remainingMemberCount=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+ $remainingMemberCount->execute([(int)$voidService['id']]);$remainingMemberCount=(int)$remainingMemberCount->fetchColumn();
  check($voidServiceNet===$expectedRemainingNet,
-   'Current service summary is rebuilt from the canonical basis of remaining members');
+   'Current service summary is rebuilt from the canonical basis of remaining members (stored='.$voidServiceNet.
+   ', expected='.$expectedRemainingNet.', gross='.
+   \ServiceYar\Domain\ServiceFinancialBasis::grossOfService($p,$voidAgency,(int)$voidService['id']).
+   ', members='.$remainingMemberCount.')');
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$voidAgency,[
    'changeEventId'=>(int)$voidApplied['id'],'kind'=>'debt_correction','amountIrr'=>1,
    'evidence'=>'این رویداد روز خدمت ندارد'
