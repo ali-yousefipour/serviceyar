@@ -2966,8 +2966,8 @@ try{
    'Assignment-date audit records the void reason and original start');
  $q=$p->prepare('SELECT monthly_fee FROM services WHERE agency_id=? AND id=?');
  $q->execute([$voidAgency,(int)$voidService['id']]);$voidServiceNet=(int)$q->fetchColumn();
- $expectedRemainingNet=\ServiceYar\Domain\ServiceFinancialBasis::payableOfService(
-   $p,$voidAgency,(int)$voidService['id'])['net_earned'];
+ $expectedRemainingNet=(int)round(\ServiceYar\Domain\ServiceFinancialBasis::payableOfService(
+   $p,$voidAgency,(int)$voidService['id'])['net_earned']);
  $remainingMemberCount=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
  $remainingMemberCount->execute([(int)$voidService['id']]);$remainingMemberCount=(int)$remainingMemberCount->fetchColumn();
  check($voidServiceNet===$expectedRemainingNet,
