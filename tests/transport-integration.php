@@ -2790,6 +2790,203 @@ try{
    if($legacyFlag===null)unset($_ENV['SERVICEYAR_ACTUAL_START_WRITE']);else $_ENV['SERVICEYAR_ACTUAL_START_WRITE']=$legacyFlag;
  }
 
+ // A zero-day test assignment is removed from current service calculations,
+ // while the audit trail and all records from a prior service stay intact.
+ $p->exec('SAVEPOINT test_assignment_void_fixture');
+ $voidAgency=insertFixture('agencies',['uuid'=>Uuid::v4(),'name'=>'شرکت آزمون ابطال تخصیص']);
+ $voidSchool=D::save($uid,$voidAgency,'schools',['name'=>'مدرسه آزمون ابطال','schoolType'=>'ابتدایی']);
+ $voidVehicle=D::save($uid,$voidAgency,'vehicles',[
+   'plate'=>'QA-VOID-'.substr(Uuid::v4(),0,8),'capacity'=>6,'tariffVehicleClass'=>1
+ ]);
+ $voidDriver=D::save($uid,$voidAgency,'drivers',[
+   'firstName'=>'راننده','lastName'=>'ابطال آزمایشی','vehicleId'=>$voidVehicle['id'],'status'=>'active'
+ ]);
+ $voidPriorService=D::save($uid,$voidAgency,'services',[
+   'title'=>'سرویس پیشین واقعی','schoolId'=>$voidSchool['id'],
+   'driverId'=>$voidDriver['id'],'capacity'=>3,'feeSource'=>'agreed','status'=>'active'
+ ]);
+ $voidService=D::save($uid,$voidAgency,'services',[
+   'title'=>'سرویس آزمایشی ابطال‌پذیر','schoolId'=>$voidSchool['id'],
+   'driverId'=>$voidDriver['id'],'capacity'=>10,'feeSource'=>'agreed','status'=>'active'
+ ]);
+ $voidStudent=D::save($uid,$voidAgency,'students',[
+   'schoolId'=>$voidSchool['id'],'firstName'=>'دانش‌آموز','lastName'=>'تخصیص آزمایشی',
+   'mobile'=>'09120000731','monthlyFee'=>'800000'
+ ]);
+ $prepareVoidStudent=static function(string $first,string $last,string $mobile,string $startReason)
+     use($p,$uid,$voidAgency,$voidSchool,$voidService):array{
+   $student=D::save($uid,$voidAgency,'students',[
+     'schoolId'=>$voidSchool['id'],'firstName'=>$first,'lastName'=>$last,
+     'mobile'=>$mobile,'monthlyFee'=>'600000'
+   ]);
+   $p->prepare("UPDATE students SET driver_base_monthly=600000,fee_source='agreed' WHERE id=? AND agency_id=?")
+     ->execute([(int)$student['id'],$voidAgency]);
+   O::assign($uid,$voidAgency,(int)$voidService['id'],(int)$student['id'],null,null,
+     '2026-11-23',$startReason);
+   return $student;
+ };
+ $p->prepare("UPDATE students SET driver_base_monthly=800000,fee_source='agreed' WHERE id=? AND agency_id=?")
+   ->execute([(int)$voidStudent['id'],$voidAgency]);
+ O::assign($uid,$voidAgency,(int)$voidPriorService['id'],(int)$voidStudent['id'],null,null,
+   '2026-10-01','شروع واقعی دوره قبلی');
+ O::transaction(static function(PDO $pdo)use($uid,$voidAgency,$voidPriorService,$voidStudent):void{
+   \ServiceYar\Domain\PayrollAssignmentDates::endAt($pdo,$uid,$voidAgency,
+     (int)$voidPriorService['id'],(int)$voidStudent['id'],'2026-11-22','پایان دوره واقعی قبلی');
+   $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
+     ->execute([(int)$voidPriorService['id'],(int)$voidStudent['id']]);
+ });
+ $priorVoidInvoice=insertFixture('invoices',['agency_id'=>$voidAgency,'party_type'=>'student',
+   'party_id'=>(int)$voidStudent['id'],'title'=>'فاکتور دوره واقعی قبلی',
+   'amount'=>250000,'status'=>'open','issue_date'=>'2026-10-01']);
+ insertFixture('student_service_debt_invoices',['agency_id'=>$voidAgency,
+   'student_id'=>(int)$voidStudent['id'],'academic_year'=>'1405-1406',
+   'invoice_id'=>$priorVoidInvoice,'service_id'=>(int)$voidPriorService['id']]);
+ $priorVoidPayment=insertFixture('payments',['agency_id'=>$voidAgency,'invoice_id'=>$priorVoidInvoice,
+   'amount'=>50000,'payment_date'=>'2026-10-05']);
+ O::assign($uid,$voidAgency,(int)$voidService['id'],(int)$voidStudent['id'],null,null,
+   '2026-11-23','تخصیص تستی ثبت‌شده به اشتباه');
+ $voidRemaining=$prepareVoidStudent('عضو','واقعی سرویس','09120000732','شروع واقعی خدمت طبق مستند');
+ $voidInvoiceStudent=$prepareVoidStudent('دانش‌آموز','دارای فاکتور','09120000733','تخصیص آزمایشی برای بررسی');
+ $voidIdentityStudent=$prepareVoidStudent('دانش‌آموز','دارای هویت','09120000734','تخصیص آزمایشی برای بررسی');
+ $voidPayrollStudent=$prepareVoidStudent('دانش‌آموز','دارای مبنای حقوق','09120000735','تخصیص آزمایشی برای بررسی');
+ $voidUnlinkedInvoiceStudent=$prepareVoidStudent('دانش‌آموز','دارای فاکتور بی‌پیوند','09120000736','تخصیص آزمایشی برای بررسی');
+ $voidCorrectedDateStudent=$prepareVoidStudent('دانش‌آموز','دارای اصلاح تاریخ','09120000737','تخصیص آزمایشی برای بررسی');
+ O::transaction(static function(PDO $pdo)use($uid,$voidAgency,$voidService,$voidCorrectedDateStudent):void{
+   \ServiceYar\Domain\PayrollAssignmentDates::record($pdo,$uid,$voidAgency,
+     (int)$voidService['id'],(int)$voidCorrectedDateStudent['id'],'2026-11-24','اصلاح تاریخ تخصیص آزمایشی');
+ });
+ $voidEventStudent=$prepareVoidStudent('دانش‌آموز','دارای سابقه تغییر','09120000738','تخصیص آزمایشی برای بررسی');
+ insertFixture('school_service_change_events',[
+   'agency_id'=>$voidAgency,'service_id'=>(int)$voidService['id'],'student_id'=>(int)$voidEventStudent['id'],
+   'event_type'=>'absence','effective_from'=>'2026-11-25','effective_to'=>'2026-11-25','status'=>'applied',
+   'reason'=>'سابقه تغییر ساختگی برای آزمون ابطال','payload_json'=>'{}','impact_json'=>'{}',
+   'request_key'=>str_repeat('e',64),'recorded_by'=>$uid,'applied_at'=>'2026-11-25'
+ ]);
+ $voidRows=D::serviceStudents($uid,$voidAgency,(int)$voidService['id']);
+ $voidRowsByStudent=array_column($voidRows,null,'id');
+ check((int)$voidRowsByStudent[(int)$voidStudent['id']]['has_test_assignment_reason']===1&&
+   (int)$voidRowsByStudent[(int)$voidRemaining['id']]['has_test_assignment_reason']===0,
+   'Service roster offers test-assignment void only when its recorded start reason is test-related');
+ $voidBody=['type'=>'void_test_assignment','serviceId'=>(int)$voidService['id'],
+   'studentId'=>(int)$voidStudent['id'],'from'=>'2026-11-23','to'=>'','cause'=>'other',
+   'reason'=>'ابطال تخصیص آزمایشی که خدمت نگرفته است'];
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,$voidBody),
+   'TEST_ASSIGNMENT_NO_SERVICE_CONFIRMATION_REQUIRED');
+ $voidConfirmed=$voidBody+['confirmedNoService'=>true];
+ $voidPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,$voidConfirmed);
+ check($voidPreview['impact']['recordedServiceDays']===0&&
+   $voidPreview['impact']['membershipRemoved']===true&&
+   $voidPreview['impact']['preservedFinancialRecords']===true,
+   'Void preview states zero days, only current membership removal and preserved financial history');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
+   array_replace($voidBody,['studentId'=>(int)$voidRemaining['id'],'confirmedNoService'=>true])),
+   'TEST_ASSIGNMENT_REASON_REQUIRED');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
+   array_replace($voidBody,['studentId'=>(int)$voidCorrectedDateStudent['id'],
+     'from'=>'2026-11-24','confirmedNoService'=>true])),
+   'TEST_ASSIGNMENT_DATE_HISTORY_CHANGED');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
+   array_replace($voidBody,['studentId'=>(int)$voidEventStudent['id'],'confirmedNoService'=>true])),
+   'TEST_ASSIGNMENT_HAS_SERVICE_EVENTS');
+
+ $voidInvoice=insertFixture('invoices',['agency_id'=>$voidAgency,'party_type'=>'student',
+   'party_id'=>(int)$voidInvoiceStudent['id'],'title'=>'فاکتور سرویس آزمایشی',
+   'amount'=>100000,'status'=>'open','issue_date'=>'2026-11-25']);
+ insertFixture('student_service_debt_invoices',['agency_id'=>$voidAgency,
+   'student_id'=>(int)$voidInvoiceStudent['id'],'academic_year'=>'1405-1406',
+   'invoice_id'=>$voidInvoice,'service_id'=>(int)$voidService['id']]);
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
+   array_replace($voidBody,['studentId'=>(int)$voidInvoiceStudent['id'],'confirmedNoService'=>true])),
+   'TEST_ASSIGNMENT_HAS_SERVICE_INVOICE');
+ insertFixture('invoices',['agency_id'=>$voidAgency,'party_type'=>'student',
+   'party_id'=>(int)$voidUnlinkedInvoiceStudent['id'],'title'=>'فاکتور بدون پیوند سرویس',
+   'amount'=>75000,'status'=>'open','issue_date'=>'2026-11-25']);
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
+   array_replace($voidBody,['studentId'=>(int)$voidUnlinkedInvoiceStudent['id'],'confirmedNoService'=>true])),
+   'TEST_ASSIGNMENT_HAS_UNLINKED_INVOICE');
+
+ $p->prepare('INSERT INTO school_service_identity_periods
+   (agency_id,service_id,student_id,driver_id,vehicle_id,effective_from,effective_to,
+    service_state,recorded_by) VALUES(?,?,?,?,?, ?,NULL,\'active\',?)')
+   ->execute([$voidAgency,(int)$voidService['id'],(int)$voidIdentityStudent['id'],
+     (int)$voidDriver['id'],(int)$voidVehicle['id'],'2026-11-23',$uid]);
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
+   array_replace($voidBody,['studentId'=>(int)$voidIdentityStudent['id'],'confirmedNoService'=>true])),
+   'TEST_ASSIGNMENT_HAS_IDENTITY_HISTORY');
+
+ $voidPayrollMembers=[['serviceId'=>(int)$voidService['id'],
+   'studentId'=>(int)$voidPayrollStudent['id'],'referenceEarned'=>600000,
+   'activeDays'=>30,'serviceDays'=>30,'periodDiscount'=>0,'feeSource'=>'agreed','gross'=>600000]];
+ $p->prepare('INSERT INTO payroll_authorized_gross
+   (agency_id,period_from,period_to,driver_id,reference_share,members_json,evidence_reference)
+   VALUES(?,?,?,?,?,?,?)')->execute([$voidAgency,'2026-12-01','2026-12-31',
+     (int)$voidDriver['id'],600000,json_encode($voidPayrollMembers,JSON_THROW_ON_ERROR),
+     'Synthetic void guard fixture']);
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
+   array_replace($voidBody,['studentId'=>(int)$voidPayrollStudent['id'],'confirmedNoService'=>true])),
+   'TEST_ASSIGNMENT_HAS_AUTHORIZED_PAYROLL');
+
+ $voidApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$voidAgency,
+   $voidConfirmed+['requestKey'=>str_repeat('d',64),'confirmed'=>true,
+     'previewFingerprint'=>$voidPreview['previewFingerprint']]);
+ check($voidApplied['status']==='applied'&&$voidApplied['impact']['recordedServiceDays']===0&&
+   $voidApplied['serviceSummaryRebuilt']===true,
+   'Zero-day test assignment applies only after explicit preview and refreshes the service summary');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=? AND student_id=?');
+ $q->execute([(int)$voidService['id'],(int)$voidStudent['id']]);
+ check((int)$q->fetchColumn()===0,'Void removes only the target current service membership');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_assignment_effective_dates
+   WHERE agency_id=? AND service_id=? AND student_id=?');
+ $q->execute([$voidAgency,(int)$voidService['id'],(int)$voidStudent['id']]);
+ check((int)$q->fetchColumn()===0,'Void removes the test start from active effective-date history');
+ $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+   WHERE agency_id=? AND service_id=? AND student_id=?');
+ $q->execute([$voidAgency,(int)$voidPriorService['id'],(int)$voidStudent['id']]);
+ $priorVoidPeriod=$q->fetch(PDO::FETCH_ASSOC);
+ check($priorVoidPeriod&&$priorVoidPeriod['effective_from']==='2026-10-01'&&
+   $priorVoidPeriod['effective_to']==='2026-11-22',
+   'Voiding the test membership preserves the closed prior service period');
+ $q=$p->prepare('SELECT i.amount,p.amount FROM invoices i JOIN payments p ON p.invoice_id=i.id
+   WHERE i.agency_id=? AND i.id=? AND p.id=?');
+ $q->execute([$voidAgency,$priorVoidInvoice,$priorVoidPayment]);$priorLedger=$q->fetch(PDO::FETCH_NUM);
+ check((float)$priorLedger[0]===250000.0&&(float)$priorLedger[1]===50000.0,
+   'Prior-service invoice and receipt remain unchanged');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+ $q->execute([(int)$voidService['id']]);
+ check((int)$q->fetchColumn()===7,'Void leaves all other service members assigned');
+ $q=$p->prepare('SELECT service_id,student_id FROM school_service_change_events WHERE agency_id=? AND id=?');
+ $q->execute([$voidAgency,(int)$voidApplied['id']]);$voidAudit=$q->fetch(PDO::FETCH_ASSOC);
+ check($voidAudit&&(int)$voidAudit['service_id']===(int)$voidService['id']&&
+   (int)$voidAudit['student_id']===(int)$voidStudent['id'],
+   'Void retains a company-scoped audit event after the active assignment is removed');
+ $q=$p->prepare('SELECT reason FROM service_assignment_date_audit
+   WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY id DESC LIMIT 1');
+ $q->execute([$voidAgency,(int)$voidService['id'],(int)$voidStudent['id']]);
+ check(str_contains((string)$q->fetchColumn(),'تخصیص آزمایشی'),
+   'Assignment-date audit records the void reason and original start');
+ $q=$p->prepare('SELECT monthly_fee FROM services WHERE agency_id=? AND id=?');
+ $q->execute([$voidAgency,(int)$voidService['id']]);$voidServiceNet=(int)$q->fetchColumn();
+ $expectedRemainingNet=(int)round(\ServiceYar\Domain\ServiceFinancialBasis::payableOfService(
+   $p,$voidAgency,(int)$voidService['id'])['net_earned']);
+ $remainingMemberCount=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=?');
+ $remainingMemberCount->execute([(int)$voidService['id']]);$remainingMemberCount=(int)$remainingMemberCount->fetchColumn();
+ check($voidServiceNet===$expectedRemainingNet,
+   'Current service summary is rebuilt from the canonical basis of remaining members (stored='.$voidServiceNet.
+   ', expected='.$expectedRemainingNet.', gross='.
+   \ServiceYar\Domain\ServiceFinancialBasis::grossOfService($p,$voidAgency,(int)$voidService['id']).
+   ', members='.$remainingMemberCount.')');
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::proposeAdjustment($uid,$voidAgency,[
+   'changeEventId'=>(int)$voidApplied['id'],'kind'=>'debt_correction','amountIrr'=>1,
+   'evidence'=>'این رویداد روز خدمت ندارد'
+ ]),'TEST_ASSIGNMENT_FINANCIAL_ADJUSTMENT_NOT_APPLICABLE');
+ $voidReplay=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$voidAgency,
+   $voidConfirmed+['requestKey'=>str_repeat('d',64),'confirmed'=>true,
+     'previewFingerprint'=>$voidPreview['previewFingerprint']]);
+ check($voidReplay['alreadyApplied']===true&&$voidReplay['id']===$voidApplied['id'],
+   'Retry with the same idempotency key cannot create a duplicate void event');
+ $p->exec('ROLLBACK TO SAVEPOINT test_assignment_void_fixture');
+ $p->exec('RELEASE SAVEPOINT test_assignment_void_fixture');
+
  require __DIR__.'/fixtures/student-distance-db-scenarios.inc';
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();

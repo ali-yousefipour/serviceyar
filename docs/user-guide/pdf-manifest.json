@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "c6a39fb48d7e88e53d8c9e57da8ee8b97ca0ebb07eea4bb982781307954071ca",
+    "docs/user-guide/guide.json": "f2052222e3ad1c061cb7b432c270b14bfa3608a4a7afe10b5e59126221bb120f",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -54,6 +54,7 @@
     "frontend/guide/images/service-charges.png": "8e734182eb940ed930eb2836a624e795356d17bb57517fa9d9f1cee1381ff134",
     "frontend/guide/images/service-details.png": "40eef2a398524ccc8b9e72fa0ca5f3ddec772e705f5513b0b10b600459199054",
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5",
+    "frontend/guide/images/service-test-assignment-void.png": "4d48985c0e36760f7e2b8659017bd54c6815354fa604d44681b07aca7b56d1c8",
     "frontend/guide/images/services-new.png": "934da20800f3566212c8de5a5c1307f8d4d7de4d75e4a9f76e5684113c4ef3a5",
     "frontend/guide/images/services.png": "1714de4fbf63a7fcb374ba9ce770e47af6434d35bf0c0e9a3f344acd7b33a3ea",
     "frontend/guide/images/student-discounts.png": "1ab7019e79e4ca50c644d11d88c0ffabf9c1142edb36f55342191baa564d6071",
@@ -61,5 +62,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "5cecad626785972749b3eefa1233a9a3b077a31289516654d2420f388665c718"
+  "pdf": "4807a2160f7aa60e26de1e1c3f798383660f0d62947f7e02fad3dec8a2c01c04"
 }
