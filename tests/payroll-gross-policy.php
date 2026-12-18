@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','GrossResolver','PayrollEngine'] as $class)
+foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','GrossResolver','PayrollEngine','OperationsService','PayrollDriverContractPeriod'] as $class)
     require_once __DIR__.'/../backend/src/Domain/'.$class.'.php';
 use ServiceYar\Domain\Math\Fraction as F;
 use ServiceYar\Domain\PayrollEngine as E;
@@ -115,4 +115,39 @@ eq(E::settlePosted(100,0,$rates)['net_earned'],100);
 eq(E::settlePosted(3,3,$rates)['total_deductions'],1);
 $custom=E::settlePosted(10000,10000,['supervision'=>1234,'coordination'=>0,'overhead'=>0,'insurance'=>0]);
 eq($custom['total_deductions'],123);
+
+$contracts=\ServiceYar\Domain\PayrollDriverContractPeriod::class;
+$periodFrom='2026-11-22';$periodTo='2026-12-21';
+$sameCopies=[
+    ['id'=>30,'start_date'=>'2026-09-23','end_date'=>'2027-06-21','amount'=>'785610000.00'],
+    ['id'=>10,'start_date'=>'2026-09-23','end_date'=>'2027-06-21','amount'=>'0785610000'],
+    ['id'=>20,'start_date'=>'2026-09-23','end_date'=>'2027-06-21','amount'=>'785610000']
+];
+$sameResolution=$contracts::resolve($sameCopies,$periodFrom,$periodTo);
+eq($sameResolution['status'],'resolved');
+eq($sameResolution['equivalentCount'],3);
+eq((int)$sameResolution['contract']['id'],10);
+$sameCurrentCoverage=[
+    ['id'=>2,'start_date'=>'2026-09-23','end_date'=>'2027-06-05','amount'=>'844480000'],
+    ['id'=>1,'start_date'=>'2026-09-23','end_date'=>'2027-06-20','amount'=>'844480000']
+];
+eq($contracts::resolve($sameCurrentCoverage,$periodFrom,$periodTo)['status'],'resolved');
+eq($contracts::resolve([
+    $sameCopies[0],['id'=>31,'start_date'=>'2026-09-23','end_date'=>'2027-06-22','amount'=>'785610000.01']
+],$periodFrom,$periodTo)['status'],'ambiguous');
+eq($contracts::resolve([
+    $sameCopies[0],['id'=>31,'start_date'=>'2026-12-01','end_date'=>'2027-06-22','amount'=>'785610000']
+],$periodFrom,$periodTo)['status'],'ambiguous');
+eq($contracts::resolve([
+    ['id'=>1,'start_date'=>'2026-09-23','end_date'=>'2026-10-22','amount'=>'1']
+],$periodFrom,$periodTo)['status'],'none');
+eq($contracts::resolve([
+    ['id'=>1,'start_date'=>'not-a-date','end_date'=>'2027-06-22','amount'=>'1']
+],$periodFrom,$periodTo)['status'],'ambiguous');
+eq($contracts::resolve([
+    ['id'=>1,'start_date'=>'2026-12-10','end_date'=>'2026-12-01','amount'=>'1']
+],$periodFrom,$periodTo)['status'],'ambiguous');
+eq($contracts::resolve([
+    ['id'=>1,'start_date'=>'2027-01-10','end_date'=>'2027-01-01','amount'=>'1']
+],$periodFrom,$periodTo)['status'],'none');
 echo "Exact rational payroll tests passed\n";

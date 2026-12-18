@@ -555,7 +555,7 @@ final class OperationsService
         $q->execute(['a'=>$aid,'wf'=>$from,'wt'=>$to,'cf'=>$from,'ct'=>$to,'pf'=>$from,'pt'=>$to,'lf'=>$from,'lt'=>$to,'apf'=>$from,'apt'=>$to]);$rows=$q->fetchAll();
         $driverContracts=[];
         if($estimateRequested){
-            $contracts=$p->prepare("SELECT id,party_id,start_date,end_date FROM contracts
+            $contracts=$p->prepare("SELECT id,party_id,start_date,end_date,amount FROM contracts
                 WHERE agency_id=? AND party_type='driver' AND status='active' AND party_id IS NOT NULL
                 ORDER BY party_id,start_date,id");
             $contracts->execute([$aid]);
@@ -1005,14 +1005,8 @@ final class OperationsService
                 continue;
             }
             $driverContract=null;
-            $contractRows=array_values(array_filter($driverContracts[$currentDriver]??[],static function(array $contract)use($from,$to):bool{
-                $start=$contract['start_date']??null;$end=$contract['end_date']??null;
-                if(!is_string($start)||!self::validDate($start)||($end!==null&&!self::validDate((string)$end)))return true;
-                return $start<=$to&&($end===null||(string)$end>=$from);
-            }));
-            if($estimateRequested&&!$changes&&!$substitutes&&$contractRows){
-                if(count($contractRows)!==1||!is_string($contractRows[0]['start_date'])||!self::validDate($contractRows[0]['start_date'])||
-                    ($contractRows[0]['end_date']!==null&&!self::validDate((string)$contractRows[0]['end_date']))){
+            $contractPeriod=PayrollDriverContractPeriod::resolve($driverContracts[$currentDriver]??[],$from,$to);
+            if($estimateRequested&&!$changes&&!$substitutes&&$contractPeriod['status']==='ambiguous'){
                     $conflicts[]=[
                         'studentId'=>$studentId,'studentName'=>trim((string)$member['student_first_name'].' '.(string)$member['student_last_name']),
                         'driverId'=>$currentDriver,'driverName'=>trim((string)$member['driver_first_name'].' '.(string)$member['driver_last_name']),
@@ -1023,8 +1017,9 @@ final class OperationsService
                         'suggestedAction'=>'قراردادهای فعال راننده را بررسی کنید و فقط قرارداد معتبر این دوره را با تاریخ‌های درست فعال نگه دارید.'
                     ];
                     continue;
-                }
-                $driverContract=$contractRows[0];
+            }
+            if($estimateRequested&&!$changes&&!$substitutes&&$contractPeriod['status']==='resolved'){
+                $driverContract=$contractPeriod['contract'];
                 if((string)$driverContract['start_date']>$to||($driverContract['end_date']!==null&&(string)$driverContract['end_date']<$from))continue;
                 if($actualStart===null||$actualStart===''||(string)$actualStart<(string)$driverContract['start_date'])
                     $actualStart=(string)$driverContract['start_date'];
