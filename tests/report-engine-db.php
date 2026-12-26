@@ -198,7 +198,7 @@ try{
     $file=ReportOutput::build('xlsx',$plan['columns'],ReportEngine::rows($p,$plan),$summary['total'],$plan['money'],$summary['totals']);
     @unlink($file);
     $studentId=(int)$p->query('SELECT MIN(id) FROM students WHERE agency_id='.(int)$agency)->fetchColumn();
-    $inv=$p->prepare("INSERT INTO invoices(agency_id,title,party_type,party_id,amount,status,issue_date,due_date) VALUES(?,'Financial report fixture','student',?,?,?,'2026-10-23','2026-11-21')");
+    $inv=$p->prepare("INSERT INTO invoices(agency_id,title,party_type,party_id,amount,status,issue_date,due_date) VALUES(?,'Financial report fixture','student',?,?,?,'2026-10-23',DATE_ADD(CURRENT_DATE,INTERVAL 30 DAY))");
     $pay=$p->prepare("INSERT INTO payments(agency_id,invoice_id,amount,payment_date,reference_no) VALUES(?,?,?,'2026-11-01',?)");
     foreach([['100','open','40'],['200','paid','200'],['50','open','75'],['900','cancelled','10']] as $i=>[$amount,$status,$received]){
         $inv->execute([$agency,$studentId,$amount,$status]);$id=(int)$p->lastInsertId();
