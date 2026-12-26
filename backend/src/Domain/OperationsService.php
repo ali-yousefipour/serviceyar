@@ -10,6 +10,10 @@ use ServiceYar\Domain\Math\DecimalSum;
 
 final class OperationsService
 {
+    private const DEFERRED_ASSIGNMENT_PAYROLL_CODES=[
+        'DRIVER_BASE_MONTHLY_REQUIRED','DATED_PAYROLL_POSTED_ADJUSTMENT_REQUIRED',
+        'DATED_PAYROLL_PERIOD_REVIEW_REQUIRED','DATED_PAYROLL_DRIVER_MISSING'
+    ];
     public static function validDate(string $date): bool
     {
         $d=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
@@ -148,12 +152,12 @@ final class OperationsService
         return ['items'=>$rows,'total'=>(int)($rows[0]['total']??0)];
     }
 
-    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null,bool $preserveFinancialBasis=false): void
+    public static function assign(int $uid,int $aid,int $serviceId,int $studentId,?string $address=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null,bool $preserveFinancialBasis=false): array
     {
         self::scope($uid,$aid,'services.manage');
         if($order!==null&&$order<1)throw new AuthException(422,'ترتیب توقف نامعتبر است.','VALIDATION_ERROR');
         $canSetTariff=Authorization::isSuperAdmin($uid)||in_array('students.manage',Authorization::permissions($uid),true);
-        self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd,$preserveFinancialBasis){
+        $result=self::transaction(function(PDO $p)use($uid,$aid,$serviceId,$studentId,$address,$order,$canSetTariff,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd,$preserveFinancialBasis){
             $p->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE')->execute([$aid]);
             $q=$p->prepare('SELECT * FROM services WHERE id=:id AND agency_id=:a AND is_active=1 FOR UPDATE');$q->execute(['id'=>$serviceId,'a'=>$aid]);$service=$q->fetch();
             if(!$service)throw new AuthException(404,'سرویس پیدا نشد.','NOT_FOUND');
@@ -229,17 +233,16 @@ final class OperationsService
             if($restorePeriodId!==null){
                 // Restoration is not a new tariff decision or invoice issuance.
                 $p->prepare("UPDATE students SET service_status='assigned' WHERE id=? AND agency_id=?")->execute([$studentId,$aid]);
-                $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
-                $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
-                PayrollDatedTariffPolicy::reconcile($p,$uid,$aid,$effectiveFrom);
-                return;
+                $review=self::refreshAssignmentServiceSummary($p,$aid,$serviceId,$effectiveFrom);
+                if($review===null)$review=self::reconcileAssignmentPayroll($p,$uid,$aid,$effectiveFrom);
+                return ['payrollReviewRequired'=>$review!==null,'payrollReview'=>$review];
             }
             if($preserveFinancialBasis){
                 // A dated transfer changes membership only. Tariff, student
                 // billing and posted amounts require their own reviewed flow.
                 $p->prepare("UPDATE students SET service_status='assigned' WHERE id=? AND agency_id=?")
                     ->execute([$studentId,$aid]);
-                return;
+                return ['payrollReviewRequired'=>false,'payrollReview'=>null];
             }
             // A new assignment establishes the authoritative vehicle class.
             // Official tariff is default; explicitly agreed/agency student fees
@@ -289,12 +292,50 @@ final class OperationsService
             if((float)$feeCheck->fetchColumn()>0)StudentServiceBilling::sync($p,$aid,$studentId);
             // Keep the saved driver net consistent for direct assignments as well
             // as the new-service wizard; avoid leaving a zero legacy monthly total.
-            $driverGross=ServiceFinancialBasis::grossOfService($p,$aid,$serviceId);
-            $net=ServiceFinancialBasis::payableOfService($p,$aid,$serviceId)['net_earned'];
-            $p->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')->execute([$net,$serviceId,$aid]);
-            PayrollDatedTariffPolicy::reconcile($p,$uid,$aid,$effectiveFrom);
+            $review=self::refreshAssignmentServiceSummary($p,$aid,$serviceId,$effectiveFrom);
+            if($review===null)$review=self::reconcileAssignmentPayroll($p,$uid,$aid,$effectiveFrom);
+            return ['payrollReviewRequired'=>$review!==null,'payrollReview'=>$review];
         });
-        self::audit($uid,$aid,'assign_student','services',$serviceId);
+        self::audit($uid,$aid,!empty($result['payrollReviewRequired'])?
+            'assign_student_payroll_review_required':'assign_student','services',$serviceId);
+        return $result;
+    }
+
+    /** Keep membership when a legacy member blocks rebuilding the cached service total. */
+    private static function refreshAssignmentServiceSummary(PDO $pdo,int $agency,int $serviceId,?string $effectiveFrom):?array
+    {
+        try{
+            $net=ServiceFinancialBasis::payableOfService($pdo,$agency,$serviceId)['net_earned'];
+            $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
+                ->execute([$net,$serviceId,$agency]);
+            return null;
+        }catch(AuthException $error){
+            if(!in_array($error->codeName,self::DEFERRED_ASSIGNMENT_PAYROLL_CODES,true))throw $error;
+            return ['code'=>$error->codeName,'reason'=>$error->getMessage(),
+                'effectiveFrom'=>$effectiveFrom,'requiresPayrollHealthReview'=>true];
+        }
+    }
+
+    /** Keep a valid service assignment when unrelated historical payroll evidence blocks reconciliation. */
+    private static function reconcileAssignmentPayroll(PDO $pdo,int $user,int $agency,?string $effectiveFrom):?array
+    {
+        $savepoint='sy_assign_payroll_'.bin2hex(random_bytes(5));
+        $pdo->exec('SAVEPOINT '.$savepoint);
+        try{
+            PayrollDatedTariffPolicy::reconcile($pdo,$user,$agency,$effectiveFrom);
+            $pdo->exec('RELEASE SAVEPOINT '.$savepoint);
+            return null;
+        }catch(AuthException $error){
+            $pdo->exec('ROLLBACK TO SAVEPOINT '.$savepoint);
+            $pdo->exec('RELEASE SAVEPOINT '.$savepoint);
+            if(!in_array($error->codeName,self::DEFERRED_ASSIGNMENT_PAYROLL_CODES,true))throw $error;
+            return ['code'=>$error->codeName,'reason'=>$error->getMessage(),
+                'effectiveFrom'=>$effectiveFrom,'requiresPayrollHealthReview'=>true];
+        }catch(\Throwable $error){
+            $pdo->exec('ROLLBACK TO SAVEPOINT '.$savepoint);
+            $pdo->exec('RELEASE SAVEPOINT '.$savepoint);
+            throw $error;
+        }
     }
 
     public static function bulkFees(int $uid,int $aid,array $body): array

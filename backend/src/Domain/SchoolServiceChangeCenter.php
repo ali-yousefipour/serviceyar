@@ -67,6 +67,8 @@ final class SchoolServiceChangeCenter
             throw new AuthException(422,'تأیید صریح انجام‌نشدن حتی یک روز خدمت الزامی است.','TEST_ASSIGNMENT_NO_SERVICE_CONFIRMATION_REQUIRED');
         if($type==='void_test_assignment'&&mb_strlen(trim($reason))<10)
             throw new AuthException(422,'برای ابطال تخصیص آزمایشی، مستند حداقل ۱۰ نویسه‌ای لازم است.','TEST_ASSIGNMENT_EVIDENCE_REQUIRED');
+        if($type==='void_test_assignment'&&($input['confirmedTestAssignment']??false)!==true)
+            throw new AuthException(422,'برای ابطال، تأیید صریح آزمایشی بودن همین تخصیص الزامی است.','TEST_ASSIGNMENT_TEST_CONFIRMATION_REQUIRED');
         if(in_array($type,['absence','school_closure','direction_cancel'],true)&&$to===null)
             throw new AuthException(422,'برای وقفه موقت تاریخ پایان الزامی است.','SERVICE_CHANGE_END_REQUIRED');
         if($type==='direction_cancel'&&!in_array($input['direction']??null,['outbound','inbound'],true))
@@ -116,6 +118,7 @@ final class SchoolServiceChangeCenter
         return ['type'=>$type,'serviceId'=>$service,'studentId'=>$student,'from'=>$from,
             'to'=>$type==='void_test_assignment'?$from:$to,
             'confirmedNoService'=>$type==='void_test_assignment',
+            'confirmedTestAssignment'=>$type==='void_test_assignment',
             'reason'=>trim($reason),'cause'=>$cause,'direction'=>$type==='direction_cancel'?$input['direction']:null,
             'targetServiceId'=>$target,'targetStart'=>$targetStart,'newSchoolId'=>$newSchool,'temporaryDriverId'=>$temporaryDriver,
             'temporaryMonthlyIrr'=>$temporaryMonthly,'requestKey'=>$key];
@@ -141,12 +144,25 @@ final class SchoolServiceChangeCenter
         $q->execute([$agency,$b['serviceId'],$b['studentId']]);$periods=$q->fetchAll(PDO::FETCH_ASSOC);
         $open=array_values(array_filter($periods,static fn($r)=>$r['effective_to']===null));
         if(count($open)>1)throw new AuthException(409,'برای دانش‌آموز چند دوره باز وجود دارد.','OVERLAPPING_SERVICE_PERIODS');
+        $completedDetach=false;
+        if($b['type']==='detach'&&!$open){
+            $closed=array_values(array_filter($periods,static fn($r)=>$r['effective_to']!==null));
+            usort($closed,static fn($a,$c)=>strcmp((string)$c['effective_to'],(string)$a['effective_to'])?:((int)$c['id']<=>(int)$a['id']));
+            if(!$closed||(string)$closed[0]['effective_to']!==$b['from'])
+                throw new AuthException(409,'برای حذف تخصیص خاتمه‌یافته، تاریخ باید با آخرین روز پایان ثبت‌شده برابر باشد.','COMPLETED_SERVICE_END_DATE_MISMATCH');
+            $q=$pdo->prepare('SELECT id FROM school_service_identity_periods
+                WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NULL LIMIT 1'.($lock?' FOR UPDATE':''));
+            $q->execute([$agency,$b['serviceId'],$b['studentId']]);
+            if($q->fetchColumn())
+                throw new AuthException(409,'دوره هویت راننده باز است اما دوره خدمت خاتمه یافته؛ ابتدا سوابق هویت را بررسی کنید.','COMPLETED_SERVICE_IDENTITY_STILL_OPEN');
+            $completedDetach=true;
+        }
         $calendarType=in_array($b['type'],['absence','school_closure','direction_cancel'],true);
         if(!in_array($b['serviceId'],array_map('intval',$assignments),true)&&!$calendarType)
             throw new AuthException(409,'دانش‌آموز به سرویس مبدأ تخصیص ندارد.','SERVICE_MEMBERSHIP_REQUIRED');
         if($b['type']==='resume'&&$open)
             throw new AuthException(409,'دوره قبلی هنوز باز است.','SERVICE_ALREADY_ACTIVE');
-        if(in_array($b['type'],['terminate','detach','suspend','schedule_end','transfer','school_transfer'],true)&&!$open)
+        if(in_array($b['type'],['terminate','detach','suspend','schedule_end','transfer','school_transfer'],true)&&!$open&&!$completedDetach)
             throw new AuthException(409,'دوره خدمت فعال برای خاتمه وجود ندارد.','OPEN_SERVICE_PERIOD_REQUIRED');
         if($open&&in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)&&
             $b['from']<$open[0]['effective_from'])
@@ -156,9 +172,6 @@ final class SchoolServiceChangeCenter
                 throw new AuthException(409,'ابطال فقط برای تخصیص یگانه و باز با همان تاریخ شروع ثبت‌شده مجاز است.','TEST_ASSIGNMENT_PERIOD_NOT_VOIDABLE');
             if(($service['status']??null)!=='active')
                 throw new AuthException(409,'ابطال تخصیص آزمایشی فقط برای سرویس فعال انجام می‌شود.','TEST_ASSIGNMENT_SERVICE_NOT_ACTIVE');
-            if(!preg_match('/(?:تست|آزمایش|test)/iu',(string)($open[0]['reason']??'')))
-                throw new AuthException(409,'علت ثبت‌شدهٔ شروع خدمت، آزمایشی بودن تخصیص را تأیید نمی‌کند.','TEST_ASSIGNMENT_REASON_REQUIRED');
-
             $q=$pdo->prepare('SELECT id FROM school_service_change_events
                 WHERE agency_id=? AND service_id=? AND student_id=?'.($lock?' FOR UPDATE':''));
             $q->execute([$agency,$b['serviceId'],$b['studentId']]);
@@ -350,7 +363,7 @@ final class SchoolServiceChangeCenter
            ($calendarPolicy['parentCreditBps']>0||$calendarPolicy['driverReductionBps']>0))
             $contractEvidence=SchoolServiceContractImpact::fetch($pdo,$agency,$b['studentId'],$b['from']);
         return ['service'=>$service,'student'=>$student,'assignments'=>$assignments,
-            'periods'=>$periods,'open'=>$open[0]??null,'target'=>$target,'temporary'=>$temporary,
+            'periods'=>$periods,'open'=>$open[0]??null,'completedDetach'=>$completedDetach,'target'=>$target,'temporary'=>$temporary,
             'contractEvidence'=>$contractEvidence,'calendarPolicy'=>$calendarPolicy];
     }
     /**
@@ -391,12 +404,15 @@ final class SchoolServiceChangeCenter
         return [
             'serviceState'=>$state,'contractChanged'=>false,'invoiceChanged'=>false,
             'settledPayrollChanged'=>false,'requiresFinancialReconciliation'=>true,
+            'completedMembershipCleanup'=>!empty($snapshot['completedDetach']),
+            'preservedClosedServicePeriods'=>!empty($snapshot['completedDetach']),
             'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
             'observedSourceBasis'=>self::observedBasis($snapshot['student'],$snapshot['service']),
             'estimatedRefundIrr'=>null,'contractImpact'=>$contractImpact,'calendarImpact'=>$calendarImpact,
             'illustrativeUnservedValueIrr'=>$contractImpact['illustrativeUnservedValueIrr'],
             'refundPolicy'=>'manual_review_required',
-            'explanation'=>$b['type']==='temporary_driver'?'راننده اصلی در این بازه برای دانش‌آموز انتخابی حقوق نمی‌گیرد و از روز بعد به صورت مستند بازمی‌گردد؛ قرارداد و فاکتور تغییری نمی‌کنند. حقوق مستند بازه موقت جداگانه برآورد می‌شود.':'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.'
+            'explanation'=>!empty($snapshot['completedDetach'])?'پایان خدمت قبلاً ثبت شده است. فقط عضویت باقی‌مانده از فهرست جاری سرویس برداشته می‌شود؛ تاریخ‌های بسته و سوابق مالی قطعی دست‌نخورده می‌مانند و جمع جاری سرویس و مبنای آتی حقوق دوباره محاسبه می‌شود.':
+                ($b['type']==='temporary_driver'?'راننده اصلی در این بازه برای دانش‌آموز انتخابی حقوق نمی‌گیرد و از روز بعد به صورت مستند بازمی‌گردد؛ قرارداد و فاکتور تغییری نمی‌کنند. حقوق مستند بازه موقت جداگانه برآورد می‌شود.':'حقوق روزهای واقعی و اصلاحیه قرارداد/بدهی/استرداد باید جداگانه با مستندات مالی تأیید شوند؛ اسناد قطعی بازنویسی نمی‌شوند.')
         ];
     }
     /** Rebuild service payroll summaries only when every member has an explicit basis. */
@@ -734,7 +750,8 @@ final class SchoolServiceChangeCenter
                     VALUES(?,?,?,?,?,?,?)')
                     ->execute([$agency,$b['serviceId'],$b['studentId'],$user,$b['from'],$b['from'],$auditReason]);
             } elseif(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
-                PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
+                if(empty($snapshot['completedDetach']))
+                    PayrollAssignmentDates::endAt($pdo,$user,$agency,$b['serviceId'],$b['studentId'],$b['from'],$b['reason']);
                 if($b['type']==='detach'){
                     $pdo->prepare('DELETE FROM service_students WHERE service_id=? AND student_id=?')
                         ->execute([$b['serviceId'],$b['studentId']]);
@@ -796,7 +813,8 @@ final class SchoolServiceChangeCenter
                 $snapshotReview=self::refreshServiceSnapshot($pdo,$agency,$b['serviceId']);
                 if($snapshotReview)$financialReview[]=$snapshotReview;
             }
-            if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
+            if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)&&
+               empty($snapshot['completedDetach'])){
                 self::closeIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
                     (string)$snapshot['open']['effective_from'],$b['from'],$event,$user,
                     $impact['serviceState'],$driverId?:null,$vehicleId===null?null:(int)$vehicleId);

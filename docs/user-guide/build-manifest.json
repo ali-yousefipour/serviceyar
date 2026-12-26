@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "cda2d696d65a4e7751438f190b85ca6c097f989e489cb42779e2c77920ed6558",
+    "docs/user-guide/guide.json": "453d7732d5e323eb83ac31ce459d239d98d3b93294bd530699a5388f30767e73",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -66,8 +66,7 @@
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa",
     "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2",
     "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6",
-    "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5",
-    "frontend/guide/images/service-test-assignment-void.png": "4d48985c0e36760f7e2b8659017bd54c6815354fa604d44681b07aca7b56d1c8"
+    "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5"
   },
-  "pdf": "8e3d87708b80a743181f1a500b8de22c5ee3f5294179b3c0f5861e75c6e94414"
+  "pdf": "27adcc54d2589b8ec7482009a1d1ef83ee2b895e8cf82c2c225d89f2831cb981"
 }
