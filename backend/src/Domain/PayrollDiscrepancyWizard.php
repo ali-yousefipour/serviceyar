@@ -298,6 +298,12 @@ final class PayrollDiscrepancyWizard
         // Never use the parent's tuition or a different driver's current vehicle as historical evidence.
         if($assignmentHistory!==null){
             $assignmentHistory['rateSuggestions']=[];
+            $transitions=$assignmentHistory['transitions'];
+            // A current student basis and today's tariff can describe the new
+            // driver only from that driver's documented first day. Never offer
+            // them for a period that starts before the handover.
+            $currentDriverCoversPeriod=PayrollHistoricalAssignments::currentDriverCoversPeriod(
+                $transitions,(int)$driverId,$from);
             foreach($students as $student){
                 $sid=(int)$student['id'];
                 // Signed rate records are stronger evidence than a current tariff proposal.
@@ -309,6 +315,8 @@ final class PayrollDiscrepancyWizard
                 // The new driver's signed handover row contains the outgoing
                 // driver's rate in old_monthly_irr, not in a row owned by him.
                 foreach($assignmentHistory['transitions'] as $transition){
+                    if((string)$transition['new_first_service_date']>$to||
+                        (string)$transition['old_last_service_date']<$from)continue;
                     $oldId=(int)$transition['old_driver_id'];$newId=(int)$transition['new_driver_id'];
                     $boundary=array_values(array_filter($assignmentHistory['signedRates'][$sid][$newId]??[],
                         static fn(array $rate):bool=>$rate['effective_date']===$transition['new_first_service_date']));
@@ -327,24 +335,26 @@ final class PayrollDiscrepancyWizard
                 }
                 $recorded=filter_var($student['driver_base_monthly'],FILTER_VALIDATE_INT,
                     ['options'=>['min_range'=>0,'max_range'=>999999999999]]);
-                if($student['driver_base_monthly']!==null&&$recorded!==false){
-                    $assignmentHistory['rateSuggestions'][$sid][(int)$driverId]=[
-                        'monthlyIrr'=>$recorded,'source'=>'recorded_driver_basis',
-                        'reason'=>'مبنای مستقل حقوق ثبت‌شده دانش‌آموز؛ انتساب آن به دوره و راننده جاری باید تأیید شود.'
-                    ];
-                }
-                try{
-                    $quote=PayrollDriverBasisCorrection::quote($pdo,$agencyId,(int)$serviceId,$sid);
-                    $amount=$quote['suggestedMonthlyIrr'];
-                    if($amount!==null){
+                if($currentDriverCoversPeriod){
+                    if($student['driver_base_monthly']!==null&&$recorded!==false){
                         $assignmentHistory['rateSuggestions'][$sid][(int)$driverId]=[
-                            'monthlyIrr'=>$amount,'source'=>'current_tariff','recordedMonthlyIrr'=>$recorded===false?null:$recorded,
-                            'differsFromRecorded'=>$recorded!==false&&$amount!==$recorded,
-                            'reason'=>'پیشنهاد نرخ‌نامه فعلی برای کلاس خودروی راننده جاری؛ تأیید مطابقت با دوره خدمت الزامی است.'
+                            'monthlyIrr'=>$recorded,'source'=>'recorded_driver_basis',
+                            'reason'=>'مبنای مستقل حقوق ثبت‌شده دانش‌آموز؛ انتساب آن به دوره و راننده جاری باید تأیید شود.'
                         ];
                     }
-                }catch(AuthException $e){
-                    $assignmentHistory['rateSuggestionErrors'][$sid]=$e->getMessage();
+                    try{
+                        $quote=PayrollDriverBasisCorrection::quote($pdo,$agencyId,(int)$serviceId,$sid);
+                        $amount=$quote['suggestedMonthlyIrr'];
+                        if($amount!==null){
+                            $assignmentHistory['rateSuggestions'][$sid][(int)$driverId]=[
+                                'monthlyIrr'=>$amount,'source'=>'current_tariff','recordedMonthlyIrr'=>$recorded===false?null:$recorded,
+                                'differsFromRecorded'=>$recorded!==false&&$amount!==$recorded,
+                                'reason'=>'پیشنهاد نرخ‌نامه فعلی برای کلاس خودروی راننده جاری؛ تأیید مطابقت با دوره خدمت الزامی است.'
+                            ];
+                        }
+                    }catch(AuthException $e){
+                        $assignmentHistory['rateSuggestionErrors'][$sid]=$e->getMessage();
+                    }
                 }
             }
         }

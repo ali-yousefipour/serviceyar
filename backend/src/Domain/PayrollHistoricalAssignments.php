@@ -39,6 +39,17 @@ final class PayrollHistoricalAssignments
         return array_values(array_unique(array_filter($ids,static fn($id)=>$id>0)));
     }
 
+    /** Whether the current driver's undated/current basis can describe the full selected period. */
+    public static function currentDriverCoversPeriod(array $transitions,int $driver,string $from):bool
+    {
+        if(!$transitions)return true;
+        usort($transitions,static fn(array $a,array $b):int=>strcmp(
+            (string)$a['new_first_service_date'],(string)$b['new_first_service_date']));
+        $latest=$transitions[count($transitions)-1];
+        return (int)$latest['new_driver_id']===$driver&&
+            (string)$latest['new_first_service_date']<=$from;
+    }
+
     public static function history(PDO $pdo,int $agency,int $service,int $current,string $from):array
     {
         $wholeChangesOnly=PartialDriverChanges::wholeServicePredicate($pdo,'driver_changes');

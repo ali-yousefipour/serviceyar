@@ -874,7 +874,20 @@ try{
         (agency_id,service_id,old_driver_id,new_driver_id,status,reviewed_by,reviewed_at,created_at)
         VALUES(?,?,?,?,'approved',?,'2026-12-05 12:00:00','2026-12-04 12:00:00')")
         ->execute([$agency,$service['id'],$alternate,$driver,$user]);
+    $handoverId=(int)$p->lastInsertId();
+    \ServiceYar\Domain\ServiceDriverTransitions::record($p,$user,$agency,[
+        'id'=>$handoverId,'service_id'=>(int)$service['id'],
+        'old_driver_id'=>$alternate,'new_driver_id'=>$driver
+    ],'2026-12-06','2026-12-07','Documented driver service boundary');
+    $p->prepare('UPDATE students SET driver_base_monthly=1000000 WHERE id=? AND agency_id=?')
+        ->execute([$student,$agency]);
     expectPayrollConflict($user,$agency,$filter,'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED',$student);
+    $periodPlan=\ServiceYar\Domain\PayrollDiscrepancyWizard::plan($user,$agency,[
+        'serviceId'=>(int)$service['id'],'driverId'=>$driver,'reasonCode'=>'HISTORICAL_DRIVER_ASSIGNMENT_UNVERIFIED',
+        'from'=>$from,'to'=>$to]);
+    $suggestions=$periodPlan['assignmentHistory']['rateSuggestions'][$student]??[];
+    requireInvariant(!isset($suggestions[$driver]),
+        'Current driver basis must not be suggested for a payroll period that begins before the handover');
     $affectedTotals=array_column(OperationsService::previewDriverTotals($user,$agency,$from,$to,[$driver,$alternate]),null,'driverId');
     foreach([$driver,$alternate] as $affected){
         requireInvariant(!$affectedTotals[$affected]['verified']&&
