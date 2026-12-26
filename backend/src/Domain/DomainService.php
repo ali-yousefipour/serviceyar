@@ -756,11 +756,10 @@ final class DomainService {
    Authorization::requireAgencyAccess($uid,$aid);
    $schools=OperationsService::ids($b['schoolIds']);$students=OperationsService::ids($b['studentIds']??[]);
    if(!$schools)throw new AuthException(422,'حداقل یک مدرسه برای سرویس انتخاب کنید.','SCHOOL_REQUIRED');
-   if(!$students)throw new AuthException(422,'حداقل یک دانش‌آموز برای سرویس انتخاب کنید.','STUDENTS_REQUIRED');
    // The date of data entry is not the actual start of service.
    $start=$b['actualServiceStart']??null;$reason=$b['startReason']??null;
-   if(!is_string($start)||!OperationsService::validDate($start)||
-      !is_string($reason)||trim($reason)===''||mb_strlen(trim($reason))>500)
+   if($students&&(!is_string($start)||!OperationsService::validDate($start)||
+      !is_string($reason)||trim($reason)===''||mb_strlen(trim($reason))>500))
     throw new AuthException(422,'تاریخ واقعی شروع خدمت و مستند مشترک دانش‌آموزان را وارد کنید.','ACTUAL_SERVICE_START_REQUIRED');
    $capacity=(int)($b['capacity']??4);
    if($capacity<1||$capacity>200||count($students)>$capacity)throw new AuthException(422,'تعداد دانش‌آموزان از ظرفیت معتبر سرویس بیشتر است.','CAPACITY_EXCEEDED');
