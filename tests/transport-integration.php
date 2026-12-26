@@ -2058,6 +2058,53 @@ try{
  rejected(fn()=>O::payroll($uid,$a,['from'=>'2026-11-01','to'=>'2026-11-30',
    'calculationMode'=>'assignment_estimate']),'DRIVER_BASE_MONTHLY_REQUIRED');
 
+ // A valid dated cancellation must commit when another current member has an
+ // incomplete payroll basis. The basis remains fail-closed and is reported for
+ // separate review; the service snapshot and posted financial documents stay intact.
+ $cancelService=D::save($uid,$a,'services',['title'=>'خاتمه با مبنای ناقص عضو دیگر',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>3,'status'=>'active']);
+ $cancelStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'دانش‌آموز','lastName'=>'خاتمه معتبر','mobile'=>'09120000694','monthlyFee'=>'1000000']);
+ $cancelBlocker=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'دانش‌آموز','lastName'=>'مبنای ناقص جاری','mobile'=>'09120000695','monthlyFee'=>'1000000']);
+ foreach([$cancelStudent,$cancelBlocker] as $member){
+   $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+     ->execute([$member['id'],$a]);
+   O::assign($uid,$a,(int)$cancelService['id'],(int)$member['id'],null,null,
+     '2026-11-01','شروع مستند آزمون خاتمه روزشمار');
+ }
+ $cancelServiceMonthly=$p->prepare('SELECT monthly_fee FROM services WHERE id=? AND agency_id=?');
+ $cancelServiceMonthly->execute([$cancelService['id'],$a]);
+ $monthlyBeforeCancel=$cancelServiceMonthly->fetchColumn();
+ $p->prepare('UPDATE students SET driver_base_monthly=NULL WHERE id=? AND agency_id=?')
+   ->execute([$cancelBlocker['id'],$a]);
+ $cancelInput=['type'=>'detach','serviceId'=>(int)$cancelService['id'],
+   'studentId'=>(int)$cancelStudent['id'],'from'=>'2026-11-24','cause'=>'parent_request',
+   'reason'=>'لغو مستند خدمت دانش‌آموز از تاریخ اعلام‌شده'];
+ $cancelPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$cancelInput);
+ $cancelApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$cancelInput+[
+   'requestKey'=>str_repeat('d',64),'confirmed'=>true,
+   'previewFingerprint'=>$cancelPreview['previewFingerprint']
+ ]);
+ check($cancelApplied['status']==='applied'&&$cancelApplied['financialReviewRequired']===true&&
+   ($cancelApplied['financialReview'][0]['code']??'')==='DRIVER_BASE_MONTHLY_REQUIRED',
+   'Dated cancellation commits while reporting an incomplete current payroll basis');
+ $q=$p->prepare('SELECT effective_to FROM service_assignment_effective_dates
+   WHERE agency_id=? AND service_id=? AND student_id=? AND effective_to IS NOT NULL');
+ $q->execute([$a,$cancelService['id'],$cancelStudent['id']]);
+ check($q->fetchColumn()==='2026-11-24','Cancellation retains its inclusive actual service end date');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=? AND student_id=?');
+ $q->execute([$cancelService['id'],$cancelStudent['id']]);
+ check((int)$q->fetchColumn()===0,'Cancelled student leaves current service membership');
+ $cancelServiceMonthly->execute([$cancelService['id'],$a]);
+ check($cancelServiceMonthly->fetchColumn()===$monthlyBeforeCancel,
+   'Invalid remaining service snapshot is not replaced with a guessed payroll amount');
+ $q=$p->prepare('SELECT impact_json FROM school_service_change_events WHERE agency_id=? AND id=?');
+ $q->execute([$a,$cancelApplied['id']]);
+ $cancelImpact=json_decode((string)$q->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+ check(($cancelImpact['financialReviewRequired']??false)===true,
+   'Deferred payroll review is persisted with the service change audit event');
+
 
  // Atomic split/merge: two student service memberships move together with
  // original fiscal documents intact. Insufficient capacity rolls back ALL.

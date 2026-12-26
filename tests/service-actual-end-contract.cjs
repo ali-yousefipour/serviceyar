@@ -7,10 +7,12 @@ const api=read('backend/public/index.php');
 const dates=read('backend/src/Domain/PayrollAssignmentDates.php');
 const domain=read('backend/src/Domain/DomainService.php');
 const payroll=read('backend/src/Domain/OperationsService.php');
+const changes=read('backend/src/Domain/SchoolServiceChangeCenter.php');
 const ui=read('frontend/assets/operations.js');
 new Function(ui);
 for(const php of ['backend/public/index.php','backend/src/Domain/PayrollAssignmentDates.php',
-  'backend/src/Domain/DomainService.php','backend/src/Domain/OperationsService.php']){
+  'backend/src/Domain/DomainService.php','backend/src/Domain/OperationsService.php',
+  'backend/src/Domain/SchoolServiceChangeCenter.php']){
   execFileSync('php',['-l',php],{stdio:'pipe'});
 }
 assert.match(api,/\/api\/v1\/services\/\(\[0-9\]\+\)\/actual-end/);
@@ -38,6 +40,13 @@ assert.match(payroll,/DRIVER_CHANGE_EFFECTIVE_DATE_REQUIRED/);
 assert.match(payroll,/PayrollAssignmentDates::endAt/);
 assert.match(payroll,/PayrollAssignmentDates::record/);
 assert.match(payroll,/SERVICE_ACTUALLY_ENDED/);
+assert.match(changes,/private static function refreshServiceSnapshot\(/);
+assert.match(changes,/DRIVER_BASE_MONTHLY_REQUIRED/);
+assert.match(changes,/\$savepoint='service_change_payroll_reconcile'/);
+assert.match(changes,/financialReviewRequired/);
+assert.match(changes,/void_test_assignment[\s\S]{0,180}zero-day removal needs no/);
+assert.match(ui,/saved\.financialReviewRequired&&Array\.isArray\(saved\.financialReview\)/,
+  'Applied changes must show deferred payroll review instead of implying it finished');
 assert.match(api,/effectiveStart/);
 assert.match(ui,/approveDriverChangeForm/);
 assert.match(ui,/serviceActuallyEnded/);

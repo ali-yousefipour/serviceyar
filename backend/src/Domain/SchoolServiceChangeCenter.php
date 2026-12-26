@@ -381,7 +381,7 @@ final class SchoolServiceChangeCenter
             'observedSourceBasis'=>self::observedBasis($snapshot['student'],$snapshot['service']),
             'recordedServiceDays'=>0,'membershipRemoved'=>true,'preservedFinancialRecords'=>true,
             'serviceSummary'=>'rebuilt_from_remaining_members',
-            'explanation'=>'فقط تخصیص آزمایشیِ بدون روز خدمت و تاریخ شروع آن از محاسبات جاری حذف می‌شود. سابقهٔ ابطال برای حسابرسی باقی می‌ماند؛ دوره‌های پیشین، قراردادها، فاکتورها، دریافت‌ها و اسناد حقوق تغییر نمی‌کنند. بازسازی جمع سرویس با مبنای اعضای باقی‌مانده انجام می‌شود و اگر مبنایی ناقص باشد، کل ثبت بازگردانده می‌شود.'
+            'explanation'=>'فقط تخصیص آزمایشیِ بدون روز خدمت و تاریخ شروع آن از محاسبات جاری حذف می‌شود. سابقهٔ ابطال برای حسابرسی باقی می‌ماند؛ دوره‌های پیشین، قراردادها، فاکتورها، دریافت‌ها و اسناد حقوق تغییر نمی‌کنند. جمع سرویس با مبنای اعضای باقی‌مانده بازسازی می‌شود؛ اگر مبنای عضوی ناقص باشد، ابطال ثبت می‌شود و بازسازی جمع و بررسی حقوق جداگانه علامت‌گذاری می‌شود.'
         ];
         $contractImpact=SchoolServiceContractImpact::estimate($snapshot['contractEvidence'],$monthlyParent,$b['from']);
         $calendarImpact=SchoolServiceCalendarPolicy::estimate($b,$snapshot['student'],
@@ -415,6 +415,46 @@ final class SchoolServiceChangeCenter
             }
         }
         return $result;
+    }
+    /** A missing basis in another member must not erase valid dated service evidence. */
+    private static function refreshServiceSnapshot(PDO $pdo,int $agency,int $service):?array
+    {
+        try{
+            $net=ServiceFinancialBasis::payableOfService($pdo,$agency,$service)['net_earned'];
+            $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
+                ->execute([$net,$service,$agency]);
+            return null;
+        }catch(AuthException $e){
+            if($e->codeName!=='DRIVER_BASE_MONTHLY_REQUIRED')throw $e;
+            return ['stage'=>'service_snapshot','serviceId'=>$service,'code'=>$e->codeName,
+                'message'=>$e->getMessage()];
+        }
+    }
+    /** Keep dated service writes atomic while isolating an incomplete payroll rebuild. */
+    private static function reconcilePayroll(PDO $pdo,int $user,int $agency,string $effectiveFrom):array
+    {
+        $savepoint='service_change_payroll_reconcile';
+        $pdo->exec('SAVEPOINT '.$savepoint);
+        try{
+            $items=PayrollDatedTariffPolicy::reconcile($pdo,$user,$agency,$effectiveFrom);
+            $pdo->exec('RELEASE SAVEPOINT '.$savepoint);
+            return ['items'=>$items,'review'=>[]];
+        }catch(AuthException $e){
+            $pdo->exec('ROLLBACK TO SAVEPOINT '.$savepoint);
+            $pdo->exec('RELEASE SAVEPOINT '.$savepoint);
+            if($e->codeName!=='DRIVER_BASE_MONTHLY_REQUIRED')throw $e;
+            return ['items'=>[],'review'=>[['stage'=>'payroll_reconciliation',
+                'code'=>$e->codeName,'message'=>$e->getMessage()]]];
+        }
+    }
+    private static function storeFinancialReview(PDO $pdo,int $agency,int $event,array $impact,array $review):array
+    {
+        if(!$review)return $impact;
+        $impact['financialReviewRequired']=true;
+        $impact['financialReview']=$review;
+        $pdo->prepare('UPDATE school_service_change_events SET impact_json=? WHERE agency_id=? AND id=?')
+            ->execute([json_encode($impact,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$agency,$event]);
+        return $impact;
     }
     private static function fingerprint(int $user,int $agency,array $b,array $snapshot):string
     {
@@ -751,10 +791,10 @@ final class SchoolServiceChangeCenter
                 $query=$pdo->prepare('SELECT vehicle_id FROM drivers WHERE agency_id=? AND id=?');
                 $query->execute([$agency,$driverId]);$vehicleId=$query->fetchColumn()?:null;
             }
+            $financialReview=[];
             if(in_array($b['type'],['terminate','detach','suspend','resume','void_test_assignment'],true)){
-                $net=ServiceFinancialBasis::payableOfService($pdo,$agency,$b['serviceId'])['net_earned'];
-                $pdo->prepare('UPDATE services SET monthly_fee=? WHERE id=? AND agency_id=?')
-                    ->execute([$net,$b['serviceId'],$agency]);
+                $snapshotReview=self::refreshServiceSnapshot($pdo,$agency,$b['serviceId']);
+                if($snapshotReview)$financialReview[]=$snapshotReview;
             }
             if(in_array($b['type'],['terminate','detach','suspend','transfer','school_transfer'],true)){
                 self::closeIdentity($pdo,$agency,$b['serviceId'],$b['studentId'],
@@ -777,12 +817,20 @@ final class SchoolServiceChangeCenter
                     $b['from'],$event,$user,$driverId?:null,$vehicleId===null?null:(int)$vehicleId);
             }
             $serviceSummary=null;
-            if(in_array($b['type'],['transfer','school_transfer'],true))
+            if(in_array($b['type'],['transfer','school_transfer'],true)){
                 $serviceSummary=self::refreshTransferServiceSummaries($pdo,$agency,
                     [$b['serviceId'],$b['targetServiceId']]);
-            elseif($b['type']==='void_test_assignment')
-                $serviceSummary=['updated'=>[$b['serviceId']],'needsBasisReview'=>[]];
+                foreach($serviceSummary['needsBasisReview'] as $serviceId)
+                    $financialReview[]=['stage'=>'service_snapshot','serviceId'=>(int)$serviceId,
+                        'code'=>'DRIVER_BASE_MONTHLY_REQUIRED',
+                        'message'=>'مبنای حقوق این سرویس ناقص است؛ جمع جاری پس از تکمیل مبنا قابل بازسازی است.'];
+            } elseif(in_array($b['type'],['terminate','detach','suspend','resume','void_test_assignment'],true)){
+                $needsReview=(bool)array_filter($financialReview,static fn($item)=>$item['stage']==='service_snapshot');
+                $serviceSummary=['updated'=>$needsReview?[]:[$b['serviceId']],
+                    'needsBasisReview'=>$needsReview?[$b['serviceId']]:[]];
+            }
             $datedPayrollReview=null;
+            $datedPayroll=[];
             if(in_array($b['type'],['transfer','school_transfer'],true)){
                 try{
                     // Reconcile only periods affected by the transfer. A nested
@@ -797,14 +845,23 @@ final class SchoolServiceChangeCenter
                     $datedPayrollReview=['code'=>$e->codeName,'message'=>'مبنای حقوق در برخی دوره‌های متأثر کامل نیست؛ انتقال ثبت شد و بازبینی حقوق جداگانه لازم است.'];
                 }
             }elseif($b['type']==='void_test_assignment'){
+                // This workflow explicitly preserves every prior fiscal and
+                // payroll artifact; its verified zero-day removal needs no
+                // reconciliation of historical payroll documents.
                 $datedPayroll=[];
             }else{
-                $datedPayroll=PayrollDatedTariffPolicy::reconcile($pdo,$user,$agency);
+                $reconciled=self::reconcilePayroll($pdo,$user,$agency,$b['from']);
+                $datedPayroll=$reconciled['items'];
+                $financialReview=array_merge($financialReview,$reconciled['review']);
             }
             OperationsService::audit($user,$agency,'school_service_change_'.$b['type'],'services',$b['serviceId']);
+            if($datedPayrollReview)$financialReview[]=['stage'=>'payroll_reconciliation',
+                'code'=>$datedPayrollReview['code'],'message'=>$datedPayrollReview['message']];
+            $impact=self::storeFinancialReview($pdo,$agency,$event,$impact,$financialReview);
             return ['id'=>$event,'status'=>$status,'alreadyApplied'=>false,'impact'=>$impact,
                 'datedPayroll'=>$datedPayroll,'datedPayrollReview'=>$datedPayrollReview,
-                'serviceSummary'=>$serviceSummary,'serviceSummaryRebuilt'=>$b['type']==='void_test_assignment'];
+                'serviceSummary'=>$serviceSummary,'serviceSummaryRebuilt'=>$b['type']==='void_test_assignment',
+                'financialReviewRequired'=>(bool)$financialReview,'financialReview'=>$financialReview];
         });
     }
 }
