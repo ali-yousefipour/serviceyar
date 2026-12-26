@@ -6445,9 +6445,15 @@ async function serviceChangesPage(token){
      const warningParts=[];
      if(review.length)warningParts.push('مبنای حقوق سرویس '+review.map(number).join('، ')+' ناقص است؛ جمع ماهانه آن به‌روزرسانی نشد تا پس از ثبت مبنای معتبر بازبینی شود.');
      if(saved.datedPayrollReview?.message)warningParts.push(saved.datedPayrollReview.message);
+     if(saved.financialReviewRequired&&Array.isArray(saved.financialReview)){
+      for(const item of saved.financialReview){
+       if(item.message&&!warningParts.includes(item.message))warningParts.push(item.message);
+      }
+     }
      const warning=warningParts.length?' '+warningParts.join(' '):'';
      preview.innerHTML='<p role="status">'+(body.type==='void_test_assignment'
-      ?'تخصیص آزمایشی شماره '+number(saved.id)+' حذف شد؛ جمع سرویس بازسازی و سابقه ابطال نگهداری شد.'
+      ?'ابطال تخصیص آزمایشی شماره '+number(saved.id)+' ثبت شد؛ '+
+       (warningParts.length?'جمع سرویس برای بازبینی مبنای حقوق بازسازی نشد؛ سابقه ابطال نگهداری شد. ':'جمع سرویس بازسازی و سابقه ابطال نگهداری شد. ')+esc(warning)
       :'تغییر شماره '+number(saved.id)+' ثبت شد. وضعیت: '+(saved.status==='pending'?'زمان‌بندی‌شده':'اعمال‌شده')+'. سوابق و آثار مالی برای بررسی مستقل نگهداری می‌شوند.'+esc(warning))+'</p>';
      lookupCache={};await $('schoolServiceChangeHistory').onclick();
     }catch(err){commit.disabled=false;notify(err.message,true);}
