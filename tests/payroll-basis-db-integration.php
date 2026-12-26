@@ -19,7 +19,9 @@ $agencyStmt->execute([$user]);$agency=(int)$agencyStmt->fetchColumn();
 if(!$user||!$agency)throw new RuntimeException('Missing CI preview user/agency seed');
 $q=$p->prepare("SELECT id,driver_id,school_id FROM services WHERE agency_id=? AND driver_id IS NOT NULL AND status='active' ORDER BY id LIMIT 1");
 $q->execute([$agency]);$service=$q->fetch(PDO::FETCH_ASSOC);
-$q=$p->prepare('SELECT id FROM students WHERE agency_id=? ORDER BY id LIMIT 1');
+$q=$p->prepare('SELECT st.id FROM students st WHERE st.agency_id=? AND st.is_active=1
+    AND NOT EXISTS(SELECT 1 FROM service_students ss WHERE ss.student_id=st.id)
+    ORDER BY st.id LIMIT 1');
 $q->execute([$agency]);$student=(int)$q->fetchColumn();
 if(!$service||!$student)throw new RuntimeException('Missing CI service/student seed');
 
@@ -212,6 +214,43 @@ try{
       'Actual end date must be visible separately from any contract end');
     $p->exec('ROLLBACK TO SAVEPOINT actual_service_end_fixture');
     $p->exec('RELEASE SAVEPOINT actual_service_end_fixture');
+
+    // Historical estimates must retain a student's dated service even after
+    // the student record is deactivated. Current roster visibility is not the
+    // source of truth for a completed payroll period.
+    $p->exec('SAVEPOINT inactive_historical_student_fixture');
+    try{
+        $p->prepare('INSERT IGNORE INTO service_students(service_id,student_id,pickup_address,pickup_order) VALUES(?,?,?,?)')
+          ->execute([(int)$service['id'],$student,'CI historical payroll fixture',1]);
+        $p->prepare('DELETE FROM service_assignment_effective_dates WHERE agency_id=? AND service_id=? AND student_id=?')
+          ->execute([$agency,$service['id'],$student]);
+        $p->prepare('INSERT INTO service_assignment_effective_dates
+          (agency_id,service_id,student_id,effective_from,effective_to,recorded_by,reason)
+          VALUES(?,?,?,?,?,?,?)')->execute([$agency,$service['id'],$student,$from,$to,$user,'CI historical service before student deactivation']);
+        $activePayroll=OperationsService::authorizedBasisReviewRows($user,$agency,$from,$to);
+        $activeDriver=array_column($activePayroll['items'],null,'id')[$driver]??null;
+        $p->prepare('UPDATE students SET is_active=0 WHERE id=? AND agency_id=?')->execute([$student,$agency]);
+        $inactivePayroll=OperationsService::authorizedBasisReviewRows($user,$agency,$from,$to);
+        $inactiveDriver=array_column($inactivePayroll['items'],null,'id')[$driver]??null;
+        $inactiveMember=null;
+        foreach($inactiveDriver['service_details']??[] as $detail)
+            if((int)$detail['serviceId']===(int)$service['id'])
+                foreach($detail['members']??[] as $memberRow)
+                    if((int)$memberRow['id']===$student)$inactiveMember=$memberRow;
+        requireInvariant($activeDriver!==null,'Active historical payroll fixture must produce its driver row');
+        requireInvariant($inactiveDriver!==null,'Inactive historical payroll fixture must keep its driver row');
+        $inactiveStudentConflicts=array_values(array_filter($inactivePayroll['conflicts']??[],
+            static fn(array $conflict):bool=>(int)($conflict['studentId']??0)===$student));
+        requireInvariant($inactiveMember!==null,'Deactivated student must remain in a dated historical payroll estimate; blocking causes: '
+            .implode(',',array_column($inactiveStudentConflicts,'reasonCode')));
+        requireInvariant((int)$inactiveMember['activeDays']===30,
+            'Deactivated student must keep the documented 30 service days');
+        requireInvariant((int)$inactiveDriver['gross_earned']===(int)$activeDriver['gross_earned'],
+            'Deactivating a student later must not erase completed service pay');
+    }finally{
+        $p->exec('ROLLBACK TO SAVEPOINT inactive_historical_student_fixture');
+        $p->exec('RELEASE SAVEPOINT inactive_historical_student_fixture');
+    }
 
     // Aban 1-3 followed by a documented restart on Aban 4 is continuous
     // membership. Payroll must not block the new service period as ambiguous.
