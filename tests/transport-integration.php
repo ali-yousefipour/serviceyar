@@ -1804,7 +1804,7 @@ try{
  $detach=$changeBase+['type'=>'detach','from'=>'2026-11-28'];
  $detachPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$detach);
  $detached=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$detach+[
-   'requestKey'=>str_repeat('d',64),'confirmed'=>true,
+   'requestKey'=>hash('sha256','cancel-with-other-member-missing-basis'),'confirmed'=>true,
    'previewFingerprint'=>$detachPreview['previewFingerprint']
  ]);
  check($detached['status']==='applied','Dated detachment applies');
