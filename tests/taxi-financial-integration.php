@@ -10,6 +10,8 @@ require __DIR__.'/../backend/src/Auth/AuthException.php';
 require __DIR__.'/../backend/src/Domain/TaxiFareComponents.php';
 require __DIR__.'/../backend/src/Domain/TaxiOrganizationTariffs.php';
 require __DIR__.'/../backend/src/Domain/ServicePricing.php';
+require __DIR__.'/../backend/src/Domain/ContractBilling.php';
+require __DIR__.'/../backend/src/Domain/HistoricalAssignmentTariffArchive.php';
 foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','PayrollEngine'] as $dependency)
     require_once __DIR__.'/../backend/src/Domain/'.$dependency.'.php';
 require __DIR__.'/../backend/src/Domain/DriverDeductionPolicy.php';
@@ -26,6 +28,7 @@ final class TaxiFixtureStatement extends PDOStatement {
     public function execute(?array $params=null): bool {$this->params=$params??[];return true;}
     public function fetchAll(int $mode=PDO::FETCH_DEFAULT,mixed ...$args): array {
         if(str_contains($this->query,'FROM taxi_organization_tariffs'))return $this->fixture->overrides;
+        if(str_contains($this->query,'FROM school_service_identity_periods'))return $this->fixture->identity;
         throw new RuntimeException('Unexpected query in price test: '.$this->query);
     }
     public function fetchColumn(int $column=0): mixed {
@@ -34,13 +37,20 @@ final class TaxiFixtureStatement extends PDOStatement {
         throw new RuntimeException('Unexpected query in school test: '.$this->query);
     }
 }
-final class TaxiFixturePdo extends PDO {
+class TaxiFixturePdo extends PDO {
     public string $region='ناحیه ۶';
     public array $overrides=[];
+    public array $identity=[];
     public function __construct() {}
     public function prepare(string $query,array $options=[]): PDOStatement|false {
-        if(!str_contains($query,'FROM taxi_organization_tariffs')&&!str_contains($query,'FROM schools')&&!str_contains($query,'FROM agency_settings'))
+        if(!str_contains($query,'FROM taxi_organization_tariffs')&&!str_contains($query,'FROM schools')
+            &&!str_contains($query,'FROM agency_settings')&&!str_contains($query,'FROM school_service_identity_periods'))
             throw new RuntimeException('Unexpected SQL in read-only integration test: '.$query);
+        return new TaxiFixtureStatement($query,$this);
+    }
+    public function query(string $query,?int $fetchMode=null,mixed ...$fetchModeArgs):PDOStatement|false {
+        if(!str_contains($query,'historical_assignment_tariff_archives'))
+            throw new RuntimeException('Unexpected schema query in read-only integration test: '.$query);
         return new TaxiFixtureStatement($query,$this);
     }
 }
@@ -93,6 +103,38 @@ equals('company_common_basis_comparison_only',$comparison['basis'],'Company perc
 equals((int)round($q['monthlyFee']*0.03),$comparison['supervisionRials'],'Common-basis comparison is separate');
 check($comparison['totalSharesRials']!==$allocation['totalSharesRials'],'Official shares are not assumed to equal 18.8 percent of tuition');
 equals(false,$allocation['posted'],'A tariff preview must not create financial entries');
+
+// Historical documentary checks use the immutable workbook for the declared
+// academic year, never a later administrator override.
+$published=Taxi::quotePublishedStudent($pdo,7,9,2,5);
+equals(17500000,$published['driverMonthly'],'Published class-2 5km rate includes district-6 traffic');
+equals(21064919,$published['parentMonthly'],'Published parent amount reproduces the recorded exact rial rate');
+check(Taxi::matchesPublishedHistoricalQuote($published,21064919,17500000),
+    'Exact published taxi source qualifies as historical rate evidence');
+check(!Taxi::matchesPublishedHistoricalQuote($published,21064920,17500000),
+    'A one-rial mismatch is not rounded away in historical evidence');
+$pdo->overrides=[['distance_km'=>5,'driver_monthly_irr'=>18000000,'parent_monthly_irr'=>22000000]];
+$afterEdit=Taxi::quotePublishedStudent($pdo,7,9,2,5);
+check(Taxi::matchesPublishedHistoricalQuote($afterEdit,21064919,17500000),
+    'Later mutable overrides cannot erase a matching immutable historical workbook basis');
+$pdo->overrides=[];
+$pdo->identity=[['driver_id'=>44,'vehicle_id'=>55]];
+$recorded=['agencyId'=>7,'studentId'=>8,'schoolId'=>9,'serviceId'=>10,'driverId'=>44,
+    'studentFeeSource'=>'taxi','serviceFeeSource'=>'taxi','academicYear'=>'۱۴۰۵/۱۴۰۶',
+    'parentMonthlyIrr'=>21064919,'driverMonthlyIrr'=>17500000,'vehicleClass'=>2,'distanceKm'=>5];
+$basis=\ServiceYar\Domain\HistoricalAssignmentTariffArchive::payrollBasisFromRecordedTaxiTariff(
+    $pdo,7,8,10,44,'2026-10-01','2026-10-30',$recorded);
+check(($basis['evidenceKind']??null)==='recorded_rate_matches_published_taxi_tariff'
+    &&($basis['driverMonthly']??null)===17500000,
+    'Closed taxi assignment recovers exact recorded rate only with a full-period dated identity');
+$wrongRecorded=$recorded;$wrongRecorded['parentMonthlyIrr']++;
+check(\ServiceYar\Domain\HistoricalAssignmentTariffArchive::payrollBasisFromRecordedTaxiTariff(
+    $pdo,7,8,10,44,'2026-10-01','2026-10-30',$wrongRecorded)===null,
+    'Closed assignment with a one-rial mismatch remains blocked');
+$pdo->identity=[];
+check(\ServiceYar\Domain\HistoricalAssignmentTariffArchive::payrollBasisFromRecordedTaxiTariff(
+    $pdo,7,8,10,44,'2026-10-01','2026-10-30',$recorded)===null,
+    'Closed assignment without dated identity remains blocked');
 
 // Beyond 20km: the incremental parent rate must include traffic on incremental driver pay.
 $at20=Taxi::quote($pdo,6,'1',20);$at21=Taxi::quote($pdo,6,'1',21);
