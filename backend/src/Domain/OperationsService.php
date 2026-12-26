@@ -244,9 +244,9 @@ final class OperationsService
                     ->execute([$studentId,$aid]);
                 return ['payrollReviewRequired'=>false,'payrollReview'=>null];
             }
-            // A new assignment establishes the authoritative vehicle class.
-            // Official tariff is default; explicitly agreed/agency student fees
-            // are preserved as opt-outs and never silently converted to taxi.
+            // A new assignment follows the destination service's selected
+            // tariff source. The service defaults to the Organization tariff;
+            // its company/agreed choice is applied explicitly to this member.
             $vehicle=ServiceFinancialBasis::service($p,$aid,$serviceId);
             $class=(int)($vehicle['tariff_vehicle_class']??0);
             // Legacy services sometimes have no driver/vehicle assigned yet.
@@ -259,9 +259,7 @@ final class OperationsService
                 (float)($student['monthly_fee']??0)<=0&&
                 (float)($student['tariff_distance_km']??0)>0)
                 throw new AuthException(422,'کلاس خودروی راننده یا دانش‌آموز مشخص نیست.','VEHICLE_TARIFF_CLASS_REQUIRED');
-            $source=(string)($student['fee_source']??'taxi');
-            if($source==='taxi' && in_array($service['fee_source'],['agency','agreed'],true))
-                $source=(string)$service['fee_source'];
+            $source=ServicePricing::assignmentSource($service);
             if($source!=='agreed'&&in_array($class,[1,2,3],true)
                && (float)($student['tariff_distance_km']??0)>0){
                 try{
@@ -679,12 +677,13 @@ final class OperationsService
         // Load once per period; never infer the former rate from the destination cache.
         $closedTransfers=[];
         if($estimateRequested&&SchoolServiceChangeCenter::schemaReady($p)){
-            $q=$p->prepare("SELECT service_id,student_id,effective_from FROM school_service_change_events
+            $q=$p->prepare("SELECT service_id,student_id,effective_from,impact_json FROM school_service_change_events
                 WHERE agency_id=? AND status='applied' AND event_type IN ('transfer','school_transfer')
                   AND effective_from>=?");
             $q->execute([$aid,$from]);
             foreach($q->fetchAll(\PDO::FETCH_ASSOC) as $event)
-                $closedTransfers[$event['service_id'].':'.$event['student_id'].':'.$event['effective_from']]=true;
+                $closedTransfers[$event['service_id'].':'.$event['student_id'].':'.$event['effective_from']]=
+                    json_decode((string)$event['impact_json'],true,512,JSON_THROW_ON_ERROR);
         }
         $multiplyAssigned=[];
         if($estimateRequested){
@@ -1106,8 +1105,8 @@ final class OperationsService
             // A transferred or disabled former service must not inherit the
             // destination's mutable student rate, even if the former service
             // is still active for its other members.
-            $historicalTransfer=$estimateRequested&&$actualEnd!==null&&
-                isset($closedTransfers[$serviceId.':'.$studentId.':'.$actualEnd]);
+            $transferImpact=$actualEnd===null?null:($closedTransfers[$serviceId.':'.$studentId.':'.$actualEnd]??null);
+            $historicalTransfer=$estimateRequested&&$transferImpact!==null;
             $archiveBasis=null;
             if($historicalTransfer){
                 if(!$history){
@@ -1115,6 +1114,9 @@ final class OperationsService
                     if($lo>$hi)continue;
                     $archiveBasis=HistoricalAssignmentTariffArchive::payrollBasis($p,$aid,$studentId,$serviceId,
                         $currentDriver,(string)$actualStart,$lo,$hi);
+                    if($archiveBasis===null&&is_array($transferImpact['observedSourceBasis']??null))
+                        $archiveBasis=HistoricalAssignmentTariffArchive::payrollBasisFromObservedTariff(
+                            $p,$aid,$studentId,$serviceId,$currentDriver,$lo,$hi,$transferImpact['observedSourceBasis']);
                     if($archiveBasis!==null){
                         $member['driver_base_monthly']=$archiveBasis['driverMonthly'];
                         $member['student_fee_source']=$archiveBasis['feeSource'];

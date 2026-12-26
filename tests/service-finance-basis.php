@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/../backend/src/Auth/AuthException.php';
+require __DIR__.'/../backend/src/Domain/AgencySchoolTariffs.php';
+require __DIR__.'/../backend/src/Domain/TaxiOrganizationTariffs.php';
+require __DIR__.'/../backend/src/Domain/ServicePricing.php';
+require __DIR__.'/../backend/src/Domain/HistoricalAssignmentTariffArchive.php';
 require __DIR__.'/../backend/src/Domain/ServiceFinancialBasis.php';
 foreach (['Math/FractionOverflowGuard','Math/Fraction','MoneyRoundingPolicy','PayrollEngine','EffectiveDatedFinancialTimeline'] as $dependency)
     require_once __DIR__.'/../backend/src/Domain/'.$dependency.'.php';
@@ -10,12 +14,41 @@ require __DIR__.'/../backend/src/Domain/VehicleClassEffectiveDates.php';
 require __DIR__.'/../backend/src/Domain/StudentDiscountMath.php';
 
 use ServiceYar\Domain\ServiceFinancialBasis as Finance;
+use ServiceYar\Domain\ServicePricing as Pricing;
+use ServiceYar\Domain\HistoricalAssignmentTariffArchive as TariffArchive;
 use ServiceYar\Domain\DriverDeductionPolicy as Deductions;
 use ServiceYar\Auth\AuthException;
 
 function same(mixed $want,mixed $got,string $message): void {
     if($want!==$got)throw new RuntimeException($message.': '.json_encode([$want,$got]));
 }
+same('taxi',Pricing::assignmentSource([]),'New service assignments default to the Organization tariff');
+same('taxi',Pricing::assignmentSource(['fee_source'=>null]),'Unspecified service tariff defaults to the Organization tariff');
+same('agency',Pricing::assignmentSource(['fee_source'=>'agency']),'Explicit company tariff is honored for new assignments');
+same('agreed',Pricing::assignmentSource(['fee_source'=>'agreed']),'Explicit agreed service source is honored');
+$observedTariff=['agencyId'=>4,'studentId'=>9,'schoolId'=>2,'serviceId'=>7,'driverId'=>5,
+    'studentFeeSource'=>'taxi','academicYear'=>'1405-1406','distanceKm'=>6,'vehicleClass'=>2,
+    'parentMonthlyIrr'=>1200000,'driverMonthlyIrr'=>1000000];
+same(true,TariffArchive::observedTariffShapeMatches($observedTariff,4,9,7,5),
+    'Historical transfer evidence has a complete tenant, member, service, driver, source and tariff shape');
+same(false,TariffArchive::observedTariffShapeMatches(array_replace($observedTariff,['driverId'=>6]),4,9,7,5),
+    'Historical transfer evidence cannot be assigned to another driver');
+same(false,TariffArchive::observedTariffShapeMatches(array_replace($observedTariff,['studentFeeSource'=>'agreed']),4,9,7,5),
+    'An observed agreed amount is not a tariff-table quote');
+same(true,TariffArchive::observedMonthlyRatesMatch($observedTariff,1200000,1000000),
+    'Both historical monthly bases must match the selected tariff row');
+same(false,TariffArchive::observedMonthlyRatesMatch($observedTariff,1200001,1000000),
+    'A tariff mismatch remains blocked');
+$tariffSnapshot=['feeSource'=>'taxi','schoolId'=>2,'academicYear'=>'1405-1406','distanceKm'=>6,
+    'vehicleClass'=>2,'parentMonthlyIrr'=>1200000,'driverMonthlyIrr'=>1000000];
+same(true,TariffArchive::observedTariffSnapshotMatches($observedTariff,$tariffSnapshot),
+    'An immutable tariff snapshot must match every observed pricing dimension and both amounts');
+same(false,TariffArchive::observedTariffSnapshotMatches($observedTariff,
+    array_replace($tariffSnapshot,['vehicleClass'=>1])),
+    'A class mismatch cannot be accepted as historical tariff evidence');
+same(false,TariffArchive::observedTariffSnapshotMatches($observedTariff,
+    array_replace($tariffSnapshot,['driverMonthlyIrr'=>1000001])),
+    'A driver-rate mismatch cannot be accepted as historical tariff evidence');
 same(30000000,Finance::prorate(30000000,30),'Full month');
 same(15000000,Finance::prorate(30000000,15),'Half month');
 same(0,Finance::prorate(30000000,0),'No service');

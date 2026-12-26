@@ -151,6 +151,93 @@ final class HistoricalAssignmentTariffArchive
             'archiveId'=>(int)$r['id']];
     }
 
+    /**
+     * A transfer event stores the exact source basis observed before moving a
+     * member. It can support payroll only when the old identity covers the
+     * complete requested period and the selected tariff row still reproduces
+     * both recorded monthly amounts exactly. A destination cache, stale rate,
+     * agreed amount or incomplete identity never qualifies.
+     */
+    public static function payrollBasisFromObservedTariff(PDO $pdo,int $agency,int $student,int $service,
+        int $driver,string $from,string $last,array $observed):?array
+    {
+        if(!self::schemaReady($pdo)||!self::observedTariffShapeMatches(
+            $observed,$agency,$student,$service,$driver))return null;
+        $identity=self::rows($pdo,'SELECT driver_id,vehicle_id FROM school_service_identity_periods
+            WHERE agency_id=? AND student_id=? AND service_id=? AND effective_from<=? AND effective_to>=?
+            ORDER BY id',[$agency,$student,$service,$from,$last]);
+        if(count($identity)!==1||(int)$identity[0]['driver_id']!==$driver||!(int)$identity[0]['vehicle_id'])return null;
+
+        $source=(string)$observed['studentFeeSource'];
+        $class=(int)$observed['vehicleClass'];$distance=$observed['distanceKm'];
+        $school=(int)$observed['schoolId'];$captured=$observed['tariffScheduleEvidence']??null;
+        if($captured!==null){
+            if(!is_array($captured)||!self::observedTariffSnapshotMatches($observed,$captured))return null;
+            $parent=(int)$captured['parentMonthlyIrr'];$driverMonthly=(int)$captured['driverMonthlyIrr'];
+        }else{
+            try{
+                if($source==='taxi'){
+                    $quote=TaxiOrganizationTariffs::quoteStudent($pdo,$agency,$school,$class,$distance);
+                    $parent=(int)($quote['parentPayableMonthly']??$quote['parentMonthly']??-1);
+                    $driverMonthly=(int)($quote['driverMonthly']??-1);
+                }elseif($source==='agency'){
+                    $year=(string)(($observed['academicYear']??null)?:AgencySchoolTariffs::YEAR);
+                    $amount=AgencySchoolTariffs::quote($pdo,$agency,$school,$year,$distance,$class);
+                    if($amount===null)return null;
+                    $parent=(int)$amount;$driverMonthly=(int)$amount;
+                }else{
+                    return null;
+                }
+            }catch(AuthException $e){
+                if($e->status===422)return null;
+                throw $e;
+            }
+        }
+        if(!self::observedMonthlyRatesMatch($observed,$parent,$driverMonthly))return null;
+        return ['driverMonthly'=>$driverMonthly,'feeSource'=>$source,'distanceKm'=>$distance,
+            'vehicleClass'=>$class,'identityVehicleId'=>(int)$identity[0]['vehicle_id'],
+            'evidenceKind'=>$captured?'captured_selected_tariff':'observed_transfer_matches_selected_tariff'];
+    }
+
+    /** Pure boundary used by the report and deterministic regression tests. */
+    public static function observedTariffShapeMatches(array $observed,int $agency,int $student,int $service,int $driver):bool
+    {
+        return (int)($observed['studentId']??0)===$student
+            &&(int)($observed['schoolId']??0)>0
+            &&(int)($observed['serviceId']??0)===$service
+            &&(int)($observed['driverId']??0)===$driver
+            &&in_array($observed['studentFeeSource']??null,['taxi','agency'],true)
+            &&in_array((int)($observed['vehicleClass']??0),[1,2,3],true)
+            &&is_numeric($observed['distanceKm']??null)&&(float)$observed['distanceKm']>=3
+            &&is_numeric($observed['parentMonthlyIrr']??null)&&(float)$observed['parentMonthlyIrr']>=0
+            &&is_numeric($observed['driverMonthlyIrr']??null)&&(float)$observed['driverMonthlyIrr']>=0
+            &&(int)($observed['agencyId']??$agency)===$agency;
+    }
+
+    public static function observedMonthlyRatesMatch(array $observed,int $parentMonthly,int $driverMonthly):bool
+    {
+        return is_numeric($observed['parentMonthlyIrr']??null)
+            &&is_numeric($observed['driverMonthlyIrr']??null)
+            &&$parentMonthly===(int)$observed['parentMonthlyIrr']
+            &&$driverMonthly===(int)$observed['driverMonthlyIrr'];
+    }
+
+    public static function observedTariffSnapshotMatches(array $observed,array $snapshot):bool
+    {
+        $year=($observed['studentFeeSource']??null)==='taxi'?TaxiOrganizationTariffs::YEAR
+            :(string)(($observed['academicYear']??null)?:AgencySchoolTariffs::YEAR);
+        return ($snapshot['feeSource']??null)===($observed['studentFeeSource']??null)
+            &&(int)($snapshot['schoolId']??0)===(int)($observed['schoolId']??0)
+            &&(string)($snapshot['academicYear']??'')===$year
+            &&(int)($snapshot['vehicleClass']??0)===(int)($observed['vehicleClass']??0)
+            &&is_numeric($snapshot['distanceKm']??null)
+            &&is_numeric($observed['distanceKm']??null)
+            &&(float)$snapshot['distanceKm']===(float)$observed['distanceKm']
+            &&is_numeric($snapshot['parentMonthlyIrr']??null)
+            &&is_numeric($snapshot['driverMonthlyIrr']??null)
+            &&self::observedMonthlyRatesMatch($observed,(int)$snapshot['parentMonthlyIrr'],(int)$snapshot['driverMonthlyIrr']);
+    }
+
     /** One archived sheet must cover the entire correction, and its identity
      * and content must still match. Partial sheets cannot be silently merged. */
     public static function resolve(PDO $pdo,int $agency,int $student,int $service,array $assignment,int $driver,int $vehicle,
