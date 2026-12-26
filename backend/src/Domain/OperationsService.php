@@ -761,7 +761,14 @@ final class OperationsService
             vh.id AS vehicle_id,vh.is_active AS vehicle_active,
             vh.model AS vehicle_model,vh.plate AS vehicle_plate,vh.tariff_vehicle_class AS vehicle_class".$actualDateSelect."
             FROM services sv".$memberJoin."
-            JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id AND st.is_active=1
+            JOIN students st ON st.id=ss.student_id AND st.agency_id=sv.agency_id
+              AND (st.is_active=1 OR ".($estimateRequested&&$hasActualServiceDates?"EXISTS(
+                SELECT 1 FROM service_assignment_effective_dates historical_member
+                WHERE historical_member.agency_id=sv.agency_id
+                  AND historical_member.service_id=sv.id AND historical_member.student_id=st.id
+                  AND historical_member.effective_from<='$to'
+                  AND historical_member.effective_to IS NOT NULL
+                  AND historical_member.effective_to>='$from')":"0").")
             LEFT JOIN drivers dr ON dr.id=sv.driver_id AND dr.agency_id=sv.agency_id
             LEFT JOIN vehicles vh ON vh.id=dr.vehicle_id AND vh.agency_id=sv.agency_id".$actualDateJoin."
             WHERE sv.agency_id=? AND
