@@ -755,7 +755,7 @@ final class OperationsService
           ) ss ON ss.service_id=sv.id'
           :' JOIN service_students ss ON ss.service_id=sv.id';
         $details=$p->prepare("SELECT sv.id AS service_id,sv.driver_id,sv.title,sv.code,sv.fee_source,sv.created_at AS service_created_at,sv.is_active AS service_current_active,
-            st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
+            st.id AS student_id,st.first_name AS student_first_name,st.last_name AS student_last_name,st.created_at AS student_created_at,st.monthly_fee,st.driver_base_monthly,st.fee_source AS student_fee_source,st.academic_year,st.tariff_distance_km,st.school_id,st.tariff_vehicle_class,
             dr.first_name AS driver_first_name,dr.last_name AS driver_last_name,
             dr.is_active AS driver_active,dr.status AS driver_status,
             vh.id AS vehicle_id,vh.is_active AS vehicle_active,
@@ -1128,6 +1128,30 @@ final class OperationsService
                     if(count($sources)!==1||!in_array($sources[0],ServicePricing::SOURCES,true))
                         throw new AuthException(409,'منبع کسورات نرخ‌های تاریخی انتقال یکسان نیست؛ تطبیق مالی لازم است.','HISTORICAL_TRANSFER_DEDUCTION_BASIS_REQUIRED');
                     $member['student_fee_source']=$sources[0];
+                }
+            }
+            // A closed service without a transfer event can still have a
+            // verifiable source rate. Recover it only from this student's
+            // recorded taxi basis, the immutable same-year schedule, and a
+            // dated identity covering the full historical service interval.
+            if($estimateRequested&&$actualEnd!==null&&!$historicalTransfer&&!$history&&$archiveBasis===null){
+                $lo=max($from,(string)$actualStart);$hi=min($to,$actualEnd);
+                if($lo<=$hi)$archiveBasis=HistoricalAssignmentTariffArchive::payrollBasisFromRecordedTaxiTariff(
+                    $p,$aid,$studentId,$serviceId,$currentDriver,$lo,$hi,[
+                        'agencyId'=>$aid,'studentId'=>$studentId,'schoolId'=>(int)$member['school_id'],
+                        'serviceId'=>$serviceId,'driverId'=>$currentDriver,
+                        'studentFeeSource'=>(string)$member['student_fee_source'],
+                        'serviceFeeSource'=>(string)$member['fee_source'],
+                        'academicYear'=>(string)$member['academic_year'],
+                        'parentMonthlyIrr'=>(int)$member['monthly_fee'],
+                        'driverMonthlyIrr'=>(int)$member['driver_base_monthly'],
+                        'vehicleClass'=>(int)$member['tariff_vehicle_class'],
+                        'distanceKm'=>$member['tariff_distance_km']]);
+                if($archiveBasis!==null){
+                    $member['driver_base_monthly']=$archiveBasis['driverMonthly'];
+                    $member['student_fee_source']=$archiveBasis['feeSource'];
+                    $member['tariff_distance_km']=$archiveBasis['distanceKm'];
+                    $member['tariff_vehicle_class']=$archiveBasis['vehicleClass'];
                 }
             }
             if($estimateRequested && ($historicalTransfer||(int)$member['service_current_active']!==1) && !$history && $archiveBasis===null){

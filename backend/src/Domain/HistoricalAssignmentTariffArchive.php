@@ -20,6 +20,12 @@ final class HistoricalAssignmentTariffArchive
         $q=$pdo->prepare($sql);$q->execute($args);return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    private static function isPublishedTaxiYear(mixed $raw):bool
+    {
+        try{return ContractBilling::year((string)$raw)===TaxiOrganizationTariffs::YEAR;}
+        catch(AuthException){return false;}
+    }
+
     /** Normalize an independently documented original km and alternatives. */
     public static function sheet(array $body):array
     {
@@ -177,7 +183,8 @@ final class HistoricalAssignmentTariffArchive
         }else{
             try{
                 if($source==='taxi'){
-                    $quote=TaxiOrganizationTariffs::quoteStudent($pdo,$agency,$school,$class,$distance);
+                    if(!self::isPublishedTaxiYear($observed['academicYear']??null))return null;
+                    $quote=TaxiOrganizationTariffs::quotePublishedStudent($pdo,$agency,$school,$class,$distance);
                     $parent=(int)($quote['parentPayableMonthly']??$quote['parentMonthly']??-1);
                     $driverMonthly=(int)($quote['driverMonthly']??-1);
                 }elseif($source==='agency'){
@@ -197,6 +204,33 @@ final class HistoricalAssignmentTariffArchive
         return ['driverMonthly'=>$driverMonthly,'feeSource'=>$source,'distanceKm'=>$distance,
             'vehicleClass'=>$class,'identityVehicleId'=>(int)$identity[0]['vehicle_id'],
             'evidenceKind'=>$captured?'captured_selected_tariff':'observed_transfer_matches_selected_tariff'];
+    }
+
+    /** Recover a closed, non-transfer assignment only from its existing
+     * student/service rate fields when those fields exactly reproduce the
+     * immutable annual taxi workbook and a dated driver/vehicle identity
+     * covers every requested day. Never use a destination rate or mutable
+     * override as historical evidence. */
+    public static function payrollBasisFromRecordedTaxiTariff(PDO $pdo,int $agency,int $student,int $service,
+        int $driver,string $from,string $last,array $recorded):?array
+    {
+        if(!self::schemaReady($pdo)||!self::observedTariffShapeMatches($recorded,$agency,$student,$service,$driver)
+            ||($recorded['studentFeeSource']??null)!=='taxi'||($recorded['serviceFeeSource']??null)!=='taxi'
+            ||!self::isPublishedTaxiYear($recorded['academicYear']??null))return null;
+        $identity=self::rows($pdo,'SELECT driver_id,vehicle_id FROM school_service_identity_periods
+            WHERE agency_id=? AND student_id=? AND service_id=? AND effective_from<=? AND effective_to>=?
+            ORDER BY id',[$agency,$student,$service,$from,$last]);
+        if(count($identity)!==1||(int)$identity[0]['driver_id']!==$driver||!(int)$identity[0]['vehicle_id'])return null;
+        try{
+            $quote=TaxiOrganizationTariffs::quotePublishedStudent($pdo,$agency,(int)$recorded['schoolId'],
+                (int)$recorded['vehicleClass'],$recorded['distanceKm']);
+        }catch(AuthException $e){if($e->status===422)return null;throw $e;}
+        $parent=(int)($quote['parentPayableMonthly']??$quote['parentMonthly']??-1);
+        $driverMonthly=(int)($quote['driverMonthly']??-1);
+        if(!self::observedMonthlyRatesMatch($recorded,$parent,$driverMonthly))return null;
+        return ['driverMonthly'=>$driverMonthly,'feeSource'=>'taxi','distanceKm'=>$recorded['distanceKm'],
+            'vehicleClass'=>(int)$recorded['vehicleClass'],'identityVehicleId'=>(int)$identity[0]['vehicle_id'],
+            'evidenceKind'=>'recorded_rate_matches_published_taxi_tariff'];
     }
 
     /** Pure boundary used by the report and deterministic regression tests. */

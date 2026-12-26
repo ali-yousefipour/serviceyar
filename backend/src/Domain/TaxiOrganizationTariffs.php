@@ -71,12 +71,12 @@ final class TaxiOrganizationTariffs
     public static function rates(PDO $pdo,int $district,string $class): array {
         return self::overrides($pdo,$district,$class)+self::defaults($district,$class);
     }
-    public static function quote(PDO $pdo,int $district,mixed $class,mixed $distance,array $options=[]): array {
+    public static function quote(PDO $pdo,int $district,mixed $class,mixed $distance,array $options=[],bool $publishedScheduleOnly=false): array {
         $class=self::vehicle($class);
         if(!is_numeric($distance)||!is_finite((float)$distance)||(float)$distance<=0||(float)$distance>200)
             throw new AuthException(422,'مسافت باید عدد مثبت و حداکثر ۲۰۰ کیلومتر باشد.','INVALID_TAXI_DISTANCE');
         $km=max(3,(int)ceil((float)$distance));
-        $rates=self::rates($pdo,$district,$class);
+        $rates=$publishedScheduleOnly?self::defaults($district,$class):self::rates($pdo,$district,$class);
         if(isset($rates[$km]))$rate=$rates[$km];
         else {
             $last=$rates[20]??null;
@@ -144,6 +144,26 @@ final class TaxiOrganizationTariffs
         if($region===false)throw new AuthException(422,'مدرسه متعلق به شرکت نیست.','SCHOOL_MISMATCH');
         return self::quote($pdo,self::district($region),$class,$distance,$options);
     }
+
+    /** Reproduce the immutable annual workbook without consulting mutable
+     * administrator overrides that may have changed since service. */
+    public static function quotePublishedStudent(PDO $pdo,int $agencyId,int $schoolId,mixed $class,mixed $distance,array $options=[]):array
+    {
+        $q=$pdo->prepare('SELECT region FROM schools WHERE id=? AND agency_id=?');
+        $q->execute([$schoolId,$agencyId]);$region=$q->fetchColumn();
+        if($region===false)throw new AuthException(422,'مدرسه متعلق به شرکت نیست.','SCHOOL_MISMATCH');
+        return self::quote($pdo,self::district($region),$class,$distance,$options,true);
+    }
+
+    /** Historical use requires an exact whole-rial match to the immutable
+     * published source; a one-rial mismatch is not rounded away. */
+    public static function matchesPublishedHistoricalQuote(array $quote,int $parentMonthly,int $driverMonthly):bool
+    {
+        return empty($quote['overridden'])
+            &&(int)($quote['parentPayableMonthly']??$quote['parentMonthly']??-1)===$parentMonthly
+            &&(int)($quote['driverMonthly']??-1)===$driverMonthly;
+    }
+
     public static function editor(int $uid,int $district,string $class): array {
         if(!Authorization::isSuperAdmin($uid))throw new AuthException(403,'فقط ادمین کل به نرخ‌نامه تاکسیرانی دسترسی دارد.','SUPER_ADMIN_REQUIRED');
         if(!isset(self::TRAFFIC[$district]))throw new AuthException(422,'ناحیه معتبر نیست.','INVALID_DISTRICT');
