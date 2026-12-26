@@ -76,7 +76,7 @@ try{
  $sepandReady=\ServiceYar\Domain\SepandSchemaMaintenance::repair($uid,'REPAIR_SEPAND_SCHEMA');
  check(($sepandReady['alreadyReady']??false)===true,'Sepand schema preparation is safely idempotent');
  $operator=(int)$p->query("SELECT id FROM roles WHERE name='operator'")->fetchColumn();$p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$viewer,$operator]);$p->prepare('INSERT INTO agency_users(agency_id,user_id) VALUES(?,?)')->execute([$a,$viewer]);
- $school=D::save($uid,$a,'schools',['name'=>'مدرسه الف','schoolType'=>'متوسطه']);$otherSchool=D::save($uid,$b,'schools',['name'=>'مدرسه ب','schoolType'=>'متوسطه']);
+ $school=D::save($uid,$a,'schools',['name'=>'مدرسه الف','schoolType'=>'متوسطه','region'=>'1']);$otherSchool=D::save($uid,$b,'schools',['name'=>'مدرسه ب','schoolType'=>'متوسطه','region'=>'1']);
  $plan=[['name'=>'شیفت یک','pattern'=>'odd_weeks','start'=>'07:10','end'=>'12:30','holidays'=>[6]]];
  check(\ServiceYar\Domain\SchoolShifts::save($uid,$a,(int)$school['id'],['shifts'=>$plan])===$plan,'School shift schedule round trips');
  rejected(fn()=>\ServiceYar\Domain\SchoolShifts::save($viewer,$a,(int)$school['id'],['shifts'=>[]]),'FORBIDDEN');
@@ -993,7 +993,7 @@ try{
  $office=\ServiceYar\Integrations\Neshan::config($a)['companyLocation'];check((float)$office['latitude']===36.3&& (float)$office['longitude']===59.6,'Company map location persists in agency settings');
  check(\ServiceYar\Integrations\Neshan::config($b)['companyLocation']===null,'Company map location is isolated by agency');
  rejected(fn()=>\ServiceYar\Settings\SettingsService::put($uid,$a,['company_location'=>['latitude'=>91,'longitude'=>59.6]]),'LOCATION_REQUIRED');
- $p->prepare("INSERT INTO agency_school_tariffs(agency_id,academic_year,region,vehicle_class,distance_km,amount_irr) VALUES(?, '1405-1406', '', 1, 5, 18852524)")->execute([$a]);
+ $p->prepare("INSERT INTO agency_school_tariffs(agency_id,academic_year,region,vehicle_class,distance_km,amount_irr) VALUES(?, '1405-1406', '1', 1, 5, 18852524)")->execute([$a]);
  $tariffStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'آزمایش تعرفه','lastName'=>'سرویس','mobile'=>'09120000981','academicYear'=>'1405/1406','tariffDistanceKm'=>5,'tariffVehicleClass'=>1]);
  check((int)$tariffStudent['monthly_fee']===18852524,'Student tariff resolves Persian academic year separator');
  check(\ServiceYar\Domain\AgencySchoolTariffs::quote($p,$a,(int)$school['id'],'1405/1406','5.2',1)===null,'Fractional distance never selects an unrelated tariff');
@@ -1087,7 +1087,11 @@ try{
  $matches=D::list($uid,$a,'services',['schoolId'=>$secondSchool['id'],'driverId'=>$ad['id'],'status'=>'active','search'=>'مدرسه دوم همین شرکت']);
  check(array_map('intval',array_column($matches['items'],'id'))===[(int)$newService['id']],'Service filters combine driver, status and a secondary school name');
  check(D::list($uid,$a,'services',['search'=>'تخصیص آزمون','shift'=>'no-such-shift'])['pagination']['total']===0,'Shift constrains service search by driver name');
- check((int)D::get($uid,$a,'students',(int)$tariffStudent['id'])['monthly_fee']===18852524,'Service creation saves a missing student fee from the stored tariff inputs');
+ $officialStudentQuote=\ServiceYar\Domain\TaxiOrganizationTariffs::quoteStudent($p,$a,(int)$school['id'],1,5);
+ check(($newService['fee_source']??null)==='taxi'&&
+   (int)D::get($uid,$a,'students',(int)$tariffStudent['id'])['monthly_fee']===
+     (int)($officialStudentQuote['parentPayableMonthly']??$officialStudentQuote['parentMonthly']),
+   'New service defaults to organization tariff and saves the exact quoted student fee');
  rejected(fn()=>D::save($uid,$a,'services',['title'=>'rollback-service-'.$tag,'actualServiceStart'=>'2026-09-23','startReason'=>'Documented start fixture','capacity'=>2,'driverId'=>$ad['id'],'schoolIds'=>[$school['id']],'studentIds'=>[$secondStudent['id']]]),'SCHOOL_MISMATCH');
  $q=$p->prepare('SELECT COUNT(*) FROM services WHERE agency_id=? AND title=?');$q->execute([$a,'rollback-service-'.$tag]);check((int)$q->fetchColumn()===0,'Failed member assignment rolls back service creation');
  $draftStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'آزمون','lastName'=>'مهر','mobile'=>'09120000982']);

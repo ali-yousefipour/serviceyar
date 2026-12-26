@@ -8,11 +8,18 @@ use ServiceYar\Auth\AuthException;
 /** Shared tuition and driver-base resolver. All money amounts are monthly IRR. */
 final class ServicePricing {
     public const SOURCES=['taxi','agency','agreed'];
+    public const DEFAULT_SOURCE='taxi';
 
     public static function source(mixed $raw): string {
-        $mode=(string)($raw??'taxi');
+        $mode=(string)($raw??self::DEFAULT_SOURCE);
         if(!in_array($mode,self::SOURCES,true))throw new AuthException(422,'روش محاسبه هزینه باید تاکسیرانی، تعرفه شرکت یا توافقی باشد.','INVALID_FEE_SOURCE');
         return $mode;
+    }
+
+    /** A new membership follows the target service's selected tariff source.
+     * Older student prices must not silently override that service choice. */
+    public static function assignmentSource(array $service): string {
+        return self::source($service['fee_source']??self::DEFAULT_SOURCE);
     }
     /**
      * An approved physical vehicle swap does not authorize changing tuition.

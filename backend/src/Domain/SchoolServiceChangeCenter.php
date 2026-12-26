@@ -131,7 +131,7 @@ final class SchoolServiceChangeCenter
         $q->execute([$b['serviceId'],$agency]);$service=$q->fetch(PDO::FETCH_ASSOC);
         if(!$service||(int)$service['is_active']!==1)
             throw new AuthException(404,'سرویس مبدأ فعال یافت نشد.','NOT_FOUND');
-        $q=$pdo->prepare('SELECT id,school_id,monthly_fee,driver_base_monthly,academic_year,is_active,
+        $q=$pdo->prepare('SELECT id,agency_id,school_id,monthly_fee,driver_base_monthly,academic_year,is_active,
                     tariff_distance_km,tariff_vehicle_class,fee_source,tariff_calculated_at
              FROM students WHERE id=? AND agency_id=?'.($lock?' FOR UPDATE':''));
         $q->execute([$b['studentId'],$agency]);$student=$q->fetch(PDO::FETCH_ASSOC);
@@ -362,25 +362,52 @@ final class SchoolServiceChangeCenter
         if(in_array($b['type'],['terminate','detach','schedule_end'],true)||
            ($calendarPolicy['parentCreditBps']>0||$calendarPolicy['driverReductionBps']>0))
             $contractEvidence=SchoolServiceContractImpact::fetch($pdo,$agency,$b['studentId'],$b['from']);
+        $transferTariffEvidence=in_array($b['type'],['transfer','school_transfer'],true)
+            ?self::selectedTariffEvidence($pdo,$agency,$student):null;
         return ['service'=>$service,'student'=>$student,'assignments'=>$assignments,
             'periods'=>$periods,'open'=>$open[0]??null,'completedDetach'=>$completedDetach,'target'=>$target,'temporary'=>$temporary,
-            'contractEvidence'=>$contractEvidence,'calendarPolicy'=>$calendarPolicy];
+            'contractEvidence'=>$contractEvidence,'calendarPolicy'=>$calendarPolicy,
+            'transferTariffEvidence'=>$transferTariffEvidence];
     }
     /**
      * Preserve exactly what the operator's transaction observed. In a
      * retroactive transfer this is not proof that the observed rate applied
      * on every earlier day; consumers must still resolve dated rate evidence.
      */
-    private static function observedBasis(array $student,array $service):array
+    private static function selectedTariffEvidence(PDO $pdo,int $agency,array $student):?array
     {
-        return ['studentId'=>(int)$student['id'],'schoolId'=>(int)$student['school_id'],
+        try{
+            $source=ServicePricing::source($student['fee_source']??null);
+            if(!in_array($source,['taxi','agency'],true))return null;
+            $class=(int)($student['tariff_vehicle_class']??0);
+            if(!in_array($class,[1,2,3],true))return null;
+            $quote=ServiceFinancialBasis::quoteStudent($pdo,$agency,$student,$source,$class);
+        }catch(AuthException $e){
+            if($e->status===422)return null;
+            throw $e;
+        }
+        if(!is_numeric($student['monthly_fee']??null)||!is_numeric($student['driver_base_monthly']??null)
+            ||(int)$quote['monthlyFee']!==(int)$student['monthly_fee']
+            ||(int)$quote['driverBaseMonthly']!==(int)$student['driver_base_monthly'])return null;
+        $year=$source==='taxi'?(string)($quote['academicYear']??TaxiOrganizationTariffs::YEAR)
+            :(string)(($student['academic_year']??null)?:AgencySchoolTariffs::YEAR);
+        return ['feeSource'=>$source,'schoolId'=>(int)$student['school_id'],
+            'academicYear'=>$year,
+            'distanceKm'=>$student['tariff_distance_km'],'vehicleClass'=>$class,
+            'parentMonthlyIrr'=>(int)$quote['monthlyFee'],'driverMonthlyIrr'=>(int)$quote['driverBaseMonthly']];
+    }
+
+    private static function observedBasis(array $student,array $service,?array $tariffEvidence=null):array
+    {
+        return ['agencyId'=>(int)$student['agency_id'],'studentId'=>(int)$student['id'],'schoolId'=>(int)$student['school_id'],
             'serviceId'=>(int)$service['id'],'driverId'=>(int)($service['driver_id']??0),
             'academicYear'=>$student['academic_year'],'distanceKm'=>$student['tariff_distance_km'],
             'vehicleClass'=>$student['tariff_vehicle_class'],'studentFeeSource'=>$student['fee_source'],
             'serviceFeeSource'=>$service['fee_source'],'parentMonthlyIrr'=>$student['monthly_fee']===null?null:(int)$student['monthly_fee'],
             'driverMonthlyIrr'=>$student['driver_base_monthly']===null?null:(int)$student['driver_base_monthly'],
             'tariffCalculatedAt'=>$student['tariff_calculated_at'],
-            'evidenceKind'=>'observed_cache_not_dated_rate'];
+            'tariffScheduleEvidence'=>$tariffEvidence,
+            'evidenceKind'=>$tariffEvidence?'selected_tariff_snapshot_matches_cache':'observed_cache_not_dated_rate'];
     }
 
     private static function impact(array $b,array $snapshot):array
@@ -391,7 +418,7 @@ final class SchoolServiceChangeCenter
             'serviceState'=>'voided','contractChanged'=>false,'invoiceChanged'=>false,
             'settledPayrollChanged'=>false,'requiresFinancialReconciliation'=>false,
             'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
-            'observedSourceBasis'=>self::observedBasis($snapshot['student'],$snapshot['service']),
+            'observedSourceBasis'=>self::observedBasis($snapshot['student'],$snapshot['service'],$snapshot['transferTariffEvidence']??null),
             'recordedServiceDays'=>0,'membershipRemoved'=>true,'preservedFinancialRecords'=>true,
             'serviceSummary'=>'rebuilt_from_remaining_members',
             'explanation'=>'فقط تخصیص آزمایشیِ بدون روز خدمت و تاریخ شروع آن از محاسبات جاری حذف می‌شود. سابقهٔ ابطال برای حسابرسی باقی می‌ماند؛ دوره‌های پیشین، قراردادها، فاکتورها، دریافت‌ها و اسناد حقوق تغییر نمی‌کنند. جمع سرویس با مبنای اعضای باقی‌مانده بازسازی می‌شود؛ اگر مبنای عضوی ناقص باشد، ابطال ثبت می‌شود و بازسازی جمع و بررسی حقوق جداگانه علامت‌گذاری می‌شود.'
@@ -407,7 +434,7 @@ final class SchoolServiceChangeCenter
             'completedMembershipCleanup'=>!empty($snapshot['completedDetach']),
             'preservedClosedServicePeriods'=>!empty($snapshot['completedDetach']),
             'parentMonthlyBasisIrr'=>$monthlyParent,'driverMonthlyBasisIrr'=>$monthlyDriver,
-            'observedSourceBasis'=>self::observedBasis($snapshot['student'],$snapshot['service']),
+            'observedSourceBasis'=>self::observedBasis($snapshot['student'],$snapshot['service'],$snapshot['transferTariffEvidence']??null),
             'estimatedRefundIrr'=>null,'contractImpact'=>$contractImpact,'calendarImpact'=>$calendarImpact,
             'illustrativeUnservedValueIrr'=>$contractImpact['illustrativeUnservedValueIrr'],
             'refundPolicy'=>'manual_review_required',
