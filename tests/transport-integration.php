@@ -1006,6 +1006,9 @@ try{
 
  $p->prepare('UPDATE students SET monthly_fee=0 WHERE id=?')->execute([$tariffStudent['id']]);
  rejected(fn()=>D::save($uid,$a,'services',array_diff_key(['capacity'=>5,'driverId'=>$ad['id']]+$wizard,['actualServiceStart'=>true])),'ACTUAL_SERVICE_START_REQUIRED');
+ // New services default to the organization tariff, which requires an explicit
+ // school district. Keep this integration fixture representative of valid data.
+ D::save($uid,$a,'schools',['region'=>'1'],(int)$school['id']);
  $newService=D::save($uid,$a,'services',['capacity'=>5,'driverId'=>$ad['id']]+$wizard);
  check((int)D::get($uid,$a,'vehicles',(int)$av['id'])['capacity']===5,'New service expands registered vehicle capacity');
  check((int)$newService['capacity']===5,'New service retains expanded capacity');
