@@ -1087,7 +1087,11 @@ try{
  $matches=D::list($uid,$a,'services',['schoolId'=>$secondSchool['id'],'driverId'=>$ad['id'],'status'=>'active','search'=>'مدرسه دوم همین شرکت']);
  check(array_map('intval',array_column($matches['items'],'id'))===[(int)$newService['id']],'Service filters combine driver, status and a secondary school name');
  check(D::list($uid,$a,'services',['search'=>'تخصیص آزمون','shift'=>'no-such-shift'])['pagination']['total']===0,'Shift constrains service search by driver name');
- check((int)D::get($uid,$a,'students',(int)$tariffStudent['id'])['monthly_fee']===18852524,'Service creation saves a missing student fee from the stored tariff inputs');
+ $officialStudentQuote=\ServiceYar\Domain\TaxiOrganizationTariffs::quoteStudent($p,$a,(int)$school['id'],1,5);
+ check(($newService['fee_source']??null)==='taxi'&&
+   (int)D::get($uid,$a,'students',(int)$tariffStudent['id'])['monthly_fee']===
+     (int)($officialStudentQuote['parentPayableMonthly']??$officialStudentQuote['parentMonthly']),
+   'New service defaults to organization tariff and saves the exact quoted student fee');
  rejected(fn()=>D::save($uid,$a,'services',['title'=>'rollback-service-'.$tag,'actualServiceStart'=>'2026-09-23','startReason'=>'Documented start fixture','capacity'=>2,'driverId'=>$ad['id'],'schoolIds'=>[$school['id']],'studentIds'=>[$secondStudent['id']]]),'SCHOOL_MISMATCH');
  $q=$p->prepare('SELECT COUNT(*) FROM services WHERE agency_id=? AND title=?');$q->execute([$a,'rollback-service-'.$tag]);check((int)$q->fetchColumn()===0,'Failed member assignment rolls back service creation');
  $draftStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'آزمون','lastName'=>'مهر','mobile'=>'09120000982']);
