@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "c8c6317fb82baa95be211ca8e6ed405320b6fe0eeb5a3098df98593588a9d990",
+    "docs/user-guide/guide.json": "d168ba740a84de7e6b6706d186964eaaedcab4fe9164e3d5dd0128d03114f5c4",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -68,5 +68,5 @@
     "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6",
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5"
   },
-  "pdf": "ac1c67c89919727b9f966fef768e2d6af219917cf374d024f0c2c86cdee5e3cc"
+  "pdf": "589f22725ba656fd57e62b5110b385561ea8100314afa2544786f53ddab36b34"
 }
