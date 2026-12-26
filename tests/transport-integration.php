@@ -76,7 +76,7 @@ try{
  $sepandReady=\ServiceYar\Domain\SepandSchemaMaintenance::repair($uid,'REPAIR_SEPAND_SCHEMA');
  check(($sepandReady['alreadyReady']??false)===true,'Sepand schema preparation is safely idempotent');
  $operator=(int)$p->query("SELECT id FROM roles WHERE name='operator'")->fetchColumn();$p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$viewer,$operator]);$p->prepare('INSERT INTO agency_users(agency_id,user_id) VALUES(?,?)')->execute([$a,$viewer]);
- $school=D::save($uid,$a,'schools',['name'=>'مدرسه الف','schoolType'=>'متوسطه']);$otherSchool=D::save($uid,$b,'schools',['name'=>'مدرسه ب','schoolType'=>'متوسطه']);
+ $school=D::save($uid,$a,'schools',['name'=>'مدرسه الف','schoolType'=>'متوسطه','region'=>'1']);$otherSchool=D::save($uid,$b,'schools',['name'=>'مدرسه ب','schoolType'=>'متوسطه','region'=>'1']);
  $plan=[['name'=>'شیفت یک','pattern'=>'odd_weeks','start'=>'07:10','end'=>'12:30','holidays'=>[6]]];
  check(\ServiceYar\Domain\SchoolShifts::save($uid,$a,(int)$school['id'],['shifts'=>$plan])===$plan,'School shift schedule round trips');
  rejected(fn()=>\ServiceYar\Domain\SchoolShifts::save($viewer,$a,(int)$school['id'],['shifts'=>[]]),'FORBIDDEN');
@@ -993,7 +993,7 @@ try{
  $office=\ServiceYar\Integrations\Neshan::config($a)['companyLocation'];check((float)$office['latitude']===36.3&& (float)$office['longitude']===59.6,'Company map location persists in agency settings');
  check(\ServiceYar\Integrations\Neshan::config($b)['companyLocation']===null,'Company map location is isolated by agency');
  rejected(fn()=>\ServiceYar\Settings\SettingsService::put($uid,$a,['company_location'=>['latitude'=>91,'longitude'=>59.6]]),'LOCATION_REQUIRED');
- $p->prepare("INSERT INTO agency_school_tariffs(agency_id,academic_year,region,vehicle_class,distance_km,amount_irr) VALUES(?, '1405-1406', '', 1, 5, 18852524)")->execute([$a]);
+ $p->prepare("INSERT INTO agency_school_tariffs(agency_id,academic_year,region,vehicle_class,distance_km,amount_irr) VALUES(?, '1405-1406', '1', 1, 5, 18852524)")->execute([$a]);
  $tariffStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'آزمایش تعرفه','lastName'=>'سرویس','mobile'=>'09120000981','academicYear'=>'1405/1406','tariffDistanceKm'=>5,'tariffVehicleClass'=>1]);
  check((int)$tariffStudent['monthly_fee']===18852524,'Student tariff resolves Persian academic year separator');
  check(\ServiceYar\Domain\AgencySchoolTariffs::quote($p,$a,(int)$school['id'],'1405/1406','5.2',1)===null,'Fractional distance never selects an unrelated tariff');
@@ -1006,9 +1006,6 @@ try{
 
  $p->prepare('UPDATE students SET monthly_fee=0 WHERE id=?')->execute([$tariffStudent['id']]);
  rejected(fn()=>D::save($uid,$a,'services',array_diff_key(['capacity'=>5,'driverId'=>$ad['id']]+$wizard,['actualServiceStart'=>true])),'ACTUAL_SERVICE_START_REQUIRED');
- // New services default to the organization tariff, which requires an explicit
- // school district. Keep this integration fixture representative of valid data.
- D::save($uid,$a,'schools',['region'=>'1'],(int)$school['id']);
  $newService=D::save($uid,$a,'services',['capacity'=>5,'driverId'=>$ad['id']]+$wizard);
  check((int)D::get($uid,$a,'vehicles',(int)$av['id'])['capacity']===5,'New service expands registered vehicle capacity');
  check((int)$newService['capacity']===5,'New service retains expanded capacity');
