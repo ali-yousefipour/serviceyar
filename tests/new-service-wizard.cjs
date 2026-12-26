@@ -61,8 +61,9 @@ assert(source.includes('const liveRows=rows.filter(r=>!r.actual_service_end)')&&
 assert(wizard.includes('id="editServiceVehicle"'),'Missing selected vehicle editor');
 assert(wizard.includes("formResource('vehicles',vehicleId,")&&wizard.includes('driverVehicleCache.set(vehicleId,updated)'),'Vehicle editor must reload saved vehicle');
 assert(wizard.includes('driverId!==selectedId')&&wizard.includes('selectDriver(driver);'),'Vehicle refresh must guard driver changes and synchronize capacity');
-assert(wizard.includes('name="actualServiceStart" required'),'New service requires actual start');
-assert(wizard.includes('name="startReason" type="text" required'),'New service requires evidence');
-assert(wizard.includes("form.elements.actualServiceStart.checkValidity()"),'Submission checks date');
+assert(!/name="actualServiceStart" required/.test(wizard),'An empty service has no student start date to require');
+assert(wizard.includes('form.elements.actualServiceStart.required=chosen.size>0')&&wizard.includes('form.elements.startReason.required=chosen.size>0'),'Start date and evidence are required exactly when initial students are selected');
+assert(wizard.includes("if(chosen.size&&!form.elements.actualServiceStart.value)"),'Initial student allocation still requires a real start date');
+assert(wizard.includes('سرویس خالی')&&wizard.includes('بعداً'),'The wizard explains empty-service creation and later transfer');
 assert(!memberSource.includes('form.elements.actualServiceStart.value=now'),'Data entry time must not be prefilled as service start');
 console.log('New-service wizard financial, actual service start and capacity checks passed');

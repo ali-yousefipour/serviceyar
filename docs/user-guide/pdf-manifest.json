@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "89e99b3f4587ecba36c4deed914ad493a361dc7174573e9426c184ab4e6dd76a",
+    "docs/user-guide/guide.json": "82fe51c0e652ada362eebbd5d6e5c40156970df13097b8f7cdb3d207ffaae9f8",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -54,12 +54,12 @@
     "frontend/guide/images/service-charges.png": "8e734182eb940ed930eb2836a624e795356d17bb57517fa9d9f1cee1381ff134",
     "frontend/guide/images/service-details.png": "40eef2a398524ccc8b9e72fa0ca5f3ddec772e705f5513b0b10b600459199054",
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5",
-    "frontend/guide/images/services-new.png": "934da20800f3566212c8de5a5c1307f8d4d7de4d75e4a9f76e5684113c4ef3a5",
+    "frontend/guide/images/services-empty-destination.png": "7222087cdf4baa667596d07e157f3e9aa66517d4f2a225b377a61652cf50de43",
     "frontend/guide/images/services.png": "1714de4fbf63a7fcb374ba9ce770e47af6434d35bf0c0e9a3f344acd7b33a3ea",
     "frontend/guide/images/student-discounts.png": "1ab7019e79e4ca50c644d11d88c0ffabf9c1142edb36f55342191baa564d6071",
     "frontend/guide/images/students-new.png": "c47326447fdab1e0aed422b20c3a66cf8cbb0ce1c1b5f3ace667371ecb6f4062",
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "9555a48c69ba5ba021003dce3cb5f0670b3bf30dc5bc9ec11e9c05eff1f5b936"
+  "pdf": "cf08a96cde40ab52a034f687e8b069c6a921a57419e840b6071a786f10a53ede"
 }
