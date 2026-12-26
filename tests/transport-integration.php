@@ -1168,6 +1168,8 @@ try{
  // Regression: a larger linked vehicle permits assigning additional students to its running service.
  $seatVehicle=D::save($uid,$a,'vehicles',['plate'=>'88ب98765','capacity'=>4]);
  $seatDriver=D::save($uid,$a,'drivers',['firstName'=>'ظرفیت','lastName'=>'آزمایشی','status'=>'active','vehicleId'=>$seatVehicle['id']]);
+ $legacyDuplicateDriver=D::save($uid,$a,'drivers',['firstName'=>'راننده','lastName'=>'اتصال تکراری','status'=>'active']);
+ $p->prepare('UPDATE drivers SET vehicle_id=? WHERE id=? AND agency_id=?')->execute([$seatVehicle['id'],$legacyDuplicateDriver['id'],$a]);
  $seatService=D::save($uid,$a,'services',['title'=>'سرویس افزایش ظرفیت','schoolId'=>$school['id'],'driverId'=>$seatDriver['id'],'capacity'=>4]);
  $seatStudents=[];
  for($i=0;$i<6;$i++){
@@ -1178,8 +1180,11 @@ try{
  foreach($seatStudents as $seatStudent)$payrollFixture->execute([100,(int)$seatStudent['id'],$a]);
  for($i=0;$i<4;$i++)D::assignStudent($uid,$a,(int)$seatService['id'],(int)$seatStudents[$i]['id']);
  rejected(fn()=>D::assignStudent($uid,$a,(int)$seatService['id'],(int)$seatStudents[4]['id']),'CAPACITY_EXCEEDED');
- $seatVehicle=D::save($uid,$a,'vehicles',['capacity'=>5],(int)$seatVehicle['id']);
+ $seatVehicle=D::save($uid,$a,'vehicles',['capacity'=>5,'driverId'=>(int)$seatDriver['id']],(int)$seatVehicle['id']);
  check((int)$seatVehicle['capacity']===5,'Updated vehicle capacity persists');
+ check((int)D::get($uid,$a,'drivers',(int)$seatDriver['id'])['vehicle_id']===(int)$seatVehicle['id']&&
+   (int)D::get($uid,$a,'drivers',(int)$legacyDuplicateDriver['id'])['vehicle_id']===(int)$seatVehicle['id'],
+   'Capacity-only save preserves legacy duplicate driver links without selecting or rewriting them');
  check((int)D::get($uid,$a,'services',(int)$seatService['id'])['capacity']===5,'Active service inherits expanded vehicle capacity');
  D::assignStudent($uid,$a,(int)$seatService['id'],(int)$seatStudents[4]['id']);
  check(count(D::serviceStudents($uid,$a,(int)$seatService['id']))===5,'The new fifth seat accepts a student');
@@ -1188,6 +1193,22 @@ try{
  $p->prepare('UPDATE services SET capacity=4 WHERE id=?')->execute([$seatService['id']]);
  D::save($uid,$a,'vehicles',['capacity'=>5],(int)$seatVehicle['id']);
  check((int)D::get($uid,$a,'services',(int)$seatService['id'])['capacity']===5,'Legacy capacity mismatches recover on vehicle resave');
+ // Membership must still save when an unrelated missing driver base prevents
+ // rebuilding the service cache; no stale or guessed total is written.
+ $reviewService=D::save($uid,$a,'services',['title'=>'نیازمند بازبینی مبنای حقوق',
+   'schoolId'=>$school['id'],'driverId'=>$seatDriver['id'],'capacity'=>3,'feeSource'=>'agreed']);
+ $reviewStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],'firstName'=>'مبنای',
+   'lastName'=>'نامشخص','mobile'=>'09120000967','monthlyFee'=>'600000','feeSource'=>'agreed']);
+ $p->prepare('UPDATE students SET driver_base_monthly=NULL WHERE id=? AND agency_id=?')
+   ->execute([$reviewStudent['id'],$a]);
+ $reviewAssignment=O::assign($uid,$a,(int)$reviewService['id'],(int)$reviewStudent['id'],null,null,
+   '2026-11-01','تخصیص مستند با نیاز به بازبینی مبنای حقوق');
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=? AND student_id=?');
+ $q->execute([$reviewService['id'],$reviewStudent['id']]);
+ check($reviewAssignment['payrollReviewRequired']===true&&
+   ($reviewAssignment['payrollReview']['code']??null)==='DRIVER_BASE_MONTHLY_REQUIRED'&&
+   (int)$q->fetchColumn()===1,
+   'Valid dated assignment persists while a missing payroll base is explicitly deferred for review');
  // Official taxi tariff defaults from supplied Excel: 3 km, economy, district 1.
  $default=\ServiceYar\Domain\TaxiOrganizationTariffs::quote($p,1,'economy',3);
  check($default['driverMonthly']===10000000&&$default['parentMonthly']===12090569,'Taxi workbook fee baseline matches 1405 reference');
@@ -1823,6 +1844,43 @@ try{
  check((int)$q->fetchColumn()===2,'Former service history survives detachment');
  check(count(\ServiceYar\Domain\SchoolServiceChangeCenter::history($uid,$a,(int)$changeService['id']))===4,
    'Detachment is separately auditable');
+
+ // A previously terminated row can be removed from the current roster using
+ // the exact recorded last day, without ending or rewriting its closed period.
+ $completedStudent=D::save($uid,$a,'students',['schoolId'=>$school['id'],
+   'firstName'=>'عضویت','lastName'=>'پایان‌یافته','mobile'=>'09120000662','monthlyFee'=>'1000000']);
+ $p->prepare("UPDATE students SET driver_base_monthly=1000000,fee_source='agreed' WHERE id=? AND agency_id=?")
+   ->execute([$completedStudent['id'],$a]);
+ $completedService=D::save($uid,$a,'services',['title'=>'پاک‌سازی عضویت پایان‌یافته',
+   'schoolId'=>$school['id'],'driverId'=>$driver['id'],'capacity'=>3,'status'=>'active']);
+ O::assign($uid,$a,(int)$completedService['id'],(int)$completedStudent['id'],null,null,
+   '2026-11-01','شروع مستند برای پاک‌سازی سابقه پایان‌یافته');
+ $completedBase=['serviceId'=>(int)$completedService['id'],'studentId'=>(int)$completedStudent['id'],
+   'cause'=>'parent_request','reason'=>'پاک‌سازی عضویت پس از پایان ثبت‌شده'];
+ $terminate=$completedBase+['type'=>'terminate','from'=>'2026-11-28'];
+ $terminatePreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$terminate);
+ \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$terminate+[
+   'requestKey'=>hash('sha256','complete-then-cleanup-terminate'),'confirmed'=>true,
+   'previewFingerprint'=>$terminatePreview['previewFingerprint']]);
+ rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,
+   $completedBase+['type'=>'detach','from'=>'2026-11-27']),
+   'COMPLETED_SERVICE_END_DATE_MISMATCH');
+ $cleanup=$completedBase+['type'=>'detach','from'=>'2026-11-28'];
+ $cleanupPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$a,$cleanup);
+ check($cleanupPreview['impact']['completedMembershipCleanup']===true&&
+   $cleanupPreview['impact']['preservedClosedServicePeriods']===true,
+   'Completed membership cleanup preview preserves the closed period');
+ \ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$a,$cleanup+[
+   'requestKey'=>hash('sha256','complete-then-cleanup-detach'),'confirmed'=>true,
+   'previewFingerprint'=>$cleanupPreview['previewFingerprint']]);
+ $q=$p->prepare('SELECT effective_from,effective_to FROM service_assignment_effective_dates
+   WHERE agency_id=? AND service_id=? AND student_id=? ORDER BY id');
+ $q->execute([$a,$completedService['id'],$completedStudent['id']]);$completedPeriods=$q->fetchAll(PDO::FETCH_ASSOC);
+ $q=$p->prepare('SELECT COUNT(*) FROM service_students WHERE service_id=? AND student_id=?');
+ $q->execute([$completedService['id'],$completedStudent['id']]);
+ check(count($completedPeriods)===1&&$completedPeriods[0]['effective_from']==='2026-11-01'&&
+   $completedPeriods[0]['effective_to']==='2026-11-28'&&(int)$q->fetchColumn()===0,
+   'Completed cleanup removes current membership and leaves the original closed service period intact');
 
  // A financial correction is a signed, separately approved debt event.
  $accountBefore=\ServiceYar\Domain\StudentServiceBilling::account($uid,$a,(int)$changeStudent['id']);
@@ -2923,7 +2981,7 @@ try{
    'reason'=>'ابطال تخصیص آزمایشی که خدمت نگرفته است'];
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,$voidBody),
    'TEST_ASSIGNMENT_NO_SERVICE_CONFIRMATION_REQUIRED');
- $voidConfirmed=$voidBody+['confirmedNoService'=>true];
+ $voidConfirmed=$voidBody+['confirmedNoService'=>true,'confirmedTestAssignment'=>true];
  $voidPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,$voidConfirmed);
  check($voidPreview['impact']['recordedServiceDays']===0&&
    $voidPreview['impact']['membershipRemoved']===true&&
@@ -2931,13 +2989,18 @@ try{
    'Void preview states zero days, only current membership removal and preserved financial history');
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
    array_replace($voidBody,['studentId'=>(int)$voidRemaining['id'],'confirmedNoService'=>true])),
-   'TEST_ASSIGNMENT_REASON_REQUIRED');
+   'TEST_ASSIGNMENT_TEST_CONFIRMATION_REQUIRED');
+ $operatorConfirmedNonTestReason=array_replace($voidBody,['studentId'=>(int)$voidRemaining['id'],
+   'confirmedNoService'=>true,'confirmedTestAssignment'=>true]);
+ $operatorConfirmedPreview=\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,$operatorConfirmedNonTestReason);
+ check($operatorConfirmedPreview['impact']['recordedServiceDays']===0,
+   'Explicit operator attestation supports correcting an inaccurate recorded test reason');
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
-   array_replace($voidBody,['studentId'=>(int)$voidCorrectedDateStudent['id'],
-     'from'=>'2026-11-24','confirmedNoService'=>true])),
+   array_replace($voidConfirmed,['studentId'=>(int)$voidCorrectedDateStudent['id'],
+     'from'=>'2026-11-24'])),
    'TEST_ASSIGNMENT_DATE_HISTORY_CHANGED');
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
-   array_replace($voidBody,['studentId'=>(int)$voidEventStudent['id'],'confirmedNoService'=>true])),
+   array_replace($voidConfirmed,['studentId'=>(int)$voidEventStudent['id']])),
    'TEST_ASSIGNMENT_HAS_SERVICE_EVENTS');
 
  $voidInvoice=insertFixture('invoices',['agency_id'=>$voidAgency,'party_type'=>'student',
@@ -2947,13 +3010,13 @@ try{
    'student_id'=>(int)$voidInvoiceStudent['id'],'academic_year'=>'1405-1406',
    'invoice_id'=>$voidInvoice,'service_id'=>(int)$voidService['id']]);
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
-   array_replace($voidBody,['studentId'=>(int)$voidInvoiceStudent['id'],'confirmedNoService'=>true])),
+   array_replace($voidConfirmed,['studentId'=>(int)$voidInvoiceStudent['id']])),
    'TEST_ASSIGNMENT_HAS_SERVICE_INVOICE');
  insertFixture('invoices',['agency_id'=>$voidAgency,'party_type'=>'student',
    'party_id'=>(int)$voidUnlinkedInvoiceStudent['id'],'title'=>'فاکتور بدون پیوند سرویس',
    'amount'=>75000,'status'=>'open','issue_date'=>'2026-11-25']);
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
-   array_replace($voidBody,['studentId'=>(int)$voidUnlinkedInvoiceStudent['id'],'confirmedNoService'=>true])),
+   array_replace($voidConfirmed,['studentId'=>(int)$voidUnlinkedInvoiceStudent['id']])),
    'TEST_ASSIGNMENT_HAS_UNLINKED_INVOICE');
 
  $p->prepare('INSERT INTO school_service_identity_periods
@@ -2962,7 +3025,7 @@ try{
    ->execute([$voidAgency,(int)$voidService['id'],(int)$voidIdentityStudent['id'],
      (int)$voidDriver['id'],(int)$voidVehicle['id'],'2026-11-23',$uid]);
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
-   array_replace($voidBody,['studentId'=>(int)$voidIdentityStudent['id'],'confirmedNoService'=>true])),
+   array_replace($voidConfirmed,['studentId'=>(int)$voidIdentityStudent['id']])),
    'TEST_ASSIGNMENT_HAS_IDENTITY_HISTORY');
 
  $voidPayrollMembers=[['serviceId'=>(int)$voidService['id'],
@@ -2974,7 +3037,7 @@ try{
      (int)$voidDriver['id'],600000,json_encode($voidPayrollMembers,JSON_THROW_ON_ERROR),
      'Synthetic void guard fixture']);
  rejected(fn()=>\ServiceYar\Domain\SchoolServiceChangeCenter::preview($uid,$voidAgency,
-   array_replace($voidBody,['studentId'=>(int)$voidPayrollStudent['id'],'confirmedNoService'=>true])),
+   array_replace($voidConfirmed,['studentId'=>(int)$voidPayrollStudent['id']])),
    'TEST_ASSIGNMENT_HAS_AUTHORIZED_PAYROLL');
 
  $voidApplied=\ServiceYar\Domain\SchoolServiceChangeCenter::apply($uid,$voidAgency,

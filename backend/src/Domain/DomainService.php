@@ -1187,15 +1187,20 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
    if($vehicleDriverId!==null){
     $driver=$pdo->prepare("SELECT id,vehicle_id FROM drivers WHERE id=? AND agency_id=? AND is_active=1 FOR UPDATE");
     $driver->execute([$vehicleDriverId,$aid]);
-    if(!$driver->fetch(\PDO::FETCH_ASSOC))
+    $selectedDriver=$driver->fetch(\PDO::FETCH_ASSOC);
+    if(!$selectedDriver)
      throw new AuthException(422,'راننده فعال در شرکت جاری یافت نشد.','DRIVER_NOT_AVAILABLE');
-    $other=$pdo->prepare("SELECT id FROM drivers WHERE vehicle_id=? AND agency_id=? AND is_active=1 AND id<>? LIMIT 1 FOR UPDATE");
-    $other->execute([$id,$aid,$vehicleDriverId]);
-    if($other->fetchColumn())
-     throw new AuthException(409,'این خودرو پیش‌تر به راننده دیگری تخصیص یافته است؛ ابتدا اتصال قبلی را اصلاح کنید.','VEHICLE_ASSIGNED_TO_OTHER_DRIVER');
-    if((int)($data['is_active']??$existing['is_active']??1)!==1)
-     throw new AuthException(422,'ابتدا خودرو را فعال کنید، سپس راننده را به آن تخصیص دهید.','VEHICLE_NOT_AVAILABLE');
-    self::saveRecord($uid,$aid,'drivers',['vehicleId'=>$id],$vehicleDriverId);
+    // Saving capacity or vehicle details with the existing driver is not a
+    // reassignment; tolerate legacy duplicate links without changing either.
+    if((int)($selectedDriver['vehicle_id']??0)!==(int)$id){
+     $other=$pdo->prepare("SELECT id FROM drivers WHERE vehicle_id=? AND agency_id=? AND is_active=1 AND id<>? LIMIT 1 FOR UPDATE");
+     $other->execute([$id,$aid,$vehicleDriverId]);
+     if($other->fetchColumn())
+      throw new AuthException(409,'این خودرو پیش‌تر به راننده دیگری تخصیص یافته است؛ ابتدا اتصال قبلی را اصلاح کنید.','VEHICLE_ASSIGNED_TO_OTHER_DRIVER');
+     if((int)($data['is_active']??$existing['is_active']??1)!==1)
+      throw new AuthException(422,'ابتدا خودرو را فعال کنید، سپس راننده را به آن تخصیص دهید.','VEHICLE_NOT_AVAILABLE');
+     self::saveRecord($uid,$aid,'drivers',['vehicleId'=>$id],$vehicleDriverId);
+    }
    }elseif($id){
     // An explicit empty selection clears only the existing active driver,
     // and never touches a driver belonging to another company.
@@ -1339,8 +1344,8 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
  }
 
  private static function activity(\PDO $pdo,int $aid,int $uid,string $action,string $entity,int $entityId): void { try{$q=$pdo->prepare('INSERT INTO activity_logs(agency_id,user_id,action,entity_type,entity_id) VALUES(:a,:u,:x,:t,:i)');$q->execute(['a'=>$aid,'u'=>$uid,'x'=>$action,'t'=>$entity,'i'=>$entityId]);}catch(\Throwable $e){error_log('[ServiceYar][activity] evidence unavailable');} }
- public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): void {
-  OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd);
+ public static function assignStudent(int $uid,int $aid,int $serviceId,int $studentId,?string $pickupAddress=null,?int $order=null,?string $effectiveFrom=null,?string $startReason=null,?int $restorePeriodId=null,?string $restoreExpectedEnd=null): array {
+  return OperationsService::assign($uid,$aid,$serviceId,$studentId,$pickupAddress,$order,$effectiveFrom,$startReason,$restorePeriodId,$restoreExpectedEnd);
  }
  public static function removeStudent(int $uid,int $aid,int $serviceId,int $studentId): void {
   Authorization::requirePermission($uid,'services.manage');Authorization::requireAgencyAccess($uid,$aid);$pdo=Connection::get();

@@ -3759,7 +3759,9 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    <div id="syAssignActions" class="wizard-actions"><button type="button" id="cancelServiceAssign">انصراف</button><span id="syAssignHint" role="status">ابتدا دانش‌آموز را انتخاب کنید.</span><button type="submit" form="assignForm" id="syAssignSubmit" class="primary" disabled>ثبت دانش‌آموز در سرویس</button></div>`:canAssign&&!free?'<p>ظرفیت این سرویس تکمیل است.</p>':''}`);
   const endWholeButton=$('endWholeService');
   if(canManageMembers&&can('finance','manage')){
-   for(const student of rows.filter(row=>row.actual_service_start&&Number(row.has_test_assignment_reason)===1)){
+   // Let the operator inspect any currently assigned student. The server
+   // requires explicit test and zero-service attestations before preview.
+   for(const student of rows.filter(row=>row.actual_service_start&&row.actual_service_status==='active')){
     const removeButton=$('modal').querySelector('[data-remove-member="'+Number(student.id)+'"]');
     if(!removeButton)continue;
     const voidButton=document.createElement('button');
@@ -3772,6 +3774,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
       '<form id="voidTestAssignmentForm" class="form-grid">'+
       '<p>این مسیر فقط برای تخصیصی است که با علت آزمایشی ثبت شده و دانش‌آموز حتی یک روز در این سرویس خدمت نگرفته است. سامانه پیش از ثبت، سابقه مالی و حقوق را بررسی می‌کند. دوره‌ها و اسناد قبلی محفوظ می‌مانند.</p>'+
       '<p>دانش‌آموز: '+esc(person(student))+' · شروع ثبت‌شده: '+esc(dateText(student.actual_service_start))+'</p>'+
+      '<label><input name="confirmedTestAssignment" type="checkbox" required> تأیید می‌کنم همین تخصیص برای آزمایش ثبت شده است.</label>'+
       '<label><input name="confirmedNoService" type="checkbox" required> تأیید می‌کنم این دانش‌آموز در این سرویس هیچ روزی خدمت نگرفته است.</label>'+
       '<label>علت و مستند ابطال<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>'+
       '<div id="voidTestAssignmentReview" aria-live="polite"></div>'+
@@ -3783,6 +3786,7 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
       event.preventDefault();if(!form.reportValidity())return;
       const body={type:'void_test_assignment',serviceId:Number(id),studentId:Number(student.id),
        from:student.actual_service_start,cause:'other',reason:form.elements.reason.value.trim(),
+       confirmedTestAssignment:form.elements.confirmedTestAssignment.checked,
        confirmedNoService:form.elements.confirmedNoService.checked};
       const submit=form.querySelector('button[type=submit]');submit.disabled=true;
       try{
@@ -3986,8 +3990,10 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
    if(!body.actualServiceStart||!body.startReason?.trim()){notify('تاریخ واقعی و علت شروع خدمت الزامی است.',true);return;}
    saving=true;sync();
    try{
-    await write('/api/v1/services/'+id+'/students',body);lookupCache={};
-    if(form.isConnected){notify('دانش‌آموز به سرویس اضافه شد.');await serviceMembers(id,back,backLabel);}
+    const saved=await write('/api/v1/services/'+id+'/students',body);lookupCache={};
+    if(form.isConnected){notify(saved.payrollReviewRequired
+      ?'دانش‌آموز ثبت شد؛ به‌دلیل نقص سوابق قبلی، حقوق دوره‌ای بازسازی نشد و بازبینی بخش سلامت حقوق لازم است. اسناد قطعی دست‌نخورده‌اند.'
+      :'دانش‌آموز به سرویس اضافه شد.');await serviceMembers(id,back,backLabel);}
    }catch(err){
     if(form.isConnected){
      const period=err.details?.period;
@@ -3995,8 +4001,10 @@ async function serviceMembers(id,back,backLabel='بازگشت به سرویس‌
       const description='دوره قبلی: '+dateText(period.from)+' تا '+(period.to?dateText(period.to):'باز');
       if(err.details.restoreCandidate&&period.to&&can('payroll','manage')&&confirm(description+'\nآیا حذف قبلی اشتباه بوده و خدمت بدون وقفه ادامه داشته است؟\nتأیید: بازیابی همان دوره؛ انصراف: حفظ تاریخچه. اسناد قطعی تغییر نمی‌کنند.')){
        try{
-        await write('/api/v1/services/'+id+'/students',{...body,restorePeriodId:Number(period.id),restoreExpectedEnd:period.to,restoreConfirmed:true});
-        lookupCache={};if(form.isConnected){notify('تخصیص قبلی بازیابی شد؛ مغایرت مالی دوره را بررسی کنید.');await serviceMembers(id,back,backLabel);}
+        const restored=await write('/api/v1/services/'+id+'/students',{...body,restorePeriodId:Number(period.id),restoreExpectedEnd:period.to,restoreConfirmed:true});
+        lookupCache={};if(form.isConnected){notify(restored.payrollReviewRequired
+          ?'تخصیص قبلی بازیابی شد؛ بازبینی حقوق در بخش سلامت حقوق لازم است.'
+          :'تخصیص قبلی بازیابی شد؛ مغایرت مالی دوره را بررسی کنید.');await serviceMembers(id,back,backLabel);}
        }catch(restoreError){notify(restoreError.message,true);}
       }else notify(description+'؛ برای دوره مستقل، تاریخ شروع واقعی بعد از پایان قبلی را وارد کنید.',true);
      }else if(err.code==='DRIVER_BASE_MONTHLY_REQUIRED'&&Array.isArray(err.details?.conflicts)&&err.details.conflicts.length){
@@ -6104,8 +6112,15 @@ async function serviceChangesPage(token){
  const noServiceCheck=document.createElement('input');
  noServiceCheck.type='checkbox';noServiceCheck.name='confirmedNoService';
  noServiceAttestation.append(noServiceCheck,
-  document.createTextNode(' تأیید می‌کنم تخصیص آزمایشی بوده و دانش‌آموز حتی یک روز خدمت نگرفته است.'));
+  document.createTextNode(' تأیید می‌کنم دانش‌آموز حتی یک روز خدمت نگرفته است.'));
  $('syServiceChangeDateLabel').after(noServiceAttestation);
+ const testAttestation=document.createElement('label');
+ testAttestation.id='syTestAssignmentKindAttestation';testAttestation.hidden=true;
+ const testAssignmentCheck=document.createElement('input');
+ testAssignmentCheck.type='checkbox';testAssignmentCheck.name='confirmedTestAssignment';
+ testAttestation.append(testAssignmentCheck,
+  document.createTextNode(' تأیید می‌کنم همین تخصیص برای آزمایش ثبت شده است.'));
+ noServiceAttestation.after(testAttestation);
  const makePicker=(name,rows,label,searchText,eligible=()=>true,empty='انتخاب کنید')=>{
   const search=$('syChangeSearch_'+name),select=form.elements[name],count=$('syChangeCount_'+name);
   const items=rows.map(row=>({row,id:String(row.id),label:label(row),key:normalizeServiceSearch(searchText(row))}))
@@ -6154,8 +6169,9 @@ async function serviceChangesPage(token){
   $('syServiceChangeDirectionWarning').hidden=!requiresTarget;
   $('syServiceChangeDateLabel').querySelector('span').textContent=requiresTarget?'اولین روز خدمت سرویس مقصد':voidTest?'تاریخ شروع ثبت‌شده':'تاریخ مبنا';
   noServiceAttestation.hidden=!voidTest;noServiceCheck.required=voidTest;
+  testAttestation.hidden=!voidTest;testAssignmentCheck.required=voidTest;
   form.elements.reason.minLength=voidTest?10:5;
-  if(!voidTest)noServiceCheck.checked=false;
+  if(!voidTest){noServiceCheck.checked=false;testAssignmentCheck.checked=false;}
   $('syServiceChangeDateHint').textContent=requiresTarget?'آخرین روز خدمت سرویس مبدأ، یک روز پیش از این تاریخ ثبت می‌شود.':'';
   $('syServiceTransferTarget').hidden=!requiresTarget;
   form.elements.targetServiceId.required=requiresTarget;
@@ -6377,6 +6393,7 @@ async function serviceChangesPage(token){
   delete raw.schoolFilter;
   const body={...raw,serviceId:Number(raw.serviceId),studentId:Number(raw.studentId)};
   body.confirmedNoService=body.type==='void_test_assignment'&&noServiceCheck.checked;
+  body.confirmedTestAssignment=body.type==='void_test_assignment'&&testAssignmentCheck.checked;
   const isTransfer=['transfer','school_transfer'].includes(raw.type);
   if(isTransfer){
    const firstDay=new Date(raw.from+'T00:00:00Z');
