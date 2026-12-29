@@ -66,7 +66,11 @@ final class SepandStudentImport {
   $byCode=$code===''?[]:array_values(array_filter($schools,static fn(array $school):bool=>self::key($school['code']??'')===$code));
   $byName=$name===''?[]:array_values(array_filter($schools,static fn(array $school):bool=>self::key($school['name']??'')===$name));
   if($code!==''&&$name!==''){
-   if(count($byCode)===1&&count($byName)===1&&(int)$byCode[0]['id']===(int)$byName[0]['id'])return ['status'=>'existing','school'=>$byCode[0]];
+   // A school name may legitimately be shared by multiple schools. Resolve
+   // the exact code+name pair inside the already-scoped agency before treating
+   // either individual field's non-uniqueness as a conflict.
+   $exact=array_values(array_filter($byCode,static fn(array $school):bool=>self::key($school['name']??'')===$name));
+   if(count($exact)===1)return ['status'=>'existing','school'=>$exact[0]];
    if(!$byCode&&!$byName)return ['status'=>'create'];
    return ['status'=>'conflict'];
   }
