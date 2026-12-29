@@ -110,11 +110,22 @@ final class MonthlyStatements
         $pdo=Connection::get();
         $hasHistory=PayrollAssignmentDates::schemaReady($pdo);
         $membershipSource=$hasHistory?'
-            (SELECT service_id,student_id FROM service_students
+            (SELECT ss.service_id,ss.student_id FROM service_students ss
+             WHERE NOT EXISTS (
+                SELECT 1 FROM service_assignment_effective_dates dated
+                WHERE dated.agency_id=:histagency_dated
+                  AND dated.service_id=ss.service_id AND dated.student_id=ss.student_id
+             ) OR EXISTS (
+                SELECT 1 FROM service_assignment_effective_dates period
+                WHERE period.agency_id=:histagency_period
+                  AND period.service_id=ss.service_id AND period.student_id=ss.student_id
+                  AND period.effective_from<=:histto_current
+                  AND (period.effective_to IS NULL OR period.effective_to>=:histfrom_current)
+             )
              UNION
              SELECT service_id,student_id FROM service_assignment_effective_dates
-              WHERE agency_id=:histagency AND effective_from<=:histto
-                AND (effective_to IS NULL OR effective_to>=:histfrom))':'service_students';
+              WHERE agency_id=:histagency_history AND effective_from<=:histto_history
+                AND (effective_to IS NULL OR effective_to>=:histfrom_history))':'service_students';
         $historicServices=$hasHistory?" OR EXISTS(
              SELECT 1 FROM service_assignment_effective_dates sad
               WHERE sad.agency_id=sv.agency_id AND sad.service_id=sv.id AND sad.student_id=st.id
@@ -158,7 +169,9 @@ final class MonthlyStatements
           WHERE st.is_active=1 AND (REPLACE(st.academic_year,'/','-')=:academic OR st.academic_year IS NULL OR st.academic_year='')
           ORDER BY dr.last_name,dr.first_name,sc.name,st.last_name,st.first_name");
         $params=['a'=>$aid,'agency'=>$aid,'academic'=>$academic];
-        if($hasHistory)$params+=['histagency'=>$aid,'histto'=>$to,'histfrom'=>$from];
+        if($hasHistory)$params+=['histagency_dated'=>$aid,'histagency_period'=>$aid,
+            'histto_current'=>$to,'histfrom_current'=>$from,'histagency_history'=>$aid,
+            'histto_history'=>$to,'histfrom_history'=>$from];
         $q->execute($params);
         $rates=DriverDeductionPolicy::rates($aid);
         $tariffCache=[];

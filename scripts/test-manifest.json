@@ -32,7 +32,8 @@
     "tests/student-discount-workflow-contract.cjs",
     "tests/payroll-period-audit.php",
     "tests/school-debtors-report-contract.cjs",
-    "tests/finance-export-contract.cjs"
+    "tests/finance-export-contract.cjs",
+    "tests/monthly-statement-membership-period.cjs"
   ],
   "contracts": [
     "tests/ui-persian-locale.cjs",
