@@ -66,7 +66,11 @@ final class SepandStudentImport {
   $byCode=$code===''?[]:array_values(array_filter($schools,static fn(array $school):bool=>self::key($school['code']??'')===$code));
   $byName=$name===''?[]:array_values(array_filter($schools,static fn(array $school):bool=>self::key($school['name']??'')===$name));
   if($code!==''&&$name!==''){
-   if(count($byCode)===1&&count($byName)===1&&(int)$byCode[0]['id']===(int)$byName[0]['id'])return ['status'=>'existing','school'=>$byCode[0]];
+   // A school name may legitimately be shared by multiple schools. Resolve
+   // the exact code+name pair inside the already-scoped agency before treating
+   // either individual field's non-uniqueness as a conflict.
+   $exact=array_values(array_filter($byCode,static fn(array $school):bool=>self::key($school['name']??'')===$name));
+   if(count($exact)===1)return ['status'=>'existing','school'=>$exact[0]];
    if(!$byCode&&!$byName)return ['status'=>'create'];
    return ['status'=>'conflict'];
   }
@@ -97,14 +101,17 @@ final class SepandStudentImport {
   }
   return ['ids'=>$schoolIdByRef,'created'=>$created];
  }
- private static function plan(PDO $pdo,array $rows): array {
+ private static function plan(PDO $pdo,array $rows,?callable $onProgress=null): array {
   [$agencies,$schoolsByAgency,$schoolsGlobal,$students]=self::maps($pdo,$rows);
   $frequency=[];
   foreach($rows as $record){$code=self::identity($record['fields']['A']??'');if(self::validCode($code))$frequency[$code]=($frequency[$code]??0)+1;}
   $counts=['sourceRows'=>count($rows),'existingMatched'=>0,'existingWouldUpdate'=>0,'newCreated'=>0,'schoolsToCreate'=>0,'unchanged'=>0,'skipped'=>0,
    'invalidCode'=>0,'duplicateSource'=>0,'ambiguousExisting'=>0,'unmatched'=>0,'contextMismatch'=>0,'invalidFields'=>0];
   $issues=[];$actions=[];$schoolsToCreate=[];
+  $rowIndex=0;$rowTotal=count($rows);
   foreach($rows as $record){
+   $rowIndex++;
+   if($onProgress!==null&&($rowIndex%25===0||$rowIndex===$rowTotal))$onProgress($rowIndex-1,$rowTotal,$counts);
    $line=(int)$record['line'];$c=$record['fields'];$code=self::identity($c['A']??'');
    if(!self::validCode($code)){$counts['skipped']++;$counts['invalidCode']++;self::issue($issues,'invalid',$line,'کد ملی دانش‌آموز معتبر نیست.');continue;}
    if(($frequency[$code]??0)>1){$counts['skipped']++;$counts['duplicateSource']++;self::issue($issues,'duplicate',$line,'کد ملی در فایل چند بار آمده است؛ همهٔ ردیف‌های تکراری کنار گذاشته شدند.');continue;}
@@ -166,9 +173,10 @@ final class SepandStudentImport {
     'values'=>['mobile'=>$mobile,'address'=>$address,'grade'=>$grade,'gender'=>$gender]];
   }
   $counts['schoolsToCreate']=count($schoolsToCreate);
+  if($onProgress!==null)$onProgress($rowTotal,$rowTotal,$counts);
   return ['counts'=>$counts,'issues'=>$issues,'actions'=>$actions,'schoolsToCreate'=>$schoolsToCreate];
  }
- public static function run(int $user,array $file,bool $apply,string $expectedDigest=''): array {
+ public static function run(int $user,array $file,bool $apply,string $expectedDigest='',string $progressId=''): array {
   if(!Authorization::isSuperAdmin($user))throw new AuthException(403,'فقط ادمین کل می‌تواند فایل دانش‌آموزان سپند را وارد کند.','SUPER_ADMIN_REQUIRED');
   $path=SepandRegistryImport::upload($file,'دانش‌آموزان');
   $digest=hash_file('sha256',$path);
@@ -177,9 +185,12 @@ final class SepandStudentImport {
   $required=array_combine(range('A','P'),self::HEADERS);
   $rows=SepandRegistryImport::rows($path,$required,self::MAX_ROWS);
   $pdo=Connection::get();SepandSchemaMaintenance::requireReady($pdo);
-  $plan=self::plan($pdo,$rows);$counts=$plan['counts'];
-  if(!$apply)return ['digest'=>$digest,'applied'=>false,'counts'=>$counts,'issues'=>$plan['issues'],'issueLimit'=>250,
-   'policy'=>'existing-by-national-code-or-create-with-unique-company-school','displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];
+  $plan=self::plan($pdo,$rows,$progressId===''?null:static function(int $done,int $total,array $counts)use($user,$progressId,$apply):void{
+   $eligible=(int)$counts['existingWouldUpdate']+(int)$counts['newCreated']+(int)$counts['schoolsToCreate'];
+   SepandImportProgress::write($user,$progressId,['phase'=>'بررسی ردیف‌های دانش‌آموز','percent'=>$total>0?5+(int)floor(85*$done/$total):90,'total'=>$total,'processed'=>$done,'imported'=>$apply?0:$eligible,'remaining'=>max(0,$total-$done)]);
+  });$counts=$plan['counts'];
+  if(!$apply){if($progressId!=='')SepandImportProgress::write($user,$progressId,['phase'=>'پیش‌نمایش آماده شد','percent'=>98,'total'=>count($rows),'processed'=>count($rows),'imported'=>(int)$counts['newCreated']+(int)$counts['existingWouldUpdate']+(int)$counts['schoolsToCreate'],'remaining'=>(int)$counts['skipped']]);return ['digest'=>$digest,'applied'=>false,'counts'=>$counts,'issues'=>$plan['issues'],'issueLimit'=>250,
+   'policy'=>'existing-by-national-code-or-create-with-unique-company-school','displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];}
   set_time_limit(180);$pdo->beginTransaction();
   try{
    $old=$pdo->prepare('SELECT id,source_rows,created_rows,updated_rows,skipped_rows FROM sepand_student_import_runs WHERE file_hash=? LIMIT 1');
@@ -189,30 +200,37 @@ final class SepandStudentImport {
     'updated'=>(int)$previous['updated_rows'],'unchanged'=>0,'skipped'=>(int)$previous['skipped_rows']],'issues'=>[]];}
    $persistedSchools=self::persistSchools($pdo,$plan['schoolsToCreate']);
    $schoolIdByRef=$persistedSchools['ids'];$schoolsCreated=$persistedSchools['created'];
+   $writeTotal=count($plan['actions']);$writeDone=0;$writeImported=$schoolsCreated;
+   if($progressId!=='')SepandImportProgress::write($user,$progressId,['phase'=>'ثبت مدرسه‌ها و پرونده‌های دانش‌آموز','percent'=>91,'total'=>$writeTotal,'processed'=>0,'imported'=>$writeImported,'remaining'=>$writeTotal]);
    $create=$pdo->prepare('INSERT INTO students(uuid,agency_id,school_id,first_name,last_name,national_code,grade,mobile,address,gender,is_active) VALUES(?,?,?,?,?,?,?,?,?,?,1)');
    $update=$pdo->prepare('UPDATE students SET mobile=COALESCE(?,mobile),address=COALESCE(?,address),grade=COALESCE(?,grade),gender=COALESCE(?,gender) WHERE id=? AND agency_id=? AND national_code=? AND deleted_at IS NULL AND ((? IS NOT NULL AND NOT (mobile <=> ?)) OR (? IS NOT NULL AND NOT (address <=> ?)) OR (? IS NOT NULL AND NOT (grade <=> ?)) OR (? IS NOT NULL AND NOT (gender <=> ?)))');
    $appliedUpdates=0;$created=0;$skipped=$counts['skipped'];
    $existingCode=$pdo->prepare('SELECT id,agency_id FROM students WHERE national_code=? AND deleted_at IS NULL FOR UPDATE');
+   $progressStep=static function()use($user,$progressId,$writeTotal,&$writeDone,&$writeImported):void{
+    if($progressId===''||($writeDone%10!==0&&$writeDone!==$writeTotal))return;
+    SepandImportProgress::write($user,$progressId,['phase'=>'ثبت مدرسه‌ها و پرونده‌های دانش‌آموز','percent'=>min(98,92+(int)floor(6*$writeDone/max(1,$writeTotal))),'total'=>$writeTotal,'processed'=>$writeDone,'imported'=>$writeImported,'remaining'=>max(0,$writeTotal-$writeDone)]);
+   };
    foreach($plan['actions'] as $action){
     $v=$action['values'];
     if($action['kind']==='update'){
      $set=[];$conditions=[];foreach(['mobile','address','grade','gender'] as $field){$value=$v[$field]??null;$set[]=$value;$conditions[]=$value;$conditions[]=$value;}
      $update->execute([...$set,$action['id'],$action['agencyId'],$action['code'],...$conditions]);
-     $appliedUpdates+=(int)$update->rowCount();continue;
+     $changed=(int)$update->rowCount();$appliedUpdates+=$changed;$writeImported+=$changed;$writeDone++;$progressStep();continue;
     }
     // Recheck identity under lock so two concurrent imports cannot create a duplicate silently.
     $existingCode->execute([$action['code']]);$now=$existingCode->fetchAll(PDO::FETCH_ASSOC);
-    if($now){$skipped++;continue;}
+    if($now){$skipped++;$writeDone++;$progressStep();continue;}
     $first='دانش‌آموز';$last='سپند';
     $schoolId=$action['schoolId']<0?($schoolIdByRef[$action['schoolId']]??0):$action['schoolId'];
     if($schoolId<1)throw new AuthException(409,'مدرسهٔ پرونده از زمان پیش‌نمایش تغییر کرده است؛ پیش‌نمایش تازه بگیرید.','SEPAND_PREVIEW_STALE');
     $create->execute([Uuid::v4(),$action['agencyId'],$schoolId,$first,$last,$action['code'],$v['grade'],$v['mobile'],$v['address'],$v['gender']]);
-    $created++;
+    $created++;$writeImported++;$writeDone++;$progressStep();
    }
    $report=['issues'=>$plan['issues'],'schoolsCreated'=>$schoolsCreated,'policy'=>'existing-by-national-code-or-create-with-unique-company-school','displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];
    $audit=$pdo->prepare('INSERT INTO sepand_student_import_runs(file_hash,performed_by,source_rows,created_rows,updated_rows,skipped_rows,report_json) VALUES(?,?,?,?,?,?,?)');
    $audit->execute([$digest,$user,$counts['sourceRows'],$created,$appliedUpdates,$skipped,json_encode($report,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
    $pdo->commit();
+    if($progressId!=='')SepandImportProgress::write($user,$progressId,['phase'=>'ثبت نهایی شد','percent'=>99,'total'=>$writeTotal,'processed'=>$writeTotal,'imported'=>$created+$appliedUpdates+$schoolsCreated,'remaining'=>$skipped]);
    return ['digest'=>$digest,'applied'=>true,'counts'=>$counts+['schoolsCreated'=>$schoolsCreated,'created'=>$created,'updated'=>$appliedUpdates,'skippedAfterRecheck'=>$skipped],
     'issues'=>$plan['issues'],'issueLimit'=>250,'displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];
   }catch(\Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}

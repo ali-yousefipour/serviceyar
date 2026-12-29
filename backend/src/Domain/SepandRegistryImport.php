@@ -133,7 +133,7 @@ final class SepandRegistryImport {
   $create=$pdo->prepare('INSERT INTO agencies(uuid,name,sepand_national_id) VALUES(?,?,?)');$create->execute([Uuid::v4(),$name,$national]);
   return ['id'=>(int)$pdo->lastInsertId(),'created'=>true];
  }
- public static function run(int $user,array $files,bool $apply,array $binding=[],string $expectedDigest=''): array {
+ public static function run(int $user,array $files,bool $apply,array $binding=[],string $expectedDigest='',string $progressId=''): array {
   if(!Authorization::isSuperAdmin($user))throw new AuthException(403,'فقط ادمین کل می‌تواند اطلاعات سپند را وارد کند.','SUPER_ADMIN_REQUIRED');
   $driversPath=self::upload($files['drivers']??[],'رانندگان');
   $carsPath=self::upload($files['vehicles']??[],'خودروها');
@@ -152,6 +152,13 @@ final class SepandRegistryImport {
   foreach(array_keys($companiesToCreate) as $index=>$national)$mapped[$national]=-(int)$index-1;
   $counts=['driversSource'=>count($drivers),'vehiclesSource'=>count($cars),'companiesCreated'=>0,'driversCreated'=>0,'driversUpdated'=>0,
     'vehiclesCreated'=>0,'vehiclesUpdated'=>0,'driversSkipped'=>0,'vehiclesSkipped'=>0];
+  $progressTotal=count($drivers)+count($cars);$progressDone=0;
+  $pushProgress=static function(string $phase,int $percent)use($user,$progressId,&$progressDone,&$progressTotal,&$counts):void{
+   if($progressId==='')return;
+   $written=(int)$counts['companiesCreated']+(int)$counts['driversCreated']+(int)$counts['driversUpdated']+(int)$counts['vehiclesCreated']+(int)$counts['vehiclesUpdated'];
+   SepandImportProgress::write($user,$progressId,['phase'=>$phase,'percent'=>$percent,'total'=>$progressTotal,'processed'=>$progressDone,'imported'=>$written,'remaining'=>max(0,$progressTotal-$progressDone)]);
+  };
+  $pushProgress('خواندن و تطبیق شرکت‌ها',3);
   $issues=[];$addIssue=static function($kind,$line,$message)use(&$issues){
    if(count($issues)<250)$issues[]=['type'=>$kind,'line'=>$line,'message'=>$message];
   };
@@ -166,6 +173,7 @@ final class SepandRegistryImport {
    if(array_key_exists($key,$carIndex)){$carIndex[$key]=null;$counts['vehiclesSkipped']++;$addIssue('vehicles',$r['line'],'VIN در گزارش خودروهای شرکت تکراری است؛ بررسی دستی لازم است.');}
    elseif(!str_ends_with($key,':'))$carIndex[$key]=$r;
   }
+  $progressTotal=count($driverIndex)+count($carIndex);
   if($apply&&$unmatched)throw new AuthException(422,'برای شرکت‌های بدون نام یا دارای تطبیق مبهم، ابتدا شرکت متناظر را در پیش‌نمایش انتخاب کنید.','SEPAND_AGENCIES_UNMATCHED');
   if($apply){
    $existing=$pdo->prepare('SELECT id FROM sepand_import_runs WHERE file_hash=?');$existing->execute([$digest]);
@@ -191,10 +199,12 @@ final class SepandRegistryImport {
     $normalizedPlates[$key][]=(int)$registeredVehicle['id'];
     $registeredVins[(int)$registeredVehicle['id']]=strtoupper(trim((string)($registeredVehicle['vin']??'')));
    }
+   $vehicleProgressDone=0;
    $insertVehicle=$pdo->prepare('INSERT INTO vehicles(agency_id,plate,capacity,model,vin,plate_part_1,plate_letter,plate_part_3,plate_iran,vehicle_type,vehicle_system,vehicle_trim,make_year,fuel_type,color,engine_number,chassis_number,insurance_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
    $updateVehicle=$pdo->prepare('UPDATE vehicles SET vin=?,plate_part_1=?,plate_letter=?,plate_part_3=?,plate_iran=?,vehicle_type=?,vehicle_system=?,vehicle_trim=?,make_year=?,fuel_type=?,color=?,engine_number=?,chassis_number=?,insurance_number=? WHERE id=? AND agency_id=?');
    $vehicleIds=[];
    foreach($carIndex as $key=>$r){
+    $progressDone++;$vehicleProgressDone++;if($vehicleProgressDone%25===0||$vehicleProgressDone===count($carIndex))$pushProgress('بررسی و ثبت خودروها',5+(int)floor(40*$vehicleProgressDone/max(1,count($carIndex))));
     if(!$r)continue;$c=$r['fields'];$company=self::identity($c['R']??'');
     if(!isset($mapped[$company])){$counts['vehiclesSkipped']++;continue;}
     $aid=$mapped[$company];$vin=self::clean($c['F']??'');
@@ -227,11 +237,14 @@ final class SepandRegistryImport {
     }
     $vehicleIds[$company.':'.$vin]=$vid;
    }
+   if(count($carIndex)>0)$pushProgress('بررسی و ثبت خودروها',45);
    $findDriver=$pdo->prepare('SELECT id FROM drivers WHERE agency_id=? AND national_code=? LIMIT 2');
    $createDriver=$pdo->prepare('INSERT INTO drivers(uuid,agency_id,first_name,last_name,national_code,mobile,status,vehicle_id,gender,sepand_request_id,sepand_status,sepand_status_updated_at) VALUES(?,?,?,?,?,?,"pending",?,?,?, ?,NOW())');
    $updateDriver=$pdo->prepare('UPDATE drivers SET mobile=COALESCE(NULLIF(?, ""),mobile),gender=?,sepand_request_id=?,sepand_status=?,sepand_status_updated_at=NOW(),vehicle_id=CASE WHEN ? > 0 THEN ? ELSE vehicle_id END WHERE id=? AND agency_id=?');
    $setCarStatus=$pdo->prepare('UPDATE vehicles SET sepand_status=?,sepand_status_updated_at=NOW() WHERE id=? AND agency_id=?');
+   $driverProgressDone=0;
    foreach($driverIndex as $key=>$r){
+    $progressDone++;$driverProgressDone++;if($driverProgressDone%25===0||$driverProgressDone===count($driverIndex))$pushProgress('بررسی و ثبت رانندگان',45+(int)floor(45*$driverProgressDone/max(1,count($driverIndex))));
     if(!$r)continue;$c=$r['fields'];$company=self::identity($c['M']??'');
     if(!isset($mapped[$company])){$counts['driversSkipped']++;continue;}
     $aid=$mapped[$company];$identity=self::identity($c['D']??'');$status=self::status($c['N']??'');
@@ -250,6 +263,7 @@ final class SepandRegistryImport {
     if($apply&&$vid)$setCarStatus->execute([$status,$vid,$aid]);
    }
    if($apply){
+    $pushProgress('نهایی‌سازی تراکنش',96);
     // Never replace a known class from the Sepand report (no class exists
     // there). Restore only blank classes with unanimous historical evidence.
     $counts['vehicleClassesRecovered']=VehicleTariffClassRecovery::recoverKnownClasses($pdo);
@@ -260,6 +274,7 @@ final class SepandRegistryImport {
     $pdo->prepare('INSERT INTO sepand_import_runs(file_hash,performed_by,source_driver_rows,source_vehicle_rows,driver_created,driver_updated,vehicle_created,vehicle_updated,skipped_rows,report_json) VALUES(?,?,?,?,?,?,?,?,?,?)')
      ->execute([$digest,$user,count($drivers),count($cars),$counts['driversCreated'],$counts['driversUpdated'],$counts['vehiclesCreated'],$counts['vehiclesUpdated'],$counts['driversSkipped']+$counts['vehiclesSkipped'],json_encode(['issues'=>$issues,'companiesCreated'=>$counts['companiesCreated']],JSON_UNESCAPED_UNICODE)]);
     $pdo->commit();
+    $pushProgress('ثبت نهایی شد',99);
    }
   }catch(\Throwable $e){if($apply&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
   return ['digest'=>$digest,'applied'=>$apply,'counts'=>$counts,'companies'=>$options,'unmatched'=>$unmatched,
