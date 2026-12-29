@@ -1190,20 +1190,31 @@ try {
     Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SepandSchemaMaintenance::repair($s['id'],(string)(Request::json()['confirm']??''))]);
    }
  }
+ if($method==='GET'&&$path==='/api/v1/admin/sepand-registry/import/progress'){
+  if(!Authorization::isSuperAdmin((int)$s['id']))throw new AuthException(403,'فقط ادمین کل می‌تواند وضعیت ایمپورت سپند را ببیند.','SUPER_ADMIN_REQUIRED');
+  header('Cache-Control: private, no-store, max-age=0');
+  $progressId=(string)($_GET['id']??'');$progress=\ServiceYar\Domain\SepandImportProgress::read((int)$s['id'],$progressId);
+  if($progress===null)Response::json(['ok'=>false,'error'=>['code'=>'IMPORT_PROGRESS_NOT_FOUND','message'=>'وضعیت این ایمپورت در دسترس نیست.']],404);
+  Response::json(['ok'=>true,'data'=>$progress]);
+ }
  if($method==='POST'&&$path==='/api/v1/admin/sepand-registry/import'){
    $auth->requireCsrf($s);
    $apply=($_POST['mode']??'preview')==='apply';
+  $progressId=(string)($_POST['progressId']??'');if($progressId!==''&&!preg_match('/^[a-f0-9-]{36}$/D',$progressId))throw new AuthException(422,'شناسه پیگیری ایمپورت معتبر نیست.','IMPORT_PROGRESS_INVALID');
+  if($progressId!=='')\ServiceYar\Domain\SepandImportProgress::write((int)$s['id'],$progressId,['phase'=>'شروع ایمپورت','percent'=>1,'total'=>0,'processed'=>0,'imported'=>0,'remaining'=>0]);
    $binding=json_decode((string)($_POST['companyMapping']??'{}'),true);
    if(!is_array($binding))throw new AuthException(422,'تطبیق شرکت‌ها معتبر نیست.','SEPAND_MAPPING_INVALID');
    Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SepandRegistryImport::run(
     $s['id'],['drivers'=>$_FILES['drivers']??[],'vehicles'=>$_FILES['vehicles']??[]],
-    $apply,$binding,(string)($_POST['digest']??''))]);
+    $apply,$binding,(string)($_POST['digest']??''),$progressId)]);
  }
  if($method==='POST'&&$path==='/api/v1/admin/sepand-registry/students/import'){
   $auth->requireCsrf($s);
   $apply=($_POST['mode']??'preview')==='apply';
+  $progressId=(string)($_POST['progressId']??'');if($progressId!==''&&!preg_match('/^[a-f0-9-]{36}$/D',$progressId))throw new AuthException(422,'شناسه پیگیری ایمپورت معتبر نیست.','IMPORT_PROGRESS_INVALID');
+  if($progressId!=='')\ServiceYar\Domain\SepandImportProgress::write((int)$s['id'],$progressId,['phase'=>'شروع ایمپورت','percent'=>1,'total'=>0,'processed'=>0,'imported'=>0,'remaining'=>0]);
   Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SepandStudentImport::run(
-   $s['id'],$_FILES['students']??[],$apply,(string)($_POST['digest']??''))]);
+    $s['id'],$_FILES['students']??[],$apply,(string)($_POST['digest']??''),$progressId)]);
  }
  if($path==='/api/v1/admin/kavenegar-sms'){
   if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\KavenegarSms::overview((int)$s['id'])]);
