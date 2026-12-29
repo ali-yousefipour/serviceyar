@@ -83,14 +83,55 @@ final class SepandRegistryImport {
  }
  private static function agency(PDO $pdo): array {
   $all=$pdo->query('SELECT id,name,sepand_national_id FROM agencies')->fetchAll(PDO::FETCH_ASSOC);
-  $names=[];$codes=[];$options=[];
+  $names=[];$codes=[];$byId=[];$options=[];
   foreach($all as $company){
    $id=(int)$company['id'];$key=self::clean($company['name']);
    $names[$key][]=$id;
-   if($company['sepand_national_id'])$codes[self::identity($company['sepand_national_id'])]=$id;
+   $national=self::identity($company['sepand_national_id']??'');
+   if($national!=='')$codes[$national][]=$id;
+   $byId[$id]=['name'=>$key,'nationalId'=>$national];
    $options[]=['id'=>$id,'name'=>$company['name'],'nationalId'=>$company['sepand_national_id']];
   }
-  return [$names,$codes,$options];
+  return [$names,$codes,$byId,$options];
+ }
+ private static function mapCompanies(array $companyNames,array $names,array $codes,array $byId,array $options,array $binding=[]): array {
+  $mapped=[];$unmatched=[];$companiesToCreate=[];$used=[];
+  foreach($companyNames as $national=>$sourceNames){
+   $sourceNames=array_map('strval',array_values(array_filter(array_keys($sourceNames),static fn($name):bool=>(string)$name!=='')));
+   $name=count($sourceNames)===1?$sourceNames[0]:'';
+   if(preg_match('/^[0-9]{11}$/D',(string)$national)!==1){$unmatched[]=['nationalId'=>(string)$national,'name'=>$name,'canMap'=>false,'reason'=>'شناسه ملی شرکت باید ۱۱ رقم باشد؛ فایل را اصلاح کنید.'];continue;}
+   $id=null;$codeMatches=$codes[$national]??[];
+   if(count($codeMatches)===1)$id=$codeMatches[0];
+   elseif(count($codeMatches)>1)$id=null;
+   elseif($name!==''){
+    $candidates=$names[$name]??[];
+    if(count($candidates)===1){$candidate=(int)$candidates[0];$existingNational=$byId[$candidate]['nationalId']??'';
+     if($existingNational===''||$existingNational===$national)$id=$candidate;
+    }
+    elseif(count($candidates)===0&&mb_strlen($name,'UTF-8')<=255)$companiesToCreate[$national]=['nationalId'=>(string)$national,'name'=>$name];
+   }
+   if(isset($binding[$national])){
+    $chosen=(int)$binding[$national];
+    if(!in_array($chosen,array_column($options,'id'),true))throw new AuthException(422,'شناسه شرکت انتخاب‌شده معتبر نیست.','SEPAND_AGENCY_INVALID');
+    $chosenCodes=array_map('strval',array_filter(array_keys($codes),static fn($code):bool=>in_array($chosen,$codes[$code],true)));
+    if($chosenCodes&&!in_array((string)$national,$chosenCodes,true))throw new AuthException(409,'این شرکت قبلاً با شناسه ملی دیگری در سپند مرتبط شده است.','SEPAND_AGENCY_IDENTITY_CONFLICT');
+    $id=$chosen;unset($companiesToCreate[$national]);
+   }
+   if($id&&isset($used[$id])&&$used[$id]!==$national)throw new AuthException(409,'دو شناسه ملی مختلف به یک شرکت متصل شده‌اند.','SEPAND_AGENCY_CONFLICT');
+   if($id){$mapped[$national]=$id;$used[$id]=$national;}
+   elseif(!isset($companiesToCreate[$national]))$unmatched[]=['nationalId'=>(string)$national,'name'=>$name,'canMap'=>true,'reason'=>count($sourceNames)>1?'نام شرکت در فایل متعارض است.':'نام شرکت در فایل موجود نیست یا تطبیق نام مبهم است.'];
+  }
+  return ['mapped'=>$mapped,'unmatched'=>$unmatched,'companiesToCreate'=>$companiesToCreate];
+ }
+ private static function createAgency(PDO $pdo,string $name,string $national): array {
+  $name=self::clean($name);$national=self::identity($national);
+  if($name===''||mb_strlen($name,'UTF-8')>255||preg_match('/^[0-9]{11}$/D',$national)!==1)
+   throw new AuthException(422,'نام و شناسه ملی ۱۱ رقمی برای ساخت شرکت الزامی است.','SEPAND_AGENCY_SOURCE_INVALID');
+  $find=$pdo->prepare('SELECT id FROM agencies WHERE sepand_national_id=? LIMIT 2 FOR UPDATE');$find->execute([$national]);$matches=$find->fetchAll(PDO::FETCH_COLUMN);
+  if(count($matches)>1)throw new AuthException(409,'شناسه ملی شرکت در دیتابیس یکتا نیست؛ واردسازی متوقف شد.','SEPAND_AGENCY_IDENTITY_CONFLICT');
+  if($matches)return ['id'=>(int)$matches[0],'created'=>false];
+  $create=$pdo->prepare('INSERT INTO agencies(uuid,name,sepand_national_id) VALUES(?,?,?)');$create->execute([Uuid::v4(),$name,$national]);
+  return ['id'=>(int)$pdo->lastInsertId(),'created'=>true];
  }
  public static function run(int $user,array $files,bool $apply,array $binding=[],string $expectedDigest=''): array {
   if(!Authorization::isSuperAdmin($user))throw new AuthException(403,'فقط ادمین کل می‌تواند اطلاعات سپند را وارد کند.','SUPER_ADMIN_REQUIRED');
@@ -100,34 +141,16 @@ final class SepandRegistryImport {
   if($apply&&!hash_equals($digest,$expectedDigest))throw new AuthException(409,'فایل‌ها از زمان پیش‌نمایش تغییر کرده‌اند؛ پیش‌نمایش جدید بگیرید.','SEPAND_PREVIEW_STALE');
   $drivers=self::rows($driversPath,array_combine(range('A','N'),self::DRIVER_HEADERS));
   $cars=self::rows($carsPath,array_combine(range('A','R'),self::CAR_HEADERS));
-  $pdo=Connection::get();SepandSchemaMaintenance::requireReady($pdo);[$names,$codes,$options]=self::agency($pdo);
+  $pdo=Connection::get();SepandSchemaMaintenance::requireReady($pdo);[$names,$codes,$byId,$options]=self::agency($pdo);
   $companyNames=[];
   foreach($drivers as $record){
    $c=$record['fields'];$national=self::identity($c['M']??'');
-   if($national!=='')$companyNames[$national]=self::clean($c['L']??'');
+   if($national!=='')$companyNames[$national][self::clean($c['L']??'')]=true;
   }
-  $mapped=[];$unmatched=[];$used=[];
-  foreach($companyNames as $national=>$name){
-   $id=$codes[$national]??null;
-   if(!$id){
-    $candidates=$names[$name]??[];
-    if(count($candidates)===1)$id=$candidates[0];
-   }
-   if(isset($binding[$national])){
-    $chosen=(int)$binding[$national];
-    if(!in_array($chosen,array_column($options,'id'),true))
-     throw new AuthException(422,'شناسه شرکت انتخاب‌شده معتبر نیست.','SEPAND_AGENCY_INVALID');
-    $already=array_search($chosen,$codes,true);
-    if($already!==false && (string)$already!==(string)$national)
-     throw new AuthException(409,'این شرکت قبلاً با شناسه ملی دیگری در سپند مرتبط شده است.','SEPAND_AGENCY_IDENTITY_CONFLICT');
-    $id=$chosen;
-   }
-   if($id&&isset($used[$id])&&$used[$id]!==$national)
-    throw new AuthException(409,'دو شناسه ملی مختلف به یک شرکت متصل شده‌اند.','SEPAND_AGENCY_CONFLICT');
-   if($id){$mapped[$national]=$id;$used[$id]=$national;}
-   else $unmatched[]=['nationalId'=>$national,'name'=>$name];
-  }
-  $counts=['driversSource'=>count($drivers),'vehiclesSource'=>count($cars),'driversCreated'=>0,'driversUpdated'=>0,
+  $companyPlan=self::mapCompanies($companyNames,$names,$codes,$byId,$options,$binding);
+  $mapped=$companyPlan['mapped'];$unmatched=$companyPlan['unmatched'];$companiesToCreate=$companyPlan['companiesToCreate'];
+  foreach(array_keys($companiesToCreate) as $index=>$national)$mapped[$national]=-(int)$index-1;
+  $counts=['driversSource'=>count($drivers),'vehiclesSource'=>count($cars),'companiesCreated'=>0,'driversCreated'=>0,'driversUpdated'=>0,
     'vehiclesCreated'=>0,'vehiclesUpdated'=>0,'driversSkipped'=>0,'vehiclesSkipped'=>0];
   $issues=[];$addIssue=static function($kind,$line,$message)use(&$issues){
    if(count($issues)<250)$issues[]=['type'=>$kind,'line'=>$line,'message'=>$message];
@@ -143,13 +166,18 @@ final class SepandRegistryImport {
    if(array_key_exists($key,$carIndex)){$carIndex[$key]=null;$counts['vehiclesSkipped']++;$addIssue('vehicles',$r['line'],'VIN در گزارش خودروهای شرکت تکراری است؛ بررسی دستی لازم است.');}
    elseif(!str_ends_with($key,':'))$carIndex[$key]=$r;
   }
-  if($apply&&$unmatched)throw new AuthException(422,'ابتدا شرکت‌های بدون تطبیق را در پیش‌نمایش به شرکت‌های سامانه مرتبط کنید.','SEPAND_AGENCIES_UNMATCHED');
+  if($apply&&$unmatched)throw new AuthException(422,'برای شرکت‌های بدون نام یا دارای تطبیق مبهم، ابتدا شرکت متناظر را در پیش‌نمایش انتخاب کنید.','SEPAND_AGENCIES_UNMATCHED');
   if($apply){
    $existing=$pdo->prepare('SELECT id FROM sepand_import_runs WHERE file_hash=?');$existing->execute([$digest]);
    if($existing->fetchColumn())return ['alreadyImported'=>true,'digest'=>$digest,'counts'=>$counts,'companies'=>$options,'unmatched'=>$unmatched,'issues'=>[]];
    set_time_limit(180);$pdo->beginTransaction();
   }
   try{
+   if($apply){
+    foreach($companiesToCreate as $national=>$company){
+     $created=self::createAgency($pdo,$company['name'],$company['nationalId']);$mapped[$national]=$created['id'];$counts['companiesCreated']+=(int)$created['created'];
+    }
+   }
    // Match vehicles with VIN first, then plate if the VIN has not been stored yet.
    $findVin=$pdo->prepare('SELECT id FROM vehicles WHERE agency_id=? AND vin=? LIMIT 2');
    $findPlate=$pdo->prepare('SELECT id FROM vehicles WHERE agency_id=? AND plate=? LIMIT 2');
@@ -230,10 +258,11 @@ final class SepandRegistryImport {
       ->execute([$national,$id,$national]);
     }
     $pdo->prepare('INSERT INTO sepand_import_runs(file_hash,performed_by,source_driver_rows,source_vehicle_rows,driver_created,driver_updated,vehicle_created,vehicle_updated,skipped_rows,report_json) VALUES(?,?,?,?,?,?,?,?,?,?)')
-     ->execute([$digest,$user,count($drivers),count($cars),$counts['driversCreated'],$counts['driversUpdated'],$counts['vehiclesCreated'],$counts['vehiclesUpdated'],$counts['driversSkipped']+$counts['vehiclesSkipped'],json_encode(['issues'=>$issues],JSON_UNESCAPED_UNICODE)]);
+     ->execute([$digest,$user,count($drivers),count($cars),$counts['driversCreated'],$counts['driversUpdated'],$counts['vehiclesCreated'],$counts['vehiclesUpdated'],$counts['driversSkipped']+$counts['vehiclesSkipped'],json_encode(['issues'=>$issues,'companiesCreated'=>$counts['companiesCreated']],JSON_UNESCAPED_UNICODE)]);
     $pdo->commit();
    }
   }catch(\Throwable $e){if($apply&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
-  return ['digest'=>$digest,'applied'=>$apply,'counts'=>$counts,'companies'=>$options,'unmatched'=>$unmatched,'issues'=>$issues,'issueLimit'=>250];
+  return ['digest'=>$digest,'applied'=>$apply,'counts'=>$counts,'companies'=>$options,'unmatched'=>$unmatched,
+   'companiesToCreate'=>$apply?[]:array_values($companiesToCreate),'issues'=>$issues,'issueLimit'=>250];
  }
 }

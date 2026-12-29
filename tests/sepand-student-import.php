@@ -16,6 +16,20 @@ $assert($invoke('mobile',['0912-123-45'])===null,'Invalid mobile remains rejecte
 $assert($invoke('gender',['خانم'])==='female'&&$invoke('gender',['آقا'])==='male','Known Persian genders map to stored values');
 $assert($invoke('gender',['نامشخص'])===null,'Unknown gender never silently maps');
 $assert($invoke('validCode',['1234567891'])===true&&$invoke('validCode',['1234567890'])===false&&$invoke('validCode',['1111111111'])===false,'Student codes require a valid ten-digit national-code checksum');
+$school=['id'=>9,'agencyId'=>4,'code'=>'S-9','name'=>'مدرسه نمونه','active'=>true];
+$resolved=$invoke('resolveSchool', [[$school],'S-9','مدرسه نمونه']);
+$assert(($resolved['status']??'')==='existing'&&(int)$resolved['school']['id']===9,'An exact school code and name resolve to the existing school');
+$assert(($invoke('resolveSchool',[[],'S-10','مدرسه تازه'])['status']??'')==='create','A school absent by both exact keys is eligible for creation');
+$assert(($invoke('resolveSchool',[[['id'=>9,'agencyId'=>4,'code'=>'S-9','name'=>'مدرسه نمونه','active'=>true]],'S-9','نام متعارض'])['status']??'')==='conflict','Conflicting school identity is not silently duplicated');
+$assert(($invoke('resolveSchool',[[['id'=>9,'agencyId'=>4,'code'=>'S-9','name'=>'مدرسه نمونه','active'=>false]],'S-9','مدرسه نمونه'])['school']['active']??true)===false,'Inactive school matches remain distinguishable for safe rejection');
+
+$registryMethod=new ReflectionMethod(\ServiceYar\Domain\SepandRegistryImport::class,'mapCompanies');$registryMethod->setAccessible(true);
+$companyPlan=$registryMethod->invoke(null,['10300000000'=>['شرکت سپند'=>true]],[],[],[],[]);
+$assert(count($companyPlan['companiesToCreate']??[])===1&&empty($companyPlan['unmatched']),'A named company with a valid source identity is proposed for creation');
+$companyPlan=$registryMethod->invoke(null,['10300000000'=>[''=>true]],[],[],[],[]);
+$assert(empty($companyPlan['companiesToCreate'])&&count($companyPlan['unmatched']??[])===1,'A company without source name is reported instead of guessed');
+$companyPlan=$registryMethod->invoke(null,['10300000000'=>['شرکت سپند'=>true]],['شرکت سپند'=>[12]],[],[12=>['name'=>'شرکت سپند','nationalId'=>'10400000000']],[['id'=>12,'name'=>'شرکت سپند','nationalId'=>'10400000000']]);
+$assert(empty($companyPlan['mapped'])&&empty($companyPlan['companiesToCreate'])&&count($companyPlan['unmatched']??[])===1,'Company name cannot override a conflicting registered Sepand identity');
 
 $path=tempnam(sys_get_temp_dir(),'sy_sepand_students_');
 if($path===false)throw new RuntimeException('Temporary test file unavailable');

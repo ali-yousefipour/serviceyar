@@ -47,8 +47,8 @@ final class SepandStudentImport {
    $code=self::identity($row['sepand_national_id']??'');if($code!=='')$agencies[$code][]=(int)$row['id'];
   }
   $schoolsByAgency=[];$schoolsGlobal=[];
-  foreach($pdo->query('SELECT id,agency_id,code,name FROM schools WHERE is_active=1')->fetchAll(PDO::FETCH_ASSOC) as $row){
-   $item=['id'=>(int)$row['id'],'agencyId'=>(int)$row['agency_id'],'code'=>self::key($row['code']??''),'name'=>self::key($row['name']??'')];
+  foreach($pdo->query('SELECT id,agency_id,code,name,is_active FROM schools')->fetchAll(PDO::FETCH_ASSOC) as $row){
+   $item=['id'=>(int)$row['id'],'agencyId'=>(int)$row['agency_id'],'code'=>self::key($row['code']??''),'name'=>self::key($row['name']??''),'active'=>(int)$row['is_active']===1];
    $schoolsByAgency[$item['agencyId']][]=$item;$schoolsGlobal[]=$item;
   }
   $students=[];
@@ -61,39 +61,83 @@ final class SepandStudentImport {
   }
   return [$agencies,$schoolsByAgency,$schoolsGlobal,$students];
  }
- private static function matchingSchools(array $schools,string $code,string $name): array {
-  return array_values(array_filter($schools,static function(array $school)use($code,$name):bool{
-   return ($code===''||$school['code']===$code)&&($name===''||$school['name']===$name);
-  }));
+ private static function resolveSchool(array $schools,string $code,string $name): array {
+  $code=self::key($code);$name=self::key($name);
+  $byCode=$code===''?[]:array_values(array_filter($schools,static fn(array $school):bool=>self::key($school['code']??'')===$code));
+  $byName=$name===''?[]:array_values(array_filter($schools,static fn(array $school):bool=>self::key($school['name']??'')===$name));
+  if($code!==''&&$name!==''){
+   if(count($byCode)===1&&count($byName)===1&&(int)$byCode[0]['id']===(int)$byName[0]['id'])return ['status'=>'existing','school'=>$byCode[0]];
+   if(!$byCode&&!$byName)return ['status'=>'create'];
+   return ['status'=>'conflict'];
+  }
+  if($code!=='')return count($byCode)===1?['status'=>'existing','school'=>$byCode[0]]:['status'=>count($byCode)>1?'conflict':'missing'];
+  if($name!==''){
+   if(count($byName)===1)return ['status'=>'existing','school'=>$byName[0]];
+   return ['status'=>count($byName)>1?'conflict':'create'];
+  }
+  return ['status'=>'missing'];
+ }
+ private static function persistSchools(PDO $pdo,array $schoolsToCreate): array {
+  $lockAgency=$pdo->prepare('SELECT id FROM agencies WHERE id=? FOR UPDATE');
+  $createSchool=$pdo->prepare('INSERT INTO schools(uuid,agency_id,name,code,is_active) VALUES(?,?,?,?,1)');
+  $schoolIdByRef=[];$created=0;
+  foreach($schoolsToCreate as $virtualId=>$schoolSpec){
+   $lockAgency->execute([$schoolSpec['agencyId']]);
+   if(!$lockAgency->fetchColumn())throw new AuthException(409,'شرکت مدرسهٔ جدید دیگر در دسترس نیست؛ پیش‌نمایش تازه بگیرید.','SEPAND_PREVIEW_STALE');
+   $current=$pdo->prepare('SELECT id,agency_id,code,name,is_active FROM schools WHERE agency_id=? FOR UPDATE');$current->execute([$schoolSpec['agencyId']]);
+   $rows=array_map(static fn(array $row):array=>['id'=>(int)$row['id'],'agencyId'=>(int)$row['agency_id'],'code'=>self::key($row['code']??''),'name'=>self::key($row['name']??''),'active'=>(int)$row['is_active']===1],$current->fetchAll(PDO::FETCH_ASSOC));
+   $resolved=self::resolveSchool($rows,$schoolSpec['code'],$schoolSpec['name']);
+   if($resolved['status']==='existing'){
+    if(empty($resolved['school']['active']))throw new AuthException(409,'مدرسهٔ مقصد در فاصلهٔ پیش‌نمایش غیرفعال شده است.','SEPAND_PREVIEW_STALE');
+    $schoolIdByRef[$virtualId]=(int)$resolved['school']['id'];continue;
+   }
+   if($resolved['status']!=='create')throw new AuthException(409,'اطلاعات مدرسه از زمان پیش‌نمایش تغییر کرده است؛ پیش‌نمایش تازه بگیرید.','SEPAND_PREVIEW_STALE');
+   $createSchool->execute([Uuid::v4(),$schoolSpec['agencyId'],$schoolSpec['name'],$schoolSpec['code']!==''?$schoolSpec['code']:null]);
+   $schoolIdByRef[$virtualId]=(int)$pdo->lastInsertId();$created++;
+  }
+  return ['ids'=>$schoolIdByRef,'created'=>$created];
  }
  private static function plan(PDO $pdo,array $rows): array {
   [$agencies,$schoolsByAgency,$schoolsGlobal,$students]=self::maps($pdo,$rows);
   $frequency=[];
   foreach($rows as $record){$code=self::identity($record['fields']['A']??'');if(self::validCode($code))$frequency[$code]=($frequency[$code]??0)+1;}
-  $counts=['sourceRows'=>count($rows),'existingMatched'=>0,'existingWouldUpdate'=>0,'newCreated'=>0,'unchanged'=>0,'skipped'=>0,
+  $counts=['sourceRows'=>count($rows),'existingMatched'=>0,'existingWouldUpdate'=>0,'newCreated'=>0,'schoolsToCreate'=>0,'unchanged'=>0,'skipped'=>0,
    'invalidCode'=>0,'duplicateSource'=>0,'ambiguousExisting'=>0,'unmatched'=>0,'contextMismatch'=>0,'invalidFields'=>0];
-  $issues=[];$actions=[];
+  $issues=[];$actions=[];$schoolsToCreate=[];
   foreach($rows as $record){
    $line=(int)$record['line'];$c=$record['fields'];$code=self::identity($c['A']??'');
    if(!self::validCode($code)){$counts['skipped']++;$counts['invalidCode']++;self::issue($issues,'invalid',$line,'کد ملی دانش‌آموز معتبر نیست.');continue;}
    if(($frequency[$code]??0)>1){$counts['skipped']++;$counts['duplicateSource']++;self::issue($issues,'duplicate',$line,'کد ملی در فایل چند بار آمده است؛ همهٔ ردیف‌های تکراری کنار گذاشته شدند.');continue;}
    $matches=$students[$code]??[];
    if(count($matches)>1){$counts['skipped']++;$counts['ambiguousExisting']++;self::issue($issues,'ambiguous',$line,'چند پرونده با این کد ملی پیدا شد؛ تطبیق دستی لازم است.');continue;}
-   $companyCode=self::identity($c['O']??'');$schoolCode=self::key($c['M']??'');$schoolName=self::key($c['N']??'');
+   $companyCode=self::identity($c['O']??'');$schoolCodeSource=self::clean($c['M']??'');$schoolNameSource=self::clean($c['N']??'');
+   $schoolCode=self::key($schoolCodeSource);$schoolName=self::key($schoolNameSource);
+   if($companyCode!==''&&preg_match('/^[0-9]{11}$/D',$companyCode)!==1){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'context',$line,'شناسه ملی شرکت معتبر نیست.');continue;}
    $agencyId=0;
    if($companyCode!==''){
     $companyMatches=$agencies[$companyCode]??[];
-    if(count($companyMatches)!==1){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'context',$line,'شناسه شرکت در سامانه پیدا نشد یا یکتا نیست.');continue;}
+    if(count($companyMatches)!==1){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'context',$line,'شناسه شرکت در سامانه پیدا نشد یا یکتا نیست؛ فایل دانش‌آموزان نام شرکت ندارد و امکان ساخت امن شرکت نیست. ابتدا گزارش رانندگان سپند را وارد کنید.');continue;}
     $agencyId=$companyMatches[0];
    }elseif(count($matches)===1){$agencyId=(int)$matches[0]['agency_id'];}
    $school=null;
    if($schoolCode!==''||$schoolName!==''){
+    if(mb_strlen($schoolCode,'UTF-8')>80||mb_strlen($schoolName,'UTF-8')>255){$counts['skipped']++;$counts['invalidFields']++;self::issue($issues,'school',$line,'کد یا نام مدرسه از حد مجاز طولانی‌تر است.');continue;}
     $pool=$agencyId>0?($schoolsByAgency[$agencyId]??[]):$schoolsGlobal;
-    $schoolMatches=self::matchingSchools($pool,$schoolCode,$schoolName);
-    if(count($schoolMatches)!==1){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'school',$line,'مدرسه با کد و نام فایل به‌صورت یکتا تطبیق داده نشد.');continue;}
-    $school=$schoolMatches[0];
+    $resolved=self::resolveSchool($pool,$schoolCode,$schoolName);
+    if($resolved['status']==='existing')$school=$resolved['school'];
+    elseif($resolved['status']==='create'){
+     if($agencyId<1||$schoolName===''){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'school',$line,'برای ساخت مدرسه، شرکت و نام مدرسه باید مشخص باشند.');continue;}
+     $virtualId=-(count($schoolsToCreate)+1);
+     $school=['id'=>$virtualId,'agencyId'=>$agencyId,'code'=>$schoolCode,'name'=>$schoolName,'active'=>true];
+     $schoolsToCreate[$virtualId]=['agencyId'=>$agencyId,'code'=>$schoolCodeSource,'name'=>$schoolNameSource];
+     $schoolsByAgency[$agencyId][]=$school;$schoolsGlobal[]=$school;
+    }else{
+     $counts['skipped']++;$counts['contextMismatch']++;
+     self::issue($issues,'school',$line,$resolved['status']==='conflict'?'کد یا نام مدرسه با یک پروندهٔ دیگر تعارض دارد؛ مدرسهٔ تکراری ساخته نشد.':'اطلاعات مدرسه برای تطبیق یا ساخت کامل نیست.');continue;
+    }
+    if((int)$school['agencyId']!==$agencyId&&$agencyId!==0){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'context',$line,'مدرسه و شرکت فایل با هم سازگار نیستند.');continue;}
     if($agencyId===0)$agencyId=(int)$school['agencyId'];
-    if((int)$school['agencyId']!==$agencyId){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'context',$line,'مدرسه و شرکت فایل با هم سازگار نیستند.');continue;}
+    if(empty($school['active'])){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'school',$line,'مدرسهٔ متناظر غیرفعال است؛ برای آن مدرسهٔ تکراری ساخته نشد.');continue;}
    }
    $sourceMobile=self::clean($c['B']??'');$mobile=$sourceMobile===''?null:self::mobile($sourceMobile);
    if($sourceMobile!==''&&$mobile===null){$counts['skipped']++;$counts['invalidFields']++;self::issue($issues,'field',$line,'شماره همراه والد معتبر نیست.');continue;}
@@ -121,7 +165,8 @@ final class SepandStudentImport {
    $actions[]=['kind'=>'create','line'=>$line,'agencyId'=>$agencyId,'schoolId'=>(int)$school['id'],'code'=>$code,
     'values'=>['mobile'=>$mobile,'address'=>$address,'grade'=>$grade,'gender'=>$gender]];
   }
-  return ['counts'=>$counts,'issues'=>$issues,'actions'=>$actions];
+  $counts['schoolsToCreate']=count($schoolsToCreate);
+  return ['counts'=>$counts,'issues'=>$issues,'actions'=>$actions,'schoolsToCreate'=>$schoolsToCreate];
  }
  public static function run(int $user,array $file,bool $apply,string $expectedDigest=''): array {
   if(!Authorization::isSuperAdmin($user))throw new AuthException(403,'فقط ادمین کل می‌تواند فایل دانش‌آموزان سپند را وارد کند.','SUPER_ADMIN_REQUIRED');
@@ -142,6 +187,8 @@ final class SepandStudentImport {
    if($previous){$pdo->commit();return ['alreadyImported'=>true,'digest'=>$digest,'counts'=>[
     'sourceRows'=>(int)$previous['source_rows'],'existingMatched'=>0,'existingWouldUpdate'=>0,'newCreated'=>(int)$previous['created_rows'],
     'updated'=>(int)$previous['updated_rows'],'unchanged'=>0,'skipped'=>(int)$previous['skipped_rows']],'issues'=>[]];}
+   $persistedSchools=self::persistSchools($pdo,$plan['schoolsToCreate']);
+   $schoolIdByRef=$persistedSchools['ids'];$schoolsCreated=$persistedSchools['created'];
    $create=$pdo->prepare('INSERT INTO students(uuid,agency_id,school_id,first_name,last_name,national_code,grade,mobile,address,gender,is_active) VALUES(?,?,?,?,?,?,?,?,?,?,1)');
    $update=$pdo->prepare('UPDATE students SET mobile=COALESCE(?,mobile),address=COALESCE(?,address),grade=COALESCE(?,grade),gender=COALESCE(?,gender) WHERE id=? AND agency_id=? AND national_code=? AND deleted_at IS NULL AND ((? IS NOT NULL AND NOT (mobile <=> ?)) OR (? IS NOT NULL AND NOT (address <=> ?)) OR (? IS NOT NULL AND NOT (grade <=> ?)) OR (? IS NOT NULL AND NOT (gender <=> ?)))');
    $appliedUpdates=0;$created=0;$skipped=$counts['skipped'];
@@ -157,14 +204,16 @@ final class SepandStudentImport {
     $existingCode->execute([$action['code']]);$now=$existingCode->fetchAll(PDO::FETCH_ASSOC);
     if($now){$skipped++;continue;}
     $first='دانش‌آموز';$last='سپند';
-    $create->execute([Uuid::v4(),$action['agencyId'],$action['schoolId'],$first,$last,$action['code'],$v['grade'],$v['mobile'],$v['address'],$v['gender']]);
+    $schoolId=$action['schoolId']<0?($schoolIdByRef[$action['schoolId']]??0):$action['schoolId'];
+    if($schoolId<1)throw new AuthException(409,'مدرسهٔ پرونده از زمان پیش‌نمایش تغییر کرده است؛ پیش‌نمایش تازه بگیرید.','SEPAND_PREVIEW_STALE');
+    $create->execute([Uuid::v4(),$action['agencyId'],$schoolId,$first,$last,$action['code'],$v['grade'],$v['mobile'],$v['address'],$v['gender']]);
     $created++;
    }
-   $report=['issues'=>$plan['issues'],'policy'=>'existing-by-national-code-or-create-with-unique-company-school','displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];
+   $report=['issues'=>$plan['issues'],'schoolsCreated'=>$schoolsCreated,'policy'=>'existing-by-national-code-or-create-with-unique-company-school','displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];
    $audit=$pdo->prepare('INSERT INTO sepand_student_import_runs(file_hash,performed_by,source_rows,created_rows,updated_rows,skipped_rows,report_json) VALUES(?,?,?,?,?,?,?)');
    $audit->execute([$digest,$user,$counts['sourceRows'],$created,$appliedUpdates,$skipped,json_encode($report,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
    $pdo->commit();
-   return ['digest'=>$digest,'applied'=>true,'counts'=>$counts+['created'=>$created,'updated'=>$appliedUpdates,'skippedAfterRecheck'=>$skipped],
+   return ['digest'=>$digest,'applied'=>true,'counts'=>$counts+['schoolsCreated'=>$schoolsCreated,'created'=>$created,'updated'=>$appliedUpdates,'skippedAfterRecheck'=>$skipped],
     'issues'=>$plan['issues'],'issueLimit'=>250,'displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];
   }catch(\Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
  }

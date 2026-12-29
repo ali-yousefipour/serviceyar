@@ -75,6 +75,20 @@ try{
   'Sepand preview database requirements are verified after migration');
  $sepandReady=\ServiceYar\Domain\SepandSchemaMaintenance::repair($uid,'REPAIR_SEPAND_SCHEMA');
  check(($sepandReady['alreadyReady']??false)===true,'Sepand schema preparation is safely idempotent');
+ $p->exec('SAVEPOINT qa_sepand_related_entity_import');
+ $createAgencyMethod=new ReflectionMethod(\ServiceYar\Domain\SepandRegistryImport::class,'createAgency');$createAgencyMethod->setAccessible(true);
+ $sepandNationalId=(string)random_int(10000000000,99999999999);$sepandCompanyName='شرکت آزمایشی سپند '.$tag;
+ $createdAgency=$createAgencyMethod->invoke(null,$p,$sepandCompanyName,$sepandNationalId);
+ $sameAgency=$createAgencyMethod->invoke(null,$p,$sepandCompanyName,$sepandNationalId);
+ check(($createdAgency['created']??false)===true&&(int)$sameAgency['id']===(int)$createdAgency['id']&&($sameAgency['created']??true)===false,
+  'Missing Sepand company is created once and reused by its unique national identity');
+ $persistSchools=new ReflectionMethod(\ServiceYar\Domain\SepandStudentImport::class,'persistSchools');$persistSchools->setAccessible(true);
+ $virtualSchool=-9876;$schoolSpec=['agencyId'=>$a,'code'=>'SEPAND-QA-'.$tag,'name'=>'مدرسه آزمایشی سپند '.$tag];
+ $createdSchool=$persistSchools->invoke(null,$p,[$virtualSchool=>$schoolSpec]);
+ $sameSchool=$persistSchools->invoke(null,$p,[$virtualSchool=>$schoolSpec]);
+ check((int)($createdSchool['created']??0)===1&&(int)($sameSchool['created']??-1)===0&&isset($sameSchool['ids'][$virtualSchool]),
+  'Missing Sepand school is created once and reused after a concurrent or repeated preview');
+ $p->exec('ROLLBACK TO SAVEPOINT qa_sepand_related_entity_import');$p->exec('RELEASE SAVEPOINT qa_sepand_related_entity_import');
  $operator=(int)$p->query("SELECT id FROM roles WHERE name='operator'")->fetchColumn();$p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$viewer,$operator]);$p->prepare('INSERT INTO agency_users(agency_id,user_id) VALUES(?,?)')->execute([$a,$viewer]);
  $school=D::save($uid,$a,'schools',['name'=>'مدرسه الف','schoolType'=>'متوسطه','region'=>'1']);$otherSchool=D::save($uid,$b,'schools',['name'=>'مدرسه ب','schoolType'=>'متوسطه','region'=>'1']);
  $plan=[['name'=>'شیفت یک','pattern'=>'odd_weeks','start'=>'07:10','end'=>'12:30','holidays'=>[6]]];

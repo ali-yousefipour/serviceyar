@@ -5,6 +5,7 @@ const ui=fs.readFileSync(path.join(__dirname,'../frontend/assets/sepand-admin.js
 const schema=fs.readFileSync(path.join(__dirname,'../backend/src/Domain/SepandSchemaMaintenance.php'),'utf8');
 const endpoint=fs.readFileSync(path.join(__dirname,'../backend/public/index.php'),'utf8');
 const studentImporter=fs.readFileSync(path.join(__dirname,'../backend/src/Domain/SepandStudentImport.php'),'utf8');
+const registryImporter=fs.readFileSync(path.join(__dirname,'../backend/src/Domain/SepandRegistryImport.php'),'utf8');
 assert(schema.includes("'SHOW TABLES'"),'Schema inspection must work with shared-host MySQL grants');
 assert(schema.includes("'SHOW COLUMNS FROM"),'Schema inspection should inspect columns without information_schema privileges');
 assert(schema.includes("'SHOW INDEX FROM"),'Schema index inspection should be portable');
@@ -21,4 +22,7 @@ assert(studentImporter.includes('WHERE id=? AND agency_id=? AND national_code=? 
 assert(studentImporter.includes("'دانش‌آموز'")&&studentImporter.includes("'سپند'"),'Students without names must get an explicit placeholder, not a guessed identity');
 assert(!studentImporter.includes('service_students')&&!studentImporter.includes('invoices')&&!studentImporter.includes('payments'),'Sepand import must not change service or financial records');
 assert(schema.includes('sepand_student_import_runs')&&schema.includes('idx_students_national_code'),'Sepand schema health must include student import audit and identity lookup index');
+assert(registryImporter.includes('private static function createAgency')&&registryImporter.includes('companiesToCreate'),'Registry import must preview and create only named companies with a source national identity');
+assert(studentImporter.includes('private static function persistSchools')&&studentImporter.includes('schoolsToCreate'),'Student import must preview and create missing schools under the resolved company');
+assert(ui.includes('شرکت جدید')&&ui.includes('مدرسهٔ جدید'),'Import results must make newly created related entities visible before confirmation');
 console.log('Sepand schema health fallback and safe import controls: OK');
