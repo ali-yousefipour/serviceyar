@@ -632,7 +632,7 @@ try{
  ];
  $planMethod=new ReflectionMethod(\ServiceYar\Domain\SepandStudentImport::class,'plan');$planMethod->setAccessible(true);
  $sepandPlan=$planMethod->invoke(null,$p,$sepandRows);
- check($sepandPlan['counts']['existingMatched']===1&&$sepandPlan['counts']['existingWouldUpdate']===1,'Sepand student import matches existing students by national code and prepares safe profile changes');
+ check($sepandPlan['counts']['existingMatched']===1&&$sepandPlan['counts']['existingWouldUpdate']===1,'Sepand student import matches existing students by national code and prepares safe profile changes: '.json_encode($sepandPlan['counts'],JSON_UNESCAPED_UNICODE).' '.json_encode($sepandPlan['issues'],JSON_UNESCAPED_UNICODE));
  check($sepandPlan['counts']['newCreated']===1&&$sepandPlan['actions'][1]['kind']==='create','Missing student can be created only with one company and one school match');
  check($sepandPlan['counts']['invalidCode']===1&&$sepandPlan['counts']['skipped']===1,'Invalid Sepand national codes are reported and skipped');
  check(!array_key_exists('driverId',$sepandPlan['actions'][1]['values'])&&!array_key_exists('serviceId',$sepandPlan['actions'][1]['values']),'Sepand driver and service request columns never create student assignments');
