@@ -34,6 +34,7 @@
     "tests/finance-export-contract.cjs"
   ],
   "contracts": [
+    "tests/ui-persian-locale.cjs",
     "tests/guide-assistant.cjs",
     "tests/user-guide.cjs",
     "tests/api-route-guard-contract.cjs",

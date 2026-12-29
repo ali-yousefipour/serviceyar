@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "e1bda45b3fb40413c9c075d8ddf8eb14dbf0960cd30b9647d3146cf5db654b55",
+    "docs/user-guide/guide.json": "43e139b7baba2ffb793b807ef5181f3460686214fe9ff161385621db83c7ec2f",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -43,7 +43,7 @@
     "frontend/guide/images/packs.png": "fb246c42dba8c9ffe51db3691b48f70d03841e0279ab1b1a6842510b5926ca5d",
     "frontend/guide/images/payroll-health.png": "eaa702b53f4cb1f098752832fbd95f9d960e5cef0a5f4dbfb3a13ee5c793731f",
     "frontend/guide/images/payroll-payslip.png": "1772ceb3404c563d932b535e8b55363a5cd911cf69a4f8595c2aaa4dadc16dbe",
-    "frontend/guide/images/payroll.png": "5cccbf8a4897945f4515ac1006fea8cfca73ea41b275d795e1a27e4795ed2ba0",
+    "frontend/guide/images/payroll.png": "4edfbff6666fa4f0392546bb48c21ce5a29544c134fcde0ae7bdce89dae538b8",
     "frontend/guide/images/portal-vehicle-requests.png": "5bec4b335a2634eda362b05cf8c45d26d72c202bb1a3736829ed67ee1c2e9e70",
     "frontend/guide/images/previous-students.png": "fc90ae8b63de1d4eea9343625438e54dfe2d3d2d8d67359476c584a89cbf0e7c",
     "frontend/guide/images/representatives.png": "e5c35b43c33225a355fe57923f06ed696bd52df458cf7aa0077daf2df1d878c4",
@@ -61,5 +61,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "573b3c16ebdb4314fcdbf30455784c89a3ecabad93d832b3a6dfe64af15a49d2"
+  "pdf": "e95defa04a236dcf6f2c31ce856899d61fc4b8517809376a143c0dafb1b706b3"
 }
