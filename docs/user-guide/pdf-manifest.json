@@ -1,6 +1,6 @@
 {
   "sources": {
-    "docs/user-guide/guide.json": "43e139b7baba2ffb793b807ef5181f3460686214fe9ff161385621db83c7ec2f",
+    "docs/user-guide/guide.json": "9a8310d9c5c1e7b30e75a220083c539510ca6d761116acabb0224811fedf90bb",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/assets/Vazirmatn-Regular.woff2": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
     "frontend/guide/images/006-vehicle-plate.jpg": "3e1bee1c39fde97cdc576b4dd701d2726c4f8e22e07457997b28d08d65f0ed8e",
@@ -50,6 +50,7 @@
     "frontend/guide/images/school-debtors-allocation.png": "8cfbc0f5a909c51efb4073156840ab7306063e23b8116ecf6f84dc444c15411f",
     "frontend/guide/images/school-report.png": "04d79203e3f418e149b1d03f47e688b844b930e8eb13053326ea5b25b1137fba",
     "frontend/guide/images/schools.png": "125b47d1b801110469efc26456bbdd6fb3e50109597e2afce3636406039e0625",
+    "frontend/guide/images/sepand-student-import.png": "5acc345ace763e68be34e924feebbe7bcc0ade3889af03f83327a4783d5a26bc",
     "frontend/guide/images/service-changes.png": "340c123cc40e4dc30f1c2b64919d8d2e4f2478ed560f84ad971c09243ab490d2",
     "frontend/guide/images/service-charges.png": "8e734182eb940ed930eb2836a624e795356d17bb57517fa9d9f1cee1381ff134",
     "frontend/guide/images/service-details.png": "40eef2a398524ccc8b9e72fa0ca5f3ddec772e705f5513b0b10b600459199054",
@@ -61,5 +62,5 @@
     "frontend/guide/images/students.png": "d92e749e170d0cfa0488a60bc618dabcf79115c20f0bde94132851d9aa497898",
     "frontend/guide/images/wallets.png": "00a23b27a323d645f817afe1ba20ecfaf361681bf9abe5662abfe8d1f606b5fa"
   },
-  "pdf": "e95defa04a236dcf6f2c31ce856899d61fc4b8517809376a143c0dafb1b706b3"
+  "pdf": "8cde405c5138de96a19c96f847325f1928e48333b19b043f4c0060819e9a3baf"
 }

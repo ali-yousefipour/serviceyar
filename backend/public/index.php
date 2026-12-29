@@ -1199,6 +1199,12 @@ try {
     $s['id'],['drivers'=>$_FILES['drivers']??[],'vehicles'=>$_FILES['vehicles']??[]],
     $apply,$binding,(string)($_POST['digest']??''))]);
  }
+ if($method==='POST'&&$path==='/api/v1/admin/sepand-registry/students/import'){
+  $auth->requireCsrf($s);
+  $apply=($_POST['mode']??'preview')==='apply';
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\SepandStudentImport::run(
+   $s['id'],$_FILES['students']??[],$apply,(string)($_POST['digest']??''))]);
+ }
  if($path==='/api/v1/admin/kavenegar-sms'){
   if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\KavenegarSms::overview((int)$s['id'])]);
   if($method==='PUT'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\KavenegarSms::configure((int)$s['id'],Request::json())]);}

@@ -28,6 +28,7 @@ final class SepandSchemaMaintenance {
   ]
  ];
  private const INDEXES=[
+  'students'=>['idx_students_national_code'=>['national_code,deleted_at,agency_id',false]],
   'agencies'=>['uq_agencies_sepand_national_id'=>['sepand_national_id',true]],
   'drivers'=>['idx_drivers_sepand_request'=>['agency_id,sepand_request_id',false]],
   'vehicles'=>['idx_vehicles_sepand_vin'=>['agency_id,vin',false]]
@@ -39,7 +40,7 @@ final class SepandSchemaMaintenance {
  }
  private static function columns(PDO $pdo): array {
   $out=[];
-  foreach(array_keys(self::COLS) as $table){
+  foreach(array_unique(array_merge(array_keys(self::COLS),array_keys(self::INDEXES))) as $table){
    foreach($pdo->query('SHOW COLUMNS FROM `'.$table.'`')->fetchAll(PDO::FETCH_ASSOC) as $row)
     $out[$table][strtolower((string)$row['Field'])]=true;
   }
@@ -47,7 +48,7 @@ final class SepandSchemaMaintenance {
  }
  private static function indexes(PDO $pdo): array {
   $out=[];
-  foreach(array_keys(self::COLS) as $table){
+  foreach(array_unique(array_merge(array_keys(self::COLS),array_keys(self::INDEXES))) as $table){
    foreach($pdo->query('SHOW INDEX FROM `'.$table.'`')->fetchAll(PDO::FETCH_ASSOC) as $row)
     $out[$table][strtolower((string)$row['Key_name'])]=true;
   }
@@ -63,10 +64,11 @@ final class SepandSchemaMaintenance {
   foreach(self::INDEXES as $table=>$fields)foreach($fields as $name=>$meta)
    if(!isset($indexes[$table][$name]))$missingIndexes[]=$table.'.'.$name;
   return [
-   'ready'=>!$missing&&!$missingIndexes&&isset($tables['sepand_import_runs']),
+   'ready'=>!$missing&&!$missingIndexes&&isset($tables['sepand_import_runs'])&&isset($tables['sepand_student_import_runs']),
    'missingColumns'=>$missing,'missingIndexes'=>$missingIndexes,
    'missingAuditTable'=>!isset($tables['sepand_import_runs']),
-   'migration'=>'0103_sepand_vehicle_driver_registry.sql'
+   'missingStudentAuditTable'=>!isset($tables['sepand_student_import_runs']),
+   'migration'=>'0209_sepand_student_import_audit.sql'
   ];
  }
  public static function requireReady(PDO $pdo): void {
@@ -103,6 +105,15 @@ final class SepandSchemaMaintenance {
    skipped_rows INT UNSIGNED NOT NULL DEFAULT 0,report_json LONGTEXT NULL,
    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
    UNIQUE KEY uq_sepand_import_hash(file_hash)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS sepand_student_import_runs (
+   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,file_hash CHAR(64) NOT NULL,
+   performed_by BIGINT UNSIGNED NOT NULL,source_rows INT UNSIGNED NOT NULL,
+   created_rows INT UNSIGNED NOT NULL DEFAULT 0,updated_rows INT UNSIGNED NOT NULL DEFAULT 0,
+   skipped_rows INT UNSIGNED NOT NULL DEFAULT 0,report_json LONGTEXT NULL,
+   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+   UNIQUE KEY uq_sepand_student_import_hash(file_hash),KEY idx_sepand_student_import_actor(performed_by,created_at),
+   CONSTRAINT fk_sepand_student_import_user FOREIGN KEY(performed_by) REFERENCES users(id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
   $after=self::inspect($pdo);
   if(!$after['ready'])throw new AuthException(503,'ساختار دیتابیس سپند به‌طور کامل آماده نشده است.','SEPAND_SCHEMA_INCOMPLETE');
