@@ -308,9 +308,9 @@ final class DomainService {
     $net="ROUND(($invoiced)-($received),2)";
     $condition=match($paymentState){
      'debt'=>"$net>0",
-     'credit'=>"$net<0",
+      'credit'=>"($invoiced)>0 AND $net<0",
      'settled'=>"$net=0 AND ($invoiced)>0",
-     'unbilled'=>"$net=0 AND ($invoiced)<=0"
+      'unbilled'=>"($invoiced)<=0"
     };
     $where.=" AND ($condition)";
    }
@@ -754,7 +754,10 @@ final class DomainService {
    Authorization::requirePermission($uid,'students.view');
    Authorization::requirePermission($uid,'services.manage');
    Authorization::requireAgencyAccess($uid,$aid);
-   $schools=OperationsService::ids($b['schoolIds']);$students=OperationsService::ids($b['studentIds']??[]);
+   $schools=OperationsService::ids($b['schoolIds']);
+   $rawStudents=$b['studentIds']??[];
+   if(!is_array($rawStudents))throw new AuthException(422,'فهرست دانش‌آموزان نامعتبر است.','VALIDATION_ERROR');
+   $students=$rawStudents===[]?[]:OperationsService::ids($rawStudents);
    if(!$schools)throw new AuthException(422,'حداقل یک مدرسه برای سرویس انتخاب کنید.','SCHOOL_REQUIRED');
    // The date of data entry is not the actual start of service.
    $start=$b['actualServiceStart']??null;$reason=$b['startReason']??null;
