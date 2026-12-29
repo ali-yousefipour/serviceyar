@@ -7691,7 +7691,7 @@ function renderAdminSection(key){
   'admin-login':['مدیریت روش‌های ورود کاربران','تعیین روش‌های مجاز ورود و بازیابی حساب‌های کاربران.','syAdminLoginMethods'],
   'admin-taxi-tariffs':['محاسبه سرویس بر اساس سازمان تاکسیرانی','مدیریت نرخ‌نامه ناحیه‌ها و کلاس‌های خودرو و بازبینی محاسبات.','syAdminTaxiTariffs'],
   'admin-vehicle-classes':['مدیریت کلاس‌های تعرفه خودرو','مدیریت خانواده‌ها و نام‌های جایگزین خودرو برای تشخیص کلاس تعرفه.','syVehicleClassCatalog'],
-  'admin-sepand':['ورود اطلاعات رانندگان و خودروهای سپند','به‌روزرسانی اطلاعات سپند، تطبیق شرکت‌ها و بازیابی کلاس خودروها.','syAdminSepand']
+  'admin-sepand':['ورود اطلاعات سپند','مدیریت ورود رانندگان، خودروها و همگام‌سازی پرونده‌های دانش‌آموزان سپند.','syAdminSepand']
  };
  const item=meta[key];if(!item)return;
  const content=$('content');

@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "43e139b7baba2ffb793b807ef5181f3460686214fe9ff161385621db83c7ec2f",
+    "docs/user-guide/guide.json": "d4d8e40f09d4c1e753e182cb18e681d5c8e20b995ca9d0b276e6b3991444e8cf",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -66,7 +66,8 @@
     "frontend/guide/images/04-audit-detail.jpg": "f6573b53b838aaeb648354f06fd92a7c2206f511b0f5b99ac21877850bc2f7fa",
     "frontend/guide/images/bale-notifications-settings.png": "ddc1ac71acb4e0496c77f6e0246907f1a4b4b3407f141fca4f7a11746865abc2",
     "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6",
-    "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5"
+    "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5",
+    "frontend/guide/images/sepand-student-import.png": "5acc345ace763e68be34e924feebbe7bcc0ade3889af03f83327a4783d5a26bc"
   },
-  "pdf": "e95defa04a236dcf6f2c31ce856899d61fc4b8517809376a143c0dafb1b706b3"
+  "pdf": "b37b3644baef7740dd3fef56c619d68817905d9a611b216f948d937cb4562d35"
 }

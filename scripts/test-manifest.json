@@ -20,6 +20,7 @@
     "tests/installments.php",
     "tests/xlsx-writer.php",
     "tests/sepand-xlsx.php",
+    "tests/sepand-student-import.php",
     "tests/excel-localization.php",
     "backend/tests/student_discount_billing_quote_test.php",
     "backend/tests/student_discount_input_test.php",

@@ -17,18 +17,18 @@ final class SepandRegistryImport {
  private const DRIVER_HEADERS=['شناسه درخواست','نام','نام خانوادگی','کد ملی','جنسیت','شماره موبایل','شماره VIN','پلاک (دو رقم)','پلاک (حرف)','پلاک (سه رقم)','پلاک (ایران)','نام شرکت','شناسه ملی شرکت','وضعیت'];
  private const CAR_HEADERS=['p1','p2_letter','p3','p4_iran','driver_national_code','vin','type','system','tip','make_year','capacity','fuel_type','color','engine_number','chassis_number','insurance_number','student_national_code','co_national_id'];
 
- private static function clean(mixed $value): string {
+ public static function clean(mixed $value): string {
   $s=trim(strtr((string)$value,['ي'=>'ی','ك'=>'ک','‌'=>' ','۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));
   return preg_replace('/\s+/u',' ',$s)??$s;
  }
- private static function identity(mixed $value): string {return preg_replace('/\D/','',self::clean($value))??'';}
+ public static function identity(mixed $value): string {return preg_replace('/\D/','',self::clean($value))??'';}
  private static function status(mixed $raw): string {
   return match(self::clean($raw)){
    'تأیید شده','تایید شده'=>'approved','رد شده'=>'rejected','در حال بررسی'=>'pending',
    default=>'unknown'
   };
  }
- private static function upload(array $file,string $label): string {
+ public static function upload(array $file,string $label): string {
   if(($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK||!is_uploaded_file((string)($file['tmp_name']??'')))
    throw new AuthException(422,'فایل '.$label.' بارگذاری نشده است.','SEPAND_FILE_REQUIRED');
   $size=(int)($file['size']??0);
@@ -42,7 +42,7 @@ final class SepandRegistryImport {
   return $path;
  }
  /** XLSX row reader: first sheet, inline/shared strings, bounded streaming. */
- private static function rows(string $path,array $required): array {
+ public static function rows(string $path,array $required,int $maxRows=12000): array {
   $zip=new \ZipArchive();$zip->open($path);
   $shared=[];
   if(($xml=$zip->getFromName('xl/sharedStrings.xml'))!==false){
@@ -76,7 +76,7 @@ final class SepandRegistryImport {
    }
    if(!$headers){$headers=$cells;foreach($required as $col=>$expected)if(($headers[$col]??null)!==$expected)throw new AuthException(422,'ستون '.$expected.' در فایل اکسل موجود نیست.','SEPAND_HEADERS_INVALID');continue;}
    if(!array_filter($cells,static fn($v)=>$v!==''))continue;
-   if(count($results)>=12000)throw new AuthException(422,'تعداد ردیف‌های فایل بیش از حد مجاز است.','SEPAND_FILE_TOO_LARGE');
+   if(count($results)>=$maxRows)throw new AuthException(422,'تعداد ردیف‌های فایل بیش از حد مجاز است.','SEPAND_FILE_TOO_LARGE');
    $results[]=['line'=>$rowNumber,'fields'=>$cells];
   }$reader->close();
   return $results;
