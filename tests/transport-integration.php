@@ -77,24 +77,6 @@ try{
  check(($sepandReady['alreadyReady']??false)===true,'Sepand schema preparation is safely idempotent');
  $operator=(int)$p->query("SELECT id FROM roles WHERE name='operator'")->fetchColumn();$p->prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)')->execute([$viewer,$operator]);$p->prepare('INSERT INTO agency_users(agency_id,user_id) VALUES(?,?)')->execute([$a,$viewer]);
  $school=D::save($uid,$a,'schools',['name'=>'مدرسه الف','schoolType'=>'متوسطه','region'=>'1']);$otherSchool=D::save($uid,$b,'schools',['name'=>'مدرسه ب','schoolType'=>'متوسطه','region'=>'1']);
- // Sepand student rows are matched by verified national code and an exact
- // tenant-local school; source student names and service/finance fields are
- // intentionally absent from the sample report.
- $sepandAgencyCode='91'.str_pad((string)$a,9,'0',STR_PAD_LEFT);
- $p->prepare('UPDATE agencies SET sepand_national_id=? WHERE id=?')->execute([$sepandAgencyCode,$a]);
- $sepandSchool=D::save($uid,$a,'schools',['name'=>'مدرسه آزمون سپند','code'=>'QA-SCHOOL-'.$tag,'schoolType'=>'متوسطه','region'=>'1']);
- $sepandExisting=D::save($uid,$a,'students',['schoolId'=>$sepandSchool['id'],'firstName'=>'دانش‌آموز','lastName'=>'آزمایش','nationalCode'=>'1234567891','grade'=>'۱','mobile'=>'09000000000']);
- $sepandRows=[
-  ['line'=>2,'fields'=>['A'=>'1234567891','B'=>'۰۹۱۲۳۴۵۶۷۸۹','C'=>'نشانی تازه','D'=>'خانم','E'=>'۲','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode]],
-  ['line'=>3,'fields'=>['A'=>'1000000001','B'=>'09123334455','D'=>'آقا','E'=>'۳','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode,'G'=>'driver data must not cause assignment']],
-  ['line'=>4,'fields'=>['A'=>'1111111111','M'=>'QA-SCHOOL-'.$tag,'O'=>$sepandAgencyCode]],
- ];
- $planMethod=new ReflectionMethod(\ServiceYar\Domain\SepandStudentImport::class,'plan');$planMethod->setAccessible(true);
- $sepandPlan=$planMethod->invoke(null,$p,$sepandRows);
- check($sepandPlan['counts']['existingMatched']===1&&$sepandPlan['counts']['existingWouldUpdate']===1,'Sepand student import matches existing students by national code and prepares safe profile changes');
- check($sepandPlan['counts']['newCreated']===1&&$sepandPlan['actions'][1]['kind']==='create','Missing student can be created only with one company and one school match');
- check($sepandPlan['counts']['invalidCode']===1&&$sepandPlan['counts']['skipped']===1,'Invalid Sepand national codes are reported and skipped');
- check(!array_key_exists('driverId',$sepandPlan['actions'][1]['values'])&&!array_key_exists('serviceId',$sepandPlan['actions'][1]['values']),'Sepand driver and service request columns never create student assignments');
  $plan=[['name'=>'شیفت یک','pattern'=>'odd_weeks','start'=>'07:10','end'=>'12:30','holidays'=>[6]]];
  check(\ServiceYar\Domain\SchoolShifts::save($uid,$a,(int)$school['id'],['shifts'=>$plan])===$plan,'School shift schedule round trips');
  rejected(fn()=>\ServiceYar\Domain\SchoolShifts::save($viewer,$a,(int)$school['id'],['shifts'=>[]]),'FORBIDDEN');
@@ -636,6 +618,24 @@ try{
  check(O::validDate('2024-02-29')&&!O::validDate('2025-02-29'),'Dates validate real calendar days');check(O::distance(['latitude'=>0,'longitude'=>0],['latitude'=>0,'longitude'=>0])===0.0,'Zero distance');
  $summary=O::summary($uid,$a);check($summary['counts']['schools']===1&&$summary['counts']['students']===3,'Dashboard aggregates tenant data');
  check(isset($summary['metrics'])&&$summary['dataScope']==='agency','Company dashboard returns agency-scoped operational metrics');
+ // Sepand student rows are matched by verified national code and an exact
+ // tenant-local school; source student names and service/finance fields are
+ // intentionally absent from the sample report.
+ $sepandAgencyCode='91'.str_pad((string)$a,9,'0',STR_PAD_LEFT);
+ $p->prepare('UPDATE agencies SET sepand_national_id=? WHERE id=?')->execute([$sepandAgencyCode,$a]);
+ $sepandSchool=D::save($uid,$a,'schools',['name'=>'مدرسه آزمون سپند','code'=>'QA-SCHOOL-'.$tag,'schoolType'=>'متوسطه','region'=>'1']);
+ D::save($uid,$a,'students',['schoolId'=>$sepandSchool['id'],'firstName'=>'دانش‌آموز','lastName'=>'آزمایش','nationalCode'=>'1234567891','grade'=>'۱','mobile'=>'09000000000']);
+ $sepandRows=[
+  ['line'=>2,'fields'=>['A'=>'1234567891','B'=>'۰۹۱۲۳۴۵۶۷۸۹','C'=>'نشانی تازه','D'=>'خانم','E'=>'۲','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode]],
+  ['line'=>3,'fields'=>['A'=>'1000000001','B'=>'09123334455','D'=>'آقا','E'=>'۳','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode,'G'=>'driver data must not cause assignment']],
+  ['line'=>4,'fields'=>['A'=>'1111111111','M'=>'QA-SCHOOL-'.$tag,'O'=>$sepandAgencyCode]],
+ ];
+ $planMethod=new ReflectionMethod(\ServiceYar\Domain\SepandStudentImport::class,'plan');$planMethod->setAccessible(true);
+ $sepandPlan=$planMethod->invoke(null,$p,$sepandRows);
+ check($sepandPlan['counts']['existingMatched']===1&&$sepandPlan['counts']['existingWouldUpdate']===1,'Sepand student import matches existing students by national code and prepares safe profile changes');
+ check($sepandPlan['counts']['newCreated']===1&&$sepandPlan['actions'][1]['kind']==='create','Missing student can be created only with one company and one school match');
+ check($sepandPlan['counts']['invalidCode']===1&&$sepandPlan['counts']['skipped']===1,'Invalid Sepand national codes are reported and skipped');
+ check(!array_key_exists('driverId',$sepandPlan['actions'][1]['values'])&&!array_key_exists('serviceId',$sepandPlan['actions'][1]['values']),'Sepand driver and service request columns never create student assignments');
  check($summary['metrics']['assignedStudents']+$summary['metrics']['unassignedStudents']===$summary['counts']['students'],
    'Dashboard real service assignments partition active students exactly');
  check($summary['metrics']['assignedStudents']>=0
