@@ -323,6 +323,15 @@ try{
  $p->prepare('INSERT INTO service_students(service_id,student_id) VALUES(?,?)')->execute([$feeService['id'],$unbilledStudent]);
  $unbilledReport=\ServiceYar\Domain\StudentDebtors::report($uid,$feeAgency,['academicYear'=>'1405-1406','student'=>'بدون فاکتور']);
  check($unbilledReport['items']===[],'An unbilled assignment is not an enforceable student debt');
+  $unbilledReceipt=insertFixture('ledger_entries',['agency_id'=>$feeAgency,'party_type'=>'student','party_id'=>$unbilledStudent,
+   'direction'=>'receipt','amount'=>'100000000','entry_date'=>'2026-10-15','created_by'=>$uid]);
+  $unbilledCredit=D::list($uid,$feeAgency,'students',['studentName'=>'بدون فاکتور','studentPaymentState'=>'unbilled']);
+  $unbilledCreditRow=$unbilledCredit['items'][0]??[];
+  check((int)($unbilledCreditRow['id']??0)===$unbilledStudent&&(float)($unbilledCreditRow['student_credit']??0)===100000000.0,
+   'A receipt without an invoice remains visible as an unbilled advance');
+  $creditedOnly=D::list($uid,$feeAgency,'students',['studentName'=>'بدون فاکتور','studentPaymentState'=>'credit']);
+  check($creditedOnly['items']===[],'Unbilled advances are not mislabeled as post-invoice credits');
+  $p->prepare('DELETE FROM ledger_entries WHERE id=?')->execute([$unbilledReceipt]);
  $p->prepare('DELETE FROM service_students WHERE student_id=?')->execute([$unbilledStudent]);
  $p->prepare('DELETE FROM students WHERE id=?')->execute([$unbilledStudent]);
 
@@ -1003,6 +1012,12 @@ try{
  check($historical['mehr_driver_name']==='تخصیص آزمون'&&(int)$historical['mehr_driver_id']===(int)$ad['id']&&$historical['driver_name']===null,'Imported driver history is separate from active assignment');
  $wizard=['title'=>'سرویس چند مدرسه','actualServiceStart'=>'2026-09-23','startReason'=>'Documented school start fixture','capacity'=>2,'schoolIds'=>[$school['id'],$secondSchool['id']],'studentIds'=>[$tariffStudent['id'],$secondStudent['id']]];
  rejected(fn()=>D::save($uid,$a,'services',$wizard),'VALIDATION_ERROR');
+
+ $emptyWizard=['title'=>'سرویس خالی آزمون','capacity'=>4,'driverId'=>$ad['id'],
+  'schoolIds'=>[$school['id']],'studentIds'=>[]];
+ $emptyService=D::save($uid,$a,'services',$emptyWizard);
+ check(D::serviceStudents($uid,$a,(int)$emptyService['id'])===[],
+  'A service can be created with no initial student assignments');
 
  $p->prepare('UPDATE students SET monthly_fee=0 WHERE id=?')->execute([$tariffStudent['id']]);
  rejected(fn()=>D::save($uid,$a,'services',array_diff_key(['capacity'=>5,'driverId'=>$ad['id']]+$wizard,['actualServiceStart'=>true])),'ACTUAL_SERVICE_START_REQUIRED');
