@@ -618,34 +618,6 @@ try{
  check(O::validDate('2024-02-29')&&!O::validDate('2025-02-29'),'Dates validate real calendar days');check(O::distance(['latitude'=>0,'longitude'=>0],['latitude'=>0,'longitude'=>0])===0.0,'Zero distance');
  $summary=O::summary($uid,$a);check($summary['counts']['schools']===1&&$summary['counts']['students']===3,'Dashboard aggregates tenant data');
  check(isset($summary['metrics'])&&$summary['dataScope']==='agency','Company dashboard returns agency-scoped operational metrics');
- // Sepand student rows are matched by verified national code and an exact
- // tenant-local school; source student names and service/finance fields are
- // intentionally absent from the sample report.
- $freshNationalCode=static function()use($p):string{
-  do{
-   $body=(string)random_int(100000000,999999999);$sum=0;
-   for($i=0;$i<9;$i++)$sum+=(int)$body[$i]*(10-$i);
-   $remainder=$sum%11;$digit=$remainder<2?$remainder:11-$remainder;$code=$body.$digit;
-   $query=$p->prepare('SELECT COUNT(*) FROM students WHERE national_code=?');$query->execute([$code]);
-  }while((int)$query->fetchColumn()>0);
-  return $code;
- };
- $existingSepandCode=$freshNationalCode();$newSepandCode=$freshNationalCode();
- $sepandAgencyCode='91'.str_pad((string)$a,9,'0',STR_PAD_LEFT);
- $p->prepare('UPDATE agencies SET sepand_national_id=? WHERE id=?')->execute([$sepandAgencyCode,$a]);
- $sepandSchool=D::save($uid,$a,'schools',['name'=>'مدرسه آزمون سپند','code'=>'QA-SCHOOL-'.$tag,'schoolType'=>'متوسطه','region'=>'1']);
- D::save($uid,$a,'students',['schoolId'=>$sepandSchool['id'],'firstName'=>'دانش‌آموز','lastName'=>'آزمایش','nationalCode'=>$existingSepandCode,'grade'=>'۱','mobile'=>'09000000000']);
- $sepandRows=[
-  ['line'=>2,'fields'=>['A'=>$existingSepandCode,'B'=>'۰۹۱۲۳۴۵۶۷۸۹','C'=>'نشانی تازه','D'=>'خانم','E'=>'۲','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode]],
-  ['line'=>3,'fields'=>['A'=>$newSepandCode,'B'=>'09123334455','D'=>'آقا','E'=>'۳','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode,'G'=>'driver data must not cause assignment']],
-  ['line'=>4,'fields'=>['A'=>'1111111111','M'=>'QA-SCHOOL-'.$tag,'O'=>$sepandAgencyCode]],
- ];
- $planMethod=new ReflectionMethod(\ServiceYar\Domain\SepandStudentImport::class,'plan');$planMethod->setAccessible(true);
- $sepandPlan=$planMethod->invoke(null,$p,$sepandRows);
- check($sepandPlan['counts']['existingMatched']===1&&$sepandPlan['counts']['existingWouldUpdate']===1,'Sepand student import matches existing students by national code and prepares safe profile changes: '.json_encode($sepandPlan['counts'],JSON_UNESCAPED_UNICODE).' '.json_encode($sepandPlan['issues'],JSON_UNESCAPED_UNICODE));
- check($sepandPlan['counts']['newCreated']===1&&$sepandPlan['actions'][1]['kind']==='create','Missing student can be created only with one company and one school match');
- check($sepandPlan['counts']['invalidCode']===1&&$sepandPlan['counts']['skipped']===1,'Invalid Sepand national codes are reported and skipped');
- check(!array_key_exists('driverId',$sepandPlan['actions'][1]['values'])&&!array_key_exists('serviceId',$sepandPlan['actions'][1]['values']),'Sepand driver and service request columns never create student assignments');
  check($summary['metrics']['assignedStudents']+$summary['metrics']['unassignedStudents']===$summary['counts']['students'],
    'Dashboard real service assignments partition active students exactly');
  check($summary['metrics']['assignedStudents']>=0
@@ -3149,6 +3121,34 @@ try{
  $p->exec('RELEASE SAVEPOINT test_assignment_void_fixture');
 
  require __DIR__.'/fixtures/student-distance-db-scenarios.inc';
+ // Sepand student rows are matched by verified national code and an exact
+ // tenant-local school; source student names and service/finance fields are
+ // intentionally absent from the sample report.
+ $freshNationalCode=static function()use($p):string{
+  do{
+   $body=(string)random_int(100000000,999999999);$sum=0;
+   for($i=0;$i<9;$i++)$sum+=(int)$body[$i]*(10-$i);
+   $remainder=$sum%11;$digit=$remainder<2?$remainder:11-$remainder;$code=$body.$digit;
+   $query=$p->prepare('SELECT COUNT(*) FROM students WHERE national_code=?');$query->execute([$code]);
+  }while((int)$query->fetchColumn()>0);
+  return $code;
+ };
+ $existingSepandCode=$freshNationalCode();$newSepandCode=$freshNationalCode();
+ $sepandAgencyCode='91'.str_pad((string)$a,9,'0',STR_PAD_LEFT);
+ $p->prepare('UPDATE agencies SET sepand_national_id=? WHERE id=?')->execute([$sepandAgencyCode,$a]);
+ $sepandSchool=D::save($uid,$a,'schools',['name'=>'مدرسه آزمون سپند','code'=>'QA-SCHOOL-'.$tag,'schoolType'=>'متوسطه','region'=>'1']);
+ D::save($uid,$a,'students',['schoolId'=>$sepandSchool['id'],'firstName'=>'دانش‌آموز','lastName'=>'آزمایش','nationalCode'=>$existingSepandCode,'grade'=>'۱','mobile'=>'09000000000']);
+ $sepandRows=[
+  ['line'=>2,'fields'=>['A'=>$existingSepandCode,'B'=>'۰۹۱۲۳۴۵۶۷۸۹','C'=>'نشانی تازه','D'=>'خانم','E'=>'۲','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode]],
+  ['line'=>3,'fields'=>['A'=>$newSepandCode,'B'=>'09123334455','D'=>'آقا','E'=>'۳','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode,'G'=>'driver data must not cause assignment']],
+  ['line'=>4,'fields'=>['A'=>'1111111111','M'=>'QA-SCHOOL-'.$tag,'O'=>$sepandAgencyCode]],
+ ];
+ $planMethod=new ReflectionMethod(\ServiceYar\Domain\SepandStudentImport::class,'plan');$planMethod->setAccessible(true);
+ $sepandPlan=$planMethod->invoke(null,$p,$sepandRows);
+ check($sepandPlan['counts']['existingMatched']===1&&$sepandPlan['counts']['existingWouldUpdate']===1,'Sepand student import safely matches and prepares profile updates');
+ check($sepandPlan['counts']['newCreated']===1&&$sepandPlan['actions'][1]['kind']==='create','Missing student can be created only with one company and one school match');
+ check($sepandPlan['counts']['invalidCode']===1&&$sepandPlan['counts']['skipped']===1,'Invalid Sepand national codes are reported and skipped');
+ check(!array_key_exists('driverId',$sepandPlan['actions'][1]['values'])&&!array_key_exists('serviceId',$sepandPlan['actions'][1]['values']),'Sepand driver and service request columns never create student assignments');
  check($p->inTransaction(),'Change scenario retains outer rollback protection');
  if($ownFixtureTransaction)$p->rollBack();
  echo "Transport integration: $checks checks passed. All fixtures rolled back.\n";
