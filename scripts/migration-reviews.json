@@ -88,5 +88,11 @@
     "review": "Additive append-only academic-year attribution event table with tenant and actor foreign keys. It does not update, backfill, or delete posted receipt/payment amounts, dates, or accounting entries; application writes enforce tenant scope and preserve each reassignment as history.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/49933166136/job/153901733993",
     "validation": "Disposable CI database applied migration 0208 successfully; MariaDB transport fixtures exercised tenant-scoped preview/apply, exact receipt/payment totals, stale snapshot rejection and append-only reassignment. The HTTP fixture's missing academicYear was corrected in the follow-up."
+  },
+  "database/migrations/0209_sepand_student_import_audit.sql": {
+    "sha256": "ba7db92ec7b73a5bd5959345f2f75bd98ebbf070ed0ef1ba075aa3a5b2e4e36d",
+    "review": "Additive import audit table and non-unique student national-code lookup index only. No student, service, contract, invoice, payment, or payroll rows are updated or backfilled. The unique audit file digest prevents exact-file reapplication; the identity index remains non-unique so ambiguous legacy records are reported instead of merged.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/52557055837/job/162614184002",
+    "validation": "Disposable MariaDB applied migration 0209 and skipped it on the second migration pass; 814 transport integration checks and 369 HTTP integration checks passed at PR head d1c5a3198d65b79704460887a9452340deb5a04b."
   }
 }
