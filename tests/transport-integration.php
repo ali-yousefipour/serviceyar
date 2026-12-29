@@ -621,13 +621,23 @@ try{
  // Sepand student rows are matched by verified national code and an exact
  // tenant-local school; source student names and service/finance fields are
  // intentionally absent from the sample report.
+ $freshNationalCode=static function()use($p):string{
+  do{
+   $body=(string)random_int(100000000,999999999);$sum=0;
+   for($i=0;$i<9;$i++)$sum+=(int)$body[$i]*(10-$i);
+   $remainder=$sum%11;$digit=$remainder<2?$remainder:11-$remainder;$code=$body.$digit;
+   $query=$p->prepare('SELECT COUNT(*) FROM students WHERE national_code=?');$query->execute([$code]);
+  }while((int)$query->fetchColumn()>0);
+  return $code;
+ };
+ $existingSepandCode=$freshNationalCode();$newSepandCode=$freshNationalCode();
  $sepandAgencyCode='91'.str_pad((string)$a,9,'0',STR_PAD_LEFT);
  $p->prepare('UPDATE agencies SET sepand_national_id=? WHERE id=?')->execute([$sepandAgencyCode,$a]);
  $sepandSchool=D::save($uid,$a,'schools',['name'=>'مدرسه آزمون سپند','code'=>'QA-SCHOOL-'.$tag,'schoolType'=>'متوسطه','region'=>'1']);
- D::save($uid,$a,'students',['schoolId'=>$sepandSchool['id'],'firstName'=>'دانش‌آموز','lastName'=>'آزمایش','nationalCode'=>'1234567891','grade'=>'۱','mobile'=>'09000000000']);
+ D::save($uid,$a,'students',['schoolId'=>$sepandSchool['id'],'firstName'=>'دانش‌آموز','lastName'=>'آزمایش','nationalCode'=>$existingSepandCode,'grade'=>'۱','mobile'=>'09000000000']);
  $sepandRows=[
-  ['line'=>2,'fields'=>['A'=>'1234567891','B'=>'۰۹۱۲۳۴۵۶۷۸۹','C'=>'نشانی تازه','D'=>'خانم','E'=>'۲','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode]],
-  ['line'=>3,'fields'=>['A'=>'1000000001','B'=>'09123334455','D'=>'آقا','E'=>'۳','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode,'G'=>'driver data must not cause assignment']],
+  ['line'=>2,'fields'=>['A'=>$existingSepandCode,'B'=>'۰۹۱۲۳۴۵۶۷۸۹','C'=>'نشانی تازه','D'=>'خانم','E'=>'۲','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode]],
+  ['line'=>3,'fields'=>['A'=>$newSepandCode,'B'=>'09123334455','D'=>'آقا','E'=>'۳','M'=>'QA-SCHOOL-'.$tag,'N'=>'مدرسه آزمون سپند','O'=>$sepandAgencyCode,'G'=>'driver data must not cause assignment']],
   ['line'=>4,'fields'=>['A'=>'1111111111','M'=>'QA-SCHOOL-'.$tag,'O'=>$sepandAgencyCode]],
  ];
  $planMethod=new ReflectionMethod(\ServiceYar\Domain\SepandStudentImport::class,'plan');$planMethod->setAccessible(true);
