@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "e1bda45b3fb40413c9c075d8ddf8eb14dbf0960cd30b9647d3146cf5db654b55",
+    "docs/user-guide/guide.json": "43e139b7baba2ffb793b807ef5181f3460686214fe9ff161385621db83c7ec2f",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -9,7 +9,7 @@
     "frontend/guide/assistant-ui.js": "5adb66ff838dcf895c3a3f35272997e990f01ebf4bbd481512f2651e20a1e7ee",
     "frontend/guide/assistant.css": "b81e42c496403fb53464a62de8ca0744ba5e5cb4cf5a06cfe5e8c58752b76e4d",
     "frontend/guide/assistant-widget.js": "c860786cd65598117a2a196f9a662ce918995d2497f2b16526a385f04d067431",
-    "frontend/guide/assistant-widget.css": "b67b158fd55388b4d90c5ddedb8b2d2f6e3ec07f8da7559b3347624f1902470f",
+    "frontend/guide/assistant-widget.css": "a5850c3a533863dedf97c7ca5d1337c8942d771baa6bca16e5e23c4378e1b128",
     "frontend/guide/images/assistant-modal.jpg": "ebb3e590e18827f452b2b59f410cf87056fb477c56408fe44be931ef886490ea",
     "frontend/guide/images/dashboard.png": "0d605699894ae2b63b19916aa2a1781a3996efb91305caa5cb0c07fd43a0cb11",
     "frontend/guide/images/023-school-catalog.jpg": "6a76f404a7624e862d0c027dab71857d868c6f9afca424c4b233e06b79075a18",
@@ -52,7 +52,7 @@
     "frontend/guide/images/financial-reconciliation.png": "734796772c27fb147c57403b903997180263f40c89c22ab91788fadd6dd87ecb",
     "frontend/guide/images/accounting-documents.png": "b7a47e00d8cd4a4062b2b3654c1261c3164aea97cc9709afeafa29f3a9ff725b",
     "frontend/guide/images/agreements.png": "f4cc14e6f3665db8373e7b8f4f5ed679881bc3247684f1b03e3fe9e2f461331f",
-    "frontend/guide/images/payroll.png": "5cccbf8a4897945f4515ac1006fea8cfca73ea41b275d795e1a27e4795ed2ba0",
+    "frontend/guide/images/payroll.png": "4edfbff6666fa4f0392546bb48c21ce5a29544c134fcde0ae7bdce89dae538b8",
     "frontend/guide/images/payroll-health.png": "eaa702b53f4cb1f098752832fbd95f9d960e5cef0a5f4dbfb3a13ee5c793731f",
     "frontend/guide/images/payroll-payslip.png": "1772ceb3404c563d932b535e8b55363a5cd911cf69a4f8595c2aaa4dadc16dbe",
     "frontend/guide/images/11-payroll-approved.png": "9cefa633c85a1ff75a1e50efc2b588890d06dae8e8d12fe2012f943ea112f6e1",
@@ -68,5 +68,5 @@
     "frontend/guide/images/actual-service-start-review.png": "6cd658656e6ccb5f95740e3083ad4d773e1ffc9a56d261913c8b6e911b2dd0f6",
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5"
   },
-  "pdf": "573b3c16ebdb4314fcdbf30455784c89a3ecabad93d832b3a6dfe64af15a49d2"
+  "pdf": "e95defa04a236dcf6f2c31ce856899d61fc4b8517809376a143c0dafb1b706b3"
 }
