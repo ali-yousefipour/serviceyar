@@ -3,29 +3,34 @@
 (() => {
  let sequence=0;
  const pending=new Map();
- let root, title, detail, meter, percent;
+ let root, dialog, title, detail, meter, percent, returnFocus=null;
  const fa=value=>Number(value).toLocaleString('fa-IR',{maximumFractionDigits:0});
  function ensure(){
   if(root)return;
-  root=document.createElement('section');
-  root.className='sy-task-progress';
-  root.setAttribute('role','status');
-  root.setAttribute('aria-live','polite');
-  root.setAttribute('aria-label','وضعیت پردازش سامانه');
+  root=document.createElement('div');
+  root.className='sy-task-overlay';
   root.hidden=true;
-  root.innerHTML='<div class="sy-task-progress-heading"><span class="sy-task-progress-spinner" aria-hidden="true"></span><strong data-task-title></strong><b data-task-percent hidden></b></div><p data-task-detail></p><progress data-task-bar max="100" aria-label="درصد پیشرفت دریافت فایل" hidden></progress><div data-task-indeterminate class="sy-task-indeterminate" aria-hidden="true"></div>';
+  root.innerHTML='<section class="sy-task-progress" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="syTaskTitle" aria-describedby="syTaskDetail"><div class="sy-task-progress-heading"><span class="sy-task-progress-spinner" aria-hidden="true"></span><h2 id="syTaskTitle" data-task-title></h2><b data-task-percent hidden></b></div><p id="syTaskDetail" data-task-detail role="status" aria-live="polite"></p><progress data-task-bar max="100" aria-label="درصد پیشرفت عملیات" hidden></progress><div data-task-indeterminate class="sy-task-indeterminate" aria-hidden="true"></div></section>';
   document.body.append(root);
+  dialog=root.querySelector('[role="dialog"]');
   title=root.querySelector('[data-task-title]');
   detail=root.querySelector('[data-task-detail]');
   meter=root.querySelector('[data-task-bar]');
   percent=root.querySelector('[data-task-percent]');
+  root.addEventListener('keydown',event=>{
+   if(root.hidden)return;
+   if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();dialog.focus({preventScroll:true});}
+  });
  }
  function paint(){
   ensure();
   const entries=[...pending.values()].filter(t=>t.visible);
-  if(!entries.length){root.hidden=true;return;}
+  if(!entries.length){
+   if(!root.hidden){root.hidden=true;const target=returnFocus;returnFocus=null;if(target?.isConnected)requestAnimationFrame(()=>target.focus?.({preventScroll:true}));}
+   return;
+  }
   const task=entries[entries.length-1];
-  root.hidden=false;
+  if(root.hidden){const active=document.activeElement;returnFocus=active&&active!==document.body?active:null;root.hidden=false;dialog.focus({preventScroll:true});}
   title.textContent=task.label;
   detail.textContent=task.detail||'در حال پردازش درخواست…';
   const measured=Number.isFinite(task.progress);
