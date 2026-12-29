@@ -4899,19 +4899,16 @@ async function schoolStatementPage(token){
   <h3>بهای خدمات دانش‌آموزان</h3>
   <div class="table-wrap sy-statement-students">${simpleTable(['دانش‌آموز','مدرسه','راننده','حق‌الزحمه مبنا','بیمه','بهای خدمات اولیا','مبنای تعرفه'],(d.items||[]).map(x=>[x.student_name,x.school_name,x.driver_name,fmt(x.reference?.driver_fee??x.gross),fmt(x.reference?.insurance_fee),fmt(x.reference?.parent_total),x.reference_tariff_verified===false?'نیازمند اصلاح':'نرخ‌نامه مرجع']))}</div>`;
  };
+ let statementExportActive=false;
  const exportStatement=async (button,path,options={},filename='صورت-وضعیت.xlsx')=>{
-  if(document.querySelector('[data-statement-export-progress]'))return;
+  if(statementExportActive)return;statementExportActive=true;
   const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
   const target=new URL(path,location.origin);target.searchParams.set('progressToken',token);
-  const box=document.createElement('div');box.dataset.statementExportProgress='1';box.className='panel';
-  box.setAttribute('role','status');box.setAttribute('aria-live','polite');
-  box.innerHTML='<strong>در حال ساخت فایل اکسل ۱۴ شیتی…</strong><p data-export-stage>آماده‌سازی اطلاعات · ۰٪</p><progress max="100" value="0" aria-label="پیشرفت ساخت فایل اکسل"></progress>';
-  button.insertAdjacentElement('afterend',box);
-  const bar=box.querySelector('progress'),label=box.querySelector('[data-export-stage]');
+  const task=window.ServiceYarLoading?.begin('ساخت فایل اکسل صورت‌وضعیت',{immediate:true});
   const labels={PREPARE:'آماده‌سازی اطلاعات',TEMPLATE_COPY:'بررسی قالب اصلی',BUILD_SOURCE_ROWS:'آماده‌سازی ردیف‌ها',NORMALIZE_FORMULAS:'تنظیم فرمول‌ها',REPLACE_DATA_SHEETS:'تکمیل شیت‌ها',UPDATE_HEADINGS:'تنظیم عنوان‌ها و جمع‌ها',SYNC_TABLES:'هماهنگ‌سازی جدول‌ها',PRINT_AREAS:'تنظیم چاپ',ZIP_FINALIZE:'بسته‌بندی فایل',DOWNLOAD:'دریافت فایل'};
   let done=false,timer,percent=0;
-  const paint=(p,stage)=>{percent=Math.max(percent,Math.min(100,Number(p)||0));bar.value=percent;label.textContent=(labels[stage]||stage)+' · '+number(percent)+'٪';};
-  const poll=async()=>{try{const data=await api(scoped('/api/v1/reports/school-statements/progress?token='+token));if(!done)paint(data.percent,data.stage);}catch(_){}finally{if(!done)timer=setTimeout(poll,1000);}};
+  const paint=(p,stage)=>{percent=Math.max(percent,Math.min(100,Number(p)||0));task?.update({label:'ساخت فایل اکسل صورت‌وضعیت',detail:(labels[stage]||stage)+' · '+number(percent)+'٪',percent});};
+  const poll=async()=>{try{const data=await api(scoped('/api/v1/reports/school-statements/progress?token='+token),{loading:false});if(!done)paint(data.percent,data.stage);}catch(_){}finally{if(!done)timer=setTimeout(poll,1000);}};
   button.setAttribute('aria-disabled','true');button.setAttribute('aria-busy','true');if(button.tagName==='BUTTON')button.disabled=true;
   poll();
   try{
@@ -4923,7 +4920,7 @@ async function schoolStatementPage(token){
    const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
    notify('فایل اکسل آماده شد.');
   }catch(err){notify(err.message,true);}
-  finally{done=true;clearTimeout(timer);box.remove();button.removeAttribute('aria-disabled');button.removeAttribute('aria-busy');if(button.tagName==='BUTTON')button.disabled=false;}
+  finally{done=true;clearTimeout(timer);statementExportActive=false;button.removeAttribute('aria-disabled');button.removeAttribute('aria-busy');if(button.tagName==='BUTTON')button.disabled=false;task?.finish();}
  };
  const bindStatementExports=root=>root.querySelectorAll('a[href*="/reports/school-statements/"][href*=".xlsx"]').forEach(link=>link.onclick=e=>{e.preventDefault();if(link.getAttribute('aria-disabled')==='true')return;exportStatement(link,link.href,{},'صورت-وضعیت-'+(link.href.match(/(\d+)\.xlsx/)?.[1]||'نهایی')+'.xlsx');});
  const showDetail=async id=>{
@@ -5445,10 +5442,7 @@ async function syUploadUserPhoto(url,file){
  return json.data;
 }
 async function syRemoveUserPhoto(url){
- const resp=await fetch(url,{method:'DELETE',credentials:'same-origin',headers:{'X-CSRF-Token':session.csrfToken,'Accept':'application/json'}});
- const json=await resp.json().catch(()=>({}));
- if(!resp.ok||!json.ok)throw Error(json.error?.message||'حذف تصویر ناموفق بود.');
- return json.data;
+  return api(url,{method:'DELETE',headers:{'X-CSRF-Token':session.csrfToken}});
 }
 async function ownProfileDialog(){
  try{

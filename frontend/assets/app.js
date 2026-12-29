@@ -62,11 +62,13 @@ function ensureOperationsModule(){
 }
 
 async function api(url,options={}){
- const label=String(url).includes('/auth/')?'در حال بررسی نشست و دسترسی…':String(url).includes('/reports/')?'در حال دریافت اطلاعات گزارش…':String(url).includes('/dashboard')||String(url).includes('/overview')?'در حال بارگذاری داشبورد…':'در حال دریافت یا ثبت اطلاعات…';
- const task=window.ServiceYarLoading?.begin(label);
+ const {loading=true,...requestOptions}=options;
+ const path=String(url);
+ const label=path.includes('/auth/')?'در حال بررسی نشست و دسترسی…':path.includes('/reports/')?'در حال آماده‌سازی گزارش…':path.includes('school-statement')?'در حال آماده‌سازی صورت‌وضعیت…':path.includes('/payroll')?'در حال آماده‌سازی اطلاعات حقوق رانندگان…':path.includes('/operations/import')?'در حال بررسی فایل دانش‌آموزان…':path.includes('/dashboard')||path.includes('/overview')?'در حال بارگذاری داشبورد…':'در حال دریافت یا ثبت اطلاعات…';
+ const task=loading?window.ServiceYarLoading?.begin(label):null;
  try{
-  const headers={Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})};
-  const r=await fetch(url,{...options,credentials:'same-origin',headers});
+  const headers={Accept:'application/json',...(requestOptions.body?{'Content-Type':'application/json'}:{}),...(requestOptions.headers||{})};
+  const r=await fetch(url,{...requestOptions,credentials:'same-origin',headers});
   const d=await r.json().catch(()=>({}));
   if(!r.ok||!d.ok){
    const message=d?.error?.message||(r.status===401?'نشست معتبر نیست یا ورود انجام نشده است.':r.status===419?'توکن امنیتی منقضی شده است؛ صفحه را تازه‌سازی و دوباره وارد شوید.':r.status>=500?'خطای سرور یا پایگاه داده؛ وضعیت مهاجرت‌های دیتابیس بررسی شود.':'پاسخ نامعتبر از سرور');
@@ -337,6 +339,25 @@ async function downloadReportPdf(params,filename,expectedCount,endpoint='/api/v1
  }finally{wrap.remove();task?.finish();}
 }
 
+async function openReportWindow(url,label='ساخت نسخه چاپی گزارش'){
+ const win=window.open('','_blank');
+ if(!win)throw new Error('مرورگر بازشدن پنجره گزارش را مسدود کرد. اجازه بازشدن پنجره را بدهید و دوباره تلاش کنید.');
+ win.opener=null;
+ const task=window.ServiceYarLoading?.begin(label,{immediate:true});
+ try{
+  task?.update({detail:'در حال دریافت و آماده‌سازی نسخه چاپی…'});
+  const response=await fetch(url,{credentials:'same-origin',headers:{Accept:'text/html, application/json'}});
+  const content=await response.text();
+  if(!response.ok||String(response.headers.get('content-type')||'').includes('application/json')){
+   let data={};try{data=JSON.parse(content);}catch(_){}
+   throw new Error(data?.error?.message||'ساخت گزارش چاپی ناموفق بود.');
+  }
+  if(!/<html[\s>]/i.test(content)&&!/<table[\s>]/i.test(content))throw new Error('پاسخ سرور، گزارش چاپی معتبری نیست.');
+  win.document.open();win.document.write(content);win.document.close();
+ }catch(error){win.close();throw error;}
+ finally{task?.finish();}
+}
+
 // RFC 4180 CSV input; preserve decimal and reference text instead of Number().
 function parseBankStatementCsv(source){
  const text=source.replace(/^\uFEFF/,'');const rows=[];let row=[],field='',quoted=false,closed=false;
@@ -523,7 +544,7 @@ async function financialAuditDrilldown(agency,kind,id){
   if(kind==='payroll'){
    const downloadUrl=format=>url+'&format='+format+'&summaryVersion='+encodeURIComponent(data.summaryVersion);
    $('auditCompareExcel').onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{await ServiceYarLoading.download(downloadUrl('xlsx'),'payroll-engine-audit-'+id+'.xlsx',{method:'GET'});}catch(err){notify(err.message,true);}finally{if(btn.isConnected)btn.disabled=false;}};
-   $('auditComparePrint').onclick=()=>window.open(downloadUrl('html'),'_blank','noopener');
+    $('auditComparePrint').onclick=async()=>{try{await openReportWindow(downloadUrl('html'),'ساخت نسخه چاپی بررسی حقوق');}catch(err){notify(err.message,true);}};
   }
  }catch(e){notify(e.message,true);}
 }
@@ -594,7 +615,7 @@ async function organizationPage(){
   box.querySelectorAll('[data-org-row]').forEach(b=>b.onclick=()=>{const id=d.items[Number(b.dataset.orgRow)].agency_id;if(op)drill(id);else evidence(id);});$('orgPrev').disabled=page<=1;$('orgNext').disabled=page>=d.pagination.pages;$('orgPage').textContent=page+' / '+Math.max(1,d.pagination.pages);buttons.forEach(b=>b.disabled=false);
  }catch(e){if(live()&&rev===revision){applied=null;data=null;box.textContent='گزارش در دسترس نیست.';error.textContent=e.message;error.hidden=false;}}}
  form.onchange=reset;form.onsubmit=e=>{e.preventDefault();try{show(query());}catch(err){error.textContent=err.message;error.hidden=false;}};$('orgPrev').onclick=()=>{if(applied&&data)show(applied,data.pagination.page-1)};$('orgNext').onclick=()=>{if(applied&&data)show(applied,data.pagination.page+1)};
- for(const b of buttons)b.onclick=async()=>{if(!applied||!data)return;const q=new URLSearchParams(applied),format=b.dataset.orgExport,endpoint='/api/v1/reports/organization/export';q.set('format',format);if(format==='html'){window.open(endpoint+'?'+q,'_blank','noopener');return;}b.disabled=true;try{if(format==='pdf')await downloadReportPdf(q,'organization-report.pdf',data.pagination.total,endpoint);else await window.ServiceYarLoading.download(endpoint+'?'+q,'organization-report.'+format,{method:'GET'});}catch(e){if(live()){error.textContent=e.message;error.hidden=false;}}finally{if(live()&&applied)b.disabled=false;}};
+ for(const b of buttons)b.onclick=async()=>{if(!applied||!data)return;const q=new URLSearchParams(applied),format=b.dataset.orgExport,endpoint='/api/v1/reports/organization/export';q.set('format',format);b.disabled=true;try{if(format==='html')await openReportWindow(endpoint+'?'+q,'ساخت نسخه چاپی گزارش سازمانی');else if(format==='pdf')await downloadReportPdf(q,'organization-report.pdf',data.pagination.total,endpoint);else await window.ServiceYarLoading.download(endpoint+'?'+q,'organization-report.'+format,{method:'GET'});}catch(e){if(live()){error.textContent=e.message;error.hidden=false;}}finally{if(live()&&applied)b.disabled=false;}};
  controls();if(options.multiCompany||currentAgency)form.requestSubmit();
 }
 
@@ -855,7 +876,7 @@ async function reportsPage(){
       for(const [format,label] of [['xlsx','Excel بایگانی'],['csv','CSV بایگانی'],['html','چاپ بایگانی']]){
        const btn=document.createElement('button');btn.type='button';btn.className='link';btn.textContent=label;
        btn.onclick=async()=>{const url='/api/v1/reports/archive/'+encodeURIComponent(row.id)+'?agencyId='+encodeURIComponent(agency)+'&format='+format;
-        if(format==='html'){window.open(url,'_blank','noopener');return;}
+        if(format==='html'){try{await openReportWindow(url,'ساخت نسخه چاپی گزارش بایگانی');}catch(e){notify(e.message,true);}return;}
         btn.disabled=true;try{await ServiceYarLoading.download(url,'financial-snapshot-'+row.id+'.'+format,{method:'GET'});}catch(e){notify(e.message,true);}finally{if(btn.isConnected)btn.disabled=false;}};
        first.append(document.createElement('br'),btn);
       }
@@ -918,12 +939,9 @@ async function reportsPage(){
  $('reportNext').onclick=()=>{if(applied&&currentPage<pages)show(currentPage+1,applied);};
  for(const button of buttons)button.onclick=async()=>{
   if(!applied||exportBusy)return;const p=new URLSearchParams(applied),format=button.dataset.export,reportKey=selected().key,count=confirmedCount,exportRevision=revision;p.set('format',format);p.delete('limit');
-  if(format==='html'){
-   window.open('/api/v1/reports/download?'+p,'_blank','noopener');
-   return;
-  }
   exportBusy=true;buttons.forEach(b=>b.disabled=true);const oldText=button.textContent;button.textContent='در حال تهیه فایل…';
-  try{if(format==='pdf')await downloadReportPdf(p,reportKey+'-report.pdf',count);
+   try{if(format==='html')await openReportWindow('/api/v1/reports/download?'+p,'ساخت نسخه چاپی گزارش');
+    else if(format==='pdf')await downloadReportPdf(p,reportKey+'-report.pdf',count);
    else await window.ServiceYarLoading.download('/api/v1/reports/download?'+p,reportKey+'-report.'+format,{method:'GET'});}
   catch(e){if(live()&&exportRevision===revision){error.textContent=e.message;error.hidden=false;}}
   finally{exportBusy=false;if(live()){button.textContent=oldText;if(applied&&!$('reportPreview').disabled)buttons.forEach(b=>b.disabled=false);}}

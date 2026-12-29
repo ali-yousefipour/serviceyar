@@ -125,7 +125,12 @@ final class SepandStudentImport {
     $companyMatches=$agencies[$companyCode]??[];
     if(count($companyMatches)!==1){$counts['skipped']++;$counts['contextMismatch']++;self::issue($issues,'context',$line,'شناسه شرکت در سامانه پیدا نشد یا یکتا نیست؛ فایل دانش‌آموزان نام شرکت ندارد و امکان ساخت امن شرکت نیست. ابتدا گزارش رانندگان سپند را وارد کنید.');continue;}
     $agencyId=$companyMatches[0];
-   }elseif(count($matches)===1){$agencyId=(int)$matches[0]['agency_id'];}
+   }elseif(count($matches)===1){
+    // The source often omits company identity for students already known to
+    // ServiceYar. Scope school lookup from the unique national-code match;
+    // a global lookup can reject a valid school duplicated across companies.
+    $agencyId=(int)$matches[0]['agency_id'];
+   }
    $school=null;
    if($schoolCode!==''||$schoolName!==''){
     if(mb_strlen($schoolCode,'UTF-8')>80||mb_strlen($schoolName,'UTF-8')>255){$counts['skipped']++;$counts['invalidFields']++;self::issue($issues,'school',$line,'کد یا نام مدرسه از حد مجاز طولانی‌تر است.');continue;}
@@ -193,11 +198,11 @@ final class SepandStudentImport {
    'policy'=>'existing-by-national-code-or-create-with-unique-company-school','displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];}
   set_time_limit(180);$pdo->beginTransaction();
   try{
-   $old=$pdo->prepare('SELECT id,source_rows,created_rows,updated_rows,skipped_rows FROM sepand_student_import_runs WHERE file_hash=? LIMIT 1');
+   $old=$pdo->prepare('SELECT id FROM sepand_student_import_runs WHERE file_hash=? LIMIT 1');
    $old->execute([$digest]);$previous=$old->fetch(PDO::FETCH_ASSOC);
-   if($previous){$pdo->commit();return ['alreadyImported'=>true,'digest'=>$digest,'counts'=>[
-    'sourceRows'=>(int)$previous['source_rows'],'existingMatched'=>0,'existingWouldUpdate'=>0,'newCreated'=>(int)$previous['created_rows'],
-    'updated'=>(int)$previous['updated_rows'],'unchanged'=>0,'skipped'=>(int)$previous['skipped_rows']],'issues'=>[]];}
+   // A previous attempt may have skipped rows because their company or school
+   // was not yet resolvable. The fresh plan only includes rows that are
+   // currently safe to apply; identity and school checks below prevent copies.
    $persistedSchools=self::persistSchools($pdo,$plan['schoolsToCreate']);
    $schoolIdByRef=$persistedSchools['ids'];$schoolsCreated=$persistedSchools['created'];
    $writeTotal=count($plan['actions']);$writeDone=0;$writeImported=$schoolsCreated;
@@ -227,11 +232,13 @@ final class SepandStudentImport {
     $created++;$writeImported++;$writeDone++;$progressStep();
    }
    $report=['issues'=>$plan['issues'],'schoolsCreated'=>$schoolsCreated,'policy'=>'existing-by-national-code-or-create-with-unique-company-school','displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];
-   $audit=$pdo->prepare('INSERT INTO sepand_student_import_runs(file_hash,performed_by,source_rows,created_rows,updated_rows,skipped_rows,report_json) VALUES(?,?,?,?,?,?,?)');
+   $audit=$pdo->prepare('INSERT INTO sepand_student_import_runs(file_hash,performed_by,source_rows,created_rows,updated_rows,skipped_rows,report_json) VALUES(?,?,?,?,?,?,?)
+    ON DUPLICATE KEY UPDATE performed_by=VALUES(performed_by),source_rows=VALUES(source_rows),created_rows=created_rows+VALUES(created_rows),updated_rows=updated_rows+VALUES(updated_rows),skipped_rows=VALUES(skipped_rows),report_json=VALUES(report_json)');
    $audit->execute([$digest,$user,$counts['sourceRows'],$created,$appliedUpdates,$skipped,json_encode($report,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
    $pdo->commit();
     if($progressId!=='')SepandImportProgress::write($user,$progressId,['phase'=>'ثبت نهایی شد','percent'=>99,'total'=>$writeTotal,'processed'=>$writeTotal,'imported'=>$created+$appliedUpdates+$schoolsCreated,'remaining'=>$skipped]);
-   return ['digest'=>$digest,'applied'=>true,'counts'=>$counts+['schoolsCreated'=>$schoolsCreated,'created'=>$created,'updated'=>$appliedUpdates,'skippedAfterRecheck'=>$skipped],
+   $alreadyImported=$previous!==false&&$created===0&&$appliedUpdates===0&&$schoolsCreated===0;
+   return ['digest'=>$digest,'applied'=>true,'alreadyImported'=>$alreadyImported,'counts'=>$counts+['schoolsCreated'=>$schoolsCreated,'created'=>$created,'updated'=>$appliedUpdates,'skippedAfterRecheck'=>$skipped],
     'issues'=>$plan['issues'],'issueLimit'=>250,'displayNamePolicy'=>'Students without source names are labeled دانش‌آموز سپند.'];
   }catch(\Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
  }

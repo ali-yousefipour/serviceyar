@@ -23,6 +23,6 @@ if(!str_contains($reference,'$progress(28,$stage)') || !str_contains($reference,
     throw new RuntimeException('Reference exporter must report actual generation stages');
 if(strpos($reference,'$stage=\'NORMALIZE_FORMULAS\'')>=strpos($reference,'$stage=\'REPLACE_DATA_SHEETS\''))
     throw new RuntimeException('Shared formulas must normalize before source rows are replaced');
-if(!str_contains($frontend,'data-statement-export-progress')||!str_contains($frontend,'progressToken'))
-    throw new RuntimeException('Export progress UI missing');
+if(!str_contains($frontend,'window.ServiceYarLoading?.begin')||!str_contains($frontend,'progressToken')||!str_contains($frontend,'loading:false'))
+    throw new RuntimeException('Shared export progress modal or silent polling missing');
 echo "Trial and final statements are both restricted to the original layout\n";
