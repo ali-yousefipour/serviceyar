@@ -234,7 +234,7 @@ private fun MobileApp(api: ServiceYarApi, vault: TokenVault) {
                             parentLocation = withContext(Dispatchers.IO) { api.parentLocation(token, identity) }
                             val firebase = FirebaseBootstrap.initialize(context)
                             if (firebase != null) {
-                                com.google.firebase.messaging.FirebaseMessaging.getInstance(firebase).token
+                                com.google.firebase.messaging.FirebaseMessaging.getInstance().token
                                     .addOnSuccessListener { fcmToken ->
                                         scope.launch {
                                             try { withContext(Dispatchers.IO) { api.registerDevice(token, csrf, identity, fcmToken) } }
