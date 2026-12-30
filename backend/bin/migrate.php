@@ -58,6 +58,24 @@ foreach ($files as $file) {
         // A disposable integration database can expose the latest InnoDB FK
         // diagnostic without ever logging production schema or row contents.
         if (getenv('SERVICEYAR_TEST_DATABASE') === '1') {
+            if ($name === '0210_mobile_tracking_foundation.sql' && is_string($sql)) {
+                foreach (array_filter(array_map('trim', explode(';', $sql))) as $statement) {
+                    try {
+                        $pdo->exec($statement);
+                    } catch (Throwable $statementError) {
+                        fwrite(STDERR, 'FAILED STATEMENT: '.substr(preg_replace('/\s+/', ' ', $statement) ?? '', 0, 360)."\n");
+                        fwrite(STDERR, 'STATEMENT ERROR: '.$statementError->getMessage()."\n");
+                        try {
+                            foreach ($pdo->query('SHOW WARNINGS')->fetchAll(PDO::FETCH_ASSOC) as $warning) {
+                                fwrite(STDERR, implode(' | ', array_map('strval', $warning))."\n");
+                            }
+                        } catch (Throwable) {
+                            // Keep the original migration failure if warnings are unavailable.
+                        }
+                        break;
+                    }
+                }
+            }
             try {
                 $status = $pdo->query('SHOW ENGINE INNODB STATUS')->fetch(PDO::FETCH_ASSOC);
                 $detail = $status['Status'] ?? null;
