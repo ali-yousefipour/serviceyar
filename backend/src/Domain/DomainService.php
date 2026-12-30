@@ -1320,7 +1320,9 @@ if($resource==='ledger'&&!in_array('company_account_id',thisColumns('ledger_entr
      ->execute([(int)$linked->fetchColumn()>0?'assigned':'waiting',$id,$aid]);
    }
   }
-  $s=$pdo->prepare('SELECT * FROM '.$c['table'].' WHERE id=:id AND agency_id=:agency');$s->execute(['id'=>$id,'agency'=>$aid]);$row=$s->fetch();if(!$row)throw new AuthException(404,'رکورد پیدا نشد.','NOT_FOUND');self::activity($pdo,$aid,$uid,$wasCreate?'create':'update',$c['table'],$id);return $row;
+  $s=$pdo->prepare('SELECT * FROM '.$c['table'].' WHERE id=:id AND agency_id=:agency');$s->execute(['id'=>$id,'agency'=>$aid]);$row=$s->fetch();if(!$row)throw new AuthException(404,'رکورد پیدا نشد.','NOT_FOUND');
+  if($resource==='ledger'&&$wasCreate&&($b['sendReceiptSms']??false)===true)\ServiceYar\Integrations\SmsCenter::queueLedgerReceipt($pdo,$aid,(int)$id);
+  self::activity($pdo,$aid,$uid,$wasCreate?'create':'update',$c['table'],$id);return $row;
  }
  private static function validateRelations(\PDO $pdo,int $aid,string $table,array $data): void {
   $relations=[

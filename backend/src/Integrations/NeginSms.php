@@ -197,6 +197,48 @@ final class NeginSms
         return self::overview($actor);
     }
 
+    /** Company-owned credentials are stored in the existing encrypted agency settings table. */
+    public static function agencyOverview(int $actor,int $agencyId): array
+    {
+        Authorization::requireAgencyAccess($actor,$agencyId);
+        Authorization::requirePermission($actor,'settings.view');
+        $p=Connection::get()->prepare("SELECT setting_key,setting_value FROM agency_settings WHERE agency_id=? AND setting_key IN ('negin_sms_username_enc','negin_sms_password_enc','negin_sms_enabled')");
+        $p->execute([$agencyId]);$settings=$p->fetchAll(PDO::FETCH_KEY_PAIR);
+        $configured=!empty($settings['negin_sms_username_enc'])&&!empty($settings['negin_sms_password_enc']);
+        return ['provider'=>'negin','enabled'=>($settings['negin_sms_enabled']??'0')==='1','credentialsConfigured'=>$configured,
+            'usernameHint'=>$configured?'••••••':'','soapAvailable'=>class_exists(\SoapClient::class),
+            'ready'=>($settings['negin_sms_enabled']??'0')==='1'&&$configured&&class_exists(\SoapClient::class)];
+    }
+
+    public static function configureAgency(int $actor,int $agencyId,array $input): array
+    {
+        Authorization::requireAgencyAccess($actor,$agencyId);Authorization::requirePermission($actor,'settings.manage');
+        if(array_diff(array_keys($input),['enabled','username','password'])||!is_bool($input['enabled']??null)||
+            (isset($input['username'])&&!is_string($input['username']))||(isset($input['password'])&&!is_string($input['password'])))
+            throw new AuthException(422,'تنظیمات پیامک شرکت معتبر نیست.','VALIDATION_ERROR');
+        $username=trim((string)($input['username']??''));$password=(string)($input['password']??'');
+        if(($username==='')!== (trim($password)===''))throw new AuthException(422,'نام کاربری و رمز پنل را با هم وارد کنید.','SMS_CREDENTIALS_PAIR_REQUIRED');
+        $p=Connection::get();$q=$p->prepare("SELECT setting_key,setting_value FROM agency_settings WHERE agency_id=? AND setting_key IN ('negin_sms_username_enc','negin_sms_password_enc')");
+        $q->execute([$agencyId]);$existing=$q->fetchAll(PDO::FETCH_KEY_PAIR);
+        if($input['enabled']&&$username===''&&(empty($existing['negin_sms_username_enc'])||empty($existing['negin_sms_password_enc'])))
+            throw new AuthException(422,'برای فعال‌سازی، نام کاربری و رمز پنل نگین را وارد کنید.','SMS_CREDENTIALS_REQUIRED');
+        if(strlen($username)>150||strlen($password)>500||preg_match('/[\x00-\x1F\x7F]/',$username))throw new AuthException(422,'طول اطلاعات پنل معتبر نیست.','VALIDATION_ERROR');
+        $p->beginTransaction();try{
+            $put=$p->prepare('INSERT INTO agency_settings(agency_id,setting_key,setting_value,is_secret) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value),is_secret=VALUES(is_secret)');
+            if($username!==''){$put->execute([$agencyId,'negin_sms_username_enc',self::encrypt($username),1]);$put->execute([$agencyId,'negin_sms_password_enc',self::encrypt($password),1]);}
+            $put->execute([$agencyId,'negin_sms_enabled',$input['enabled']?'1':'0',0]);$p->commit();
+        }catch(\Throwable $e){if($p->inTransaction())$p->rollBack();throw $e;}
+        return self::agencyOverview($actor,$agencyId);
+    }
+
+    public static function agencyCredentials(int $agencyId): ?array
+    {
+        $p=Connection::get()->prepare("SELECT setting_key,setting_value FROM agency_settings WHERE agency_id=? AND setting_key IN ('negin_sms_username_enc','negin_sms_password_enc','negin_sms_enabled')");
+        $p->execute([$agencyId]);$settings=$p->fetchAll(PDO::FETCH_KEY_PAIR);
+        if(($settings['negin_sms_enabled']??'0')!=='1'||empty($settings['negin_sms_username_enc'])||empty($settings['negin_sms_password_enc']))return null;
+        return ['username'=>self::decrypt((string)$settings['negin_sms_username_enc']),'password'=>self::decrypt((string)$settings['negin_sms_password_enc'])];
+    }
+
     public static function result(object $response): array
     {
         $raw=$response->pMessageIds->long??[];$ids=is_array($raw)?$raw:[$raw];$ids=array_values(array_filter(array_map('strval',$ids),fn($id)=>preg_match('/^-?\d+$/',$id)&&$id!=='0'));
@@ -211,7 +253,20 @@ final class NeginSms
         if(!self::configured())throw new AuthException(503,'سرویس پیامک نگین تنظیم یا فعال نشده است.','SMS_NOT_CONFIGURED');
         if(!preg_match('/^09\d{9}$/',$mobile)||trim($text)==='')throw new AuthException(422,'شماره یا متن پیامک نامعتبر است.','VALIDATION_ERROR');
         if(!class_exists(\SoapClient::class))throw new AuthException(503,'افزونه SOAP برای پیامک نگین فعال نیست.','PROVIDER_UNAVAILABLE');
-        $credentials=self::credentials();
+        return $this->sendUsing($mobile,$text,self::credentials());
+    }
+
+    public function sendForAgency(int $agencyId,string $mobile,string $text): array
+    {
+        $credentials=self::agencyCredentials($agencyId);
+        if($credentials===null)return $this->send($mobile,$text);
+        if(!preg_match('/^09\d{9}$/D',$mobile)||trim($text)==='')throw new AuthException(422,'شماره یا متن پیامک نامعتبر است.','VALIDATION_ERROR');
+        if(!class_exists(\SoapClient::class))throw new AuthException(503,'افزونه SOAP برای پیامک نگین فعال نیست.','PROVIDER_UNAVAILABLE');
+        return $this->sendUsing($mobile,$text,$credentials);
+    }
+
+    private function sendUsing(string $mobile,string $text,array $credentials): array
+    {
         try{
             $client=new \SoapClient(__DIR__.'/negin.wsdl',['location'=>'https://sms.3300.ir/almassms.asmx','exceptions'=>true,'trace'=>false,'connection_timeout'=>8,'cache_wsdl'=>WSDL_CACHE_MEMORY,'stream_context'=>stream_context_create(['http'=>['timeout'=>25],'ssl'=>['verify_peer'=>true,'verify_peer_name'=>true]])]);
             return self::result($client->SendSms(['pUsername'=>$credentials['username'],'pPassword'=>$credentials['password'],'messages'=>[$text],'mobiles'=>[$mobile]]));

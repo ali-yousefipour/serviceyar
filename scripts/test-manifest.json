@@ -50,6 +50,7 @@
     "tests/school-debtors-report-contract.cjs",
     "tests/student-directory-columns-contract.cjs",
     "tests/service-transfer-contract.cjs",
-    "tests/mobile-native-login-contract.cjs"
+    "tests/mobile-native-login-contract.cjs",
+    "tests/sms-center-contract.cjs"
   ]
 }
