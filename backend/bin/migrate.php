@@ -66,6 +66,24 @@ foreach ($files as $file) {
                     } catch (Throwable $statementError) {
                         fwrite(STDERR, 'FAILED STATEMENT: '.substr(preg_replace('/\s+/', ' ', $statement) ?? '', 0, 360)."\n");
                         fwrite(STDERR, 'STATEMENT ERROR: '.$statementError->getMessage()."\n");
+                        if (str_starts_with($statement, 'CREATE TABLE IF NOT EXISTS mobile_tracking_sessions')) {
+                            $withoutForeignKeys = preg_replace('/,\s*CONSTRAINT\s+fk_mobile_tracking_[^,]+/s', '', $statement) ?? $statement;
+                            $withoutForeignKeys = preg_replace('/,\s*\)$/', ')', trim($withoutForeignKeys)) ?? $withoutForeignKeys;
+                            try {
+                                $pdo->exec($withoutForeignKeys);
+                                preg_match_all('/CONSTRAINT\s+fk_mobile_tracking_[a-z_]+\s+FOREIGN KEY\([^)]*\)\s+REFERENCES\s+[a-z_]+\([^)]*\)\s+ON DELETE (?:CASCADE|RESTRICT|SET NULL)/i', $statement, $constraints);
+                                foreach ($constraints[0] ?? [] as $constraint) {
+                                    try {
+                                        $pdo->exec('ALTER TABLE mobile_tracking_sessions ADD '.$constraint);
+                                        fwrite(STDERR, 'FK DIAGNOSTIC OK: '.substr($constraint, 0, 180)."\n");
+                                    } catch (Throwable $foreignKeyError) {
+                                        fwrite(STDERR, 'FK DIAGNOSTIC FAILED: '.substr($constraint, 0, 180).' | '.$foreignKeyError->getMessage()."\n");
+                                    }
+                                }
+                            } catch (Throwable $diagnosticError) {
+                                fwrite(STDERR, 'FK DIAGNOSTIC TABLE CREATE FAILED: '.$diagnosticError->getMessage()."\n");
+                            }
+                        }
                         try {
                             foreach ($pdo->query('SHOW WARNINGS')->fetchAll(PDO::FETCH_ASSOC) as $warning) {
                                 fwrite(STDERR, implode(' | ', array_map('strval', $warning))."\n");
