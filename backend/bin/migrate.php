@@ -55,6 +55,16 @@ foreach ($files as $file) {
             $pdo->rollBack();
         }
         fwrite(STDERR, "FAILED {$name}: {$e->getMessage()}\n");
+        // A disposable integration database can expose the latest InnoDB FK
+        // diagnostic without ever logging production schema or row contents.
+        if (getenv('SERVICEYAR_TEST_DATABASE') === '1') {
+            try {
+                $status = $pdo->query('SHOW ENGINE INNODB STATUS')->fetch(PDO::FETCH_ASSOC);
+                if (is_string($status['Status'] ?? null)) fwrite(STDERR, substr($status['Status'], 0, 8000)."\n");
+            } catch (Throwable) {
+                // Preserve the migration failure if the server does not expose this diagnostic.
+            }
+        }
         exit(1);
     }
 }
