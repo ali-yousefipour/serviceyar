@@ -266,6 +266,20 @@ try {
   header('Cache-Control: no-store, max-age=0');
   Response::json(['ok'=>true,'data'=>\ServiceYar\Auth\LoginMethods::publicStatus()+['recoveryMethods'=>\ServiceYar\Auth\PasswordRecovery::methods()]]);
  }
+ if($method==='POST'&&$path==='/api/v1/mobile/auth/login'){
+  header('Cache-Control: no-store, max-age=0');
+  \ServiceYar\Auth\LoginMethods::requireEnabled('password');
+  $b=Request::json();
+  $data=$auth->login((string)($b['username']??''),(string)($b['password']??''),true);
+  $roles=Connection::get()->prepare("SELECT r.name FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.name IN ('parent_portal','driver_portal') ORDER BY r.name");
+  $roles->execute([(int)$data['user']['id']]);
+  $data['portalRoles']=$roles->fetchAll(\PDO::FETCH_COLUMN);
+  if(!$data['portalRoles']){
+   $auth->logout();
+   throw new AuthException(403,'ورود اپلیکیشن فقط برای حساب ولی یا راننده مجاز است.','MOBILE_PORTAL_REQUIRED');
+  }
+  Response::json(['ok'=>true,'data'=>$data]);
+ }
  if($method==='POST'&&$path==='/api/v1/auth/sms/request'){
   header('Cache-Control: no-store, max-age=0');
   $b=Request::json();
@@ -328,6 +342,31 @@ try {
  if($method==='GET'&&$path==='/api/v1/auth/me'){ header('Cache-Control: private, no-store, max-age=0'); $s=$auth->current();$rs=Connection::get()->prepare('SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=:u ORDER BY r.id');$rs->execute(['u'=>$s['id']]);Response::json(['ok'=>true,'data'=>['user'=>['id'=>$s['id'],'uuid'=>$s['uuid'],'username'=>$s['username'],'firstName'=>$s['firstName'],'lastName'=>$s['lastName']],'roles'=>$rs->fetchAll(\PDO::FETCH_COLUMN),'permissions'=>Authorization::permissions($s['id']),'agencies'=>AgencyService::sessionList($s['id']),'csrfToken'=>$s['csrfToken'],'impersonation'=>$s['impersonation']??null]]); }
  if($method==='GET'&&$path==='/api/v1/auth/csrf'){ $s=$auth->current();Response::json(['ok'=>true,'data'=>['csrfToken'=>$s['csrfToken']]]); }
  $s=$auth->current(); $aid=null;
+ if($method==='GET'&&$path==='/api/v1/mobile/driver/services'){
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::driverServices((int)$s['id'])]);
+ }
+ if(preg_match('#^/api/v1/mobile/driver/services/(\d+)/(start|stop|location)$#D',$path,$mobileService)){
+  $serviceId=(int)$mobileService[1];$action=$mobileService[2];
+  if($action==='start'&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::start((int)$s['id'],$serviceId)]);}
+  if($action==='stop'&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::stop((int)$s['id'],$serviceId)]);}
+  if($action==='location'&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::recordLocation((int)$s['id'],$serviceId,Request::json())]);}
+ }
+ if(preg_match('#^/api/v1/mobile/driver/services/(\d+)/students/(\d+)/pickup-location$#D',$path,$mobileDriverStudent)&&$method==='GET'){
+  header('Cache-Control: private, no-store');
+  Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::driverPickupLocation((int)$s['id'],(int)$mobileDriverStudent[1],(int)$mobileDriverStudent[2])]);
+ }
+ if(preg_match('#^/api/v1/mobile/parent/([0-9]+)/students/([0-9]+)/pickup-location$#D',$path,$mobileParent)){
+  $agencyId=(int)$mobileParent[1];$studentId=(int)$mobileParent[2];
+  if($method==='GET'){header('Cache-Control: private, no-store');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::parentLocation((int)$s['id'],$agencyId,$studentId)]);}
+  if($method==='PUT'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::savePickupLocation((int)$s['id'],$agencyId,$studentId,Request::json())]);}
+  if($method==='DELETE'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::revokePickupLocation((int)$s['id'],$agencyId,$studentId)]);}
+ }
+ if(preg_match('#^/api/v1/mobile/parent/([0-9]+)/students/([0-9]+)/device-token$#D',$path,$mobileDevice)){
+  $agencyId=(int)$mobileDevice[1];$studentId=(int)$mobileDevice[2];
+  if($method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::registerParentDevice((int)$s['id'],$agencyId,$studentId,Request::json())]);}
+  if($method==='DELETE'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\MobileTrackingService::revokeParentDevice((int)$s['id'],$agencyId,$studentId,Request::json())]);}
+ }
  // Portal impersonation is observation-only across the *entire* API, including
  // generic /auth/profile, photo, payment, password and accounting endpoints.
  // Existing staff impersonation continues to use its normal authorized scope.

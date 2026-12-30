@@ -10,7 +10,7 @@ final class AuthService
 {
     private const DEFAULT_SESSION_LIFETIME = 604800;
 
-    public function login(string $username, string $password): array
+    public function login(string $username, string $password, bool $includeAccessToken = false): array
     {
         // Usernames can be Iranian mobile numbers typed using Persian/Arabic digits.
         // Normalize the username only; passwords must remain byte-exact.
@@ -69,7 +69,11 @@ final class AuthService
         $this->audit((int)$user['id'], 'auth.login', 'user', (string)$user['id']);
 
         setcookie('serviceyar_session', $rawToken, ['expires'=>strtotime($expires), 'path'=>'/', 'secure'=>config('APP_SECURE_COOKIE','0') === '1', 'httponly'=>true, 'samesite'=>'Lax']);
-        return ['csrfToken'=>$csrf, 'expiresAt'=>$expires, 'user'=>$this->publicUser((int)$user['id'])];
+        $result=['csrfToken'=>$csrf, 'expiresAt'=>$expires, 'user'=>$this->publicUser((int)$user['id'])];
+        // Native clients cannot read the HttpOnly browser cookie. Return the
+        // same opaque session token only from the dedicated mobile login route.
+        if($includeAccessToken)$result['accessToken']=$rawToken;
+        return $result;
     }
 
     /** Session issuance only after a trusted, server-verified one-time Bale challenge. */

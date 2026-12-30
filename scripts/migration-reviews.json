@@ -94,5 +94,11 @@
     "review": "Additive import audit table and non-unique student national-code lookup index only. No student, service, contract, invoice, payment, or payroll rows are updated or backfilled. The unique audit file digest prevents exact-file reapplication; the identity index remains non-unique so ambiguous legacy records are reported instead of merged.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/52557055837/job/162614184002",
     "validation": "Disposable MariaDB applied migration 0209 and skipped it on the second migration pass; 814 transport integration checks and 369 HTTP integration checks passed at PR head d1c5a3198d65b79704460887a9452340deb5a04b."
+  },
+  "database/migrations/0210_mobile_tracking_foundation.sql": {
+    "sha256": "be1b66ed9d8cd239a783bb1053ad1d6b2d3d9adfb3fab713ae4df7fdb4e56981",
+    "review": "Creates only tenant-scoped mobile consent, live-session, device-token, deduplicated nearby-event, and push-outbox tables. It adds no columns to operational records and does not update financial, contract, student, or driver data. Foreign keys and unique live-session keys enforce ownership and one active session per driver and service; service and driver deletion is restricted to preserve tracking history and avoid cascading actions on generated active-key columns.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/52674178663/job/163012361237",
+    "validation": "Disposable MariaDB applied migration 0210 and skipped it on the second pass; mobile tracking integration passed 7 checks with Firebase unconfigured, followed by 817 transport and 369 HTTP checks. MySQL 8.0 CI verifies migration compatibility."
   }
 }

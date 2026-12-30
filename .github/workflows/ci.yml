@@ -8,6 +8,35 @@ on:
   workflow_call:
   workflow_dispatch:
 jobs:
+  android-mobile:
+    name: Build Android mobile portal
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android 35 platform
+        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Configure AndroidX build support
+        run: grep -qxF 'android.useAndroidX=true' mobile/gradle.properties
+      - name: Assemble debug APK
+        run: |
+          node tests/mobile-native-login-contract.cjs
+          gradle -p mobile assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serviceyar-android-preview
+          path: mobile/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
   php-lint:
     runs-on: ubuntu-latest
     steps:
@@ -65,6 +94,7 @@ jobs:
           node tests/portal-responsive-debtors-contract.cjs
           node tests/portal-driver-admin-edit-contract.cjs
           node tests/api-route-guard-contract.cjs
+          node tests/mobile-native-login-contract.cjs
           node tests/tenant-identifier-contract.cjs
           php tests/effective-dated-financial-reconstruction.php
           node tests/effective-dated-reconstruction-contract.cjs
@@ -166,6 +196,7 @@ jobs:
           php backend/bin/audit_vehicle_class_0168.php --strict
           php tests/company-manager-authorization.php
           php tests/transport-integration.php
+          php tests/mobile-tracking-integration.php
           php tests/seed-preview.php
           php tests/payroll-basis-db-integration.php
           php tests/report-engine-db.php
