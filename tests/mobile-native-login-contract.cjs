@@ -37,4 +37,3 @@ if (!migration.includes('mobile_parent_devices') || !migration.includes('mobile_
 if (!migration.includes('mobile_push_queue') || !queue.includes('FOR UPDATE SKIP LOCKED') || !queue.includes('attempt>=5'))
   throw new Error('Push dispatch must use a bounded, retrying database outbox');
 console.log('Native login, encrypted session, tenant-scoped tracking, consent, geofence and FCM contract: OK');
-
