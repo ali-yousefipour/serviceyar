@@ -190,7 +190,7 @@ final class PortalService {
         $base=['portalType'=>$type,'agency'=>$agency,'profile'=>$profile,
             'hasPassword'=>!empty($configured[0]['password_set_at']),'readonly'=>false];
         if($type==='parent'){
-            $student=self::rows($pdo,"SELECT st.id,st.first_name,st.last_name,st.grade,st.address,
+            $student=self::rows($pdo,"SELECT st.id,st.first_name,st.last_name,st.national_code,st.grade,st.address,
                 st.return_address,st.monthly_fee,st.academic_year,st.service_status,
                 sc.name schoolName,sc.address schoolAddress
                 FROM students st JOIN schools sc ON sc.id=st.school_id AND sc.agency_id=st.agency_id

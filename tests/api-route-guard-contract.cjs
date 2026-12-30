@@ -13,6 +13,7 @@ const publicEntrypoints=[
  '/api/v1/auth/sms/verify',
  '/api/v1/auth/mobile/request',
  '/api/v1/auth/mobile/verify',
+ '/api/v1/mobile/auth/login',
  '/api/v1/auth/password-reset/request',
  '/api/v1/auth/password-reset/confirm',
  '/api/v1/auth/bale/request',

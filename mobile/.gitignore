@@ -1,0 +1,5 @@
+google-services.json
+gradle.properties
+*.jks
+*.keystore
+service-account*.json
