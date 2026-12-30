@@ -30,6 +30,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,7 +64,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         vault = TokenVault(this)
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = lightColorScheme(
+                primary = Color(0xFF005B35), onPrimary = Color.White,
+                secondary = Color(0xFF936B00), background = Color(0xFFF5F8F5),
+                surface = Color.White, surfaceVariant = Color(0xFFEAF2EC),
+                error = Color(0xFF9A2E3E)
+            )) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         MobileApp(api, vault)
@@ -120,10 +127,15 @@ private fun MobileApp(api: ServiceYarApi, vault: TokenVault) {
     }
 
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp)
+            .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("سرویس‌یار", style = MaterialTheme.typography.headlineMedium)
-            Text("پنل امن رانندگان و اولیای دانش‌آموزان")
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("سرویس‌یار", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("پنل امن رانندگان و اولیای دانش‌آموزان", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
 
             if (token == null) {
                 OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text("نام کاربری یا شماره همراه") }, singleLine = true)
@@ -136,17 +148,23 @@ private fun MobileApp(api: ServiceYarApi, vault: TokenVault) {
                         sessionText = encrypted
                         identities = withContext(Dispatchers.IO) { api.memberships(signedIn.token) }
                     }
-                }, enabled = !busy && username.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("ورود") }
+                }, enabled = !busy && username.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("ورود") }
             } else if (selected == null) {
-                Text("حساب‌های مجاز", style = MaterialTheme.typography.titleLarge)
+                Text("حساب‌های مجاز", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                 if (identities.isEmpty()) {
-                    Button(onClick = { run { identities = withContext(Dispatchers.IO) { api.memberships(token) } } }) { Text("دریافت سرویس‌ها") }
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("حساب راننده یا ولیِ مرتبط با این شماره پیدا نشد.")
+                            Button(onClick = { run { identities = withContext(Dispatchers.IO) { api.memberships(token) } } },
+                                enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("دریافت دوبارهٔ حساب‌ها") }
+                        }
+                    }
                 }
                 identities.forEach { identity ->
                     Card(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column { Text(if (identity.type == "driver") "راننده" else "ولی دانش‌آموز"); Text(identity.agencyName) }
-                            Button(onClick = {
+                            Button(modifier = Modifier.height(48.dp), onClick = {
                                 selected = identity
                                 run {
                                     dashboard = withContext(Dispatchers.IO) { api.dashboard(token, identity) }
@@ -197,9 +215,12 @@ private fun MobileApp(api: ServiceYarApi, vault: TokenVault) {
                                         }
                                         driverServices = withContext(Dispatchers.IO) { api.driverServices(token) }
                                     }
-                                }) { Text(if (active) "پایان سرویس" else "روشن‌کردن سرویس") }
+                                }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(if (active) "پایان سرویس" else "روشن‌کردن سرویس") }
                             }
                         }
+                    }
+                    if (driverServices.isEmpty()) Card(Modifier.fillMaxWidth()) {
+                        Text("سرویس فعالی به این راننده اختصاص داده نشده است.", Modifier.padding(14.dp))
                     }
                     val students = dashboard?.optJSONArray("students") ?: JSONArray()
                     if (students.length() > 0) Text("دانش‌آموزان سرویس و مسیر", style = MaterialTheme.typography.titleMedium)
@@ -243,7 +264,7 @@ private fun MobileApp(api: ServiceYarApi, vault: TokenVault) {
                                     }
                             } else error = "تنظیم Firebase موجود نیست؛ اعلان تا زمان پیکربندی FCM فعال نخواهد شد."
                         }
-                    }) { Text("رضایت و فعال‌سازی محدودهٔ ۵۰۰ متری") }
+                    }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("رضایت و فعال‌سازی محدودهٔ ۵۰۰ متری") }
                     OutlinedButton(enabled = !busy, onClick = {
                         run {
                             val identity = selected ?: return@run
@@ -252,7 +273,7 @@ private fun MobileApp(api: ServiceYarApi, vault: TokenVault) {
                             parentLocation = null
                             previouslyNearby = false
                         }
-                    }) { Text("لغو اشتراک موقعیت و اعلان‌ها") }
+                    }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("لغو اشتراک موقعیت و اعلان‌ها") }
                     parentLocation?.let { current ->
                         Text(when {
                             !current.optBoolean("active") -> "برای این دانش‌آموز رضایت موقعیت یا سرویس فعال وجود ندارد."
@@ -262,17 +283,17 @@ private fun MobileApp(api: ServiceYarApi, vault: TokenVault) {
                         })
                     }
                 }
-                OutlinedButton(onClick = { selected = null; dashboard = null }) { Text("بازگشت به حساب‌ها") }
+                OutlinedButton(onClick = { selected = null; dashboard = null }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("بازگشت به حساب‌ها") }
                 OutlinedButton(onClick = {
                     run {
                         val csrf = stored?.optString("csrf").orEmpty()
                         withContext(Dispatchers.IO) { api.logout(token, csrf) }
                         vault.clear(); sessionText = null; identities = emptyList(); selected = null; dashboard = null
                     }
-                }, enabled = !busy) { Text("خروج امن") }
+                }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("خروج امن") }
             }
-            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            if (busy) { Spacer(Modifier.height(8.dp)); CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally)) }
+            if (error.isNotBlank()) Card(Modifier.fillMaxWidth()) { Text(error, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            if (busy) { Spacer(Modifier.height(8.dp)); CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally)); Text("در حال دریافت اطلاعات…", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.bodySmall) }
             Text("موقعیت زنده فقط در مرحلهٔ سرویس فعال به اشتراک گذاشته خواهد شد.", style = MaterialTheme.typography.bodySmall)
         }
     }

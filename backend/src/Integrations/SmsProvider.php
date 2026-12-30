@@ -72,4 +72,11 @@ final class SmsProvider
             ?(new KavenegarSms())->send($mobile,$text)
             :(new NeginSms())->send($mobile,$text);
     }
+
+    public function sendForAgency(int $agencyId,string $mobile,string $text): array
+    {
+        $company=NeginSms::agencyCredentials($agencyId);
+        if($company!==null)return (new NeginSms())->sendForAgency($agencyId,$mobile,$text);
+        return $this->send($mobile,$text);
+    }
 }

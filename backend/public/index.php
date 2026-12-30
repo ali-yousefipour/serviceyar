@@ -946,6 +946,13 @@ try {
  if($method==='POST'&&$path==='/api/v1/operations/installments/preview'){$auth->requireCsrf($s);Authorization::requireAgencyAccess($s['id'],$aid);Authorization::requirePermission($s['id'],'finance.view');Response::json(['ok'=>true,'data'=>\ServiceYar\Domain\InstallmentPlan::preview(Request::json())]);}
  if($method==='GET'&&$path==='/api/v1/maps/config'){Authorization::requireAgencyAccess($s['id'],$aid);Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\Neshan::config($aid)]);}
  if($method==='GET'&&$path==='/api/v1/integrations/status'){Authorization::requirePermission($s['id'],'settings.view');Response::json(['ok'=>true,'data'=>['sms'=>\ServiceYar\Integrations\SmsProvider::configured(),'bale'=>\ServiceYar\Integrations\BaleClient::configured(),'google'=>config('GOOGLE_MAPS_SERVER_KEY','')!=='','osm'=>true]]);}
+ if($path==='/api/v1/sms-center/settings'){
+  $agencyId=(int)($_GET['agencyId']??$aid);
+  if($method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\NeginSms::agencyOverview((int)$s['id'],$agencyId)]);
+  if($method==='PUT'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\NeginSms::configureAgency((int)$s['id'],$agencyId,Request::json())]);}
+ }
+ if($path==='/api/v1/sms-center/debtors'&&$method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCenter::debtors((int)$s['id'],$aid,$_GET)]);
+ if($path==='/api/v1/sms-center/debtors/queue'&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCenter::queueDebtors((int)$s['id'],$aid,Request::json())],202);}
  if($method==='POST'&&in_array($path,['/api/v1/maps/search','/api/v1/maps/reverse'],true)){$auth->requireCsrf($s);Authorization::requireAgencyAccess($s['id'],$aid);if(!array_intersect(['students.manage','schools.manage'],Authorization::permissions($s['id'])))throw new AuthException(403,'برای انتخاب موقعیت دسترسی ندارید.','FORBIDDEN');$body=Request::json();$result=$path==='/api/v1/maps/search'?\ServiceYar\Integrations\Neshan::search($aid,$body):\ServiceYar\Integrations\Neshan::reverse($aid,$body);Response::json(['ok'=>true,'data'=>$result]);}
  if($method==='POST'&&$path==='/api/v1/maps/route'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>MapService::route($s['id'],$aid,Request::json())]);}
  if($method==='GET'&&preg_match('#^/api/v1/services/(\d+)/map$#',$path,$m))Response::json(['ok'=>true,'data'=>MapService::points($s['id'],$aid,(int)$m[1])]);
