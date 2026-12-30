@@ -67,7 +67,7 @@ foreach ($files as $file) {
                         fwrite(STDERR, 'FAILED STATEMENT: '.substr(preg_replace('/\s+/', ' ', $statement) ?? '', 0, 360)."\n");
                         fwrite(STDERR, 'STATEMENT ERROR: '.$statementError->getMessage()."\n");
                         if (str_starts_with($statement, 'CREATE TABLE IF NOT EXISTS mobile_tracking_sessions')) {
-                            $withoutForeignKeys = preg_replace('/,\s*CONSTRAINT\s+fk_mobile_tracking_[^,]+/s', '', $statement) ?? $statement;
+                            $withoutForeignKeys = preg_replace('/,\s*CONSTRAINT\s+fk_mobile_tracking_[a-z_]+\s+FOREIGN KEY\s*\([^)]*\)\s+REFERENCES\s+[a-z_]+\s*\([^)]*\)\s+ON DELETE (?:CASCADE|RESTRICT|SET NULL)/i', '', $statement) ?? $statement;
                             $withoutForeignKeys = preg_replace('/,\s*\)$/', ')', trim($withoutForeignKeys)) ?? $withoutForeignKeys;
                             try {
                                 $pdo->exec($withoutForeignKeys);
