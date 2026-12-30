@@ -34,8 +34,9 @@ CREATE TABLE IF NOT EXISTS mobile_tracking_sessions (
  UNIQUE KEY uq_mobile_live_driver(agency_id,active_driver_id),
  INDEX ix_mobile_driver_live(agency_id,driver_id,ended_at,started_at),
  CONSTRAINT fk_mobile_tracking_agency FOREIGN KEY(agency_id) REFERENCES agencies(id) ON DELETE CASCADE,
- CONSTRAINT fk_mobile_tracking_service FOREIGN KEY(service_id) REFERENCES services(id) ON DELETE CASCADE,
- CONSTRAINT fk_mobile_tracking_driver FOREIGN KEY(driver_id) REFERENCES drivers(id) ON DELETE CASCADE,
+ -- Keep service and driver history while active-session keys use generated columns.
+ CONSTRAINT fk_mobile_tracking_service FOREIGN KEY(service_id) REFERENCES services(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_mobile_tracking_driver FOREIGN KEY(driver_id) REFERENCES drivers(id) ON DELETE RESTRICT,
  CONSTRAINT fk_mobile_tracking_user FOREIGN KEY(started_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
