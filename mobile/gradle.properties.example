@@ -1,5 +1,6 @@
 # Copy values into the local Gradle user properties or CI secrets.
 # Firebase app identifiers are public configuration, never server credentials.
+android.useAndroidX=true
 fcmProjectId=replace-with-firebase-project-id
 fcmAppId=replace-with-android-app-id
 fcmSenderId=replace-with-firebase-sender-id

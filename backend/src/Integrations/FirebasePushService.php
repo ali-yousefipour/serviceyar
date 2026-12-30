@@ -5,6 +5,7 @@ namespace ServiceYar\Integrations;
 /** Firebase HTTP v1 sender. Credentials are read only from a server-side file path. */
 final class FirebasePushService {
     private static ?array $credential=null;
+    private static bool $credentialsLoaded=false;
     private static ?string $oauthToken=null;
     private static int $oauthExpires=0;
 
@@ -26,13 +27,14 @@ final class FirebasePushService {
         return is_string($body)&&$status>=200&&$status<300;
     }
     private static function credentials(): ?array {
-        if(self::$credential!==null)return self::$credential?:null;
+        if(self::$credentialsLoaded)return self::$credential;
+        self::$credentialsLoaded=true;
         $path=(string)config('FCM_SERVICE_ACCOUNT_FILE','');
-        if($path===''||!is_file($path)||!is_readable($path))return self::$credential=[];
+        if($path===''||!is_file($path)||!is_readable($path))return null;
         $decoded=json_decode((string)file_get_contents($path),true);
         if(!is_array($decoded)||!filter_var($decoded['client_email']??null,FILTER_VALIDATE_EMAIL)
             ||!is_string($decoded['private_key']??null)||!str_contains($decoded['private_key'],'BEGIN PRIVATE KEY')
-            ||!preg_match('/^[a-z0-9-]{3,100}$/D',(string)($decoded['project_id']??'')))return self::$credential=[];
+            ||!preg_match('/^[a-z0-9-]{3,100}$/D',(string)($decoded['project_id']??'')))return null;
         return self::$credential=$decoded;
     }
     private static function accessToken(array $credential): ?string {
