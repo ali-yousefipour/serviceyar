@@ -58,6 +58,23 @@ foreach ($files as $file) {
         // A disposable integration database can expose the latest InnoDB FK
         // diagnostic without ever logging production schema or row contents.
         if (getenv('SERVICEYAR_TEST_DATABASE') === '1') {
+            try {
+                foreach ($pdo->query('SHOW WARNINGS')->fetchAll(PDO::FETCH_ASSOC) as $warning) {
+                    fwrite(STDERR, 'MYSQL WARNING: '.implode(' | ', array_map('strval', $warning))."\n");
+                }
+            } catch (Throwable) {
+                // Preserve the migration failure if warning diagnostics are unavailable.
+            }
+            try {
+                $status = $pdo->query('SHOW ENGINE INNODB STATUS')->fetch(PDO::FETCH_ASSOC);
+                $detail = $status['Status'] ?? null;
+                if (is_string($detail)) {
+                    $at = stripos($detail, 'LATEST FOREIGN KEY ERROR');
+                    if ($at !== false) fwrite(STDERR, substr($detail, $at, 2500)."\n");
+                }
+            } catch (Throwable) {
+                // Preserve the migration failure if the server does not expose this diagnostic.
+            }
             if ($name === '0210_mobile_tracking_foundation.sql' && is_string($sql)) {
                 $diagnosticSql = preg_replace('/^[ \t]*--[^\r\n]*(?:\r?\n|$)/m', '', $sql) ?? $sql;
                 foreach (array_filter(array_map('trim', explode(';', $diagnosticSql))) as $statement) {
@@ -94,17 +111,6 @@ foreach ($files as $file) {
                         break;
                     }
                 }
-            }
-            try {
-                $status = $pdo->query('SHOW ENGINE INNODB STATUS')->fetch(PDO::FETCH_ASSOC);
-                $detail = $status['Status'] ?? null;
-                if (is_string($detail)) {
-                    $at = stripos($detail, 'LATEST FOREIGN KEY ERROR');
-                    fwrite(STDERR, $at === false ? substr($detail, -2500) : substr($detail, $at, 2500));
-                    fwrite(STDERR, "\n");
-                }
-            } catch (Throwable) {
-                // Preserve the migration failure if the server does not expose this diagnostic.
             }
         }
         exit(1);
