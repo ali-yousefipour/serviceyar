@@ -60,7 +60,12 @@ foreach ($files as $file) {
         if (getenv('SERVICEYAR_TEST_DATABASE') === '1') {
             try {
                 $status = $pdo->query('SHOW ENGINE INNODB STATUS')->fetch(PDO::FETCH_ASSOC);
-                if (is_string($status['Status'] ?? null)) fwrite(STDERR, substr($status['Status'], 0, 8000)."\n");
+                $detail = $status['Status'] ?? null;
+                if (is_string($detail)) {
+                    $at = stripos($detail, 'LATEST FOREIGN KEY ERROR');
+                    fwrite(STDERR, $at === false ? substr($detail, -2500) : substr($detail, $at, 2500));
+                    fwrite(STDERR, "\n");
+                }
             } catch (Throwable) {
                 // Preserve the migration failure if the server does not expose this diagnostic.
             }
