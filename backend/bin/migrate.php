@@ -84,6 +84,12 @@ foreach ($files as $file) {
                         fwrite(STDERR, 'FAILED STATEMENT: '.substr(preg_replace('/\s+/', ' ', $statement) ?? '', 0, 360)."\n");
                         fwrite(STDERR, 'STATEMENT ERROR: '.$statementError->getMessage()."\n");
                         if (str_starts_with($statement, 'CREATE TABLE IF NOT EXISTS mobile_tracking_sessions')) {
+                            foreach (['agencies', 'services', 'drivers', 'users'] as $parent) {
+                                $parentInfo = $pdo->prepare('SELECT t.ENGINE,c.COLUMN_TYPE,c.COLUMN_KEY FROM information_schema.TABLES t JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA=t.TABLE_SCHEMA AND c.TABLE_NAME=t.TABLE_NAME AND c.COLUMN_NAME=\'id\' WHERE t.TABLE_SCHEMA=DATABASE() AND t.TABLE_NAME=?');
+                                $parentInfo->execute([$parent]);
+                                $row = $parentInfo->fetch(PDO::FETCH_ASSOC);
+                                fwrite(STDERR, 'PARENT SCHEMA '.$parent.': '.($row ? implode(' | ', array_map('strval', $row)) : 'missing')."\n");
+                            }
                             $withoutForeignKeys = preg_replace('/,\s*CONSTRAINT\s+fk_mobile_tracking_[a-z_]+\s+FOREIGN KEY\s*\([^)]*\)\s+REFERENCES\s+[a-z_]+\s*\([^)]*\)\s+ON DELETE (?:CASCADE|RESTRICT|SET NULL)/i', '', $statement) ?? $statement;
                             $withoutForeignKeys = preg_replace('/,\s*\)$/', ')', trim($withoutForeignKeys)) ?? $withoutForeignKeys;
                             try {
