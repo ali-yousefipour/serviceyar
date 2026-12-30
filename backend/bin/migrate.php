@@ -59,7 +59,8 @@ foreach ($files as $file) {
         // diagnostic without ever logging production schema or row contents.
         if (getenv('SERVICEYAR_TEST_DATABASE') === '1') {
             if ($name === '0210_mobile_tracking_foundation.sql' && is_string($sql)) {
-                foreach (array_filter(array_map('trim', explode(';', $sql))) as $statement) {
+                $diagnosticSql = preg_replace('/^[ \t]*--[^\r\n]*(?:\r?\n|$)/m', '', $sql) ?? $sql;
+                foreach (array_filter(array_map('trim', explode(';', $diagnosticSql))) as $statement) {
                     try {
                         $pdo->exec($statement);
                     } catch (Throwable $statementError) {
