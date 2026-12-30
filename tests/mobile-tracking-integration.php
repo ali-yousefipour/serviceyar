@@ -40,6 +40,9 @@ try {
     catch(AuthException $e) { mobileCheck($e->codeName==='PORTAL_FORBIDDEN','Unknown service is denied'); }
     echo "Mobile tracking integration: {$checks} checks passed.\n";
 } finally {
-    if($agency>0)$pdo->prepare('DELETE FROM agencies WHERE id=?')->execute([$agency]);
+    if($agency>0){
+        $pdo->prepare('DELETE FROM mobile_tracking_sessions WHERE agency_id=?')->execute([$agency]);
+        $pdo->prepare('DELETE FROM agencies WHERE id=?')->execute([$agency]);
+    }
     if($user>0)$pdo->prepare('DELETE FROM users WHERE id=?')->execute([$user]);
 }
