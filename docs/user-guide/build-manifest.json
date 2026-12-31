@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "docs/user-guide/guide.json": "89b5ba33c1e0301317d5096747ac24023de96a7fb578b99811812971007832f9",
+    "docs/user-guide/guide.json": "53d67613f4c12e07d18813738e9174e4498cc010b1d4b4b9d5629518259f6d8d",
     "scripts/build-user-guide.cjs": "735ab615ced730b249e9af8d53921b8882300a6af1896af920f4f5a7144a1dd1",
     "docs/user-guide/build_pdf.py": "62ff1ae31bfa512c95e01988836198b78aaa580635a427e631a27da84b78945e",
     "frontend/guide/guide.js": "684f113b8f2abf4f338632b3b065f0c3fcd480a890fe4e17c0b33dedebdd9602",
@@ -70,5 +70,5 @@
     "frontend/guide/images/service-resume.png": "8e3d996edc43ace5febb2b5e3dd66464f35e9483c1982dc1e71c4930019e3dd5",
     "frontend/guide/images/sepand-student-import.png": "5acc345ace763e68be34e924feebbe7bcc0ade3889af03f83327a4783d5a26bc"
   },
-  "pdf": "b8ae51358c80b29f6c53a13a2ee8e8e1691945206d10dfe62ae8097768750498"
+  "pdf": "fd9625b31d3d5ed72c45a3e383b321306204b18682db6e74de6a4653a6a39baf"
 }
