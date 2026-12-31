@@ -13,5 +13,8 @@ try{
  $method=new ReflectionMethod(\ServiceYar\Integrations\SmsCampaignCenter::class,'readXlsxPhones');
  $phones=$method->invoke(null,$path);
  if($phones!==['09123456789','09355555555'])throw new RuntimeException('SMS XLSX phone column, Persian digits, or inline text parsing failed');
+ $preview=(new ReflectionMethod(\ServiceYar\Integrations\SmsCampaignCenter::class,'summarizePhonePreview'))->invoke(null,['09123456789','', '09123456789','09355555555']);
+ if($preview['valid']!==2||$preview['invalid']!==1||$preview['duplicates']!==1||$preview['total']!==4||count($preview['preview'])!==4||$preview['preview'][1]['status']!=='invalid'||$preview['preview'][2]['status']!=='duplicate')throw new RuntimeException('SMS phone preview must distinguish valid, invalid and duplicate rows');
+ if($preview['phones']!==['09123456789','09355555555'])throw new RuntimeException('SMS phone preview unique send list mismatch');
  echo "SMS XLSX phone column and Persian digits: OK\n";
 }finally{@unlink($path);}

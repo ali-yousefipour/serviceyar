@@ -48,7 +48,7 @@ final class SmsCampaignCenter
             $ids=$input['ids']??[];if(!is_array($ids)||count($ids)>5000)throw new AuthException(422,'فهرست گیرندگان معتبر نیست.','VALIDATION_ERROR');
             $ids=array_values(array_unique(array_filter(array_map('intval',$ids),fn($id)=>$id>0)));
             $table=$mode==='students'?'students':'drivers';$mobileCol=$mode==='students'?'mobile':'mobile';
-            if($ids){$marks=implode(',',array_fill(0,count($ids),'?'));$q=$p->prepare("SELECT id,$mobileCol mobile FROM $table WHERE agency_id=? AND is_active=1 AND id IN ($marks)");$q->execute(array_merge([$aid],$ids));foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$mobile=self::normalizePhone((string)$r['mobile']);if($mobile)$targets[]=['type'=>$type,'id'=>(int)$r['id'],'mobile'=>$mobile];}}
+            if($ids){$marks=implode(',',array_fill(0,count($ids),'?'));$q=$p->prepare("SELECT id,first_name,last_name,$mobileCol mobile FROM $table WHERE agency_id=? AND is_active=1 AND id IN ($marks)");$q->execute(array_merge([$aid],$ids));foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$mobile=self::normalizePhone((string)$r['mobile']);$name=trim((string)($r['first_name']??'').' '.(string)($r['last_name']??''));if($mobile)$targets[]=['type'=>$type,'id'=>(int)$r['id'],'mobile'=>$mobile,'name'=>$name];}}
         }elseif($mode==='debtors'){
             Authorization::requirePermission($uid,'finance.view');Authorization::requirePermission($uid,'students.view');
             $report=StudentDebtors::report($uid,$aid,['academicYear'=>(string)($input['academicYear']??''),'schoolId'=>(string)($input['schoolId']??''),'minDebt'=>(string)($input['minDebt']??''),'maxDebt'=>(string)($input['maxDebt']??'')]);
@@ -90,7 +90,14 @@ final class SmsCampaignCenter
         if(str_ends_with($name,'.csv')){$h=fopen($file['tmp_name'],'rb');if(!$h)throw new AuthException(422,'فایل خوانده نشد.','SMS_FILE_INVALID');while(($row=fgetcsv($h))!==false&&count($phones)<5000){$phones[]=self::normalizePhone((string)($row[0]??''));}fclose($h);}
         elseif(str_ends_with($name,'.xlsx'))$phones=self::readXlsxPhones((string)$file['tmp_name']);
         else throw new AuthException(422,'فقط فایل CSV یا XLSX قابل استفاده است.','SMS_FILE_INVALID');
-        $valid=array_values(array_unique(array_filter($phones)));return ['phones'=>$valid,'valid'=>count($valid),'skipped'=>count($phones)-count($valid)];
+        return self::summarizePhonePreview($phones);
+    }
+
+    private static function summarizePhonePreview(array $phones): array
+    {
+        $valid=[];$seen=[];$invalid=0;$duplicates=0;$preview=[];
+        foreach($phones as $phone){$phone=(string)$phone;if($phone===''){$invalid++;$state='invalid';}elseif(isset($seen[$phone])){$duplicates++;$state='duplicate';}else{$seen[$phone]=true;$valid[]=$phone;$state='valid';}if(count($preview)<100)$preview[]=['phone'=>$phone,'status'=>$state];}
+        return ['phones'=>$valid,'valid'=>count($valid),'invalid'=>$invalid,'duplicates'=>$duplicates,'skipped'=>$invalid+$duplicates,'total'=>count($phones),'preview'=>$preview,'previewLimit'=>100];
     }
 
     private static function readXlsxPhones(string $path): array
