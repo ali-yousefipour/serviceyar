@@ -953,6 +953,11 @@ try {
  }
  if($path==='/api/v1/sms-center/debtors'&&$method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCenter::debtors((int)$s['id'],$aid,$_GET)]);
  if($path==='/api/v1/sms-center/debtors/queue'&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCenter::queueDebtors((int)$s['id'],$aid,Request::json())],202);}
+ if($path==='/api/v1/sms-center/overview'&&$method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCampaignCenter::overview((int)$s['id'],$aid)]);
+ if($path==='/api/v1/sms-center/campaigns'&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCampaignCenter::queue((int)$s['id'],$aid,Request::json())],202);}
+ if($path==='/api/v1/sms-center/messages'&&$method==='GET')Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCampaignCenter::list((int)$s['id'],$aid,$_GET)]);
+ if($path==='/api/v1/sms-center/messages/retry'&&$method==='POST'){$auth->requireCsrf($s);$body=Request::json();Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCampaignCenter::retry((int)$s['id'],$aid,$body['ids']??[])]);}
+ if($path==='/api/v1/sms-center/phones/preview'&&$method==='POST'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>\ServiceYar\Integrations\SmsCampaignCenter::previewFile((int)$s['id'],$aid,$_FILES['file']??[])]);}
  if($method==='POST'&&in_array($path,['/api/v1/maps/search','/api/v1/maps/reverse'],true)){$auth->requireCsrf($s);Authorization::requireAgencyAccess($s['id'],$aid);if(!array_intersect(['students.manage','schools.manage'],Authorization::permissions($s['id'])))throw new AuthException(403,'برای انتخاب موقعیت دسترسی ندارید.','FORBIDDEN');$body=Request::json();$result=$path==='/api/v1/maps/search'?\ServiceYar\Integrations\Neshan::search($aid,$body):\ServiceYar\Integrations\Neshan::reverse($aid,$body);Response::json(['ok'=>true,'data'=>$result]);}
  if($method==='POST'&&$path==='/api/v1/maps/route'){$auth->requireCsrf($s);Response::json(['ok'=>true,'data'=>MapService::route($s['id'],$aid,Request::json())]);}
  if($method==='GET'&&preg_match('#^/api/v1/services/(\d+)/map$#',$path,$m))Response::json(['ok'=>true,'data'=>MapService::points($s['id'],$aid,(int)$m[1])]);
