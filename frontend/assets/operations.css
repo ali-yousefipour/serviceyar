@@ -3988,12 +3988,68 @@ dialog.sy-contract-edit-dialog::backdrop{background:rgba(10,30,23,.55)}
 .sy-sepand-progress.is-error .sy-sepand-progress-track>div{background:#a8324a}
 @media(max-width:600px){.sy-sepand-progress{padding:14px}.sy-sepand-progress-dialog{padding:18px;border-radius:16px}.sy-sepand-progress-dialog h2{font-size:17px}.sy-sepand-progress-counts{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.sy-sepand-students-import{padding:13px;border-radius:13px}.sy-sepand-students-import .member-actions{display:grid;grid-template-columns:1fr}.sy-sepand-students-import .member-actions button{width:100%;min-height:44px}.sy-sepand-students-import .sy-sepand-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.sy-sms-center{display:grid;gap:20px;padding:clamp(16px,3vw,28px)}
-.sy-sms-hero,.sy-sms-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
-.sy-sms-hero h2{margin:6px 0}.sy-sms-hero p,.sy-sms-config p,.sy-sms-section-head p{margin:5px 0;color:#53675b;line-height:1.7}
-.sy-sms-status{border:1px solid #d5e5d8;border-radius:999px;background:#f4faf5;padding:10px 14px;color:#765a12;font-weight:700;min-height:44px;display:inline-flex;align-items:center}.sy-sms-status.is-ready{color:#075b36;background:#e8f5ed}
-.sy-ledger-receipt-sms[hidden]{display:none!important}
-.sy-sms-filter{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.sy-sms-filter label{width:min(280px,100%)}.sy-sms-filter button{min-height:46px}.sy-sms-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.sy-sms-summary article{display:grid;gap:6px;padding:14px;border:1px solid #dce8df;border-radius:13px;background:#f8fbf8}.sy-sms-summary span{font-size:13px;color:#506659}.sy-sms-summary strong{font-size:20px;color:#075b36;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.sy-sms-controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.sy-sms-controls label{flex:1 1 260px}.sy-sms-controls button{min-height:46px}.sy-sms-controls span{font-weight:700;color:#075b36}.sy-sms-center .table-wrap{max-height:520px;overflow:auto;border:1px solid #dce8df;border-radius:12px}.sy-sms-center table{width:100%;min-width:650px}.sy-sms-center th{position:sticky;top:0;background:#edf5ef;z-index:1}.sy-sms-center td,.sy-sms-center th{padding:11px 12px}.sy-sms-center td:last-child,.sy-sms-center th:last-child{text-align:left;font-variant-numeric:tabular-nums}.sy-sms-center .sy-sms-row[hidden]{display:none}.sy-sms-template-label{margin-top:8px}.sy-sms-template-label textarea{min-height:94px;resize:vertical;line-height:1.7}.sy-sms-template-label small,.sy-sms-note{color:#596e60;line-height:1.7}.sy-sms-note{border-inline-start:3px solid #d1a42b;background:#fffbef;padding:10px 13px;border-radius:8px}.sy-sms-loading,.sy-sms-empty{padding:22px;border-radius:12px;background:#f5f9f5;color:#45604e;line-height:1.7}.sy-ledger-receipt-sms{display:flex!important;align-items:flex-start;gap:10px;padding:14px;border:1px solid #cee2d2;border-radius:12px;background:#f5faf6;margin:4px 0 14px}.sy-ledger-receipt-sms input{flex:0 0 20px;margin-top:3px}.sy-ledger-receipt-sms span{display:grid;gap:4px}.sy-ledger-receipt-sms small{font-weight:400;color:#53675b;line-height:1.6}
-@media(max-width:720px){.sy-sms-config-form{grid-template-columns:1fr}.sy-sms-summary{grid-template-columns:1fr}.sy-sms-filter,.sy-sms-controls{display:grid;grid-template-columns:1fr}.sy-sms-filter label{width:100%}.sy-sms-filter button,.sy-sms-controls button{width:100%}.sy-sms-hero{display:grid}.sy-sms-center .table-wrap{max-height:440px}}
-.sy-sms-center{display:grid;gap:20px;padding:clamp(16px,3vw,28px)}.sy-sms-hero,.sy-sms-overview,.sy-sms-tabs,.sy-sms-form,.sy-sms-mode,.sy-sms-file,.sy-sms-controls,.sy-sms-settings{display:grid;gap:12px}.sy-sms-hero{grid-template-columns:1fr auto;align-items:center}.sy-sms-overview{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.sy-sms-overview article{display:grid;gap:6px;padding:14px;border:1px solid #dce8df;border-radius:13px;background:#f8fbf8}.sy-sms-overview b{font-size:20px;color:#075b36;font-variant-numeric:tabular-nums}.sy-sms-tabs{display:flex;flex-wrap:wrap;border-bottom:1px solid #dce8df}.sy-sms-tabs button[aria-selected=true]{background:#075b36;color:#fff}.sy-sms-form{gap:16px}.sy-sms-form [hidden]{display:none}.sy-sms-mode{padding:14px;border:1px solid #dce8df;border-radius:12px}.sy-sms-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.sy-sms-file{display:flex;align-items:end;flex-wrap:wrap}.sy-sms-file label{flex:1}.sy-sms-controls{display:flex;align-items:end;flex-wrap:wrap}.sy-sms-table-wrap{max-height:520px;overflow:auto;border:1px solid #dce8df;border-radius:12px}.sy-sms-table-wrap table{min-width:780px;width:100%}.sy-sms-table-wrap th{position:sticky;top:0;background:#edf5ef;z-index:1}.sy-sms-table-wrap td,.sy-sms-table-wrap th{padding:10px}.sy-sms-progress{width:min(560px,calc(100vw - 28px));border:1px solid #dce8df;border-radius:16px;padding:22px}.sy-sms-progress::backdrop{background:#063b2caa}.sy-sms-progress progress{width:100%;height:16px}.sy-sms-settings{max-width:760px}.sy-sms-toggle{display:flex;align-items:center;gap:8px}.sy-company-sms-settings{margin-top:16px}
-@media(max-width:720px){.sy-sms-overview{grid-template-columns:repeat(2,minmax(0,1fr))}.sy-sms-filter-grid,.sy-sms-hero{grid-template-columns:1fr}.sy-sms-file,.sy-sms-controls{display:grid;grid-template-columns:1fr}.sy-sms-center button{min-height:44px}}
+.sy-sms-center{display:grid;gap:18px;width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:clamp(14px,2.2vw,26px);overflow:hidden;color:#173b2d}
+.sy-sms-center :where(*, *::before, *::after){box-sizing:border-box}
+.sy-sms-hero,.sy-sms-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;min-width:0;flex-wrap:wrap}
+.sy-sms-hero>div,.sy-sms-section-head>div{min-width:0;max-width:100%}
+.sy-sms-eyebrow,.sy-sms-step{display:inline-flex;align-items:center;color:#08734a;font-size:12px;font-weight:800}
+.sy-sms-step{padding:4px 9px;border-radius:999px;background:#e8f4ec}
+.sy-sms-hero h2,.sy-sms-section-head h3{margin:5px 0;font-size:clamp(17px,2vw,21px);color:#064d32}
+.sy-sms-hero p,.sy-sms-section-head p{margin:4px 0;color:#5a7062;line-height:1.8;max-width:70ch}
+.sy-sms-hero>button{min-height:44px;flex:0 0 auto}
+.sy-sms-overview{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;width:100%;min-width:0}
+.sy-sms-overview article{display:grid;align-content:start;gap:5px;min-width:0;padding:15px;border:1px solid #d8e7db;border-radius:14px;background:linear-gradient(145deg,#fbfdfb,#f3f8f4)}
+.sy-sms-overview article span{color:#536b5c;font-size:12px;font-weight:650}
+.sy-sms-overview article b{color:#075b37;font-size:clamp(18px,2vw,23px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.sy-sms-overview article small{color:#64796a;line-height:1.5}
+.sy-sms-overview .sy-sms-credit{border-color:#d8e5bf;background:linear-gradient(140deg,#fffaf0,#f8f8ed)}
+.sy-sms-tabs{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 0 10px;border-bottom:1px solid #dce8df}
+.sy-sms-tabs button{min-height:44px;padding:9px 16px;border:1px solid #d8e5dc;border-radius:11px;background:#f8fbf8;color:#365743;font-weight:750}
+.sy-sms-tabs button[aria-selected=true]{background:#075b36;border-color:#075b36;color:#fff;box-shadow:0 4px 10px #075b3620}
+.sy-sms-center [data-panel]{display:grid;gap:16px;min-width:0;width:100%}
+.sy-sms-center [data-panel][hidden]{display:none!important}
+.sy-sms-form{display:grid;gap:16px;min-width:0;width:100%}
+.sy-sms-form>label,.sy-sms-compose-grid>label,.sy-sms-mode label,.sy-sms-controls label{display:grid;gap:7px;min-width:0;color:#294b38;font-size:13px;font-weight:700}
+.sy-sms-center :is(input,select,textarea){min-width:0;max-width:100%;width:100%;font-size:16px;border-color:#d5e2d8;border-radius:10px}
+.sy-sms-center :is(input,select,textarea):focus-visible{border-color:#08734a;box-shadow:0 0 0 3px #08734a1c}
+.sy-sms-center textarea{resize:vertical;line-height:1.8}
+.sy-sms-center small{color:#687b6e;font-size:12px;line-height:1.7}
+.sy-sms-mode{display:grid;gap:12px;min-width:0;padding:15px;border:1px solid #dce8df;border-radius:14px;background:#f8fbf8}
+.sy-sms-mode[hidden]{display:none!important}
+.sy-sms-mode select[multiple]{min-height:160px;padding:7px}
+.sy-sms-file{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;min-width:0}
+.sy-sms-file button{min-height:44px}
+.sy-sms-inline-status{margin:0;color:#4b6655;overflow-wrap:anywhere}
+.sy-sms-filter-grid,.sy-sms-compose-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0;width:100%}
+.sy-sms-body{grid-row:span 2}
+.sy-sms-submit-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px;border:1px solid #e3e9da;border-radius:13px;background:#fbfaf4}
+.sy-sms-submit-row p{margin:0;max-width:65ch;color:#5f705e;line-height:1.7}
+.sy-sms-submit-row button{min-height:46px;min-width:180px}
+.sy-sms-controls{display:grid;grid-template-columns:minmax(170px,1fr) auto auto;align-items:end;gap:10px;min-width:0}
+.sy-sms-controls button{min-height:44px}
+.sy-sms-controls button:disabled{opacity:.55;cursor:not-allowed}
+.sy-sms-table-wrap{width:100%;max-width:100%;min-width:0;max-height:520px;overflow:auto;border:1px solid #dce8df;border-radius:13px;background:#fff;overscroll-behavior:contain}
+.sy-sms-table-wrap table{width:100%;min-width:780px;border-collapse:separate;border-spacing:0}
+.sy-sms-table-wrap th{position:sticky;top:0;z-index:1;background:#edf5ef;color:#234a34;text-align:right}
+.sy-sms-table-wrap td,.sy-sms-table-wrap th{padding:11px 12px;vertical-align:top;border-bottom:1px solid #edf1ed;line-height:1.65}
+.sy-sms-table-wrap td:nth-child(4),.sy-sms-table-wrap td:last-child{max-width:260px;overflow-wrap:anywhere}
+.sy-sms-status-chip{display:inline-flex;padding:3px 8px;border-radius:999px;background:#edf4ee;color:#3e6049;font-size:12px;white-space:nowrap}
+.sy-sms-status-chip.status-failed{background:#fff0ef;color:#a13c36}.sy-sms-status-chip.status-uncertain{background:#fff7e8;color:#85610d}.sy-sms-status-chip.status-sent{background:#e9f5ed;color:#08734a}
+.sy-sms-retry-check{display:flex!important;grid-template-columns:auto 1fr!important;align-items:center;gap:6px!important;margin-top:7px;font-size:11px!important}.sy-sms-retry-check input{width:18px!important;height:18px!important}
+.sy-sms-picker-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#45624e;font-size:12px}.sy-sms-picker-toolbar button{min-height:36px;padding:6px 11px;border:1px solid #cbded0;border-radius:9px;background:#fff;color:#17603d;font-size:12px;font-weight:700}.sy-sms-recipient-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:290px;overflow:auto;padding:2px;overscroll-behavior:contain}.sy-sms-recipient{display:flex!important;grid-template-columns:auto minmax(0,1fr)!important;align-items:center;gap:9px!important;min-width:0;padding:10px;border:1px solid #dce8df;border-radius:11px;background:#fff;cursor:pointer}.sy-sms-recipient:has(input:checked){border-color:#0b8154;background:#edf7f0;box-shadow:0 0 0 2px #0b815415}.sy-sms-recipient input{width:18px!important;height:18px!important;flex:0 0 auto;accent-color:#08734a}.sy-sms-recipient span{display:grid;gap:2px;min-width:0}.sy-sms-recipient b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#234a34}.sy-sms-recipient small{direction:ltr;text-align:right;font-variant-numeric:tabular-nums}.sy-sms-picker-empty{grid-column:1/-1;margin:0;padding:14px;color:#687b6e}.sy-sms-body [data-body-count].is-over-limit{color:#ad3035;font-weight:800}
+.sy-sms-empty,.sy-sms-loading{margin:0;padding:14px;border-radius:11px;background:#f5f9f5;color:#506b59;line-height:1.7}
+.sy-sms-review,.sy-sms-progress{width:min(600px,calc(100vw - 28px));max-width:calc(100vw - 28px);max-height:min(82vh,760px);overflow:auto;border:1px solid #d7e5da;border-radius:18px;padding:clamp(16px,3vw,24px);box-shadow:0 24px 70px #073f2c35;color:#173b2d}
+.sy-sms-review::backdrop,.sy-sms-progress::backdrop{background:#073b2c99;backdrop-filter:blur(3px)}
+.sy-sms-review header,.sy-sms-progress header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.sy-sms-review h3{margin:5px 0;color:#064d32}
+.sy-sms-review>p{color:#5a7062;line-height:1.8}
+.sy-sms-review dl{display:grid;gap:9px;margin:16px 0}
+.sy-sms-review dl>div{display:grid;grid-template-columns:minmax(100px,.55fr) minmax(0,1fr);gap:12px;padding:11px;border:1px solid #e0e9e1;border-radius:11px;background:#f8fbf8}
+.sy-sms-review dt{color:#5b7161;font-size:12px}.sy-sms-review dd{margin:0;color:#164b30;font-weight:700;overflow-wrap:anywhere;white-space:pre-wrap}
+.sy-sms-review .sy-sms-review-body{grid-template-columns:1fr;gap:5px}
+.sy-sms-review-actions{display:flex;justify-content:flex-start;gap:9px;flex-wrap:wrap}
+.sy-sms-review-actions button{min-height:44px}
+.sy-sms-progress progress{width:100%;height:16px;margin:14px 0}
+.sy-sms-progress p{line-height:1.8}
+@media(max-width:900px){.sy-sms-overview{grid-template-columns:repeat(2,minmax(0,1fr))}.sy-sms-controls{grid-template-columns:1fr 1fr}.sy-sms-controls label{grid-column:1/-1}}
+@media(max-width:600px){.sy-sms-center{padding:13px;gap:15px}.sy-sms-hero{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.sy-sms-hero>button{width:100%}.sy-sms-overview{grid-template-columns:minmax(0,1fr);gap:8px}.sy-sms-overview article{padding:12px}.sy-sms-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.sy-sms-tabs button{padding-inline:8px}.sy-sms-compose-grid,.sy-sms-filter-grid,.sy-sms-file,.sy-sms-controls{grid-template-columns:minmax(0,1fr)}.sy-sms-body{grid-row:auto}.sy-sms-submit-row{align-items:stretch}.sy-sms-submit-row button{width:100%;min-width:0}.sy-sms-table-wrap{max-height:440px}.sy-sms-recipient-list{grid-template-columns:minmax(0,1fr);max-height:260px}.sy-sms-review dl>div{grid-template-columns:1fr;gap:4px}.sy-sms-review-actions{display:grid;grid-template-columns:1fr}.sy-sms-review-actions button{width:100%}}
