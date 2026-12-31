@@ -67,7 +67,7 @@ final class SmsCampaignCenter
     public static function list(int $uid,int $aid,array $filter): array
     {
         $p=self::scope($uid,$aid);$status=(string)($filter['status']??'');$allowed=['queued','sending','sent','failed','uncertain'];
-        $where="agency_id=? AND channel='sms'";$params=[$aid];$campaign=filter_var($filter['campaignId']??null,FILTER_VALIDATE_INT);if($campaign!==false&&$campaign!==null&&$campaign>0){$where.=' AND campaign_id=?';$params[]=$campaign;}if(in_array($status,$allowed,true)){$where.=' AND status=?';$params[]=$status;}
+        $where="agency_id=? AND channel='sms'";$params=[$aid];$campaign=filter_var($filter['campaignId']??null,FILTER_VALIDATE_INT);if($campaign!==false&&$campaign!==null&&$campaign>0){$where.=' AND campaign_id=?';$params[]=$campaign;}if($status==='active')$where.=" AND status IN ('queued','sending')";elseif(in_array($status,$allowed,true)){$where.=' AND status=?';$params[]=$status;}
         $limit=max(1,min(100,(int)($filter['limit']??50)));$offset=max(0,(int)($filter['offset']??0));
         $q=$p->prepare("SELECT id,campaign_id,recipient_type,recipient_id,recipient_mobile,subject,body,status,provider_status,attempts,last_error,sent_at,created_at FROM messages WHERE $where ORDER BY id DESC LIMIT $limit OFFSET $offset");$q->execute($params);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
         $c=$p->prepare("SELECT COUNT(*) FROM messages WHERE $where");$c->execute($params);
