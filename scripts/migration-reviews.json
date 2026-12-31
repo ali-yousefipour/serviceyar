@@ -100,5 +100,11 @@
     "review": "Creates only tenant-scoped mobile consent, live-session, device-token, deduplicated nearby-event, and push-outbox tables. It adds no columns to operational records and does not update financial, contract, student, or driver data. Foreign keys and unique live-session keys enforce ownership and one active session per driver and service; service and driver deletion is restricted to preserve tracking history and avoid cascading actions on generated active-key columns.",
     "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/52674178663/job/163012361237",
     "validation": "Disposable MariaDB applied migration 0210 and skipped it on the second pass; mobile tracking integration passed 7 checks with Firebase unconfigured, followed by 817 transport and 369 HTTP checks. MySQL 8.0 CI verifies migration compatibility."
+  },
+  "database/migrations/0211_sms_campaigns.sql": {
+    "sha256": "363125044f680af7dcf0ddee014f376361f02591867a138176e5b930ae3ad367",
+    "review": "Additive company-scoped SMS campaign table and nullable campaign reference on messages. It does not update, backfill, or delete financial, student, service, or existing message rows; the campaign foreign key preserves referential integrity and deletes only the optional campaign reference.",
+    "evidence": "https://github.com/ali-yousefipour/serviceyar/actions/runs/52914540291/job/163819734601",
+    "validation": "The disposable MariaDB CI migration and transport integration step passed on PR #153 at head 59c0f8cdea19b6fec1ccc1ac4d60df227cde11ae; the step executes backend/bin/migrate.php twice before integration fixtures."
   }
 }
